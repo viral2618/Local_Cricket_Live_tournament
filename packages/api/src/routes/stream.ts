@@ -1,0 +1,127 @@
+import { Router } from 'express';
+import http from 'http';
+import https from 'https';
+import { supabase } from '../services/supabase';
+import { authMiddleware } from '../middleware/auth';
+
+const router = Router();
+
+// ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
+
+// GET /api/streams/health?url=...  — stream live hai ya nahi
+router.get('/health', async (req, res) => {
+  const { url } = req.query;
+  if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
+  try {
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)) return res.json({ ok: false, reason: 'invalid protocol' });
+    const lib = parsed.protocol === 'https:' ? https : http;
+    await new Promise<void>((resolve, reject) => {
+      const r = lib.get(url, { timeout: 4000 }, (resp) => {
+        resp.destroy();
+        resp.statusCode && resp.statusCode < 500 ? resolve() : reject(new Error(`HTTP ${resp.statusCode}`));
+      });
+      r.on('error', reject);
+      r.on('timeout', () => { r.destroy(); reject(new Error('timeout')); });
+    });
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.json({ ok: false, reason: e.message });
+  }
+});
+
+// GET /api/streams/proxy?url=...  — CORS proxy for IP Webcam MJPEG/HLS
+router.get('/proxy', (req, res) => {
+  const { url } = req.query;
+  if (!url || typeof url !== 'string') return res.status(400).send('url required');
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { return res.status(400).send('invalid url'); }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return res.status(400).send('invalid protocol');
+
+  const lib = parsed.protocol === 'https:' ? https : http;
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-cache, no-store');
+
+  const upstream = lib.get(url, { timeout: 15000 }, (upRes) => {
+    const ct = upRes.headers['content-type'] || 'application/octet-stream';
+    res.setHeader('Content-Type', ct);
+    // Forward transfer-encoding for chunked MJPEG
+    if (upRes.headers['transfer-encoding']) {
+      res.setHeader('Transfer-Encoding', upRes.headers['transfer-encoding']);
+    }
+    res.writeHead(upRes.statusCode || 200);
+    upRes.pipe(res, { end: true });
+    upRes.on('error', () => res.end());
+  });
+
+  upstream.on('error', (e) => {
+    if (!res.headersSent) res.status(502).send(e.message);
+    else res.end();
+  });
+  upstream.on('timeout', () => {
+    upstream.destroy();
+    if (!res.headersSent) res.status(504).send('upstream timeout');
+    else res.end();
+  });
+
+  // Client disconnect hone pe upstream bhi band karo
+  req.on('close', () => upstream.destroy());
+});
+
+// GET /api/streams/:matchId  — active streams for a match
+router.get('/:matchId', async (req, res) => {
+  const { matchId } = req.params;
+  const { data, error } = await supabase
+    .from('streams')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key')
+    .eq('match_id', matchId)
+    .eq('is_active', true);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
+
+// POST /api/streams  — admin only
+router.post('/', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { match_id, camera_name, rtmp_key, hls_url, stream_key } = req.body;
+  if (!match_id || !camera_name || !hls_url) {
+    return res.status(400).json({ error: 'match_id, camera_name, hls_url required' });
+  }
+  const key = rtmp_key || camera_name.toLowerCase().replace(/\s+/g, '_');
+  const { data, error } = await supabase
+    .from('streams')
+    .insert({ match_id, camera_name, rtmp_key: key, hls_url, stream_key: stream_key || key, is_active: true })
+    .select()
+    .single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.status(201).json(data);
+});
+
+// PATCH /api/streams/:id  — update hls_url, camera_name, or is_active
+router.patch('/:id', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { is_active, hls_url, camera_name } = req.body;
+  const updates: Record<string, unknown> = {};
+  if (is_active !== undefined) updates.is_active = is_active;
+  if (hls_url !== undefined) updates.hls_url = hls_url;
+  if (camera_name !== undefined) updates.camera_name = camera_name;
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
+  const { data, error } = await supabase
+    .from('streams')
+    .update(updates)
+    .eq('id', req.params.id)
+    .select()
+    .single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+// DELETE /api/streams/:id  — admin only
+router.delete('/:id', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { error } = await supabase.from('streams').delete().eq('id', req.params.id);
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ success: true });
+});
+
+export default router;

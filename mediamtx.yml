@@ -1,0 +1,39 @@
+###############################################
+# CricketLive — MediaMTX Config
+# Phone Camera → HLS → 10k Users
+###############################################
+
+# HLS output port — http://localhost:8888/cam1/index.m3u8
+hlsAddress: :8888
+hlsAlwaysRemux: yes
+hlsSegmentCount: 3
+hlsSegmentDuration: 1s
+hlsPartDuration: 200ms
+
+# RTSP port (agar RTSP use karna ho)
+rtspAddress: :8554
+
+# API (optional)
+api: yes
+apiAddress: :9997
+
+paths:
+
+  # ── Camera 1 (Main) ──
+  # IP Webcam app ka RTSP URL daalo neeche
+  # Format: rtsp://PHONE_IP:8080/h264_ulaw.sdp
+  cam1:
+    source: rtsp://192.168.1.100:8080/h264_ulaw.sdp
+    sourceOnDemand: yes
+    # Agar RTSP kaam na kare toh MJPEG try karo:
+    # source: http://192.168.1.100:8080/video
+
+  # ── Camera 2 (Optional — second phone) ──
+  cam2:
+    source: rtsp://192.168.1.101:8080/h264_usaw.sdp
+    sourceOnDemand: yes
+
+  # ── Camera 3 (Optional) ──
+  cam3:
+    source: rtsp://192.168.1.102:8080/h264_ulaw.sdp
+    sourceOnDemand: yes

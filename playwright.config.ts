@@ -1,0 +1,49 @@
+import { defineConfig } from '@playwright/test';
+import dotenv from 'dotenv';
+import path from 'path';
+
+// Test env vars load karo
+dotenv.config({ path: path.resolve(__dirname, '.env.test') });
+
+export default defineConfig({
+  testDir: './tests',
+  timeout: 30000,
+  retries: 0,
+  reporter: 'list',
+
+  use: {
+    baseURL: 'http://localhost:3000',
+    headless: true,
+    screenshot: 'only-on-failure',
+  },
+
+  projects: [
+    {
+      // Auth + API tests — no browser, sirf HTTP requests
+      name: 'api',
+      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts'],
+      use: { browserName: 'chromium' },
+    },
+    {
+      // Frontend E2E tests — browser chahiye
+      name: 'e2e',
+      testMatch: ['**/app.spec.ts', '**/admin.spec.ts'],
+      use: { browserName: 'chromium' },
+    },
+  ],
+
+  webServer: [
+    {
+      command: 'npm run dev --workspace=packages/api',
+      url: 'http://localhost:4000/health',
+      reuseExistingServer: true,
+      timeout: 20000,
+    },
+    {
+      command: 'npm run dev --workspace=packages/web',
+      url: 'http://localhost:3000',
+      reuseExistingServer: true,
+      timeout: 30000,
+    },
+  ],
+});

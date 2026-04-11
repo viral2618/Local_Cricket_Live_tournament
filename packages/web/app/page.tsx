@@ -1,0 +1,397 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useAuthStore } from '@/store/authStore';
+import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api';
+
+interface Match {
+  id: string;
+  title: string;
+  venue: string;
+  status: string;
+  match_date: string;
+}
+
+const FEATURES = [
+  { icon: '📡', label: 'Live Streaming' },
+  { icon: '🎯', label: 'Ball-by-Ball' },
+  { icon: '📊', label: 'Live Scores' },
+  { icon: '🎥', label: 'Multi-Camera' },
+  { icon: '💬', label: 'Live Chat' },
+  { icon: '🔔', label: 'Instant Alerts' },
+];
+
+export default function Home() {
+  const { user, logout, token, isAuthenticated, _hasHydrated } = useAuthStore();
+  const router = useRouter();
+  const [matches, setMatches] = useState<Match[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!_hasHydrated) return;
+    if (!isAuthenticated()) { router.replace('/login'); return; }
+    apiFetch('/api/matches', {}, token || undefined)
+      .then(setMatches)
+      .catch(() => setMatches([]))
+      .finally(() => setLoading(false));
+  }, [_hasHydrated, isAuthenticated, router, token]);
+
+  if (!_hasHydrated) return null;
+  if (!isAuthenticated()) return null;
+
+  const liveMatches = matches.filter((m) => m.status === 'live');
+  const upcomingMatches = matches.filter((m) => m.status === 'upcoming');
+  const completedMatches = matches.filter((m) => m.status === 'completed');
+
+  return (
+    <div className="min-h-screen bg-[#07070e] text-white font-sans overflow-x-hidden">
+
+      {/* ── Fixed ambient blobs ── */}
+      <div className="fixed inset-0 pointer-events-none">
+        <div className="absolute -top-40 -left-40 w-[700px] h-[700px] rounded-full bg-green-600/[0.07] blur-[140px]" />
+        <div className="absolute top-[40%] -right-60 w-[500px] h-[500px] rounded-full bg-emerald-500/[0.05] blur-[120px]" />
+        <div className="absolute -bottom-40 left-[30%] w-[600px] h-[400px] rounded-full bg-green-900/[0.15] blur-[100px]" />
+      </div>
+
+      {/* ── Navbar ── */}
+      <nav className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#07070e]/75 backdrop-blur-2xl">
+        <div className="max-w-6xl mx-auto px-5 h-14 flex items-center justify-between">
+          {/* Logo */}
+          <div className="flex items-center gap-3">
+            <div className="relative">
+              <div className="w-8 h-8 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-sm shadow-lg shadow-green-500/30">🏏</div>
+              {liveMatches.length > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-[#07070e] animate-pulse" />}
+            </div>
+            <span className="font-bold text-white tracking-tight">CricketLive</span>
+            {liveMatches.length > 0 && (
+              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] bg-red-500/10 text-red-400 border border-red-500/20 px-2 py-0.5 rounded-full font-semibold">
+                <span className="w-1 h-1 bg-red-400 rounded-full animate-pulse" />{liveMatches.length} LIVE
+              </span>
+            )}
+          </div>
+
+          {/* Right */}
+          <div className="flex items-center gap-2">
+            {user?.role === 'admin' && (
+              <button onClick={() => router.push('/admin')}
+                className="hidden sm:flex items-center gap-1.5 text-xs bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 px-3 py-1.5 rounded-lg text-yellow-400 transition-all">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+                Admin
+              </button>
+            )}
+            <div className="flex items-center gap-2 bg-white/[0.05] border border-white/[0.08] rounded-xl px-2.5 py-1.5">
+              <div className="w-5 h-5 rounded-md bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-[10px] font-bold text-white">
+                {user?.email[0].toUpperCase()}
+              </div>
+              <span className="text-zinc-400 text-xs hidden sm:block max-w-[100px] truncate">{user?.email.split('@')[0]}</span>
+            </div>
+            <button onClick={logout} title="Logout"
+              className="w-8 h-8 flex items-center justify-center rounded-lg text-zinc-600 hover:text-red-400 hover:bg-red-500/10 transition-all">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>
+            </button>
+          </div>
+        </div>
+      </nav>
+
+      {/* ── Hero Banner ── */}
+      <div className="relative overflow-hidden border-b border-white/[0.05]">
+        {/* Grid pattern */}
+        <div className="absolute inset-0 opacity-[0.03]"
+          style={{ backgroundImage: 'linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px)', backgroundSize: '40px 40px' }} />
+        {/* Green radial glow center */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(34,197,94,0.12),transparent)]" />
+
+        <div className="relative max-w-6xl mx-auto px-5 py-16 sm:py-20 flex flex-col items-center text-center gap-6">
+          {/* Badge */}
+          <div className="inline-flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded-full px-4 py-1.5">
+            <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse" />
+            <span className="text-green-400 text-xs font-semibold uppercase tracking-widest">
+              {liveMatches.length > 0 ? `${liveMatches.length} Match${liveMatches.length > 1 ? 'es' : ''} Live Right Now` : 'Live Cricket Platform'}
+            </span>
+          </div>
+
+          {/* Heading */}
+          <h1 className="text-4xl sm:text-6xl font-black leading-[1.1] tracking-tight">
+            <span className="text-white">Watch Cricket</span>
+            <br />
+            <span className="text-transparent bg-clip-text bg-gradient-to-r from-green-400 via-emerald-400 to-teal-400">
+              Live & Free
+            </span>
+          </h1>
+
+          <p className="text-zinc-400 text-base sm:text-lg max-w-md leading-relaxed">
+            Ball-by-ball updates, multi-camera live streams aur real-time scores — sab ek jagah.
+          </p>
+
+          {/* CTA */}
+          {liveMatches.length > 0 ? (
+            <button
+              onClick={() => router.push(`/match/${liveMatches[0].id}/watch`)}
+              className="group flex items-center gap-2.5 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-bold px-7 py-3.5 rounded-2xl shadow-xl shadow-green-500/25 transition-all duration-200 hover:shadow-green-500/40 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+              Abhi Dekho — {liveMatches[0].title}
+              <svg className="group-hover:translate-x-0.5 transition-transform" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6" /></svg>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 text-zinc-600 text-sm border border-white/[0.06] rounded-2xl px-5 py-3">
+              <span>🕐</span> Koi live match nahi abhi — upcoming matches neeche hain
+            </div>
+          )}
+
+          {/* Stats */}
+          <div className="flex items-center gap-6 sm:gap-10 pt-2">
+            {[
+              { val: liveMatches.length.toString(), label: 'Live Now', color: 'text-red-400' },
+              { val: upcomingMatches.length.toString(), label: 'Upcoming', color: 'text-yellow-400' },
+              { val: matches.length.toString(), label: 'Total Matches', color: 'text-green-400' },
+            ].map(({ val, label, color }) => (
+              <div key={label} className="flex flex-col items-center gap-0.5">
+                <span className={`text-2xl font-black ${color}`}>{val}</span>
+                <span className="text-zinc-600 text-[11px] uppercase tracking-wider">{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Feature Ticker Strip ── */}
+      <div className="border-b border-white/[0.05] bg-white/[0.02] py-3 overflow-hidden">
+        <div className="flex items-center gap-8 animate-[marquee_20s_linear_infinite] whitespace-nowrap w-max">
+          {[...FEATURES, ...FEATURES].map((f, i) => (
+            <div key={i} className="flex items-center gap-2 text-zinc-500 text-xs font-medium">
+              <span>{f.icon}</span>
+              <span>{f.label}</span>
+              <span className="text-zinc-700 ml-4">·</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* ── Main Content ── */}
+      <main className="relative max-w-6xl mx-auto px-5 py-10 flex flex-col gap-12">
+
+        {/* Loading */}
+        {loading && (
+          <div className="flex flex-col items-center justify-center py-32 gap-5">
+            <div className="relative w-14 h-14">
+              <div className="absolute inset-0 border-4 border-white/5 border-t-green-500 rounded-full animate-spin" />
+              <div className="absolute inset-2 border-4 border-white/5 border-b-emerald-400 rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
+            </div>
+            <p className="text-zinc-600 text-sm">Matches load ho rahe hain...</p>
+          </div>
+        )}
+
+        {/* Empty */}
+        {!loading && matches.length === 0 && (
+          <div className="flex flex-col items-center justify-center py-32 gap-6">
+            <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-green-500/10 to-emerald-500/5 border border-green-500/10 flex items-center justify-center text-5xl">🏏</div>
+            <div className="text-center">
+              <p className="text-white font-bold text-xl">Koi match schedule nahi</p>
+              <p className="text-zinc-600 text-sm mt-1.5">Admin se match add karwao — phir yahan dikhega</p>
+            </div>
+          </div>
+        )}
+
+        {/* ── LIVE MATCHES ── */}
+        {liveMatches.length > 0 && (
+          <section className="flex flex-col gap-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-red-500/15 border border-red-500/20 flex items-center justify-center">
+                  <span className="w-2.5 h-2.5 bg-red-500 rounded-full animate-pulse" />
+                </div>
+                <div>
+                  <h2 className="text-white font-bold text-lg leading-none">Live Now</h2>
+                  <p className="text-zinc-600 text-xs mt-0.5">{liveMatches.length} match{liveMatches.length > 1 ? 'es' : ''} chal raha hai</p>
+                </div>
+              </div>
+              <span className="text-xs bg-red-500/10 text-red-400 border border-red-500/20 px-3 py-1 rounded-full font-semibold animate-pulse">
+                ● LIVE
+              </span>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {liveMatches.map((match) => (
+                <div
+                  key={match.id}
+                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  className="cursor-pointer group relative overflow-hidden rounded-3xl border border-white/[0.08] hover:border-red-500/30 transition-all duration-300 hover:shadow-2xl hover:shadow-red-500/10 hover:-translate-y-0.5"
+                >
+                  {/* Card gradient bg */}
+                  <div className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-[#0f0f18] to-[#0a0a12]" />
+                  <div className="absolute inset-0 bg-gradient-to-br from-red-500/5 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                  {/* Top accent line */}
+                  <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-red-500 via-red-400 to-transparent" />
+
+                  <div className="relative p-5 flex flex-col gap-4">
+                    {/* Top row */}
+                    <div className="flex items-start justify-between">
+                      <div className="flex items-center gap-2">
+                        <span className="flex items-center gap-1.5 text-[10px] bg-red-500/15 text-red-400 border border-red-500/25 px-2.5 py-1 rounded-full font-bold uppercase tracking-wide">
+                          <span className="w-1.5 h-1.5 bg-red-400 rounded-full animate-pulse" />LIVE
+                        </span>
+                      </div>
+                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-red-500/20 to-red-600/5 border border-red-500/15 flex items-center justify-center text-xl">
+                        🏏
+                      </div>
+                    </div>
+
+                    {/* Match info */}
+                    <div className="flex flex-col gap-1.5">
+                      <h3 className="text-white font-bold text-lg leading-tight group-hover:text-green-100 transition-colors">{match.title}</h3>
+                      <div className="flex items-center gap-1.5 text-zinc-500 text-xs">
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
+                        {match.venue}
+                      </div>
+                    </div>
+
+                    {/* Watch button */}
+                    <div className="flex items-center justify-between pt-1 border-t border-white/[0.05]">
+                      <span className="text-zinc-600 text-xs">Tap to watch live</span>
+                      <div className="flex items-center gap-2 bg-green-500/10 group-hover:bg-green-500/20 border border-green-500/20 text-green-400 text-xs font-semibold px-3 py-1.5 rounded-xl transition-all">
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+                        Watch Now
+                        <svg className="group-hover:translate-x-0.5 transition-transform" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6" /></svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* ── UPCOMING MATCHES ── */}
+        {upcomingMatches.length > 0 && (
+          <section className="flex flex-col gap-5">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/15 flex items-center justify-center text-sm">🕐</div>
+              <div>
+                <h2 className="text-white font-bold text-lg leading-none">Upcoming Matches</h2>
+                <p className="text-zinc-600 text-xs mt-0.5">Jaldi aane wale matches</p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3">
+              {upcomingMatches.map((match, i) => (
+                <div
+                  key={match.id}
+                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  className="cursor-pointer group relative overflow-hidden rounded-2xl border border-white/[0.06] hover:border-yellow-500/20 bg-white/[0.02] hover:bg-white/[0.04] transition-all duration-200 hover:-translate-y-px"
+                >
+                  <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-gradient-to-b from-yellow-500/60 to-yellow-500/10 rounded-l-2xl" />
+                  <div className="pl-5 pr-4 py-4 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-4">
+                      <div className="w-10 h-10 rounded-xl bg-yellow-500/8 border border-yellow-500/15 flex items-center justify-center text-lg flex-shrink-0">🏏</div>
+                      <div className="flex flex-col gap-0.5">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[10px] text-yellow-400 font-semibold uppercase tracking-wide">#{i + 1} Upcoming</span>
+                        </div>
+                        <p className="text-white font-semibold text-sm">{match.title}</p>
+                        <p className="text-zinc-600 text-xs flex items-center gap-1">
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
+                          {match.venue}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <span className="hidden sm:block text-xs text-zinc-600 bg-white/[0.03] border border-white/[0.06] px-2.5 py-1 rounded-lg">Set Reminder</span>
+                      <div className="w-7 h-7 rounded-lg bg-white/[0.04] group-hover:bg-yellow-500/10 flex items-center justify-center transition-all">
+                        <svg className="group-hover:translate-x-0.5 transition-transform" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* ── COMPLETED MATCHES ── */}
+        {completedMatches.length > 0 && (
+          <section className="flex flex-col gap-5">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700/50 flex items-center justify-center text-sm">✅</div>
+              <div>
+                <h2 className="text-zinc-400 font-bold text-lg leading-none">Completed</h2>
+                <p className="text-zinc-700 text-xs mt-0.5">Pichle matches</p>
+              </div>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {completedMatches.map((match) => (
+                <div
+                  key={match.id}
+                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  className="cursor-pointer group rounded-2xl border border-white/[0.04] hover:border-white/[0.08] bg-white/[0.015] hover:bg-white/[0.03] transition-all duration-200 p-4 flex items-center gap-3 opacity-55 hover:opacity-80"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-zinc-800/60 flex items-center justify-center text-lg flex-shrink-0 grayscale">🏏</div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
+                    <p className="text-zinc-700 text-xs truncate">{match.venue}</p>
+                  </div>
+                  <svg className="group-hover:translate-x-0.5 transition-transform flex-shrink-0" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* ── Why CricketLive section (shown when no matches or always) ── */}
+        {!loading && (
+          <section className="rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-transparent overflow-hidden">
+            <div className="p-6 sm:p-8 flex flex-col gap-6">
+              <div className="flex flex-col gap-1.5">
+                <h2 className="text-white font-bold text-xl">Kyun CricketLive? 🏏</h2>
+                <p className="text-zinc-500 text-sm">Sabse best cricket streaming experience</p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {[
+                  { icon: '⚡', title: 'Zero Lag', desc: 'Ultra-low latency live stream' },
+                  { icon: '📱', title: 'Har Device', desc: 'Mobile, tablet, desktop' },
+                  { icon: '🎥', title: 'Multi-Camera', desc: 'Alag angles se dekho' },
+                  { icon: '📊', title: 'Live Score', desc: 'Ball-by-ball updates' },
+                  { icon: '💬', title: 'Live Chat', desc: 'Fans ke saath baat karo' },
+                  { icon: '🔒', title: 'Secure', desc: 'Safe & private platform' },
+                ].map(({ icon, title, desc }) => (
+                  <div key={title} className="flex flex-col gap-2 bg-white/[0.03] hover:bg-white/[0.05] border border-white/[0.05] rounded-2xl p-4 transition-colors">
+                    <span className="text-2xl">{icon}</span>
+                    <div>
+                      <p className="text-white font-semibold text-sm">{title}</p>
+                      <p className="text-zinc-600 text-xs mt-0.5">{desc}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+      </main>
+
+      {/* ── Footer ── */}
+      <footer className="border-t border-white/[0.05] mt-4">
+        <div className="max-w-6xl mx-auto px-5 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-xs">🏏</div>
+            <span className="text-zinc-500 text-sm font-medium">CricketLive</span>
+          </div>
+          <p className="text-zinc-700 text-xs">© 2025 CricketLive · Made with ❤️ for cricket fans</p>
+          <div className="flex items-center gap-4">
+            {['Live', 'Scores', 'Chat'].map((l) => (
+              <span key={l} className="text-zinc-700 hover:text-zinc-400 text-xs cursor-pointer transition-colors">{l}</span>
+            ))}
+          </div>
+        </div>
+      </footer>
+
+      <style jsx global>{`
+        @keyframes marquee {
+          from { transform: translateX(0); }
+          to { transform: translateX(-50%); }
+        }
+      `}</style>
+    </div>
+  );
+}

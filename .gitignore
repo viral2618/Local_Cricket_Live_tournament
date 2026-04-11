@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.next/
+
+# Environment files — KABHI bhi push mat karo
+.env
+.env.local
+.env.test
+*.env
+
+# Logs
+*.log
+test-results/
+
+# OS files
+.DS_Store
+Thumbs.db
