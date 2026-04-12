@@ -1,18 +1,19 @@
 import { createTransport } from 'nodemailer';
 
 const transporter = createTransport({
-  host: process.env.SMTP_HOST || 'smtp.gmail.com',
-  port: 465,
-  secure: true,
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
   auth: {
     user: process.env.SMTP_USER || '',
     pass: (process.env.SMTP_PASS || '').replace(/\s/g, ''),
   },
-  tls: { rejectUnauthorized: true },
+  family: 4,
+  tls: { rejectUnauthorized: false },
 });
 
 export async function sendVerificationEmail(email: string, verifyUrl: string) {
-  console.log(`[email] sending to ${email}, SMTP_USER=${process.env.SMTP_USER}, FROM=${process.env.SMTP_FROM}`);
+  console.log(`[email] sending to ${email}, SMTP_USER=${process.env.SMTP_USER}, FROM=${process.env.SMTP_USER}`);
   const info = await transporter.sendMail({
     from: process.env.SMTP_USER,
     to: email,
