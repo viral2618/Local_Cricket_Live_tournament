@@ -41,7 +41,7 @@ function getYouTubeEmbedUrl(url: string): string {
       videoId = u.pathname.slice(1).split('?')[0];
     }
     if (!videoId) return '';
-    return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=0&controls=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&vq=hd720`;
+    return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&vq=hd720`;
   } catch { return ''; }
 }
 
@@ -55,7 +55,8 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
 
   const [activeCam, setActiveCam] = useState(streams[0]?.key ?? '');
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(true);
+  const [showUnmute, setShowUnmute] = useState(true);
   const [volume, setVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -159,6 +160,7 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [ytPaused, setYtPaused] = useState(false);
+  const [ytMuted, setYtMuted] = useState(true);
 
   function toggleYTPause() {
     if (!iframeRef.current?.contentWindow) return;
@@ -169,6 +171,14 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
       iframeRef.current.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
       setYtPaused(true);
     }
+  }
+
+  function unmuteYT() {
+    if (!iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"unMute","args":""}', '*');
+    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"setVolume","args":[100]}', '*');
+    setYtMuted(false);
+    setShowUnmute(false);
   }
 
   function togglePlay() {
@@ -240,6 +250,19 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
             </div>
             {/* Cover YT watermark bottom-right */}
             <div className="absolute bottom-0 right-0 w-36 h-10 bg-black" style={{ zIndex: 3 }} />
+            {/* Unmute button */}
+            {ytMuted && showUnmute && (
+              <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
+                <button
+                  style={{ pointerEvents: 'auto' }}
+                  onClick={(e) => { e.stopPropagation(); unmuteYT(); }}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-black/70 border border-white/20 text-white text-sm font-semibold backdrop-blur-sm hover:bg-black/90 transition-all"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                  Tap to Unmute
+                </button>
+              </div>
+            )}
           </>
         )}
 
@@ -255,6 +278,20 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
         {/* HLS video */}
         {!isMjpeg && (
           <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted={muted} playsInline />
+        )}
+
+        {/* HLS unmute button */}
+        {!isYT && !isMjpeg && muted && showUnmute && status === 'playing' && (
+          <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
+            <button
+              style={{ pointerEvents: 'auto' }}
+              onClick={(e) => { e.stopPropagation(); setMuted(false); setShowUnmute(false); }}
+              className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-black/70 border border-white/20 text-white text-sm font-semibold backdrop-blur-sm hover:bg-black/90 transition-all"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+              Tap to Unmute
+            </button>
+          </div>
         )}
 
         {/* Gradient overlays — sirf non-YT */}

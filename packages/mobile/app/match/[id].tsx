@@ -31,11 +31,12 @@ export default function MatchScreen() {
         if (Array.isArray(data) && data.length > 0) {
           setStreams(data.map((s: any) => ({ key: s.rtmp_key || s.id, label: s.camera_name, hls_url: s.hls_url })));
         } else if (data?.hls_url) {
-          // single stream fallback
           setStreams([{ key: 'main', label: 'Main Camera', hls_url: data.hls_url }]);
+        } else {
+          setStreams([]);
         }
       })
-      .catch(() => {})
+      .catch(() => setStreams([]))
       .finally(() => setStreamLoading(false));
 
     getMatches().then(({ data }) => {
