@@ -67,7 +67,7 @@ router.post('/register', async (req, res) => {
   if (error) return res.status(400).json({ error: error.message });
 
   const verifyUrl = `${process.env.WEB_URL}/verify-email?token=${verification_token}`;
-  await sendVerificationEmail(email, verifyUrl);
+  try { await sendVerificationEmail(email, verifyUrl); } catch (e) { console.error('SMTP error:', e); }
 
   res.status(201).json({
     message: 'Registration successful. Please verify your email.',
