@@ -1,17 +1,19 @@
-import nodemailer from 'nodemailer';
+import { createTransport } from 'nodemailer';
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT) || 587,
-  secure: false,
+const transporter = createTransport({
+  host: process.env.SMTP_HOST || 'smtp.gmail.com',
+  port: 465,
+  secure: true,
   auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASS,
+    user: process.env.SMTP_USER || '',
+    pass: (process.env.SMTP_PASS || '').replace(/\s/g, ''),
   },
+  tls: { rejectUnauthorized: true },
 });
 
 export async function sendVerificationEmail(email: string, verifyUrl: string) {
-  await transporter.sendMail({
+  console.log(`[email] sending to ${email}, SMTP_USER=${process.env.SMTP_USER}, FROM=${process.env.SMTP_FROM}`);
+  const info = await transporter.sendMail({
     from: process.env.SMTP_FROM,
     to: email,
     subject: 'Verify your CricketLive account',
@@ -28,4 +30,5 @@ export async function sendVerificationEmail(email: string, verifyUrl: string) {
       </div>
     `,
   });
+  console.log(`[email] sent OK, messageId=${info.messageId}`);
 }
