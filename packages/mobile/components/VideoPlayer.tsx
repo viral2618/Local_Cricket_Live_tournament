@@ -16,7 +16,7 @@ const { width: SW } = Dimensions.get('window');
 const STRETCH = Math.round(SW * 0.15);
 const HEADER_H = 56;
 
-
+function isYouTube(url: string): boolean {
   return url.includes('youtube.com') || url.includes('youtu.be');
 }
 
