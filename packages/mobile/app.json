@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Cricket Live",
+    "slug": "cricket-streaming-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "cricket",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "resizeMode": "contain",
+      "backgroundColor": "#0f172a"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.cricket.streaming"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0f172a"
+      },
+      "package": "com.cricket.streaming"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-video",
+      "expo-font"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
