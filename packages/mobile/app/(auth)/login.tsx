@@ -48,11 +48,16 @@ export default function AuthScreen() {
       }
     } catch (err: any) {
       const code = err?.response?.data?.code;
-      const msg = err?.response?.data?.error || 'Something went wrong';
-      if (code === 'EMAIL_NOT_VERIFIED' || msg.includes('verify your email')) {
+      const data = err?.response?.data;
+      const msg = typeof data?.error === 'string'
+        ? data.error
+        : err?.message === 'Network Error'
+        ? 'Cannot connect to server. Check your internet.'
+        : err?.message || 'Something went wrong';
+      if (code === 'EMAIL_NOT_VERIFIED' || msg.toLowerCase().includes('verify')) {
         router.push({ pathname: '/(auth)/verify-email', params: { email: email.trim().toLowerCase() } });
       } else {
-        setError(typeof msg === 'string' ? msg : JSON.stringify(msg));
+        setError(msg);
       }
     } finally {
       setLoading(false);
