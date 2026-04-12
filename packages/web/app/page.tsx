@@ -26,6 +26,12 @@ export default function Home() {
   const router = useRouter();
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
+  const [navigating, setNavigating] = useState<string | null>(null);
+
+  function goToMatch(id: string) {
+    setNavigating(id);
+    router.push(`/match/${id}/watch`);
+  }
 
   useEffect(() => {
     if (!_hasHydrated) return;
@@ -126,7 +132,7 @@ export default function Home() {
           {/* CTA */}
           {liveMatches.length > 0 ? (
             <button
-              onClick={() => router.push(`/match/${liveMatches[0].id}/watch`)}
+              onClick={() => goToMatch(liveMatches[0].id)}
               className="group flex items-center gap-2.5 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-bold px-7 py-3.5 rounded-2xl shadow-xl shadow-green-500/25 transition-all duration-200 hover:shadow-green-500/40 hover:scale-[1.02] active:scale-[0.98]"
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
@@ -215,9 +221,15 @@ export default function Home() {
               {liveMatches.map((match) => (
                 <div
                   key={match.id}
-                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  onClick={() => goToMatch(match.id)}
+                  onMouseEnter={() => router.prefetch(`/match/${match.id}/watch`)}
                   className="cursor-pointer group relative overflow-hidden rounded-3xl border border-white/[0.08] hover:border-red-500/30 transition-all duration-300 hover:shadow-2xl hover:shadow-red-500/10 hover:-translate-y-0.5"
                 >
+                  {navigating === match.id && (
+                    <div className="absolute inset-0 z-10 bg-black/60 backdrop-blur-sm flex items-center justify-center rounded-3xl">
+                      <div className="w-8 h-8 border-3 border-white/20 border-t-white rounded-full animate-spin" />
+                    </div>
+                  )}
                   {/* Card gradient bg */}
                   <div className="absolute inset-0 bg-gradient-to-br from-zinc-900 via-[#0f0f18] to-[#0a0a12]" />
                   <div className="absolute inset-0 bg-gradient-to-br from-red-500/5 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
@@ -277,7 +289,7 @@ export default function Home() {
               {upcomingMatches.map((match, i) => (
                 <div
                   key={match.id}
-                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  onClick={() => goToMatch(match.id)}
                   className="cursor-pointer group relative overflow-hidden rounded-2xl border border-white/[0.06] hover:border-yellow-500/20 bg-white/[0.02] hover:bg-white/[0.04] transition-all duration-200 hover:-translate-y-px"
                 >
                   <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-gradient-to-b from-yellow-500/60 to-yellow-500/10 rounded-l-2xl" />
@@ -323,7 +335,7 @@ export default function Home() {
               {completedMatches.map((match) => (
                 <div
                   key={match.id}
-                  onClick={() => router.push(`/match/${match.id}/watch`)}
+                  onClick={() => goToMatch(match.id)}
                   className="cursor-pointer group rounded-2xl border border-white/[0.04] hover:border-white/[0.08] bg-white/[0.015] hover:bg-white/[0.03] transition-all duration-200 p-4 flex items-center gap-3 opacity-55 hover:opacity-80"
                 >
                   <div className="w-10 h-10 rounded-xl bg-zinc-800/60 flex items-center justify-center text-lg flex-shrink-0 grayscale">🏏</div>

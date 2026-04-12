@@ -3,10 +3,28 @@ import http from 'http';
 import https from 'https';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import ytdl from '@distube/ytdl-core';
 
 const router = Router();
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
+
+// GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL
+router.get('/yt-proxy', async (req, res) => {
+  const { url } = req.query;
+  if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
+  try {
+    const info = await ytdl.getInfo(url);
+    // Prefer HLS manifest for live streams
+    const hlsUrl = info.formats.find(f => f.isHLS)?.url
+      ?? info.formats.find(f => f.mimeType?.includes('video/mp4') && f.hasVideo && f.hasAudio)?.url
+      ?? info.formats.find(f => f.hasVideo && f.hasAudio)?.url;
+    if (!hlsUrl) return res.status(404).json({ error: 'No playable format found' });
+    res.json({ url: hlsUrl, title: info.videoDetails.title });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
 
 // GET /api/streams/health?url=...  — stream live hai ya nahi
 router.get('/health', async (req, res) => {
@@ -68,16 +86,18 @@ router.get('/proxy', (req, res) => {
   req.on('close', () => upstream.destroy());
 });
 
-// GET /api/streams/:matchId  — active streams for a match
+// GET /api/streams/:matchId  — all streams for a match (active only, with valid hls_url)
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
   const { data, error } = await supabase
     .from('streams')
     .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key')
     .eq('match_id', matchId)
-    .eq('is_active', true);
+    .eq('is_active', true)
+    .not('hls_url', 'is', null)
+    .neq('hls_url', '');
   if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
+  res.json(data ?? []);
 });
 
 // POST /api/streams  — admin only

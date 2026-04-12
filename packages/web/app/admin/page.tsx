@@ -23,6 +23,73 @@ interface Stream {
   is_active: boolean;
 }
 
+function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: {
+  stream: Stream;
+  matchTitle: string;
+  onToggle: () => void;
+  onDelete: () => void;
+  onUpdateUrl: (url: string) => void;
+}) {
+  const [editUrl, setEditUrl] = useState(s.hls_url);
+
+  // Sync when parent reloads stream data after save
+  useEffect(() => { setEditUrl(s.hls_url); }, [s.hls_url]);
+
+  const dirty = editUrl.trim() !== s.hls_url;
+  const isYT = editUrl.includes('youtube.com') || editUrl.includes('youtu.be');
+
+  return (
+    <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${s.is_active ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
+          <span className="text-white font-medium text-sm truncate">{s.camera_name}</span>
+          <span className="text-xs text-zinc-500 flex-shrink-0">— {matchTitle}</span>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <button
+            onClick={onToggle}
+            className={`text-xs px-3 py-1 rounded-lg border transition-colors ${
+              s.is_active
+                ? 'bg-green-500/10 border-green-500/30 text-green-400 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:bg-green-500/10 hover:border-green-500/30 hover:text-green-400'
+            }`}
+          >
+            {s.is_active ? 'Deactivate' : 'Activate'}
+          </button>
+          <button onClick={onDelete} className="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors">
+            🗑️
+          </button>
+        </div>
+      </div>
+
+      {/* Editable URL row */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-zinc-500 text-xs">Stream URL</span>
+          {isYT && <span className="text-xs bg-red-500/10 border border-red-500/20 text-red-400 px-2 py-0.5 rounded-full">▶ YouTube</span>}
+          {!isYT && editUrl && <span className="text-xs bg-blue-500/10 border border-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">HLS</span>}
+        </div>
+        <div className="flex gap-2">
+          <input
+            value={editUrl}
+            onChange={(e) => setEditUrl(e.target.value)}
+            placeholder="https://youtube.com/watch?v=... ya HLS URL"
+            className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none focus:border-green-500/50 placeholder-zinc-600 min-w-0"
+          />
+          <button
+            onClick={() => onUpdateUrl(editUrl)}
+            disabled={!dirty || !editUrl.trim()}
+            className="text-xs bg-green-500 hover:bg-green-400 disabled:opacity-30 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition-colors flex-shrink-0"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type Tab = 'matches' | 'streams' | 'score' | 'setup';
 
 export default function AdminPage() {
@@ -51,15 +118,7 @@ export default function AdminPage() {
   const [selectedMatchForScore, setSelectedMatchForScore] = useState('');
   const [sLoading, setSLoading] = useState(false);
 
-  // Setup tab
-  const [phoneIp, setPhoneIp] = useState('192.168.1.');
-  const [cfUrl, setCfUrl] = useState('');
-  const [camCount, setCamCount] = useState(1);
-
-  function getHlsUrl(cam: number) {
-    const base = cfUrl.trim() || `http://localhost:8888`;
-    return `${base.replace(/\/$/, '')}/cam${cam}/index.m3u8`;
-  }
+  // Setup tab (unused vars removed — YouTube guide is static)
 
   useEffect(() => {
     if (!_hasHydrated) return;
@@ -135,6 +194,44 @@ export default function AdminPage() {
         method: 'PATCH',
         body: JSON.stringify({ is_active: !current }),
       }, token || undefined);
+      loadAll();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
+  async function updateStreamUrl(id: string, hls_url: string) {
+    if (!hls_url.trim()) return;
+    try {
+      await apiFetch(`/api/streams/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ hls_url: hls_url.trim() }),
+      }, token || undefined);
+      setMsg('✅ Stream URL updated!');
+      loadAll();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
+  async function updateMatchStatus(id: string, status: string) {
+    try {
+      await apiFetch(`/api/matches/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }, token || undefined);
+      setMsg('✅ Match status updated!');
+      loadAll();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
+  async function deleteMatch(id: string) {
+    if (!confirm('Delete this match? Iske saare streams bhi delete ho jayenge.')) return;
+    try {
+      await apiFetch(`/api/matches/${id}`, { method: 'DELETE' }, token || undefined);
+      setMsg('🗑️ Match deleted');
       loadAll();
     } catch (e: any) {
       setErr(e.message);
@@ -259,21 +356,38 @@ export default function AdminPage() {
                 <div className="text-center py-10 text-zinc-600">No matches yet. Create one above.</div>
               ) : (
                 matches.map((m) => (
-                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex items-center justify-between">
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-2 h-2 rounded-full ${m.status === 'live' ? 'bg-red-500 animate-pulse' : m.status === 'upcoming' ? 'bg-yellow-500' : 'bg-zinc-500'}`} />
-                        <span className="text-xs text-zinc-400 uppercase">{m.status}</span>
-                      </div>
-                      <p className="text-white font-medium">{m.title}</p>
-                      <p className="text-zinc-500 text-xs">{m.venue} · ID: <span className="font-mono text-zinc-400">{m.id}</span></p>
+                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex items-center justify-between gap-3">
+                    <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                      <p className="text-white font-medium truncate">{m.title}</p>
+                      <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
                     </div>
-                    <button
-                      onClick={() => { setTab('streams'); setSMatchId(m.id); }}
-                      className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-zinc-300 transition-colors"
-                    >
-                      + Add Stream
-                    </button>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                      <select
+                        value={m.status}
+                        onChange={(e) => updateMatchStatus(m.id, e.target.value)}
+                        className={`text-xs px-2 py-1.5 rounded-lg border outline-none bg-zinc-800 ${
+                          m.status === 'live' ? 'border-red-500/40 text-red-400' :
+                          m.status === 'upcoming' ? 'border-yellow-500/40 text-yellow-400' :
+                          'border-zinc-600 text-zinc-400'
+                        }`}
+                      >
+                        <option value="live">🔴 Live</option>
+                        <option value="upcoming">🕐 Upcoming</option>
+                        <option value="completed">✅ Completed</option>
+                      </select>
+                      <button
+                        onClick={() => { setTab('streams'); setSMatchId(m.id); }}
+                        className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-zinc-300 transition-colors"
+                      >
+                        + Stream
+                      </button>
+                      <button
+                        onClick={() => deleteMatch(m.id)}
+                        className="text-xs px-2 py-1.5 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors"
+                      >
+                        🗑️
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -308,7 +422,7 @@ export default function AdminPage() {
                   className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
                 <input
-                  placeholder="HLS URL — Phone IP Webcam URL (e.g. http://192.168.1.5:8080/video)"
+                  placeholder="Stream URL — YouTube Live URL ya HLS URL (e.g. https://youtube.com/watch?v=xxx)"
                   value={sHlsUrl}
                   onChange={(e) => setSHlsUrl(e.target.value)}
                   required
@@ -337,39 +451,14 @@ export default function AdminPage() {
                 streams.map((s) => {
                   const matchTitle = matches.find((m) => m.id === s.match_id)?.title || s.match_id;
                   return (
-                    <div key={s.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex flex-col gap-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className={`w-2 h-2 rounded-full ${s.is_active ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
-                          <span className="text-white font-medium text-sm">{s.camera_name}</span>
-                          <span className="text-xs text-zinc-500">— {matchTitle}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => toggleStream(s.id, s.is_active)}
-                            className={`text-xs px-3 py-1 rounded-lg border transition-colors ${
-                              s.is_active
-                                ? 'bg-green-500/10 border-green-500/30 text-green-400 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400'
-                                : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:bg-green-500/10 hover:border-green-500/30 hover:text-green-400'
-                            }`}
-                          >
-                            {s.is_active ? 'Deactivate' : 'Activate'}
-                          </button>
-                          <button
-                            onClick={() => deleteStream(s.id)}
-                            className="text-xs px-3 py-1 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors"
-                          >
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                      <div className="flex flex-col gap-1 pl-4">
-                        <div className="flex items-center gap-2">
-                          <span className="text-zinc-500 text-xs w-24">HLS URL:</span>
-                          <span className="font-mono text-xs text-blue-400 truncate max-w-xs">{s.hls_url}</span>
-                        </div>
-                      </div>
-                    </div>
+                    <StreamCard
+                      key={s.id}
+                      stream={s}
+                      matchTitle={matchTitle}
+                      onToggle={() => toggleStream(s.id, s.is_active)}
+                      onDelete={() => deleteStream(s.id)}
+                      onUpdateUrl={(url) => updateStreamUrl(s.id, url)}
+                    />
                   );
                 })
               )}
@@ -380,139 +469,88 @@ export default function AdminPage() {
         {tab === 'setup' && (
           <div className="flex flex-col gap-5">
 
+            {/* Intro */}
+            <div className="bg-green-500/5 border border-green-500/20 rounded-2xl p-5">
+              <p className="text-green-400 font-semibold text-sm">YouTube se Live Stream karo — Sabse Aasaan Tarika</p>
+              <p className="text-zinc-400 text-xs mt-1">Koi software nahi, koi IP setup nahi. Bas YouTube pe stream karo aur link yahan paste karo.</p>
+            </div>
+
             {/* Step 1 */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-green-500 text-white text-xs font-bold flex items-center justify-center">1</span>
-                <p className="text-white font-semibold text-sm">Phone pe IP Webcam App Install Karo</p>
+                <p className="text-white font-semibold text-sm">YouTube Studio pe jao</p>
               </div>
-              <div className="pl-8 flex flex-col gap-1">
-                <p className="text-zinc-400 text-xs">Android: Play Store → <span className="text-green-400 font-medium">"IP Webcam"</span> by Pavel Khlebovich (Free)</p>
-                <p className="text-zinc-400 text-xs">App open karo → <span className="text-white">Start Server</span> dabao</p>
-                <p className="text-zinc-400 text-xs">Screen pe IP dikhega jaise: <span className="font-mono text-yellow-400">192.168.1.5:8080</span></p>
+              <div className="pl-8 flex flex-col gap-1.5">
+                <p className="text-zinc-400 text-xs">Browser mein open karo:</p>
+                <a href="https://studio.youtube.com" target="_blank" rel="noreferrer"
+                  className="font-mono text-xs text-blue-400 bg-blue-500/10 px-3 py-1.5 rounded-lg w-fit hover:text-blue-300 transition-colors">
+                  studio.youtube.com
+                </a>
+                <p className="text-zinc-400 text-xs mt-1">Top-right mein <span className="text-white font-medium">"Go Live" / "Create" → "Go Live"</span> button dabao</p>
               </div>
             </div>
 
-            {/* Step 2 — Phone IP */}
+            {/* Step 2 */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-green-500 text-white text-xs font-bold flex items-center justify-center">2</span>
-                <p className="text-white font-semibold text-sm">Phone ka IP Daalo</p>
+                <p className="text-white font-semibold text-sm">Stream Setup Karo</p>
               </div>
-              <div className="pl-8 flex flex-col gap-2">
-                <input
-                  value={phoneIp}
-                  onChange={(e) => setPhoneIp(e.target.value)}
-                  placeholder="192.168.1.5"
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white font-mono placeholder-zinc-500 outline-none focus:border-green-500/50 w-64"
-                />
-                <p className="text-zinc-500 text-xs">IP Webcam app mein dikhta hai</p>
-                {phoneIp.length > 7 && (
-                  <div className="flex flex-col gap-1 mt-1">
-                    <p className="text-zinc-400 text-xs">RTSP URL (MediaMTX ke liye):</p>
-                    <span className="font-mono text-xs text-green-400 bg-green-500/10 px-3 py-1.5 rounded-lg w-fit select-all">
-                      rtsp://{phoneIp}:8080/h264_ulaw.sdp
-                    </span>
-                    <p className="text-zinc-400 text-xs mt-1">MJPEG URL (direct, local only):</p>
-                    <span className="font-mono text-xs text-yellow-400 bg-yellow-500/10 px-3 py-1.5 rounded-lg w-fit select-all">
-                      http://{phoneIp}:8080/video
-                    </span>
+              <div className="pl-8 flex flex-col gap-1.5">
+                <p className="text-zinc-400 text-xs">2 options hain:</p>
+                <div className="flex flex-col gap-2 mt-1">
+                  <div className="bg-zinc-800 rounded-xl p-3 flex flex-col gap-1">
+                    <p className="text-white text-xs font-medium">📱 Mobile se (Aasaan)</p>
+                    <p className="text-zinc-400 text-xs">YouTube app → "+" button → Go Live → Camera se seedha stream karo</p>
+                    <p className="text-zinc-500 text-xs">1000+ subscribers chahiye mobile live ke liye</p>
                   </div>
-                )}
+                  <div className="bg-zinc-800 rounded-xl p-3 flex flex-col gap-1">
+                    <p className="text-white text-xs font-medium">💻 PC se (OBS ke saath — Best Quality)</p>
+                    <p className="text-zinc-400 text-xs">OBS Studio download karo → YouTube stream key copy karo → OBS mein paste karo → Start Streaming</p>
+                    <a href="https://obsproject.com" target="_blank" rel="noreferrer"
+                      className="text-blue-400 text-xs hover:text-blue-300 transition-colors w-fit">obsproject.com (Free)</a>
+                  </div>
+                  <div className="bg-zinc-800 rounded-xl p-3 flex flex-col gap-1">
+                    <p className="text-white text-xs font-medium">📱 Phone Camera → PC → YouTube (High Quality)</p>
+                    <p className="text-zinc-400 text-xs">IP Webcam app → OBS mein "Media Source" add karo → URL: <span className="font-mono text-yellow-400">http://PHONE_IP:8080/video</span> → YouTube pe stream karo</p>
+                  </div>
+                </div>
               </div>
             </div>
 
-            {/* Step 3 — MediaMTX */}
+            {/* Step 3 */}
             <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2">
                 <span className="w-6 h-6 rounded-full bg-green-500 text-white text-xs font-bold flex items-center justify-center">3</span>
-                <p className="text-white font-semibold text-sm">MediaMTX Download karo aur Run karo (PC pe)</p>
+                <p className="text-white font-semibold text-sm">YouTube Live URL Copy Karo</p>
               </div>
-              <div className="pl-8 flex flex-col gap-2">
-                <a
-                  href="https://github.com/bluenviron/mediamtx/releases/latest"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2 text-blue-400 text-xs hover:text-blue-300 transition-colors w-fit"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  github.com/bluenviron/mediamtx → mediamtx_windows_amd64.zip download karo
-                </a>
-                <p className="text-zinc-400 text-xs">Extract karo → <span className="font-mono text-white">start-stream.bat</span> run karo (project root mein hai)</p>
-                <p className="text-zinc-400 text-xs">Bat file phone IP poochegi aur sab auto-setup kar degi</p>
-                <div className="bg-zinc-800 rounded-lg px-3 py-2 mt-1">
-                  <p className="text-zinc-300 text-xs font-medium">HLS URLs ready honge:</p>
-                  {Array.from({ length: camCount }, (_, i) => (
-                    <p key={i} className="font-mono text-xs text-green-400 mt-0.5">http://localhost:8888/cam{i + 1}/index.m3u8</p>
-                  ))}
-                </div>
+              <div className="pl-8 flex flex-col gap-1.5">
+                <p className="text-zinc-400 text-xs">Stream shuru hone ke baad YouTube pe jao, URL copy karo. Kuch aisa dikhega:</p>
+                <span className="font-mono text-xs text-green-400 bg-green-500/10 px-3 py-1.5 rounded-lg w-fit select-all">
+                  https://www.youtube.com/watch?v=XXXXXXXXXXX
+                </span>
+                <p className="text-zinc-400 text-xs mt-1">Ya live stream ka direct link:</p>
+                <span className="font-mono text-xs text-green-400 bg-green-500/10 px-3 py-1.5 rounded-lg w-fit select-all">
+                  https://www.youtube.com/live/XXXXXXXXXXX
+                </span>
               </div>
             </div>
 
-            {/* Step 4 — Cloudflare */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex flex-col gap-3">
-              <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-orange-500 text-white text-xs font-bold flex items-center justify-center">4</span>
-                <p className="text-white font-semibold text-sm">Internet pe Live karo — Cloudflare Tunnel (Free)</p>
-              </div>
-              <div className="pl-8 flex flex-col gap-2">
-                <a
-                  href="https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center gap-2 text-blue-400 text-xs hover:text-blue-300 transition-colors w-fit"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                  cloudflared.exe download karo
-                </a>
-                <p className="text-zinc-400 text-xs">CMD mein run karo:</p>
-                <span className="font-mono text-xs text-white bg-zinc-800 px-3 py-1.5 rounded-lg w-fit select-all">cloudflared tunnel --url http://localhost:8888</span>
-                <p className="text-zinc-400 text-xs mt-1">Ek public URL milega — neeche paste karo:</p>
-                <input
-                  value={cfUrl}
-                  onChange={(e) => setCfUrl(e.target.value)}
-                  placeholder="https://xxxx-xxxx.trycloudflare.com"
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white font-mono placeholder-zinc-500 outline-none focus:border-orange-500/50"
-                />
-              </div>
-            </div>
-
-            {/* Step 5 — Final HLS URLs */}
+            {/* Step 4 */}
             <div className="bg-green-500/5 border border-green-500/20 rounded-2xl p-5 flex flex-col gap-3">
               <div className="flex items-center gap-2">
-                <span className="w-6 h-6 rounded-full bg-green-500 text-white text-xs font-bold flex items-center justify-center">5</span>
-                <p className="text-white font-semibold text-sm">Yeh HLS URLs Admin → Streams mein daalo</p>
+                <span className="w-6 h-6 rounded-full bg-green-500 text-white text-xs font-bold flex items-center justify-center">4</span>
+                <p className="text-white font-semibold text-sm">Yahan Streams Tab mein Add Karo</p>
               </div>
-              <div className="pl-8 flex flex-col gap-2">
-                <div className="flex items-center gap-2 mb-1">
-                  <p className="text-zinc-400 text-xs">Kitne cameras hain?</p>
-                  <select
-                    value={camCount}
-                    onChange={(e) => setCamCount(Number(e.target.value))}
-                    className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1 text-xs text-white outline-none"
-                  >
-                    {[1,2,3].map(n => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                </div>
-                {Array.from({ length: camCount }, (_, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <span className="text-zinc-500 text-xs w-16">Camera {i + 1}:</span>
-                    <span
-                      className="font-mono text-xs text-green-400 bg-green-500/10 px-3 py-1.5 rounded-lg flex-1 select-all cursor-pointer"
-                      onClick={() => navigator.clipboard.writeText(getHlsUrl(i + 1))}
-                      title="Click to copy"
-                    >
-                      {getHlsUrl(i + 1)}
-                    </span>
-                    <button
-                      onClick={() => { navigator.clipboard.writeText(getHlsUrl(i + 1)); }}
-                      className="text-xs text-zinc-500 hover:text-white transition-colors px-2 py-1 rounded bg-zinc-800"
-                    >
-                      Copy
-                    </button>
-                  </div>
-                ))}
-                <p className="text-zinc-500 text-xs mt-1">👆 Copy karo → Streams tab → HLS URL field mein paste karo</p>
+              <div className="pl-8 flex flex-col gap-1.5">
+                <p className="text-zinc-400 text-xs">Streams tab → "Add Stream" → HLS URL field mein YouTube URL paste karo → Done!</p>
+                <button
+                  onClick={() => setTab('streams')}
+                  className="bg-green-500 hover:bg-green-400 text-white text-xs font-semibold px-4 py-2 rounded-xl w-fit transition-colors mt-1"
+                >
+                  → Streams Tab pe Jao
+                </button>
               </div>
             </div>
 

@@ -33,16 +33,9 @@ function releaseSocket(matchId: string) {
   const entry = sockets.get(matchId);
   if (!entry) return;
   entry.refs = Math.max(0, entry.refs - 1);
-  // Only disconnect when truly no consumers left
   if (entry.refs === 0) {
-    // Small delay — prevents flicker on fast remount (StrictMode, route change)
-    setTimeout(() => {
-      const e = sockets.get(matchId);
-      if (e && e.refs === 0) {
-        e.socket.disconnect();
-        sockets.delete(matchId);
-      }
-    }, 300);
+    entry.socket.disconnect();
+    sockets.delete(matchId);
   }
 }
 

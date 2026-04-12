@@ -1,224 +1,161 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, PanResponder, Dimensions, Animated } from 'react-native';
+import { useEffect, useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { Ionicons } from '@expo/vector-icons';
 import ScoreOverlay from './ScoreOverlay';
 
-const DEMO_STREAM = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-const { width: SCREEN_W } = Dimensions.get('window');
-const BAR_H = 3;
-const THUMB_SIZE = 14;
-const SEEK_BACK_SECS = 30; // how far back slider can go (seconds)
+export interface Stream {
+  key: string;
+  label: string;
+  hls_url: string;
+}
 
-export default function VideoPlayer({ streamUrl, matchId }: { streamUrl: string | null; matchId?: string }) {
-  const [useDemo, setUseDemo] = useState(false);
-  const activeUrl = streamUrl ?? (useDemo ? DEMO_STREAM : '');
+const API = process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000';
 
-  const player = useVideoPlayer(activeUrl, (p) => {
+function isYouTube(url: string) {
+  return url.includes('youtube.com') || url.includes('youtu.be');
+}
+
+// Fetches real stream URL from backend for YouTube links
+async function resolveStreamUrl(url: string): Promise<string> {
+  if (!isYouTube(url)) return url;
+  const res = await fetch(`${API}/api/streams/yt-proxy?url=${encodeURIComponent(url)}`);
+  if (!res.ok) throw new Error('Failed to resolve YouTube URL');
+  const data = await res.json();
+  return data.url;
+}
+
+// Native HLS/MP4 player — remounts on url change via key
+function NativePlayer({ url }: { url: string }) {
+  const player = useVideoPlayer(url, (p) => {
     p.loop = false;
-    if (activeUrl) p.play();
+    p.play();
   });
+  return (
+    <VideoView
+      player={player}
+      style={StyleSheet.absoluteFill}
+      nativeControls={false}
+      allowsFullscreen={false}
+      allowsPictureInPicture={false}
+    />
+  );
+}
 
-  const [duration, setDuration] = useState(0);
-  const [position, setPosition] = useState(0);
-  const [isLiveEdge, setIsLiveEdge] = useState(true);
-  const [dragging, setDragging] = useState(false);
-  const [dragPos, setDragPos] = useState(0);
-  const barRef = useRef<View>(null);
-  const barX = useRef(0);
-  const barWidth = useRef(SCREEN_W);
-  const thumbAnim = useRef(new Animated.Value(0)).current;
+interface Props {
+  streams: Stream[];
+  matchId?: string;
+}
 
-  // Poll position every second
+export default function VideoPlayer({ streams, matchId }: Props) {
+  const [activeCam, setActiveCam] = useState(streams[0]?.key ?? '');
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Reset to first cam when streams load
   useEffect(() => {
-    if (!activeUrl) return;
-    const interval = setInterval(() => {
-      if (dragging) return;
-      const dur = player.duration ?? 0;
-      const pos = player.currentTime ?? 0;
-      setDuration(dur);
-      setPosition(pos);
-      // consider "live edge" if within 3s of end
-      setIsLiveEdge(dur > 0 ? dur - pos < 3 : true);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [activeUrl, dragging]);
+    if (streams.length > 0) setActiveCam(streams[0].key);
+  }, [streams]);
 
-  const progress = duration > 0 ? Math.min(position / duration, 1) : (isLiveEdge ? 1 : 0);
+  const activeStream = streams.find((s) => s.key === activeCam) ?? streams[0];
+  const rawUrl = activeStream?.hls_url ?? '';
 
-  // Animate thumb position
+  // Resolve URL whenever active stream changes
   useEffect(() => {
-    Animated.timing(thumbAnim, {
-      toValue: dragging ? dragPos : progress,
-      duration: dragging ? 0 : 300,
-      useNativeDriver: false,
-    }).start();
-  }, [progress, dragging, dragPos]);
-
-  const seekToLive = () => {
-    if (duration > 0) {
-      player.currentTime = duration;
-      setIsLiveEdge(true);
-    }
-  };
-
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderGrant: (e) => {
-        setDragging(true);
-        const raw = (e.nativeEvent.pageX - barX.current) / barWidth.current;
-        const clamped = Math.max(0, Math.min(1, raw));
-        setDragPos(clamped);
-      },
-      onPanResponderMove: (e) => {
-        const raw = (e.nativeEvent.pageX - barX.current) / barWidth.current;
-        const clamped = Math.max(0, Math.min(1, raw));
-        setDragPos(clamped);
-      },
-      onPanResponderRelease: (e) => {
-        const raw = (e.nativeEvent.pageX - barX.current) / barWidth.current;
-        const clamped = Math.max(0, Math.min(1, raw));
-        setDragging(false);
-        if (duration > 0) {
-          const seekTo = clamped * duration;
-          player.currentTime = seekTo;
-          setPosition(seekTo);
-          setIsLiveEdge(duration - seekTo < 3);
-        }
-      },
-    })
-  ).current;
-
-  if (!streamUrl && !useDemo) {
-    return (
-      <View style={s.placeholder}>
-        <Ionicons name="videocam-off-outline" size={32} color="#334155" />
-        <Text style={s.placeholderTitle}>Stream abhi available nahi</Text>
-        <Text style={s.placeholderSub}>Webcam issue resolve ho raha hai</Text>
-        <TouchableOpacity style={s.demoBtn} onPress={() => setUseDemo(true)}>
-          <Ionicons name="play-circle-outline" size={16} color="#0f172a" />
-          <Text style={s.demoBtnText}>Demo Stream Dekho</Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
-
-  const displayProgress = dragging ? dragPos : progress;
+    if (!rawUrl) { setResolvedUrl(null); return; }
+    setResolving(true);
+    setError(null);
+    setResolvedUrl(null);
+    resolveStreamUrl(rawUrl)
+      .then(setResolvedUrl)
+      .catch((e) => setError(e.message))
+      .finally(() => setResolving(false));
+  }, [rawUrl]);
 
   return (
     <View style={s.wrapper}>
-      <VideoView
-        player={player}
-        style={s.video}
-        nativeControls={false}
-        allowsFullscreen={false}
-        allowsPictureInPicture={false}
-      />
 
-      {/* Score + event overlay — zIndex 20 so it's above video */}
+      {/* Player */}
+      {resolving ? (
+        <View style={s.center}>
+          <ActivityIndicator color="#ef4444" size="large" />
+          <Text style={s.statusText}>Loading stream...</Text>
+        </View>
+      ) : error ? (
+        <View style={s.center}>
+          <Ionicons name="alert-circle-outline" size={32} color="#ef4444" />
+          <Text style={s.statusText}>Stream unavailable</Text>
+          <TouchableOpacity style={s.retryBtn} onPress={() => {
+            setResolving(true); setError(null);
+            resolveStreamUrl(rawUrl).then(setResolvedUrl).catch((e) => setError(e.message)).finally(() => setResolving(false));
+          }}>
+            <Text style={s.retryText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : resolvedUrl ? (
+        <NativePlayer key={resolvedUrl} url={resolvedUrl} />
+      ) : (
+        <View style={s.center}>
+          <Ionicons name="videocam-off-outline" size={28} color="#334155" />
+          <Text style={s.statusText}>No stream available</Text>
+        </View>
+      )}
+
+      {/* Score overlay */}
       {matchId && (
         <View style={s.overlayLayer}>
           <ScoreOverlay matchId={matchId} />
         </View>
       )}
 
-      {/* LIVE / DEMO badge */}
-      <View style={s.badge}>
-        <View style={[s.badgeDot, { backgroundColor: streamUrl ? '#ef4444' : '#f59e0b' }]} />
-        <Text style={[s.badgeText, { color: streamUrl ? '#ef4444' : '#f59e0b' }]}>
-          {streamUrl ? 'LIVE' : 'DEMO'}
-        </Text>
-      </View>
-
-      {/* Go to live button — only show when behind live */}
-      {!isLiveEdge && (
-        <TouchableOpacity style={s.goLiveBtn} onPress={seekToLive}>
-          <Ionicons name="radio" size={12} color="#fff" />
-          <Text style={s.goLiveText}>GO LIVE</Text>
-        </TouchableOpacity>
+      {/* LIVE badge */}
+      {resolvedUrl && !resolving && (
+        <View style={s.badge}>
+          <View style={s.badgeDot} />
+          <Text style={s.badgeText}>LIVE</Text>
+        </View>
       )}
 
-      {/* Bottom progress bar + timeline */}
-      <View style={s.bottomBar}>
-        {/* Time labels */}
-        <View style={s.timeRow}>
-          <Text style={s.timeText}>
-            {duration > 0 ? formatTime(displayProgress * duration) : '--:--'}
-          </Text>
-          <Text style={[s.timeText, isLiveEdge && !dragging && s.liveTimeText]}>
-            {isLiveEdge && !dragging ? '● LIVE' : formatTime(duration)}
-          </Text>
+      {/* Camera switcher */}
+      {streams.length > 1 && (
+        <View style={s.camBar}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.camScroll}>
+            {streams.map((stream) => (
+              <TouchableOpacity
+                key={stream.key}
+                onPress={() => setActiveCam(stream.key)}
+                style={[s.camBtn, activeCam === stream.key && s.camBtnActive]}
+              >
+                <Ionicons name="videocam" size={11} color={activeCam === stream.key ? '#fff' : '#64748b'} />
+                <Text style={[s.camText, activeCam === stream.key && s.camTextActive]}>{stream.label}</Text>
+                {activeCam === stream.key && <View style={s.camDot} />}
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
-
-        {/* Slider track */}
-        <View
-          ref={barRef}
-          onLayout={(e) => {
-            barWidth.current = e.nativeEvent.layout.width;
-            barRef.current?.measure((x, y, w, h, px) => { barX.current = px; });
-          }}
-          style={s.trackWrap}
-          {...panResponder.panHandlers}
-          hitSlop={{ top: 12, bottom: 12 }}
-        >
-          {/* Track bg */}
-          <View style={s.trackBg} />
-          {/* Filled */}
-          <View style={[s.trackFill, { width: `${displayProgress * 100}%` }]} />
-          {/* Thumb */}
-          <Animated.View
-            style={[
-              s.thumb,
-              {
-                left: thumbAnim.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [-(THUMB_SIZE / 2), barWidth.current - THUMB_SIZE / 2],
-                }),
-                transform: [{ scale: dragging ? 1.4 : 1 }],
-              },
-            ]}
-          />
-        </View>
-      </View>
+      )}
     </View>
   );
 }
 
-function formatTime(secs: number) {
-  const s = Math.floor(secs % 60);
-  const m = Math.floor(secs / 60) % 60;
-  const h = Math.floor(secs / 3600);
-  if (h > 0) return `${h}:${pad(m)}:${pad(s)}`;
-  return `${pad(m)}:${pad(s)}`;
-}
-function pad(n: number) { return n.toString().padStart(2, '0'); }
-
 const s = StyleSheet.create({
   wrapper: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#000', overflow: 'hidden' },
-  video: { ...StyleSheet.absoluteFillObject },
-  overlayLayer: { ...StyleSheet.absoluteFillObject, zIndex: 20 },
-  placeholder: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#0a0f1a', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  placeholderTitle: { color: '#94a3b8', fontSize: 14, fontWeight: '600', marginTop: 4 },
-  placeholderSub: { color: '#475569', fontSize: 12 },
-  demoBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#22c55e', paddingHorizontal: 16, paddingVertical: 9, borderRadius: 20, marginTop: 10 },
-  demoBtnText: { color: '#0f172a', fontWeight: '700', fontSize: 13 },
+  overlayLayer: { ...StyleSheet.absoluteFillObject, zIndex: 20, pointerEvents: 'none' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
+  statusText: { color: '#64748b', fontSize: 13 },
+  retryBtn: { marginTop: 4, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 20 },
+  retryText: { color: '#fff', fontSize: 13, fontWeight: '600' },
 
-  badge: { position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 20 },
-  badgeDot: { width: 6, height: 6, borderRadius: 3 },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  badge: { position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 20, zIndex: 25 },
+  badgeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#ef4444' },
+  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#ef4444' },
 
-  goLiveBtn: { position: 'absolute', top: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#ef4444', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 20 },
-  goLiveText: { color: '#fff', fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-
-  bottomBar: { position: 'absolute', bottom: 0, left: 0, right: 0, paddingHorizontal: 12, paddingBottom: 8 },
-  timeRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  timeText: { color: 'rgba(255,255,255,0.5)', fontSize: 10 },
-  liveTimeText: { color: '#ef4444', fontWeight: '700' },
-
-  trackWrap: { height: THUMB_SIZE, justifyContent: 'center' },
-  trackBg: { position: 'absolute', left: 0, right: 0, height: BAR_H, backgroundColor: 'rgba(255,255,255,0.2)', borderRadius: BAR_H },
-  trackFill: { position: 'absolute', left: 0, height: BAR_H, backgroundColor: '#ef4444', borderRadius: BAR_H },
-  thumb: { position: 'absolute', width: THUMB_SIZE, height: THUMB_SIZE, borderRadius: THUMB_SIZE / 2, backgroundColor: '#fff', top: 0 },
+  camBar: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.80)', zIndex: 25 },
+  camScroll: { flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 6 },
+  camBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)' },
+  camBtnActive: { backgroundColor: 'rgba(255,255,255,0.20)' },
+  camText: { color: '#64748b', fontSize: 11, fontWeight: '700' },
+  camTextActive: { color: '#fff' },
+  camDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#ef4444' },
 });

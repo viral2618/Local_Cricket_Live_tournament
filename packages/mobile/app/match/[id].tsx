@@ -1,9 +1,10 @@
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, TouchableOpacity, StatusBar } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useLiveScore } from '@/hooks/useLiveScore';
-import { getStream, getMatches } from '@/lib/api';
+import { getStreams, getMatches } from '@/lib/api';
+import { Stream } from '@/components/VideoPlayer';
 import ScoreCard from '@/components/ScoreCard';
 import VideoPlayer from '@/components/VideoPlayer';
 import LiveChat from '@/components/LiveChat';
@@ -19,15 +20,22 @@ export default function MatchScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { score, viewers } = useLiveScore(id);
-  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [streams, setStreams] = useState<Stream[]>([]);
   const [streamLoading, setStreamLoading] = useState(true);
   const [match, setMatch] = useState<Match | null>(null);
   const [tab, setTab] = useState<Tab>('score');
 
   useEffect(() => {
-    getStream(id)
-      .then(({ data }) => setStreamUrl(data?.stream_url ?? null))
-      .catch(() => setStreamUrl(null))
+    getStreams(id)
+      .then(({ data }) => {
+        if (Array.isArray(data) && data.length > 0) {
+          setStreams(data.map((s: any) => ({ key: s.rtmp_key || s.id, label: s.camera_name, hls_url: s.hls_url })));
+        } else if (data?.hls_url) {
+          // single stream fallback
+          setStreams([{ key: 'main', label: 'Main Camera', hls_url: data.hls_url }]);
+        }
+      })
+      .catch(() => {})
       .finally(() => setStreamLoading(false));
 
     getMatches().then(({ data }) => {
@@ -74,7 +82,7 @@ export default function MatchScreen() {
       <View style={s.videoWrap}>
         {streamLoading
           ? <View style={s.videoPlaceholder}><ActivityIndicator color="#22c55e" /></View>
-          : <VideoPlayer streamUrl={streamUrl} matchId={id} />
+          : <VideoPlayer streams={streams} matchId={id} />
         }
       </View>
 

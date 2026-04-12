@@ -54,6 +54,9 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   const socketRef = useScoreSocket(matchId);
   const [bowlerPrompt, setBowlerPrompt] = useState(false);
   const [newBowlerName, setNewBowlerName] = useState('');
+  const [batterPrompt, setBatterPrompt] = useState(false);
+  const [newBatterName, setNewBatterName] = useState('');
+  const [matchOver, setMatchOver] = useState(false);
 
   function push(updated: MatchScore) {
     socketRef.current?.emit('score:update', { matchId, score: updated });
@@ -65,7 +68,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   }
 
   function addBall(ball: string) {
-    if (!score) return;
+    if (!score || matchOver) return;
     const isWide = ball === 'WD';
     const isNoBall = ball === 'NB';
     const isExtra = isWide || isNoBall;
@@ -143,7 +146,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         // Reset bowler stats for new over — name prompt via modal below
         bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
       };
-      setBowlerPrompt(true);
+      // bowlerPrompt will be set below only if match is not over
     }
 
     if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
@@ -152,7 +155,18 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       updated.rrr = ballsLeft > 0 ? parseFloat(((updated.target - updated.runs) / ballsLeft * 6).toFixed(2)) : 0;
     }
 
+    const isMatchOver = updated.wickets >= 10 || updated.overs >= updated.totalOvers;
+    if (isMatchOver) {
+      setMatchOver(true);
+    } else if (overComplete) {
+      setBowlerPrompt(true);
+    }
+
     push(updated);
+
+    if (isWicket && !isMatchOver) {
+      setBatterPrompt(true);
+    }
   }
 
   if (!score) return (
@@ -163,6 +177,52 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
   return (
     <div className="flex flex-col gap-4">
+
+      {/* New Batter Modal — striker out hone pe */}
+      {batterPrompt && score && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-80 shadow-2xl">
+            <div className="flex flex-col gap-1">
+              <span className="text-white font-bold text-base">Wicket! 🏏</span>
+              <span className="text-zinc-400 text-sm">Naya batsman kaun aayega?</span>
+            </div>
+            <input
+              autoFocus
+              value={newBatterName}
+              onChange={(e) => setNewBatterName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && newBatterName.trim()) {
+                  push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
+                  setNewBatterName('');
+                  setBatterPrompt(false);
+                }
+              }}
+              placeholder="Naye batsman ka naam..."
+              className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-red-500/50 placeholder-zinc-600"
+            />
+            <button
+              onClick={() => {
+                if (!newBatterName.trim()) return;
+                push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
+                setNewBatterName('');
+                setBatterPrompt(false);
+              }}
+              disabled={!newBatterName.trim()}
+              className="flex-1 bg-red-500 hover:bg-red-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors"
+            >
+              Confirm
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Match Over Banner */}
+      {matchOver && (
+        <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
+          <span className="text-yellow-400 font-bold text-sm">🏆 Match Over!</span>
+          <span className="text-zinc-400 text-xs">{score!.wickets >= 10 ? 'All out' : `${score!.totalOvers} overs complete`}</span>
+        </div>
+      )}
 
       {/* Bowler Change Modal — over complete hone pe */}
       {bowlerPrompt && score && (
@@ -241,7 +301,8 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         <div className="grid grid-cols-9 gap-2">
           {Object.entries(BALLS).map(([ball, cls]) => (
             <button key={ball} onClick={() => addBall(ball)}
-              className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 ${cls}`}>
+              disabled={matchOver}
+              className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}>
               {ball}
             </button>
           ))}

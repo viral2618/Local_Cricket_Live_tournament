@@ -27,5 +27,7 @@ export const register = (email: string, password: string, role: string = 'viewer
 // Matches
 export const getMatches = () => api.get('/api/matches');
 
-// Streams
+// Streams — returns array of { key, label, hls_url } same as web
+export const getStreams = (matchId: string) => api.get(`/api/streams/${matchId}`);
+// legacy single stream (backward compat)
 export const getStream = (matchId: string) => api.get(`/api/streams/${matchId}`);

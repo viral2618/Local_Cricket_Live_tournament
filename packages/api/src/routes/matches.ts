@@ -39,4 +39,31 @@ router.post('/', authMiddleware, async (req, res) => {
   res.status(201).json(data);
 });
 
+// PATCH /api/matches/:id — update status
+router.patch('/:id', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { status, title, venue } = req.body;
+  const updates: Record<string, unknown> = {};
+  if (status !== undefined) updates.status = status;
+  if (title !== undefined) updates.title = title;
+  if (venue !== undefined) updates.venue = venue;
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
+  const { data, error } = await supabase
+    .from('matches')
+    .update(updates)
+    .eq('id', req.params.id)
+    .select()
+    .single();
+  if (error) return res.status(400).json({ error: error.message });
+  res.json(data);
+});
+
+// DELETE /api/matches/:id — admin only
+router.delete('/:id', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { error } = await supabase.from('matches').delete().eq('id', req.params.id);
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ success: true });
+});
+
 export default router;
