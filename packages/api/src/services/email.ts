@@ -14,7 +14,7 @@ const transporter = createTransport({
 export async function sendVerificationEmail(email: string, verifyUrl: string) {
   console.log(`[email] sending to ${email}, SMTP_USER=${process.env.SMTP_USER}, FROM=${process.env.SMTP_FROM}`);
   const info = await transporter.sendMail({
-    from: process.env.SMTP_FROM,
+    from: process.env.SMTP_USER,
     to: email,
     subject: 'Verify your CricketLive account',
     html: `
