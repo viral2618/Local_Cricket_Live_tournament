@@ -1,29 +1,41 @@
 {
   "expo": {
-    "name": "Cricket Live",
-    "slug": "cricket-streaming-mobile",
+    "name": "CricLive",
+    "slug": "criclive",
     "version": "1.0.0",
     "orientation": "portrait",
-    "scheme": "cricket",
+    "scheme": "criclive",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/icon.png",
     "splash": {
-      "resizeMode": "contain",
+      "image": "./assets/splash.png",
+      "resizeMode": "cover",
       "backgroundColor": "#0f172a"
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.cricket.streaming"
+      "bundleIdentifier": "com.criclive.app",
+      "buildNumber": "1"
     },
     "android": {
       "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#0f172a"
       },
-      "package": "com.cricket.streaming"
+      "package": "com.criclive.app",
+      "versionCode": 1
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       "expo-router",
       "expo-video",
-      "expo-font"
+      "expo-font",
+      [
+        "react-native-webview",
+        {}
+      ]
     ],
     "experiments": {
       "typedRoutes": true

@@ -39,12 +39,14 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: 
   const isYT = editUrl.includes('youtube.com') || editUrl.includes('youtu.be');
 
   return (
-    <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+    <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 sm:px-5 py-4 flex flex-col gap-3">
+      <div className="flex items-start sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className={`w-2 h-2 rounded-full flex-shrink-0 ${s.is_active ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
-          <span className="text-white font-medium text-sm truncate">{s.camera_name}</span>
-          <span className="text-xs text-zinc-500 flex-shrink-0">— {matchTitle}</span>
+          <span className={`w-2 h-2 rounded-full flex-shrink-0 mt-0.5 sm:mt-0 ${s.is_active ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
+          <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2 min-w-0">
+            <span className="text-white font-medium text-sm truncate">{s.camera_name}</span>
+            <span className="text-xs text-zinc-500 truncate">— {matchTitle}</span>
+          </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
           <button
@@ -70,7 +72,7 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: 
           {isYT && <span className="text-xs bg-red-500/10 border border-red-500/20 text-red-400 px-2 py-0.5 rounded-full">▶ YouTube</span>}
           {!isYT && editUrl && <span className="text-xs bg-blue-500/10 border border-blue-500/20 text-blue-400 px-2 py-0.5 rounded-full">HLS</span>}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-col sm:flex-row gap-2">
           <input
             value={editUrl}
             onChange={(e) => setEditUrl(e.target.value)}
@@ -80,7 +82,7 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: 
           <button
             onClick={() => onUpdateUrl(editUrl)}
             disabled={!dirty || !editUrl.trim()}
-            className="text-xs bg-green-500 hover:bg-green-400 disabled:opacity-30 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition-colors flex-shrink-0"
+            className="w-full sm:w-auto text-xs bg-green-500 hover:bg-green-400 disabled:opacity-30 disabled:cursor-not-allowed text-white font-semibold px-4 py-2 rounded-lg transition-colors"
           >
             Save
           </button>
@@ -255,18 +257,18 @@ export default function AdminPage() {
   return (
     <div className="min-h-screen bg-zinc-950 text-white font-sans">
       {/* Nav */}
-      <nav className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
-        <div className="flex items-center gap-3">
-          <button onClick={() => router.push('/')} className="text-zinc-400 hover:text-white transition-colors">
+      <nav className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 border-b border-zinc-800">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <button onClick={() => router.push('/')} className="text-zinc-400 hover:text-white transition-colors flex-shrink-0">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
           </button>
-          <span className="text-lg font-bold">🏏 Admin Dashboard</span>
-          <span className="text-xs bg-green-700 px-2 py-0.5 rounded-full">Admin</span>
+          <span className="text-base sm:text-lg font-bold truncate">🏏 <span className="hidden xs:inline">Admin </span>Dashboard</span>
+          <span className="text-xs bg-green-700 px-2 py-0.5 rounded-full flex-shrink-0">Admin</span>
         </div>
-        <span className="text-zinc-500 text-sm">{user.email}</span>
+        <span className="text-zinc-500 text-xs sm:text-sm hidden sm:block truncate max-w-[200px]">{user.email}</span>
       </nav>
 
-      <main className="max-w-4xl mx-auto px-6 py-8 flex flex-col gap-6">
+      <main className="max-w-4xl mx-auto px-4 sm:px-6 py-5 sm:py-8 flex flex-col gap-4 sm:gap-6">
 
         {/* Alerts */}
         {msg && (
@@ -283,16 +285,16 @@ export default function AdminPage() {
         )}
 
         {/* Tabs */}
-        <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1 w-fit">
+        <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1 overflow-x-auto scrollbar-none w-full sm:w-fit">
           {(['matches', 'streams', 'score', 'setup'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-5 py-2 rounded-lg text-sm font-medium transition-all ${
+              className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all ${
                 tab === t ? 'bg-green-500 text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              {t === 'matches' ? '🏏 Matches' : t === 'streams' ? '📡 Streams' : t === 'score' ? '📊 Score Control' : '⚙️ Stream Setup'}
+              {t === 'matches' ? '🏏 Matches' : t === 'streams' ? '📡 Streams' : t === 'score' ? '📊 Score' : '⚙️ Setup'}
             </button>
           ))}
         </div>
@@ -318,7 +320,7 @@ export default function AdminPage() {
                   onChange={(e) => setMVenue(e.target.value)}
                   className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
-                <div className="flex gap-3">
+                <div className="flex flex-col sm:flex-row gap-3">
                   <input
                     type="datetime-local"
                     value={mDate}
@@ -328,7 +330,7 @@ export default function AdminPage() {
                   <select
                     value={mStatus}
                     onChange={(e) => setMStatus(e.target.value)}
-                    className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
+                    className="w-full sm:w-auto bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
                   >
                     <option value="live">🔴 Live</option>
                     <option value="upcoming">🕐 Upcoming</option>
@@ -356,12 +358,12 @@ export default function AdminPage() {
                 <div className="text-center py-10 text-zinc-600">No matches yet. Create one above.</div>
               ) : (
                 matches.map((m) => (
-                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-5 py-4 flex items-center justify-between gap-3">
+                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-3">
                     <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                       <p className="text-white font-medium truncate">{m.title}</p>
                       <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
                     </div>
-                    <div className="flex items-center gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <select
                         value={m.status}
                         onChange={(e) => updateMatchStatus(m.id, e.target.value)}

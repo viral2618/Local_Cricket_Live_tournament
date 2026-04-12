@@ -283,12 +283,12 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       </div>
 
       {/* Live Preview */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-3 flex items-center justify-between">
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
         <div>
-          <span className="text-white font-bold text-2xl">{score.battingTeam} {score.runs}/{score.wickets}</span>
+          <span className="text-white font-bold text-xl sm:text-2xl">{score.battingTeam} {score.runs}/{score.wickets}</span>
           <span className="text-zinc-500 text-sm ml-2">({score.overs}/{score.totalOvers} ov)</span>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           {score.lastBalls.slice(-6).map((b, i) => (
             <span key={i} className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${BALLS[b] || 'bg-zinc-700 text-white'}`}>{b}</span>
           ))}
@@ -298,7 +298,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       {/* Ball Buttons */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-2">
         <p className="text-zinc-400 text-xs uppercase tracking-widest">Ball Result</p>
-        <div className="grid grid-cols-9 gap-2">
+        <div className="grid grid-cols-5 sm:grid-cols-9 gap-2">
           {Object.entries(BALLS).map(([ball, cls]) => (
             <button key={ball} onClick={() => addBall(ball)}
               disabled={matchOver}
@@ -313,7 +313,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-4">
 
         {/* Match Info */}
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <TextInput label="Batting Team" value={score.battingTeam} onBlur={(v) => field('battingTeam', v)} />
           <TextInput label="Bowling Team" value={score.bowlingTeam} onBlur={(v) => field('bowlingTeam', v)} />
           <NumInput label="Runs" value={score.runs} onChange={(v) => field('runs', v)} />
@@ -353,7 +353,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
             </button>
           </div>
           <TextInput label="Name" value={score.batter1Name} onBlur={(v) => field('batter1Name', v)} />
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <NumInput label="Runs" value={score.batter1Runs} onChange={(v) => field('batter1Runs', v)} />
             <NumInput label="Balls" value={score.batter1Balls} onChange={(v) => field('batter1Balls', v)} />
             <NumInput label="4s" value={score.batter1Fours} onChange={(v) => field('batter1Fours', v)} />
@@ -367,7 +367,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         <div className="flex flex-col gap-2">
           <span className="text-zinc-400 text-xs font-medium">⚪ Batter 2 (Non-striker)</span>
           <TextInput label="Name" value={score.batter2Name} onBlur={(v) => field('batter2Name', v)} />
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <NumInput label="Runs" value={score.batter2Runs} onChange={(v) => field('batter2Runs', v)} />
             <NumInput label="Balls" value={score.batter2Balls} onChange={(v) => field('batter2Balls', v)} />
             <NumInput label="4s" value={score.batter2Fours} onChange={(v) => field('batter2Fours', v)} />
