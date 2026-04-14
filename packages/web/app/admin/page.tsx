@@ -11,6 +11,7 @@ interface Match {
   venue: string;
   status: string;
   match_date: string;
+  streaming_enabled: boolean;
 }
 
 interface Stream {
@@ -229,6 +230,19 @@ export default function AdminPage() {
     }
   }
 
+  async function toggleStreaming(id: string, current: boolean) {
+    try {
+      await apiFetch(`/api/matches/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ streaming_enabled: !current }),
+      }, token || undefined);
+      setMsg(`✅ Streaming ${!current ? 'enabled' : 'disabled'}!`);
+      loadAll();
+    } catch (e: any) {
+      setErr(e.message);
+    }
+  }
+
   async function deleteMatch(id: string) {
     if (!confirm('Delete this match? Iske saare streams bhi delete ho jayenge.')) return;
     try {
@@ -377,6 +391,17 @@ export default function AdminPage() {
                         <option value="upcoming">🕐 Upcoming</option>
                         <option value="completed">✅ Completed</option>
                       </select>
+                      <button
+                        onClick={() => toggleStreaming(m.id, m.streaming_enabled ?? true)}
+                        className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                          (m.streaming_enabled ?? true)
+                            ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400'
+                            : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:bg-blue-500/10 hover:border-blue-500/30 hover:text-blue-400'
+                        }`}
+                        title={(m.streaming_enabled ?? true) ? 'Stream band karo users ke liye' : 'Stream chalu karo users ke liye'}
+                      >
+                        {(m.streaming_enabled ?? true) ? '📡 Stream ON' : '🚫 Stream OFF'}
+                      </button>
                       <button
                         onClick={() => { setTab('streams'); setSMatchId(m.id); }}
                         className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-zinc-300 transition-colors"

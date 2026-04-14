@@ -5,6 +5,11 @@ import VideoPlayer, { Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
 import LiveChat from '@/components/LiveChat';
 import ScoreBar from '@/components/ScoreBar';
+import StreamOffScreen from '@/components/StreamOffScreen';
+import BallEventDisplay from '@/components/BallEventDisplay';
+import MatchReport from '@/components/MatchReport';
+import ScoreHistory from '@/components/ScoreHistory';
+import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 
@@ -13,7 +18,7 @@ const TEST_STREAMS: Stream[] = [
   { key: 'test2', label: 'Demo Stream 2', hls_url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8' },
 ];
 
-interface Match { id: string; title: string; venue: string; status: string; }
+interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
 
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
@@ -53,8 +58,15 @@ export default function WatchPage() {
     };
   }, [id]);
 
+  const score = useLiveScore(id);
   const teamA = match?.title?.split(' vs ')[0] || 'Team A';
   const teamB = match?.title?.split(' vs ')[1] || 'Team B';
+
+  const matchEnded = score?.inning === 2 && score?.target !== null && (
+    score.runs >= score.target ||
+    score.wickets >= 10 ||
+    score.overs >= score.totalOvers
+  );
 
   return (
     <div className="min-h-screen bg-[#08080f] text-white flex flex-col">
@@ -158,6 +170,8 @@ export default function WatchPage() {
                 </div>
                 <p className="text-zinc-500 text-sm">Loading stream...</p>
               </div>
+            ) : (match?.streaming_enabled === false) ? (
+              <StreamOffScreen matchTitle={match?.title} matchId={id} />
             ) : (
               <VideoPlayer
                 streams={streams}
@@ -172,6 +186,24 @@ export default function WatchPage() {
               <ScoreBar matchId={id} />
             </div>
           </div>
+
+          {/* Score History */}
+          {score && (
+            <div className="px-4 md:px-5 mt-3">
+              <ScoreHistory matchId={id} />
+            </div>
+          )}
+
+          {/* Match Report — shows after match ends */}
+          {matchEnded && score && (
+            <div className="px-4 md:px-5 mt-3">
+              <MatchReport
+                score={score}
+                matchTitle={match?.title || 'Cricket Match'}
+                matchVenue={match?.venue}
+              />
+            </div>
+          )}
 
           {/* Match meta strip */}
           <div className="px-4 md:px-5 mt-3 mb-4">

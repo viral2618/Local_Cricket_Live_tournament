@@ -58,6 +58,22 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   const [newBatterName, setNewBatterName] = useState('');
   const [matchOver, setMatchOver] = useState(false);
 
+  // Sync matchOver from socket score on mount/reconnect
+  useEffect(() => {
+    if (!score) return;
+    // Reset matchOver when score is reset (inning 1, fresh state)
+    if (score.inning === 1 && score.runs === 0 && score.wickets === 0 && score.overs === 0) {
+      setMatchOver(false);
+      return;
+    }
+    if (score.inning === 2 && (score.wickets >= 10 || score.overs >= score.totalOvers)) {
+      setMatchOver(true);
+    } else {
+      // inning 2 is active but not over yet — make sure matchOver is false
+      setMatchOver(false);
+    }
+  }, [score?.inning, score?.wickets, score?.overs, score?.totalOvers]);
+
   function push(updated: MatchScore) {
     socketRef.current?.emit('score:update', { matchId, score: updated });
   }
@@ -75,32 +91,34 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
     const isWicket = ball === 'W';
     const runs = ['1','2','3','4','6'].includes(ball) ? +ball : 0;
 
-    // Ball counts — extras don't count as legal deliveries
+    // Ball counts — WD and NB don't count as legal deliveries
     const prevLegalBalls = Math.floor(score.overs) * 6 + Math.round((score.overs % 1) * 10);
     const newLegalBalls = prevLegalBalls + (isExtra ? 0 : 1);
     const newOvers = parseFloat((Math.floor(newLegalBalls / 6) + (newLegalBalls % 6) / 10).toFixed(1));
     const overComplete = !isExtra && newLegalBalls % 6 === 0;
 
-    // Bowler balls
+    // Bowler balls — WD counts against bowler (1 extra run), NB also counts
     const prevBowlerBalls = Math.floor(score.bowlerOvers) * 6 + Math.round((score.bowlerOvers % 1) * 10);
     const newBowlerBalls = prevBowlerBalls + (isExtra ? 0 : 1);
     const newBowlerOvers = parseFloat((Math.floor(newBowlerBalls / 6) + (newBowlerBalls % 6) / 10).toFixed(1));
 
-    // lastBalls — WD shows as 'WD' in over tracker, NB as 'NB', but don't count toward 6
     const newLastBalls = [...score.lastBalls.slice(-5), ball];
 
-    // Batter stats after this ball (before possible swap)
+    // Batter stats — WD: batter gets no ball, no runs. NB: batter gets ball credit but it's a free hit
     const b1Runs = score.batter1Runs + runs;
-    const b1Balls = isExtra ? score.batter1Balls : score.batter1Balls + 1;
+    const b1Balls = isWide ? score.batter1Balls : score.batter1Balls + 1; // WD = no ball faced; NB = ball faced
     const b1Fours = ball === '4' ? score.batter1Fours + 1 : score.batter1Fours;
     const b1Sixes = ball === '6' ? score.batter1Sixes + 1 : score.batter1Sixes;
 
-    // Strike rotates on odd runs, or at end of over (non-extra, non-wicket)
-    const strikeRotate = !isExtra && !isWicket && runs % 2 !== 0;
+    // Strike rotates on odd runs (not on extras with 0 batter runs, not on wicket)
+    const strikeRotate = !isWide && !isWicket && runs % 2 !== 0;
+
+    // Total runs this ball: batter runs + extras
+    const totalRunsThisBall = runs + (isExtra ? 1 : 0);
 
     let updated: MatchScore = {
       ...score,
-      runs: score.runs + runs + (isExtra ? 1 : 0),
+      runs: score.runs + totalRunsThisBall,
       wickets: isWicket ? Math.min(score.wickets + 1, 10) : score.wickets,
       overs: newOvers,
       lastBalls: newLastBalls,
@@ -108,12 +126,18 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       batter1Balls: b1Balls,
       batter1Fours: b1Fours,
       batter1Sixes: b1Sixes,
-      partnership: score.partnership + runs,
-      partnershipBalls: isExtra ? score.partnershipBalls : score.partnershipBalls + 1,
+      // Partnership resets on wicket, else accumulates batter runs only
+      partnership: isWicket ? 0 : score.partnership + runs,
+      partnershipBalls: isWicket ? 0 : (isWide ? score.partnershipBalls : score.partnershipBalls + 1),
       bowlerOvers: newBowlerOvers,
-      bowlerRuns: score.bowlerRuns + runs + (isExtra ? 1 : 0),
+      bowlerRuns: score.bowlerRuns + totalRunsThisBall,
       bowlerWickets: isWicket ? score.bowlerWickets + 1 : score.bowlerWickets,
     };
+
+    // Auto-populate lastWicket when wicket falls
+    if (isWicket && score.batter1Name) {
+      updated.lastWicket = `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls}b)`;
+    }
 
     // Strike swap on odd runs
     if (strikeRotate) {
@@ -126,9 +150,8 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       };
     }
 
-    // Over complete — swap strike (non-striker comes on strike) + prompt bowler change
+    // Over complete — non-striker comes on strike + prompt bowler change
     if (overComplete) {
-      // If strike already rotated (odd runs on last ball), swap back; else swap
       const s1Name = strikeRotate ? updated.batter1Name : score.batter2Name;
       const s1Runs = strikeRotate ? updated.batter1Runs : score.batter2Runs;
       const s1Balls = strikeRotate ? updated.batter1Balls : score.batter2Balls;
@@ -143,10 +166,8 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         ...updated,
         batter1Name: s1Name, batter1Runs: s1Runs, batter1Balls: s1Balls, batter1Fours: s1Fours, batter1Sixes: s1Sixes,
         batter2Name: s2Name, batter2Runs: s2Runs, batter2Balls: s2Balls, batter2Fours: s2Fours, batter2Sixes: s2Sixes,
-        // Reset bowler stats for new over — name prompt via modal below
         bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
       };
-      // bowlerPrompt will be set below only if match is not over
     }
 
     if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
@@ -155,16 +176,40 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       updated.rrr = ballsLeft > 0 ? parseFloat(((updated.target - updated.runs) / ballsLeft * 6).toFixed(2)) : 0;
     }
 
-    const isMatchOver = updated.wickets >= 10 || updated.overs >= updated.totalOvers;
-    if (isMatchOver) {
+    // Win condition in 2nd inning — batting team crosses target
+    const chaseWon = score.inning === 2 && updated.target !== null && updated.runs >= updated.target;
+    const isInningOver = updated.wickets >= 10 || updated.overs >= updated.totalOvers || chaseWon;
+    const isMatchOver = isInningOver && score.inning === 2;
+
+    if (isInningOver && score.inning === 1) {
+      const firstInningRuns = updated.runs;
+      updated = {
+        ...updated,
+        inning: 2,
+        battingTeam: score.bowlingTeam,
+        bowlingTeam: score.battingTeam,
+        runs: 0, wickets: 0, overs: 0,
+        lastBalls: [],
+        target: firstInningRuns + 1,
+        batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
+        batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
+        bowlerName: '', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
+        partnership: 0, partnershipBalls: 0,
+        crr: 0, rrr: 0, lastWicket: '',
+      };
+      setBowlerPrompt(true);
+      setBatterPrompt(false);
+    } else if (isMatchOver) {
       setMatchOver(true);
     } else if (overComplete) {
+      // Only prompt bowler if inning is NOT over
       setBowlerPrompt(true);
     }
 
     push(updated);
 
-    if (isWicket && !isMatchOver) {
+    // Batter prompt only if wicket fell and match/inning is not over
+    if (isWicket && !isMatchOver && !(isInningOver && score.inning === 1)) {
       setBatterPrompt(true);
     }
   }
@@ -216,11 +261,26 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         </div>
       )}
 
+      {/* 2nd Inning Start Banner */}
+      {score.inning === 2 && score.runs === 0 && score.wickets === 0 && score.overs === 0 && (
+        <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
+          <span className="text-blue-400 font-bold text-sm">🏏 2nd Inning Start!</span>
+          <span className="text-zinc-400 text-xs">{score.battingTeam} ko target hai {score.target} runs</span>
+        </div>
+      )}
+
       {/* Match Over Banner */}
       {matchOver && (
         <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
           <span className="text-yellow-400 font-bold text-sm">🏆 Match Over!</span>
-          <span className="text-zinc-400 text-xs">{score!.wickets >= 10 ? 'All out' : `${score!.totalOvers} overs complete`}</span>
+          <span className="text-zinc-400 text-xs">
+            {score.target && score.runs >= score.target
+              ? `${score.battingTeam} won by ${10 - score.wickets} wickets`
+              : score.wickets >= 10
+              ? `${score.bowlingTeam} won by ${(score.target ?? 0) - score.runs - 1} runs (All out)`
+              : `${score.bowlingTeam} won by ${(score.target ?? 0) - score.runs - 1} runs (${score.totalOvers} overs)`
+            }
+          </span>
         </div>
       )}
 
@@ -319,7 +379,33 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
           <NumInput label="Runs" value={score.runs} onChange={(v) => field('runs', v)} />
           <NumInput label="Wickets" value={score.wickets} onChange={(v) => field('wickets', v)} />
           <NumInput label="Overs" value={score.overs} onChange={(v) => field('overs', v)} />
-          <NumInput label="Total Overs" value={score.totalOvers} onChange={(v) => field('totalOvers', v)} />
+          <div className="flex flex-col gap-1">
+            <label className="text-zinc-500 text-xs">Total Overs</label>
+            <div className="flex gap-1.5 flex-wrap">
+              {[5, 10, 15, 20, 25, 50].map((o) => (
+                <button
+                  key={o}
+                  type="button"
+                  onClick={() => field('totalOvers', o)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                    score.totalOvers === o
+                      ? 'bg-green-500 border-green-500 text-white'
+                      : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:border-green-500/50 hover:text-white'
+                  }`}
+                >
+                  {o}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                value={score.totalOvers}
+                onChange={(e) => { const v = +e.target.value; if (v > 0) field('totalOvers', v); }}
+                className="w-16 bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-xs text-white text-center outline-none focus:border-green-500/50"
+                title="Custom overs"
+              />
+            </div>
+          </div>
           <div className="flex flex-col gap-1">
             <label className="text-zinc-500 text-xs">Match Type</label>
             <select value={score.matchType} onChange={(e) => field('matchType', e.target.value)}

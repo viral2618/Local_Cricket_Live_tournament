@@ -1,0 +1,215 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { useLiveScore } from '@/hooks/useLiveScore';
+
+interface BallEntry {
+  ball: string;
+  bowler: string;
+  batter1: string; batter1Runs: number;
+  batter2: string; batter2Runs: number;
+  overLabel: number;
+  inning: number;
+}
+
+interface OverGroup {
+  overLabel: number;
+  inning: number;
+  bowler: string;
+  balls: BallEntry[];
+  runs: number;
+  wickets: number;
+}
+
+function ballColor(b: string) {
+  if (b === '6') return 'bg-green-500 text-white';
+  if (b === '4') return 'bg-blue-500 text-white';
+  if (b === 'W') return 'bg-red-500 text-white';
+  if (b === 'WD') return 'bg-yellow-500 text-black';
+  if (b === 'NB') return 'bg-orange-500 text-white';
+  if (b === '0') return 'bg-zinc-700 text-zinc-400';
+  return 'bg-zinc-600 text-white';
+}
+
+function ballRuns(b: string): number {
+  if (b === 'W' || b === '0') return 0;
+  if (b === 'WD' || b === 'NB') return 1;
+  const n = parseInt(b);
+  return isNaN(n) ? 0 : n;
+}
+
+export default function ScoreHistory({ matchId }: { matchId: string }) {
+  const score = useLiveScore(matchId);
+  const prevBallsStr = useRef<string>('');
+  const prevInning = useRef<number>(1);
+  const prevOvers = useRef<number>(0);
+  const currentOverLabel = useRef<number>(1);
+  const [history, setHistory] = useState<BallEntry[]>([]);
+
+  useEffect(() => {
+    if (!score) return;
+
+    // Reset detection: inning back to 1 with clean slate
+    const isReset = score.inning === 1 && score.runs === 0 && score.wickets === 0 && score.overs === 0;
+    if (isReset && history.length > 0) {
+      setHistory([]);
+      prevBallsStr.current = '';
+      prevInning.current = 1;
+      prevOvers.current = 0;
+      currentOverLabel.current = 1;
+      return;
+    }
+
+    const currStr = JSON.stringify(score.lastBalls);
+    const oversChanged = score.overs !== prevOvers.current;
+    if (currStr === prevBallsStr.current && score.inning === prevInning.current && !oversChanged) return;
+
+    // Inning changed (1→2): reset all counters
+    if (score.inning !== prevInning.current) {
+      prevInning.current = score.inning;
+      prevBallsStr.current = currStr;
+      prevOvers.current = 0;
+      currentOverLabel.current = 1;
+      return;
+    }
+
+    // Detect over boundary AFTER the previous ball completed it
+    // Update label for the NEXT ball, not the current one
+    const prevO = prevOvers.current;
+    const currO = score.overs;
+
+    const prev: string[] = prevBallsStr.current ? JSON.parse(prevBallsStr.current) : [];
+    const curr = score.lastBalls;
+
+    let newBall: string | null = null;
+
+    if (curr.length > prev.length) {
+      newBall = curr[curr.length - 1];
+    } else if (curr.length === prev.length && curr.length > 0 && currStr !== prevBallsStr.current) {
+      newBall = curr[curr.length - 1];
+    } else if (curr.length < prev.length) {
+      // lastBalls shrank — just update refs, no new ball
+    }
+
+    if (newBall !== null) {
+      const entry: BallEntry = {
+        ball: newBall,
+        bowler: score.bowlerName,
+        batter1: score.batter1Name, batter1Runs: score.batter1Runs,
+        batter2: score.batter2Name, batter2Runs: score.batter2Runs,
+        overLabel: currentOverLabel.current,
+        inning: score.inning,
+      };
+      setHistory(h => [...h, entry]);
+    }
+
+    // Advance over label AFTER stamping the ball — only once per overs change
+    if (oversChanged && (Math.floor(currO) > Math.floor(prevO) || (currO % 1 === 0 && currO > 0 && currO > prevO))) {
+      currentOverLabel.current = Math.floor(currO) + 1;
+    }
+
+    prevOvers.current = score.overs;
+    prevBallsStr.current = currStr;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(score?.lastBalls), score?.inning, score?.runs, score?.wickets, score?.overs]);
+
+  if (history.length === 0) return null;
+
+  // Group by inning + overLabel
+  const groupMap = new Map<string, OverGroup>();
+  for (const e of history) {
+    const key = `${e.inning}-${e.overLabel}`;
+    if (!groupMap.has(key)) {
+      groupMap.set(key, { overLabel: e.overLabel, inning: e.inning, bowler: e.bowler, balls: [], runs: 0, wickets: 0 });
+    }
+    const g = groupMap.get(key)!;
+    g.balls.push(e);
+    g.runs += ballRuns(e.ball);
+    if (e.ball === 'W') g.wickets++;
+    g.bowler = e.bowler;
+  }
+  const groups = [...groupMap.values()].reverse();
+
+  // Split into innings for section headers
+  const inning1Groups = groups.filter(g => g.inning === 1);
+  const inning2Groups = groups.filter(g => g.inning === 2);
+  const hasInning2 = inning2Groups.length > 0;
+
+  function renderGroups(list: OverGroup[]) {
+    return list.map((og) => {
+      const last = og.balls[og.balls.length - 1];
+      return (
+        <div key={`${og.inning}-${og.overLabel}`} className="px-5 py-3.5">
+          <div className="flex items-center justify-between mb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-500 text-[10px] uppercase tracking-widest">Over {og.overLabel}</span>
+              <span className="text-zinc-700 text-[10px]">·</span>
+              <span className="text-zinc-400 text-xs font-semibold">{og.bowler || '—'}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              {og.wickets > 0 && <span className="text-red-400 text-xs font-bold">{og.wickets}W</span>}
+              <span className="text-white text-xs font-bold tabular-nums">{og.runs} runs</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
+            {og.balls.map((b, i) => (
+              <span key={i} className={`w-8 h-8 rounded-full text-[11px] font-black flex items-center justify-center ${ballColor(b.ball)}`}>
+                {b.ball}
+              </span>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-3 text-xs">
+            {last.batter1 && (
+              <span>
+                <span className="text-zinc-300 font-semibold">{last.batter1}</span>
+                <span className="text-zinc-500 ml-1">{last.batter1Runs}</span>
+              </span>
+            )}
+            {last.batter1 && last.batter2 && <span className="text-zinc-700">·</span>}
+            {last.batter2 && (
+              <span>
+                <span className="text-zinc-300 font-semibold">{last.batter2}</span>
+                <span className="text-zinc-500 ml-1">{last.batter2Runs}</span>
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    });
+  }
+
+  return (
+    <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
+      <div className="flex items-center gap-2 px-5 py-3.5 border-b border-zinc-800">
+        <span className="text-base">📜</span>
+        <span className="text-white font-bold text-sm">Score History</span>
+        <span className="ml-auto text-zinc-600 text-xs">{history.length} ball{history.length !== 1 ? 's' : ''}</span>
+      </div>
+
+      {/* 2nd Inning section */}
+      {hasInning2 && (
+        <>
+          <div className="flex items-center gap-2 px-5 py-2 bg-blue-500/5 border-b border-blue-500/20">
+            <span className="text-blue-400 text-[10px] font-bold uppercase tracking-widest">2nd Innings</span>
+          </div>
+          <div className="flex flex-col divide-y divide-zinc-800/60">
+            {renderGroups(inning2Groups)}
+          </div>
+        </>
+      )}
+
+      {/* 1st Inning section */}
+      {inning1Groups.length > 0 && (
+        <>
+          <div className={`flex items-center gap-2 px-5 py-2 bg-green-500/5 border-b border-green-500/20 ${hasInning2 ? 'border-t border-zinc-800' : ''}`}>
+            <span className="text-green-400 text-[10px] font-bold uppercase tracking-widest">1st Innings</span>
+          </div>
+          <div className="flex flex-col divide-y divide-zinc-800/60">
+            {renderGroups(inning1Groups)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

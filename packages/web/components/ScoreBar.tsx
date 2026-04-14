@@ -21,6 +21,7 @@ export default function ScoreBar({ matchId }: Props) {
 
   const oversLeft = score.totalOvers - score.overs;
   const runsNeeded = score.target ? score.target - score.runs : null;
+  const chaseWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
 
   return (
     <div className="w-full bg-[#0d1117] border-t border-white/8 select-none">
@@ -46,13 +47,24 @@ export default function ScoreBar({ matchId }: Props) {
         <div className="w-px h-8 bg-white/10 flex-shrink-0" />
 
         {/* Target / Need */}
-        {score.target && runsNeeded !== null && (
+        {score.target && runsNeeded !== null && !chaseWon && runsNeeded > 0 && (
           <>
             <div className="flex flex-col flex-shrink-0">
               <span className="text-yellow-400 font-semibold text-sm leading-none">
                 Need {runsNeeded} off {Math.round(oversLeft * 6)} balls
               </span>
               <span className="text-zinc-500 text-xs">Target: {score.target}</span>
+            </div>
+            <div className="w-px h-8 bg-white/10 flex-shrink-0" />
+          </>
+        )}
+        {chaseWon && (
+          <>
+            <div className="flex flex-col flex-shrink-0">
+              <span className="text-green-400 font-bold text-sm leading-none">
+                🏆 {score.battingTeam} won!
+              </span>
+              <span className="text-zinc-500 text-xs">by {10 - score.wickets} wickets</span>
             </div>
             <div className="w-px h-8 bg-white/10 flex-shrink-0" />
           </>

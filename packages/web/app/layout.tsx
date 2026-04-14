@@ -15,6 +15,10 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "CricketLive",
   description: "Live cricket streaming with real-time scores",
+  other: {
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Pragma': 'no-cache',
+  },
 };
 
 export default function RootLayout({

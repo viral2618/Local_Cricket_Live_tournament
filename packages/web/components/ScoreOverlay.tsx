@@ -3,7 +3,7 @@ import { useLiveScore } from '@/hooks/useLiveScore';
 import { useEffect, useRef, useState } from 'react';
 
 interface Props { matchId: string; teamA?: string; teamB?: string; }
-type EventType = 'SIX' | 'WICKET' | 'WIDE' | null;
+type EventType = 'SIX' | 'WICKET' | 'WIDE' | 'WIN' | null;
 
 const DURATION = 2600; // ms total animation duration
 
@@ -101,38 +101,94 @@ function Rings() {
   );
 }
 
+// ── Gold fireworks for WIN ──
+function WinFireworks() {
+  const pieces = Array.from({ length: 50 }, (_, i) => {
+    const colors = ['#facc15','#fbbf24','#f59e0b','#ffffff','#fde68a','#fcd34d','#a78bfa','#34d399'];
+    const angle = (i / 50) * 360;
+    const dist = 80 + Math.random() * 160;
+    return {
+      color: colors[i % colors.length],
+      tx: `${Math.cos((angle * Math.PI) / 180) * dist}px`,
+      ty: `${Math.sin((angle * Math.PI) / 180) * dist}px`,
+      size: `${4 + Math.random() * 7}px`,
+      delay: `${Math.random() * 0.6}s`,
+      shape: i % 3 === 0 ? '50%' : i % 3 === 1 ? '2px' : '0',
+    };
+  });
+  return (
+    <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+      {pieces.map((p, i) => (
+        <span key={i} style={{
+          position: 'absolute',
+          width: p.size, height: p.size,
+          backgroundColor: p.color,
+          borderRadius: p.shape,
+          animation: `win-spark 1.4s cubic-bezier(0.25,0.46,0.45,0.94) ${p.delay} forwards`,
+          '--tx': p.tx, '--ty': p.ty,
+        } as React.CSSProperties} />
+      ))}
+    </div>
+  );
+}
+
 export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B' }: Props) {
   const score = useLiveScore(matchId);
   const prevLastBalls = useRef<string[]>([]);
   const [event, setEvent] = useState<EventType>(null);
+  const [winnerName, setWinnerName] = useState('');
+  const [winnerResult, setWinnerResult] = useState('');
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [key, setKey] = useState(0); // force remount to restart animation
+  const [key, setKey] = useState(0);
 
+  // Ball events — SIX, WICKET, WIDE
   useEffect(() => {
     if (!score) return;
-    const prev = prevLastBalls.current;
     const curr = score.lastBalls;
-    const isNew = curr.length > 0 && (
-      curr.length !== prev.length ||
-      curr[curr.length - 1] !== prev[prev.length - 1]
-    );
+    // Compare full serialized array — catches same ball clicked twice in a row
+    const currStr = JSON.stringify(curr);
+    const prevStr = JSON.stringify(prevLastBalls.current);
+    if (curr.length === 0 || currStr === prevStr) {
+      prevLastBalls.current = curr;
+      return;
+    }
 
-    if (isNew) {
-      const latest = curr[curr.length - 1];
-      const detected: EventType =
-        latest === '6' ? 'SIX' :
-        latest === 'W' ? 'WICKET' :
-        latest === 'WD' ? 'WIDE' : null;
+    const latest = curr[curr.length - 1];
+    const detected: EventType =
+      latest === '6' ? 'SIX' :
+      latest === 'W' ? 'WICKET' :
+      latest === 'WD' ? 'WIDE' : null;
 
-      if (detected) {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setEvent(detected);
-        setKey(k => k + 1);
-        timerRef.current = setTimeout(() => setEvent(null), DURATION);
-      }
+    if (detected) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setEvent(detected);
+      setKey(k => k + 1);
+      timerRef.current = setTimeout(() => setEvent(null), DURATION);
     }
     prevLastBalls.current = curr;
   }, [score?.lastBalls]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Win detection — stays on screen permanently (no timeout)
+  useEffect(() => {
+    if (!score || score.inning !== 2 || !score.target) return;
+    const chaseWon = score.runs >= score.target;
+    const defenceWon = (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < score.target;
+    if (chaseWon) {
+      const margin = 10 - score.wickets;
+      setWinnerName(score.battingTeam);
+      setWinnerResult(`won by ${margin} wicket${margin !== 1 ? 's' : ''}!`);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setEvent('WIN');
+      setKey(k => k + 1);
+    } else if (defenceWon) {
+      const margin = score.target - score.runs - 1;
+      setWinnerName(score.bowlingTeam);
+      setWinnerResult(`won by ${margin} run${margin !== 1 ? 's' : ''}!`);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setEvent('WIN');
+      setKey(k => k + 1);
+    }
+  }, [score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!score) return null;
 
@@ -248,6 +304,79 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
               animation: `wicket-sub-rise ${DURATION}ms ease forwards`,
             }}>
               ✦ WICKET ✦
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── WIN ── */}
+      {event === 'WIN' && (
+        <div key={`win-${key}`} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 40 }}>
+          {/* Gold radial bg */}
+          <div style={{
+            position: 'absolute', inset: 0,
+            background: 'radial-gradient(ellipse at center, rgba(251,191,36,0.5) 0%, rgba(0,0,0,0.9) 70%)',
+            animation: 'win-bg-flash 6s ease forwards',
+          }} />
+          {/* Scanlines */}
+          <div style={{
+            position: 'absolute', inset: 0,
+            background: 'repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(251,191,36,0.03) 3px, rgba(251,191,36,0.03) 4px)',
+          }} />
+          <WinFireworks />
+          {/* Pulsing gold rings */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            {[0, 0.25, 0.5, 0.75].map((delay, i) => (
+              <span key={i} style={{
+                position: 'absolute',
+                width: '160px', height: '160px',
+                borderRadius: '50%',
+                border: '3px solid rgba(251,191,36,0.65)',
+                animation: `win-ring-pulse 1.6s ease-out ${delay}s forwards`,
+              }} />
+            ))}
+          </div>
+          {/* Center content */}
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+            {/* Trophy */}
+            <div style={{
+              fontSize: 'clamp(52px, 10vw, 90px)',
+              lineHeight: 1,
+              filter: 'drop-shadow(0 0 36px rgba(251,191,36,1)) drop-shadow(0 0 12px rgba(251,191,36,0.8))',
+              animation: 'win-trophy-bounce 6s cubic-bezier(0.22,1,0.36,1) forwards',
+            }}>
+              🏆
+            </div>
+            {/* Winner name */}
+            <div style={{
+              fontFamily: 'Arial Black, Arial, sans-serif',
+              fontSize: 'clamp(32px, 7vw, 70px)',
+              fontWeight: 900,
+              lineHeight: 1.1,
+              letterSpacing: '-1px',
+              background: 'linear-gradient(180deg, #ffffff 0%, #fde68a 35%, #f59e0b 100%)',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent',
+              backgroundClip: 'text',
+              filter: 'drop-shadow(0 0 28px rgba(251,191,36,0.95)) drop-shadow(0 4px 16px rgba(0,0,0,0.9))',
+              animation: 'win-name-rise 6s cubic-bezier(0.22,1,0.36,1) forwards',
+              textAlign: 'center',
+              maxWidth: '90%',
+            }}>
+              {winnerName}
+            </div>
+            {/* Result */}
+            <div style={{
+              color: '#fde68a',
+              fontSize: 'clamp(13px, 2.5vw, 22px)',
+              fontWeight: 700,
+              letterSpacing: '4px',
+              textTransform: 'uppercase',
+              textShadow: '0 2px 12px rgba(0,0,0,0.9)',
+              animation: 'win-result-rise 6s ease forwards',
+              textAlign: 'center',
+            }}>
+              {winnerResult}
             </div>
           </div>
         </div>

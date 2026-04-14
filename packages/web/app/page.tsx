@@ -80,9 +80,9 @@ export default function Home() {
           <div className="flex items-center gap-2">
             {user?.role === 'admin' && (
               <button onClick={() => router.push('/admin')}
-                className="hidden sm:flex items-center gap-1.5 text-xs bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 px-3 py-1.5 rounded-lg text-yellow-400 transition-all">
+                className="flex items-center gap-1.5 text-xs bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 px-2.5 py-1.5 rounded-lg text-yellow-400 transition-all">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
-                Admin
+                <span className="hidden xs:inline">Admin</span>
               </button>
             )}
             <div className="flex items-center gap-2 bg-white/[0.05] border border-white/[0.08] rounded-xl px-2.5 py-1.5">
@@ -107,7 +107,7 @@ export default function Home() {
         {/* Green radial glow center */}
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgba(34,197,94,0.12),transparent)]" />
 
-        <div className="relative max-w-6xl mx-auto px-5 py-16 sm:py-20 flex flex-col items-center text-center gap-6">
+        <div className="relative max-w-6xl mx-auto px-4 py-12 sm:py-20 flex flex-col items-center text-center gap-5 sm:gap-6">
           {/* Badge */}
           <div className="inline-flex items-center gap-2 bg-green-500/10 border border-green-500/20 rounded-full px-4 py-1.5">
             <span className="w-1.5 h-1.5 bg-green-400 rounded-full animate-pulse" />
@@ -117,7 +117,7 @@ export default function Home() {
           </div>
 
           {/* Heading */}
-          <h1 className="text-4xl sm:text-6xl font-black leading-[1.1] tracking-tight">
+          <h1 className="text-3xl sm:text-6xl font-black leading-[1.1] tracking-tight">
             <span className="text-white">Watch Cricket</span>
             <br />
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-green-400 via-emerald-400 to-teal-400">
@@ -125,7 +125,7 @@ export default function Home() {
             </span>
           </h1>
 
-          <p className="text-zinc-400 text-base sm:text-lg max-w-md leading-relaxed">
+          <p className="text-zinc-400 text-sm sm:text-lg max-w-md leading-relaxed px-2">
             Ball-by-ball updates, multi-camera live streams aur real-time scores — sab ek jagah.
           </p>
 
@@ -133,28 +133,28 @@ export default function Home() {
           {liveMatches.length > 0 ? (
             <button
               onClick={() => goToMatch(liveMatches[0].id)}
-              className="group flex items-center gap-2.5 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-bold px-7 py-3.5 rounded-2xl shadow-xl shadow-green-500/25 transition-all duration-200 hover:shadow-green-500/40 hover:scale-[1.02] active:scale-[0.98]"
+              className="group flex items-center gap-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-bold px-5 sm:px-7 py-3 sm:py-3.5 rounded-2xl shadow-xl shadow-green-500/25 transition-all duration-200 hover:shadow-green-500/40 hover:scale-[1.02] active:scale-[0.98] text-sm sm:text-base w-full sm:w-auto justify-center max-w-xs"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
-              Abhi Dekho — {liveMatches[0].title}
-              <svg className="group-hover:translate-x-0.5 transition-transform" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6" /></svg>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
+              <span className="truncate">Abhi Dekho — {liveMatches[0].title}</span>
+              <svg className="group-hover:translate-x-0.5 transition-transform flex-shrink-0" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6" /></svg>
             </button>
           ) : (
-            <div className="flex items-center gap-2 text-zinc-600 text-sm border border-white/[0.06] rounded-2xl px-5 py-3">
+            <div className="flex items-center gap-2 text-zinc-600 text-xs sm:text-sm border border-white/[0.06] rounded-2xl px-4 py-2.5 text-center">
               <span>🕐</span> Koi live match nahi abhi — upcoming matches neeche hain
             </div>
           )}
 
           {/* Stats */}
-          <div className="flex items-center gap-6 sm:gap-10 pt-2">
+          <div className="flex items-center gap-5 sm:gap-10 pt-1">
             {[
               { val: liveMatches.length.toString(), label: 'Live Now', color: 'text-red-400' },
               { val: upcomingMatches.length.toString(), label: 'Upcoming', color: 'text-yellow-400' },
               { val: matches.length.toString(), label: 'Total Matches', color: 'text-green-400' },
             ].map(({ val, label, color }) => (
               <div key={label} className="flex flex-col items-center gap-0.5">
-                <span className={`text-2xl font-black ${color}`}>{val}</span>
-                <span className="text-zinc-600 text-[11px] uppercase tracking-wider">{label}</span>
+                <span className={`text-xl sm:text-2xl font-black ${color}`}>{val}</span>
+                <span className="text-zinc-600 text-[10px] sm:text-[11px] uppercase tracking-wider">{label}</span>
               </div>
             ))}
           </div>
@@ -175,7 +175,7 @@ export default function Home() {
       </div>
 
       {/* ── Main Content ── */}
-      <main className="relative max-w-6xl mx-auto px-5 py-10 flex flex-col gap-12">
+      <main className="relative max-w-6xl mx-auto px-4 sm:px-5 py-8 sm:py-10 flex flex-col gap-10 sm:gap-12">
 
         {/* Loading */}
         {loading && (
@@ -293,15 +293,13 @@ export default function Home() {
                   className="cursor-pointer group relative overflow-hidden rounded-2xl border border-white/[0.06] hover:border-yellow-500/20 bg-white/[0.02] hover:bg-white/[0.04] transition-all duration-200 hover:-translate-y-px"
                 >
                   <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-gradient-to-b from-yellow-500/60 to-yellow-500/10 rounded-l-2xl" />
-                  <div className="pl-5 pr-4 py-4 flex items-center justify-between gap-4">
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-xl bg-yellow-500/8 border border-yellow-500/15 flex items-center justify-center text-lg flex-shrink-0">🏏</div>
-                      <div className="flex flex-col gap-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-yellow-400 font-semibold uppercase tracking-wide">#{i + 1} Upcoming</span>
-                        </div>
-                        <p className="text-white font-semibold text-sm">{match.title}</p>
-                        <p className="text-zinc-600 text-xs flex items-center gap-1">
+                  <div className="pl-4 sm:pl-5 pr-3 sm:pr-4 py-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-yellow-500/8 border border-yellow-500/15 flex items-center justify-center text-base sm:text-lg flex-shrink-0">🏏</div>
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <span className="text-[10px] text-yellow-400 font-semibold uppercase tracking-wide">#{i + 1} Upcoming</span>
+                        <p className="text-white font-semibold text-sm truncate">{match.title}</p>
+                        <p className="text-zinc-600 text-xs flex items-center gap-1 truncate">
                           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
                           {match.venue}
                         </p>
@@ -384,7 +382,7 @@ export default function Home() {
 
       {/* ── Footer ── */}
       <footer className="border-t border-white/[0.05] mt-4">
-        <div className="max-w-6xl mx-auto px-5 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-5 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-xs">🏏</div>
             <span className="text-zinc-500 text-sm font-medium">CricketLive</span>

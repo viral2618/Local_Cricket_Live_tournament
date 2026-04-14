@@ -8,7 +8,7 @@ const router = Router();
 router.get('/', async (_req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled')
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
@@ -18,7 +18,7 @@ router.get('/', async (_req, res) => {
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
@@ -42,11 +42,12 @@ router.post('/', authMiddleware, async (req, res) => {
 // PATCH /api/matches/:id — update status
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { status, title, venue } = req.body;
+  const { status, title, venue, streaming_enabled } = req.body;
   const updates: Record<string, unknown> = {};
   if (status !== undefined) updates.status = status;
   if (title !== undefined) updates.title = title;
   if (venue !== undefined) updates.venue = venue;
+  if (streaming_enabled !== undefined) updates.streaming_enabled = streaming_enabled;
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase
     .from('matches')

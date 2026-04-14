@@ -1,0 +1,206 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import { useLiveScore } from '@/hooks/useLiveScore';
+
+const EVENTS: Record<string, { label: string; sub: string; color: string; bg: string }> = {
+  '0':  { label: '0',  sub: 'DOT BALL',     color: '#a1a1aa', bg: 'rgba(30,30,40,0.97)' },
+  '1':  { label: '1',  sub: '1 RUN',        color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
+  '2':  { label: '2',  sub: '2 RUNS',       color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
+  '3':  { label: '3',  sub: '3 RUNS',       color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
+  '4':  { label: '4',  sub: 'FOUR!',        color: '#fbbf24', bg: 'rgba(30,15,5,0.97)'  },
+  '6':  { label: '6',  sub: 'SIX! MAXIMUM', color: '#4ade80', bg: 'rgba(5,25,10,0.97)'  },
+  'W':  { label: 'W',  sub: 'WICKET!',      color: '#f87171', bg: 'rgba(40,5,5,0.97)'   },
+  'WD': { label: 'WD', sub: 'WIDE BALL',    color: '#facc15', bg: 'rgba(35,28,5,0.97)'  },
+  'NB': { label: 'NB', sub: 'NO BALL',      color: '#fb923c', bg: 'rgba(40,18,5,0.97)'  },
+};
+
+export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: string; matchId: string }) {
+  const score = useLiveScore(matchId);
+  const prevBalls = useRef<string[]>([]);
+  const [event, setEvent] = useState<string | null>(null);
+  const [animKey, setAnimKey] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!score) return;
+    const curr = score.lastBalls;
+    const prev = prevBalls.current;
+    const isNew = curr.length > 0 && (
+      curr.length !== prev.length ||
+      curr[curr.length - 1] !== prev[prev.length - 1]
+    );
+    if (isNew) {
+      const latest = curr[curr.length - 1];
+      if (timer.current) clearTimeout(timer.current);
+      setEvent(latest);
+      setAnimKey(k => k + 1);
+      timer.current = setTimeout(() => setEvent(null), 2200);
+    }
+    prevBalls.current = curr;
+  }, [score?.lastBalls]); // eslint-disable-line
+
+  const teamA = matchTitle?.split(' vs ')[0]?.trim() || '';
+  const teamB = matchTitle?.split(' vs ')[1]?.trim() || '';
+  const cfg = event ? (EVENTS[event] ?? { label: event, sub: '', color: '#fff' }) : null;
+
+  return (
+    <div style={{
+      width: '100%', aspectRatio: '16/9', position: 'relative',
+      background: '#08080f',
+      borderRadius: 16, overflow: 'hidden',
+      border: '1px solid rgba(255,255,255,0.06)',
+      display: 'flex', flexDirection: 'column',
+      alignItems: 'center', justifyContent: 'center',
+    }}>
+
+      {/* ── Top: Team names + Stream Paused ── */}
+      <div style={{
+        position: 'absolute', top: 0, left: 0, right: 0,
+        padding: '14px 20px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
+        borderBottom: '1px solid rgba(255,255,255,0.05)',
+        background: 'rgba(255,255,255,0.02)',
+      }}>
+        <span style={{ color: '#e4e4e7', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
+          {teamA || '—'}
+        </span>
+        <span style={{
+          color: '#3f3f46', fontSize: 11, fontWeight: 600,
+          background: 'rgba(255,255,255,0.05)',
+          padding: '2px 10px', borderRadius: 999,
+          letterSpacing: 2,
+        }}>
+          VS
+        </span>
+        <span style={{ color: '#e4e4e7', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
+          {teamB || '—'}
+        </span>
+
+        {/* Stream Paused badge — right side */}
+        <div style={{
+          position: 'absolute', right: 16,
+          display: 'flex', alignItems: 'center', gap: 6,
+        }}>
+          <span style={{
+            width: 7, height: 7, borderRadius: '50%',
+            background: '#f97316', display: 'inline-block',
+            animation: 'pulseDot 1.4s ease-in-out infinite',
+          }} />
+          <span style={{ color: '#f97316', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
+            Stream Paused
+          </span>
+        </div>
+      </div>
+
+      {/* ── Center: Ball event ── */}
+      {cfg ? (
+        <div key={animKey} style={{
+          display: 'flex', flexDirection: 'column', alignItems: 'center',
+          pointerEvents: 'none', gap: 0,
+        }}>
+          {/* full-screen flash */}
+          <div style={{
+            position: 'absolute', inset: 0,
+            background: cfg.bg,
+            animation: 'iplFlash 2.4s ease forwards',
+          }} />
+          {/* side swoosh lines */}
+          <div style={{
+            position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none',
+          }}>
+            <div style={{
+              position: 'absolute', top: '50%', left: '-10%',
+              width: '120%', height: 3,
+              background: `linear-gradient(90deg, transparent, ${cfg.color}66, transparent)`,
+              animation: 'iplSwoosh 0.5s ease forwards',
+            }} />
+            <div style={{
+              position: 'absolute', top: 'calc(50% - 18px)', left: '-10%',
+              width: '120%', height: 1.5,
+              background: `linear-gradient(90deg, transparent, ${cfg.color}33, transparent)`,
+              animation: 'iplSwoosh 0.5s ease 0.05s forwards',
+            }} />
+            <div style={{
+              position: 'absolute', top: 'calc(50% + 18px)', left: '-10%',
+              width: '120%', height: 1.5,
+              background: `linear-gradient(90deg, transparent, ${cfg.color}33, transparent)`,
+              animation: 'iplSwoosh 0.5s ease 0.1s forwards',
+            }} />
+          </div>
+          {/* big number */}
+          <span style={{
+            position: 'relative',
+            fontSize: 'clamp(90px, 18vw, 140px)',
+            fontWeight: 900,
+            lineHeight: 1,
+            color: cfg.color,
+            fontFamily: 'Arial Black, Arial, sans-serif',
+            letterSpacing: -4,
+            textShadow: `0 0 60px ${cfg.color}cc, 0 0 120px ${cfg.color}44`,
+            animation: 'iplNumPop 0.4s cubic-bezier(0.22,1,0.36,1) forwards',
+          }}>
+            {cfg.label}
+          </span>
+          {/* sub label */}
+          <span style={{
+            position: 'relative',
+            color: '#fff',
+            fontSize: 'clamp(12px, 2.2vw, 18px)',
+            fontWeight: 800,
+            letterSpacing: 6,
+            textTransform: 'uppercase',
+            marginTop: 4,
+            textShadow: '0 2px 12px rgba(0,0,0,0.9)',
+            animation: 'iplSubRise 0.5s ease 0.15s both',
+          }}>
+            {cfg.sub}
+          </span>
+        </div>
+      ) : (
+        /* ── Idle state ── */
+        <div style={{ color: '#27272a', fontSize: 13, letterSpacing: 2, textTransform: 'uppercase' }}>
+
+        </div>
+      )}
+
+      {/* ── Bottom bar ── */}
+      <div style={{
+        position: 'absolute', bottom: 0, left: 0, right: 0,
+        borderTop: '1px solid rgba(255,255,255,0.05)',
+        padding: '8px 16px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+      }}>
+        <span style={{ color: '#3f3f46', fontSize: 11 }}>
+          Admin stream shuru karenge tab live aayega
+        </span>
+      </div>
+
+      <style>{`
+        @keyframes iplFlash {
+          0%   { opacity: 0; }
+          8%   { opacity: 1; }
+          70%  { opacity: 1; }
+          100% { opacity: 0; }
+        }
+        @keyframes iplNumPop {
+          0%   { opacity: 0; transform: scale(2.5) rotate(-6deg); filter: blur(8px); }
+          50%  { opacity: 1; transform: scale(0.92) rotate(1deg); filter: blur(0); }
+          70%  { transform: scale(1.04); }
+          100% { transform: scale(1) rotate(0deg); }
+        }
+        @keyframes iplSubRise {
+          from { opacity: 0; transform: translateY(16px); }
+          to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes iplSwoosh {
+          from { transform: translateX(-100%); opacity: 0; }
+          to   { transform: translateX(100%);  opacity: 1; }
+        }
+        @keyframes pulseDot {
+          0%,100% { transform: scale(1);   opacity: 1; }
+          50%     { transform: scale(1.6); opacity: 0.4; }
+        }
+      `}</style>
+    </div>
+  );
+}

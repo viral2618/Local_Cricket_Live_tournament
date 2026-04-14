@@ -6,17 +6,25 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: '/(.*)',
+        // Dynamic pages — no cache taaki fresh content mile
+        source: '/((?!_next/static|_next/image|favicon.ico).*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
-          // X-Frame-Options removed globally — YouTube iframe needs to embed on watch page
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+          { key: 'Cache-Control', value: 'no-store, no-cache, must-revalidate, proxy-revalidate' },
+          { key: 'Pragma', value: 'no-cache' },
+          { key: 'Expires', value: '0' },
         ],
       },
       {
-        // Cache static HLS segments aggressively
+        // Static assets — aggressively cache karo (immutable)
         source: '/_next/static/(.*)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
+      {
+        // Images
+        source: '/_next/image(.*)',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=3600' }],
       },
     ];
   },
