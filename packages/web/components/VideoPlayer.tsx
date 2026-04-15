@@ -344,8 +344,8 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
           </div>
         )}
 
-        {/* Score overlay — z above iframe */}
-        {isPlaying && scoreOverlay && (
+        {/* Score overlay — always render, independent of stream status */}
+        {scoreOverlay && (
           <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 5 }}>{scoreOverlay}</div>
         )}
 
