@@ -6,12 +6,12 @@ import ScoreOverlay from '@/components/ScoreOverlay';
 import LiveChat from '@/components/LiveChat';
 import ScoreBar from '@/components/ScoreBar';
 import StreamOffScreen from '@/components/StreamOffScreen';
-import BallEventDisplay from '@/components/BallEventDisplay';
 import MatchReport from '@/components/MatchReport';
 import ScoreHistory from '@/components/ScoreHistory';
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import CricketLogo from '@/components/CricketLogo';
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
@@ -85,7 +85,9 @@ export default function WatchPage() {
 
         {/* Center — match title */}
         <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2">
-          <div className="w-7 h-7 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-sm shadow-lg shadow-green-500/30">🏏</div>
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center">
+            <CricketLogo size={36} />
+          </div>
           <span className="text-white font-bold text-sm hidden sm:block truncate max-w-[200px]">
             {match?.title || 'CricketLive'}
           </span>

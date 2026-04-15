@@ -134,7 +134,7 @@ function WinFireworks() {
 
 export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B' }: Props) {
   const score = useLiveScore(matchId);
-  const prevLastBalls = useRef<string[]>([]);
+  const prevSeq = useRef<number>(-1);
   const [event, setEvent] = useState<EventType>(null);
   const [winnerName, setWinnerName] = useState('');
   const [winnerResult, setWinnerResult] = useState('');
@@ -144,15 +144,11 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
   // Ball events — SIX, WICKET, WIDE
   useEffect(() => {
     if (!score) return;
-    const curr = score.lastBalls;
-    // Compare full serialized array — catches same ball clicked twice in a row
-    const currStr = JSON.stringify(curr);
-    const prevStr = JSON.stringify(prevLastBalls.current);
-    if (curr.length === 0 || currStr === prevStr) {
-      prevLastBalls.current = curr;
-      return;
-    }
+    const seq = score.seq ?? 0;
+    if (seq === 0 || seq === prevSeq.current) return;
+    prevSeq.current = seq;
 
+    const curr = score.lastBalls;
     const latest = curr[curr.length - 1];
     const detected: EventType =
       latest === '6' ? 'SIX' :
@@ -165,8 +161,7 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
       setKey(k => k + 1);
       timerRef.current = setTimeout(() => setEvent(null), DURATION);
     }
-    prevLastBalls.current = curr;
-  }, [score?.lastBalls]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [score?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Win detection — stays on screen permanently (no timeout)
   useEffect(() => {

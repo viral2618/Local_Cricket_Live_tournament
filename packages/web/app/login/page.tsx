@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { supabase } from '@/lib/supabase';
+import CricketLogo from '@/components/CricketLogo';
 
 type Tab = 'user' | 'admin';
 type Mode = 'login' | 'signup';
@@ -87,8 +88,11 @@ export default function AuthPage() {
 
         {/* Logo */}
         <div className="flex items-center gap-3 relative z-10">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-lg ${isAdmin ? 'bg-yellow-500 shadow-yellow-500/30' : 'bg-green-500 shadow-green-500/30'}`}>
-            {isAdmin ? '🛡' : '🏏'}
+          <div className="w-12 h-12 rounded-xl flex items-center justify-center">
+            {isAdmin
+              ? <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              : <CricketLogo size={44} />
+            }
           </div>
           <div>
             <span className="text-white font-bold text-xl tracking-tight">CricketLive</span>
@@ -153,8 +157,11 @@ export default function AuthPage() {
 
           {/* Mobile logo */}
           <div className="flex lg:hidden items-center gap-2 justify-center mb-2">
-            <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-lg ${isAdmin ? 'bg-yellow-500' : 'bg-green-500'}`}>
-              {isAdmin ? '🛡' : '🏏'}
+            <div className="w-11 h-11 rounded-xl flex items-center justify-center">
+              {isAdmin
+                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                : <CricketLogo size={42} />
+              }
             </div>
             <span className="text-white font-bold text-lg">CricketLive</span>
           </div>
@@ -186,7 +193,7 @@ export default function AuthPage() {
             <h1 className="text-2xl font-bold text-white">
               {isAdmin
                 ? mode === 'login' ? 'Admin Sign In' : 'Create Admin Account'
-                : mode === 'login' ? 'Welcome back 👋' : 'Create account 🚀'}
+                : mode === 'login' ? 'Welcome back' : 'Create account'}
             </h1>
             <p className="text-zinc-500 text-sm mt-1">
               {isAdmin

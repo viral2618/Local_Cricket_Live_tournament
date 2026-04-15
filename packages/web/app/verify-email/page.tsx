@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import CricketLogo from '@/components/CricketLogo';
 
 type Status = 'idle' | 'verifying' | 'success' | 'error' | 'resent';
 
@@ -45,9 +46,13 @@ function VerifyEmailContent() {
       <div className="w-full max-w-md flex flex-col gap-6">
 
         {/* Logo */}
-        <div className="flex items-center gap-2 justify-center">
-          <div className="w-9 h-9 bg-green-500 rounded-xl flex items-center justify-center text-lg shadow-lg shadow-green-500/30">🏏</div>
-          <span className="text-white font-bold text-lg">CricketLive</span>
+        <div className="flex items-center gap-3 justify-center">
+          <div className="w-12 h-12 rounded-xl flex items-center justify-center">
+            <CricketLogo size={44} />
+          </div>
+          <div>
+            <span className="text-white font-bold text-xl tracking-tight">CricketLive</span>
+          </div>
         </div>
 
         <div className="bg-white/5 border border-white/8 rounded-2xl p-8 flex flex-col gap-6 text-center">
@@ -72,7 +77,7 @@ function VerifyEmailContent() {
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
               </div>
               <div>
-                <h2 className="text-white font-semibold text-lg">Email Verified! 🎉</h2>
+                <h2 className="text-white font-semibold text-lg">Email Verified!</h2>
                 <p className="text-zinc-400 text-sm mt-1">{message}</p>
               </div>
               <button
@@ -107,8 +112,8 @@ function VerifyEmailContent() {
 
           {status === 'resent' && (
             <>
-              <div className="w-16 h-16 rounded-full bg-green-500/10 border border-green-500/20 flex items-center justify-center mx-auto text-3xl">
-                📧
+              <div className="w-16 h-16 rounded-full bg-green-500/10 border border-green-500/20 flex items-center justify-center mx-auto">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4ade80" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
               </div>
               <div>
                 <h2 className="text-white font-semibold text-lg">Check your inbox</h2>
@@ -127,8 +132,8 @@ function VerifyEmailContent() {
 
           {status === 'idle' && (
             <>
-              <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mx-auto text-3xl">
-                📬
+              <div className="w-16 h-16 rounded-full bg-white/5 border border-white/10 flex items-center justify-center mx-auto">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
               </div>
               <div>
                 <h2 className="text-white font-semibold text-lg">Verify your email</h2>

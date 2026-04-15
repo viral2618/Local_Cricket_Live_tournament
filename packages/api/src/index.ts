@@ -84,6 +84,7 @@ export interface MatchScore {
   // Extra info
   lastWicket: string;
   tossInfo: string;
+  seq: number;
 }
 
 const defaultScore = (): MatchScore => ({
@@ -98,6 +99,7 @@ const defaultScore = (): MatchScore => ({
   partnership: 0, partnershipBalls: 0,
   last5OversRuns: 0,
   lastWicket: '', tossInfo: '',
+  seq: 0,
 });
 
 const matchScores = new Map<string, MatchScore>();
@@ -198,6 +200,7 @@ io.on('connection', (socket) => {
   socket.on('score:ball', ({ matchId, ball }: { matchId: string; ball: string }) => {
     const score = getScore(matchId);
     score.lastBalls = [...score.lastBalls.slice(-5), ball];
+    score.seq = (score.seq ?? 0) + 1;
     matchScores.set(matchId, score);
     // Broadcast full score so all clients stay in sync
     io.to(`match:${matchId}`).emit('score', score);

@@ -228,7 +228,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
           <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-80 shadow-2xl">
             <div className="flex flex-col gap-1">
-              <span className="text-white font-bold text-base">Wicket! 🏏</span>
+          <span className="text-white font-bold text-base">Wicket!</span>
               <span className="text-zinc-400 text-sm">Naya batsman kaun aayega?</span>
             </div>
             <input
@@ -264,7 +264,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       {/* 2nd Inning Start Banner */}
       {score.inning === 2 && score.runs === 0 && score.wickets === 0 && score.overs === 0 && (
         <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
-          <span className="text-blue-400 font-bold text-sm">🏏 2nd Inning Start!</span>
+          <span className="text-blue-400 font-bold text-sm">2nd Inning Start!</span>
           <span className="text-zinc-400 text-xs">{score.battingTeam} ko target hai {score.target} runs</span>
         </div>
       )}
@@ -272,7 +272,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       {/* Match Over Banner */}
       {matchOver && (
         <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
-          <span className="text-yellow-400 font-bold text-sm">🏆 Match Over!</span>
+          <span className="text-yellow-400 font-bold text-sm">Match Over!</span>
           <span className="text-zinc-400 text-xs">
             {score.target && score.runs >= score.target
               ? `${score.battingTeam} won by ${10 - score.wickets} wickets`
@@ -289,7 +289,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
           <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-80 shadow-2xl">
             <div className="flex flex-col gap-1">
-              <span className="text-white font-bold text-base">Over Complete! 🎉</span>
+          <span className="text-white font-bold text-base">Over Complete!</span>
               <span className="text-zinc-400 text-sm">Naya bowler kaun hai?</span>
             </div>
             <input
@@ -429,7 +429,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         {/* Batter 1 */}
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
-            <span className="text-green-400 text-xs font-medium">🟢 Batter 1 (On Strike)</span>
+            <span className="text-green-400 text-xs font-medium">Batter 1 (On Strike)</span>
             <button onClick={() => push({
               ...score,
               batter1Name: score.batter2Name, batter1Runs: score.batter2Runs, batter1Balls: score.batter2Balls, batter1Fours: score.batter2Fours, batter1Sixes: score.batter2Sixes,
@@ -451,7 +451,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
         {/* Batter 2 */}
         <div className="flex flex-col gap-2">
-          <span className="text-zinc-400 text-xs font-medium">⚪ Batter 2 (Non-striker)</span>
+          <span className="text-zinc-400 text-xs font-medium">Batter 2 (Non-striker)</span>
           <TextInput label="Name" value={score.batter2Name} onBlur={(v) => field('batter2Name', v)} />
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <NumInput label="Runs" value={score.batter2Runs} onChange={(v) => field('batter2Runs', v)} />
@@ -465,7 +465,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
         {/* Bowler */}
         <div className="flex flex-col gap-2">
-          <span className="text-red-400 text-xs font-medium">🎯 Bowler</span>
+          <span className="text-red-400 text-xs font-medium">Bowler</span>
           <TextInput label="Name" value={score.bowlerName} onBlur={(v) => field('bowlerName', v)} />
           <div className="grid grid-cols-3 gap-2">
             <NumInput label="Overs" value={score.bowlerOvers} onChange={(v) => field('bowlerOvers', v)} />

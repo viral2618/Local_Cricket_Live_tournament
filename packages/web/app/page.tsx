@@ -3,6 +3,46 @@ import { useEffect, useState } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import CricketLogo from '@/components/CricketLogo';
+import { useLiveScore } from '@/hooks/useLiveScore';
+
+function LiveScoreStrip({ matchId }: { matchId: string }) {
+  const score = useLiveScore(matchId);
+  if (!score) return (
+    <div className="flex items-center justify-between bg-white/[0.04] border border-white/[0.06] rounded-xl px-3 py-2">
+      <div className="flex items-center gap-1.5">
+        <span className="w-1.5 h-1.5 bg-red-400 rounded-full animate-pulse" />
+        <span className="text-zinc-500 text-xs">Innings in progress</span>
+      </div>
+      <span className="text-green-400 text-xs font-semibold">Live Score →</span>
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-1.5 bg-white/[0.04] border border-white/[0.06] rounded-xl px-3 py-2.5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <span className="w-1.5 h-1.5 bg-red-400 rounded-full animate-pulse" />
+          <span className="text-white font-black text-lg tracking-tight">
+            {score.runs}/{score.wickets}
+          </span>
+          <span className="text-zinc-500 text-xs">({score.overs} ov)</span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <span className="text-zinc-500 text-[10px]">CRR</span>
+          <span className="text-green-400 text-xs font-bold">{score.crr.toFixed(2)}</span>
+          {score.target && (
+            <span className="text-zinc-600 text-[10px] ml-1">T:{score.target}</span>
+          )}
+        </div>
+      </div>
+      <div className="flex items-center gap-3 text-[10px] text-zinc-500">
+        <span className="text-zinc-300">{score.batter1Name} <span className="text-white font-bold">{score.batter1Runs}</span>({score.batter1Balls})</span>
+        <span className="text-zinc-700">·</span>
+        <span className="text-zinc-300">{score.batter2Name} <span className="text-white font-bold">{score.batter2Runs}</span>({score.batter2Balls})</span>
+      </div>
+    </div>
+  );
+}
 
 interface Match {
   id: string;
@@ -10,15 +50,32 @@ interface Match {
   venue: string;
   status: string;
   match_date: string;
+  team_home?: string;
+  team_away?: string;
+}
+
+// Parse "MI vs CSK" → { t1: 'MI', t2: 'CSK' }
+function parseTeams(title: string) {
+  const m = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  if (m) return { t1: m[1].trim(), t2: m[2].trim() };
+  const parts = title.split(/\s+vs\.?\s+/i);
+  if (parts.length >= 2) return { t1: parts[0].trim(), t2: parts[1].trim() };
+  return null;
+}
+
+function TeamAbbr({ name }: { name: string }) {
+  // Use first letters of each word, max 3 chars
+  const abbr = name.split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0, 3);
+  return <span>{abbr}</span>;
 }
 
 const FEATURES = [
-  { icon: '📡', label: 'Live Streaming' },
-  { icon: '🎯', label: 'Ball-by-Ball' },
-  { icon: '📊', label: 'Live Scores' },
-  { icon: '🎥', label: 'Multi-Camera' },
-  { icon: '💬', label: 'Live Chat' },
-  { icon: '🔔', label: 'Instant Alerts' },
+  { label: 'Live Streaming' },
+  { label: 'Ball-by-Ball' },
+  { label: 'Live Scores' },
+  { label: 'Multi-Camera' },
+  { label: 'Live Chat' },
+  { label: 'Instant Alerts' },
 ];
 
 export default function Home() {
@@ -40,10 +97,9 @@ export default function Home() {
       .then(setMatches)
       .catch(() => setMatches([]))
       .finally(() => setLoading(false));
-  }, [_hasHydrated, isAuthenticated, router, token]);
+  }, [_hasHydrated]);
 
   if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
 
   const liveMatches = matches.filter((m) => m.status === 'live');
   const upcomingMatches = matches.filter((m) => m.status === 'upcoming');
@@ -65,7 +121,9 @@ export default function Home() {
           {/* Logo */}
           <div className="flex items-center gap-3">
             <div className="relative">
-              <div className="w-8 h-8 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-sm shadow-lg shadow-green-500/30">🏏</div>
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center">
+                <CricketLogo size={40} />
+              </div>
               {liveMatches.length > 0 && <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-red-500 rounded-full border-2 border-[#07070e] animate-pulse" />}
             </div>
             <span className="font-bold text-white tracking-tight">CricketLive</span>
@@ -141,7 +199,7 @@ export default function Home() {
             </button>
           ) : (
             <div className="flex items-center gap-2 text-zinc-600 text-xs sm:text-sm border border-white/[0.06] rounded-2xl px-4 py-2.5 text-center">
-              <span>🕐</span> Koi live match nahi abhi — upcoming matches neeche hain
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> Koi live match nahi abhi — upcoming matches neeche hain
             </div>
           )}
 
@@ -166,7 +224,7 @@ export default function Home() {
         <div className="flex items-center gap-8 animate-[marquee_20s_linear_infinite] whitespace-nowrap w-max">
           {[...FEATURES, ...FEATURES].map((f, i) => (
             <div key={i} className="flex items-center gap-2 text-zinc-500 text-xs font-medium">
-              <span>{f.icon}</span>
+              <span className="text-green-500/70">●</span>
               <span>{f.label}</span>
               <span className="text-zinc-700 ml-4">·</span>
             </div>
@@ -191,7 +249,7 @@ export default function Home() {
         {/* Empty */}
         {!loading && matches.length === 0 && (
           <div className="flex flex-col items-center justify-center py-32 gap-6">
-            <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-green-500/10 to-emerald-500/5 border border-green-500/10 flex items-center justify-center text-5xl">🏏</div>
+            <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-green-500/10 to-emerald-500/5 border border-green-500/10 flex items-center justify-center"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg></div>
             <div className="text-center">
               <p className="text-white font-bold text-xl">Koi match schedule nahi</p>
               <p className="text-zinc-600 text-sm mt-1.5">Admin se match add karwao — phir yahan dikhega</p>
@@ -237,26 +295,55 @@ export default function Home() {
                   <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-red-500 via-red-400 to-transparent" />
 
                   <div className="relative p-5 flex flex-col gap-4">
-                    {/* Top row */}
-                    <div className="flex items-start justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="flex items-center gap-1.5 text-[10px] bg-red-500/15 text-red-400 border border-red-500/25 px-2.5 py-1 rounded-full font-bold uppercase tracking-wide">
-                          <span className="w-1.5 h-1.5 bg-red-400 rounded-full animate-pulse" />LIVE
-                        </span>
-                      </div>
-                      <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-red-500/20 to-red-600/5 border border-red-500/15 flex items-center justify-center text-xl">
-                        🏏
+                    {/* Top row: LIVE badge + venue */}
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-[10px] bg-red-500/15 text-red-400 border border-red-500/25 px-2.5 py-1 rounded-full font-bold uppercase tracking-wide">
+                        <span className="w-1.5 h-1.5 bg-red-400 rounded-full animate-pulse" />LIVE
+                      </span>
+                      <div className="flex items-center gap-1 text-zinc-600 text-[10px]">
+                        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
+                        <span className="truncate max-w-[120px]">{match.venue}</span>
                       </div>
                     </div>
 
-                    {/* Match info */}
-                    <div className="flex flex-col gap-1.5">
-                      <h3 className="text-white font-bold text-lg leading-tight group-hover:text-green-100 transition-colors">{match.title}</h3>
-                      <div className="flex items-center gap-1.5 text-zinc-500 text-xs">
-                        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
-                        {match.venue}
-                      </div>
-                    </div>
+                    {/* ── IPL-style Team vs Team Scorecard ── */}
+                    {(() => {
+                      const teams = parseTeams(match.title);
+                      if (!teams) return (
+                        <h3 className="text-white font-bold text-lg leading-tight">{match.title}</h3>
+                      );
+                      return (
+                        <div className="flex flex-col gap-3">
+                          {/* Team row */}
+                          <div className="flex items-center justify-between gap-2">
+                            {/* Team 1 */}
+                            <div className="flex flex-col items-center gap-1 flex-1">
+                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500/20 to-blue-600/5 border border-blue-500/20 flex items-center justify-center">
+                                <span className="text-blue-300 font-black text-sm"><TeamAbbr name={teams.t1} /></span>
+                              </div>
+                              <span className="text-white font-bold text-xs text-center leading-tight">{teams.t1}</span>
+                            </div>
+
+                            {/* VS divider */}
+                            <div className="flex flex-col items-center gap-0.5 px-2">
+                              <span className="text-zinc-600 text-[10px] font-bold uppercase tracking-widest">vs</span>
+                              <div className="w-px h-6 bg-white/10" />
+                            </div>
+
+                            {/* Team 2 */}
+                            <div className="flex flex-col items-center gap-1 flex-1">
+                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-yellow-500/20 to-yellow-600/5 border border-yellow-500/20 flex items-center justify-center">
+                                <span className="text-yellow-300 font-black text-sm"><TeamAbbr name={teams.t2} /></span>
+                              </div>
+                              <span className="text-white font-bold text-xs text-center leading-tight">{teams.t2}</span>
+                            </div>
+                          </div>
+
+                          {/* Live Score Strip */}
+                          <LiveScoreStrip matchId={match.id} />
+                        </div>
+                      );
+                    })()}
 
                     {/* Watch button */}
                     <div className="flex items-center justify-between pt-1 border-t border-white/[0.05]">
@@ -278,7 +365,7 @@ export default function Home() {
         {upcomingMatches.length > 0 && (
           <section className="flex flex-col gap-5">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/15 flex items-center justify-center text-sm">🕐</div>
+              <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/15 flex items-center justify-center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
               <div>
                 <h2 className="text-white font-bold text-lg leading-none">Upcoming Matches</h2>
                 <p className="text-zinc-600 text-xs mt-0.5">Jaldi aane wale matches</p>
@@ -295,10 +382,21 @@ export default function Home() {
                   <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-gradient-to-b from-yellow-500/60 to-yellow-500/10 rounded-l-2xl" />
                   <div className="pl-4 sm:pl-5 pr-3 sm:pr-4 py-3.5 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-yellow-500/8 border border-yellow-500/15 flex items-center justify-center text-base sm:text-lg flex-shrink-0">🏏</div>
+                      <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-yellow-500/8 border border-yellow-500/15 flex items-center justify-center flex-shrink-0"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <span className="text-[10px] text-yellow-400 font-semibold uppercase tracking-wide">#{i + 1} Upcoming</span>
-                        <p className="text-white font-semibold text-sm truncate">{match.title}</p>
+                        {(() => {
+                          const teams = parseTeams(match.title);
+                          return teams ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-white font-bold text-sm">{teams.t1}</span>
+                              <span className="text-zinc-600 text-xs font-bold">vs</span>
+                              <span className="text-white font-bold text-sm">{teams.t2}</span>
+                            </div>
+                          ) : (
+                            <p className="text-white font-semibold text-sm truncate">{match.title}</p>
+                          );
+                        })()}
                         <p className="text-zinc-600 text-xs flex items-center gap-1 truncate">
                           <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
                           {match.venue}
@@ -322,7 +420,7 @@ export default function Home() {
         {completedMatches.length > 0 && (
           <section className="flex flex-col gap-5">
             <div className="flex items-center gap-3">
-              <div className="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700/50 flex items-center justify-center text-sm">✅</div>
+              <div className="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700/50 flex items-center justify-center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg></div>
               <div>
                 <h2 className="text-zinc-400 font-bold text-lg leading-none">Completed</h2>
                 <p className="text-zinc-700 text-xs mt-0.5">Pichle matches</p>
@@ -336,9 +434,20 @@ export default function Home() {
                   onClick={() => goToMatch(match.id)}
                   className="cursor-pointer group rounded-2xl border border-white/[0.04] hover:border-white/[0.08] bg-white/[0.015] hover:bg-white/[0.03] transition-all duration-200 p-4 flex items-center gap-3 opacity-55 hover:opacity-80"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-zinc-800/60 flex items-center justify-center text-lg flex-shrink-0 grayscale">🏏</div>
+                  <div className="w-10 h-10 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0 grayscale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg></div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
+                    {(() => {
+                      const teams = parseTeams(match.title);
+                      return teams ? (
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-zinc-300 font-semibold text-sm">{teams.t1}</span>
+                          <span className="text-zinc-600 text-xs">vs</span>
+                          <span className="text-zinc-300 font-semibold text-sm">{teams.t2}</span>
+                        </div>
+                      ) : (
+                        <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
+                      );
+                    })()}
                     <p className="text-zinc-700 text-xs truncate">{match.venue}</p>
                   </div>
                   <svg className="group-hover:translate-x-0.5 transition-transform flex-shrink-0" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
@@ -353,20 +462,20 @@ export default function Home() {
           <section className="rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-transparent overflow-hidden">
             <div className="p-6 sm:p-8 flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
-                <h2 className="text-white font-bold text-xl">Kyun CricketLive? 🏏</h2>
+                <h2 className="text-white font-bold text-xl">Kyun CricketLive?</h2>
                 <p className="text-zinc-500 text-sm">Sabse best cricket streaming experience</p>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {[
-                  { icon: '⚡', title: 'Zero Lag', desc: 'Ultra-low latency live stream' },
-                  { icon: '📱', title: 'Har Device', desc: 'Mobile, tablet, desktop' },
-                  { icon: '🎥', title: 'Multi-Camera', desc: 'Alag angles se dekho' },
-                  { icon: '📊', title: 'Live Score', desc: 'Ball-by-ball updates' },
-                  { icon: '💬', title: 'Live Chat', desc: 'Fans ke saath baat karo' },
-                  { icon: '🔒', title: 'Secure', desc: 'Safe & private platform' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>, title: 'Zero Lag', desc: 'Ultra-low latency live stream' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>, title: 'Har Device', desc: 'Mobile, tablet, desktop' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><path d="M15 10l4.553-2.069A1 1 0 0 1 21 8.82v6.36a1 1 0 0 1-1.447.89L15 14"/><rect x="1" y="6" width="15" height="12" rx="2"/></svg>, title: 'Multi-Camera', desc: 'Alag angles se dekho' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>, title: 'Live Score', desc: 'Ball-by-ball updates' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>, title: 'Live Chat', desc: 'Fans ke saath baat karo' },
+                  { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>, title: 'Secure', desc: 'Safe & private platform' },
                 ].map(({ icon, title, desc }) => (
                   <div key={title} className="flex flex-col gap-2 bg-white/[0.03] hover:bg-white/[0.05] border border-white/[0.05] rounded-2xl p-4 transition-colors">
-                    <span className="text-2xl">{icon}</span>
+                    <span>{icon}</span>
                     <div>
                       <p className="text-white font-semibold text-sm">{title}</p>
                       <p className="text-zinc-600 text-xs mt-0.5">{desc}</p>
@@ -384,10 +493,12 @@ export default function Home() {
       <footer className="border-t border-white/[0.05] mt-4">
         <div className="max-w-6xl mx-auto px-4 sm:px-5 py-6 sm:py-8 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 bg-gradient-to-br from-green-400 to-emerald-600 rounded-lg flex items-center justify-center text-xs">🏏</div>
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center">
+              <CricketLogo size={36} />
+            </div>
             <span className="text-zinc-500 text-sm font-medium">CricketLive</span>
           </div>
-          <p className="text-zinc-700 text-xs">© 2025 CricketLive · Made with ❤️ for cricket fans</p>
+          <p className="text-zinc-700 text-xs">© 2025 CricketLive · Made with love for cricket fans</p>
           <div className="flex items-center gap-4">
             {['Live', 'Scores', 'Chat'].map((l) => (
               <span key={l} className="text-zinc-700 hover:text-zinc-400 text-xs cursor-pointer transition-colors">{l}</span>

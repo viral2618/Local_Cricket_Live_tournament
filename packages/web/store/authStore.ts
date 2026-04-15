@@ -30,11 +30,7 @@ export const useAuthStore = create<AuthStore>()(
       isAuthenticated: () => {
         const { token, tokenExpiry } = get();
         if (!token || !tokenExpiry) return false;
-        if (Date.now() > tokenExpiry) {
-          set({ token: null, user: null, tokenExpiry: null });
-          return false;
-        }
-        return true;
+        return Date.now() <= tokenExpiry;
       },
       setHasHydrated: (val) => set({ _hasHydrated: val }),
     }),

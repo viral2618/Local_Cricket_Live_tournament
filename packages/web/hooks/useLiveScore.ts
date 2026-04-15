@@ -12,6 +12,7 @@ export interface MatchScore {
   lastBalls: string[]; crr: number; rrr: number;
   partnership: number; partnershipBalls: number; last5OversRuns: number;
   lastWicket: string; tossInfo: string;
+  seq: number;
 }
 
 // Shared socket per matchId — ref counted, safe disconnect
