@@ -184,6 +184,10 @@ io.on('connection', (socket) => {
   socket.on('score:update', ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
     const current = getScore(matchId);
     const updated = { ...current, ...score };
+    // Increment seq if lastBalls changed — triggers overlay on clients
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
+      updated.seq = (current.seq ?? 0) + 1;
+    }
     // Auto calculate CRR
     if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
     // Auto calculate RRR
