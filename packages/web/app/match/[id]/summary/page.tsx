@@ -147,7 +147,7 @@ export default function SummaryPage() {
         <div className="w-8" />
       </nav>
 
-      <div className="max-w-4xl w-full mx-auto px-4 md:px-6 py-6 flex flex-col gap-5">
+      <div className="max-w-4xl w-full mx-auto px-3 sm:px-4 md:px-6 py-5 sm:py-6 flex flex-col gap-4 sm:gap-5">
 
         {/* ── HERO CARD ── */}
         <div className="relative rounded-3xl overflow-hidden border border-white/[0.06]" style={{ background: 'linear-gradient(135deg, #0d1f12 0%, #0a0a14 50%, #0d1220 100%)' }}>
@@ -174,8 +174,8 @@ export default function SummaryPage() {
               <div className="flex flex-col gap-1">
                 <span className="text-zinc-400 text-sm font-medium">{summary.score.battingTeam}</span>
                 <div className="flex items-baseline gap-2">
-                  <span className="text-white font-black" style={{ fontSize: 52, lineHeight: 1 }}>
-                    {summary.score.runs}<span className="text-zinc-600 font-bold text-3xl">/{summary.score.wickets}</span>
+                  <span className="text-white font-black" style={{ fontSize: 'clamp(32px, 8vw, 52px)', lineHeight: 1 }}>
+                    {summary.score.runs}<span className="text-zinc-600 font-bold text-2xl sm:text-3xl">/{summary.score.wickets}</span>
                   </span>
                 </div>
                 <span className="text-zinc-500 text-sm">({summary.score.overs}/{summary.score.totalOvers} ov)</span>
@@ -223,14 +223,14 @@ export default function SummaryPage() {
         )}
 
         {/* ── STATS ROW ── */}
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {[
             { count: fours.length, label: 'FOURS', color: '#60a5fa', bg: 'rgba(96,165,250,0.08)', border: 'rgba(96,165,250,0.15)' },
             { count: sixes.length, label: 'SIXES', color: '#22c55e', bg: 'rgba(34,197,94,0.08)', border: 'rgba(34,197,94,0.15)' },
             { count: wickets.length, label: 'WICKETS', color: '#f87171', bg: 'rgba(248,113,113,0.08)', border: 'rgba(248,113,113,0.15)' },
           ].map(({ count, label, color, bg, border }) => (
-            <div key={label} className="rounded-2xl px-3 py-4 flex flex-col items-center gap-1" style={{ background: bg, border: `1px solid ${border}` }}>
-              <span className="font-black text-4xl leading-none" style={{ color }}>{count}</span>
+            <div key={label} className="rounded-2xl px-2 sm:px-3 py-3 sm:py-4 flex flex-col items-center gap-1" style={{ background: bg, border: `1px solid ${border}` }}>
+              <span className="font-black text-3xl sm:text-4xl leading-none" style={{ color }}>{count}</span>
               <span className="text-xs font-bold tracking-widest mt-1" style={{ color }}>{label}</span>
             </div>
           ))}

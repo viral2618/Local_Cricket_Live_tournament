@@ -147,13 +147,13 @@ export default function WatchPage() {
       </nav>
 
       {/* ── Main Content ── */}
-      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto">
+      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto overflow-hidden">
 
         {/* ── Left: Video + Score ── */}
         <div className="flex-1 flex flex-col min-w-0">
 
           {/* Match title bar */}
-          <div className="px-4 md:px-5 pt-4 pb-3 flex items-center justify-between">
+          <div className="px-3 sm:px-4 md:px-5 pt-3 sm:pt-4 pb-2 sm:pb-3 flex items-center justify-between">
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-2">
                 {hasRealStream && (
@@ -164,7 +164,7 @@ export default function WatchPage() {
                 {!hasRealStream && (
                   <span className="text-[10px] bg-yellow-500/15 text-yellow-400 border border-yellow-500/20 px-2 py-0.5 rounded font-semibold">DEMO</span>
                 )}
-                <h1 className="text-white font-bold text-lg leading-none">{match?.title || 'Live Match'}</h1>
+                <h1 className="text-white font-bold text-base sm:text-lg leading-none">{match?.title || 'Live Match'}</h1>
               </div>
               {match?.venue && (
                 <p className="text-zinc-500 text-xs flex items-center gap-1 mt-0.5">
@@ -182,7 +182,7 @@ export default function WatchPage() {
           </div>
 
           {/* Video Player */}
-          <div className="px-4 md:px-5">
+          <div className="px-3 sm:px-4 md:px-5">
             {loading ? (
               <div className="w-full aspect-video bg-white/[0.03] border border-white/[0.06] rounded-2xl flex flex-col items-center justify-center gap-4">
                 <div className="relative w-14 h-14">
@@ -204,7 +204,7 @@ export default function WatchPage() {
           </div>
 
           {/* ScoreBar */}
-          <div className="px-4 md:px-5 mt-3">
+          <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3">
             <div className="rounded-2xl overflow-hidden border border-white/[0.06]">
               <ScoreBar matchId={id} />
             </div>
@@ -212,14 +212,14 @@ export default function WatchPage() {
 
           {/* Score History */}
           {score && (
-            <div className="px-4 md:px-5 mt-3">
+            <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3">
               <ScoreHistory matchId={id} />
             </div>
           )}
 
           {/* Match ended — Summary banner */}
           {matchEnded && (
-            <div className="px-4 md:px-5 mt-3">
+            <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3">
               <div className="relative overflow-hidden rounded-2xl border border-green-500/20 flex items-center justify-between gap-3 px-4 py-3.5" style={{ background: 'linear-gradient(135deg, rgba(34,197,94,0.08) 0%, rgba(0,0,0,0.2) 100%)' }}>
                 <div className="flex items-center gap-3">
                   <div className="w-9 h-9 rounded-xl bg-green-500/15 flex items-center justify-center flex-shrink-0">
@@ -243,7 +243,7 @@ export default function WatchPage() {
 
           {/* Match Report — shows after match ends */}
           {matchEnded && score && (
-            <div className="px-4 md:px-5 mt-3">
+            <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3">
               <MatchReport
                 score={score}
                 matchTitle={match?.title || 'Cricket Match'}
@@ -253,7 +253,7 @@ export default function WatchPage() {
           )}
 
           {/* Match meta strip */}
-          <div className="px-4 md:px-5 mt-3 mb-4">
+          <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3 mb-3 sm:mb-4">
             <div className="flex items-center gap-3 bg-white/[0.03] border border-white/[0.05] rounded-xl px-4 py-2.5">
               <div className="flex items-center gap-1.5">
                 <div className={`w-1.5 h-1.5 rounded-full animate-pulse ${hasRealStream ? 'bg-red-500' : 'bg-yellow-500'}`} />
@@ -273,7 +273,7 @@ export default function WatchPage() {
 
         {/* ── Right: Chat ── */}
         <div className={`w-full lg:w-[360px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06] flex flex-col ${showChat ? 'flex' : 'hidden lg:flex'}`}>
-          <div className="flex-1 p-4">
+          <div className="flex-1 p-3 sm:p-4 h-[400px] lg:h-auto overflow-hidden">
             {chatReady && <LiveChat matchId={id} onViewerCount={setViewerCount} />}
           </div>
         </div>

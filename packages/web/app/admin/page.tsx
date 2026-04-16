@@ -89,7 +89,7 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl, on
             value={editUrl}
             onChange={(e) => setEditUrl(e.target.value)}
             placeholder="https://youtube.com/watch?v=... ya HLS URL"
-            className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none focus:border-green-500/50 placeholder-zinc-600 min-w-0"
+            className="flex-1 bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-base sm:text-xs text-white font-mono outline-none focus:border-green-500/50 placeholder-zinc-600 min-w-0"
           />
           <button
             onClick={() => onUpdateUrl(editUrl)}
@@ -356,25 +356,25 @@ export default function AdminPage() {
                   value={mTitle}
                   onChange={(e) => setMTitle(e.target.value)}
                   required
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
                 <input
                   placeholder="Venue (e.g. Wankhede Stadium)"
                   value={mVenue}
                   onChange={(e) => setMVenue(e.target.value)}
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
                 <div className="flex flex-col sm:flex-row gap-3">
                   <input
                     type="datetime-local"
                     value={mDate}
                     onChange={(e) => setMDate(e.target.value)}
-                    className="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
+                    className="flex-1 bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white outline-none focus:border-green-500/50"
                   />
                   <select
                     value={mStatus}
                     onChange={(e) => setMStatus(e.target.value)}
-                    className="w-full sm:w-auto bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
+                    className="w-full sm:w-auto bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white outline-none focus:border-green-500/50"
                   >
                       <option value="live"> Live</option>
                         <option value="upcoming"> Upcoming</option>
@@ -407,7 +407,7 @@ export default function AdminPage() {
                       <p className="text-white font-medium truncate">{m.title}</p>
                       <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap gap-y-2">
                       <select
                         value={m.status}
                         onChange={(e) => updateMatchStatus(m.id, e.target.value)}
@@ -464,7 +464,7 @@ export default function AdminPage() {
                   value={sMatchId}
                   onChange={(e) => setSMatchId(e.target.value)}
                   required
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white outline-none focus:border-green-500/50"
                 >
                   <option value="">-- Select Match --</option>
                   {matches.map((m) => (
@@ -476,14 +476,14 @@ export default function AdminPage() {
                   value={sCamName}
                   onChange={(e) => setSCamName(e.target.value)}
                   required
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
                 <input
                   placeholder="Stream URL — YouTube Live URL ya HLS URL (e.g. https://youtube.com/watch?v=xxx)"
                   value={sHlsUrl}
                   onChange={(e) => setSHlsUrl(e.target.value)}
                   required
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white placeholder-zinc-500 outline-none focus:border-green-500/50"
                 />
                 <button
                   type="submit"
@@ -623,7 +623,7 @@ export default function AdminPage() {
               <select
                 value={selectedMatchForScore}
                 onChange={(e) => setSelectedMatchForScore(e.target.value)}
-                className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:border-green-500/50"
+                className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-2.5 text-base sm:text-sm text-white outline-none focus:border-green-500/50"
               >
                 <option value="">-- Match Select Karo --</option>
                 {matches.map((m) => (

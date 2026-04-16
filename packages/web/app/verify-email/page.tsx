@@ -153,7 +153,7 @@ function VerifyEmailContent() {
                     value={resendEmail}
                     onChange={(e) => setResendEmail(e.target.value)}
                     required
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-zinc-600 text-sm outline-none focus:border-green-500/50 transition-all"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-zinc-600 text-base sm:text-sm outline-none focus:border-green-500/50 transition-all"
                   />
                 </div>
                 <button

@@ -180,11 +180,11 @@ export default function HighlightsPage() {
         </div>
       </nav>
 
-      <div className="max-w-4xl w-full mx-auto px-4 md:px-6 py-6 flex flex-col gap-6">
+      <div className="max-w-4xl w-full mx-auto px-3 sm:px-4 md:px-6 py-5 sm:py-6 flex flex-col gap-5 sm:gap-6">
 
         {/* Match Header */}
         <div className="flex flex-col gap-1">
-          <h1 className="text-white font-bold text-2xl">{mounted ? (match?.title || 'Loading...') : 'Loading...'}</h1>
+          <h1 className="text-white font-bold text-xl sm:text-2xl">{mounted ? (match?.title || 'Loading...') : 'Loading...'}</h1>
           {match?.venue && (
             <p className="text-zinc-500 text-sm flex items-center gap-1.5">
               <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -205,7 +205,7 @@ export default function HighlightsPage() {
                     <span className="text-white font-bold text-lg">{score.battingTeam}</span>
                   </div>
                   <div className="flex items-baseline gap-2">
-                    <span className="text-white font-bold text-4xl">{score.runs}/{score.wickets}</span>
+                    <span className="text-white font-bold text-3xl sm:text-4xl">{score.runs}/{score.wickets}</span>
                     <span className="text-zinc-500 text-sm">({score.overs}/{score.totalOvers} ov)</span>
                   </div>
                   {score.target && (
@@ -285,7 +285,7 @@ export default function HighlightsPage() {
             )}
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
               <StatCard label="CRR" value={score.crr} sub="Current Run Rate" />
               {score.rrr > 0 && <StatCard label="RRR" value={score.rrr} sub="Required Run Rate" />}
               <StatCard
@@ -297,7 +297,7 @@ export default function HighlightsPage() {
             </div>
 
             {/* Highlights Summary Badges */}
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               <div className="bg-blue-500/10 border border-blue-500/20 rounded-2xl px-4 py-3 flex flex-col items-center gap-1">
                 <span className="text-blue-400 font-bold text-3xl">{fours.length}</span>
                 <span className="text-blue-300 text-xs font-semibold">FOURS</span>
