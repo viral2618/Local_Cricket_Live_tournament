@@ -88,10 +88,10 @@ export default function AuthPage() {
 
         {/* Logo */}
         <div className="flex items-center gap-3 relative z-10">
-          <div className="w-12 h-12 rounded-xl flex items-center justify-center">
+          <div className={`w-12 h-12 rounded-xl flex items-center justify-center ${isAdmin ? 'bg-yellow-500/15' : 'bg-green-500/10'}`}>
             {isAdmin
-              ? <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-              : <CricketLogo size={44} />
+              ? <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              : <CricketLogo size={40} />
             }
           </div>
           <div>
@@ -152,15 +152,15 @@ export default function AuthPage() {
       </div>
 
       {/* ── Right Auth Panel ── */}
-      <div className="flex-1 flex items-center justify-center p-6 overflow-y-auto">
-        <div className="w-full max-w-[420px] flex flex-col gap-6 py-8">
+      <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-y-auto min-h-screen lg:min-h-0">
+        <div className="w-full max-w-[420px] flex flex-col gap-5 sm:gap-6 py-6 sm:py-8">
 
           {/* Mobile logo */}
           <div className="flex lg:hidden items-center gap-2 justify-center mb-2">
-            <div className="w-11 h-11 rounded-xl flex items-center justify-center">
+            <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${isAdmin ? 'bg-yellow-500/15' : 'bg-green-500/10'}`}>
               {isAdmin
-                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                : <CricketLogo size={42} />
+                ? <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                : <CricketLogo size={38} />
               }
             </div>
             <span className="text-white font-bold text-lg">CricketLive</span>
@@ -281,7 +281,7 @@ export default function AuthPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
-                  className={`w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-900 border text-white placeholder-zinc-600 text-sm outline-none transition-all ${
+                  className={`w-full pl-10 pr-4 py-3 rounded-xl bg-zinc-900 border text-white placeholder-zinc-600 text-base sm:text-sm outline-none transition-all ${
                     isAdmin ? 'border-zinc-700 focus:border-yellow-500/50' : 'border-zinc-700 focus:border-green-500/50'
                   }`}
                 />
@@ -306,7 +306,7 @@ export default function AuthPage() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
-                  className={`w-full pl-10 pr-12 py-3 rounded-xl bg-zinc-900 border text-white placeholder-zinc-600 text-sm outline-none transition-all ${
+                  className={`w-full pl-10 pr-12 py-3 rounded-xl bg-zinc-900 border text-white placeholder-zinc-600 text-base sm:text-sm outline-none transition-all ${
                     isAdmin ? 'border-zinc-700 focus:border-yellow-500/50' : 'border-zinc-700 focus:border-green-500/50'
                   }`}
                 />

@@ -1,96 +1,143 @@
+'use client';
+
 export default function CricketLogo({ size = 40 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="218 36 234 268" role="img" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <clipPath id="hexClip">
-          <polygon points="340,40 460,105 460,235 340,300 220,235 220,105"/>
-        </clipPath>
-      </defs>
-
-      <polygon points="340,46 458,109 458,235 340,298 222,235 222,109" fill="#1a0a00" opacity="0.18"/>
-      <polygon points="340,40 455,103 455,229 340,292 225,229 225,103" fill="#0D1B2A"/>
-      <polygon points="340,52 444,110 444,226 340,284 236,226 236,110" fill="#0F2A44"/>
-      <polygon points="340,40 455,103 455,229 340,292 225,229 225,103" fill="none" stroke="#D4AF37" strokeWidth="3.5"/>
-      <polygon points="340,48 449,108 449,224 340,284 231,224 231,108" fill="none" stroke="#D4AF37" strokeWidth="1" opacity="0.5"/>
-
-      {/* Left bat */}
-      <g transform="rotate(-30, 270, 170)">
-        <rect x="262" y="68" width="16" height="58" rx="6" fill="#8B6410"/>
-        <rect x="265" y="72" width="10" height="50" rx="3" fill="#C49020" opacity="0.5"/>
-        <line x1="264" y1="80" x2="276" y2="80" stroke="#5a3e10" strokeWidth="2"/>
-        <line x1="264" y1="90" x2="276" y2="90" stroke="#5a3e10" strokeWidth="2"/>
-        <line x1="264" y1="100" x2="276" y2="100" stroke="#5a3e10" strokeWidth="2"/>
-        <rect x="253" y="124" width="34" height="118" rx="8" fill="#C8922A"/>
-        <rect x="257" y="128" width="26" height="110" rx="5" fill="#E8C060" opacity="0.4"/>
-        <line x1="270" y1="132" x2="270" y2="238" stroke="#A87020" strokeWidth="2.5"/>
-        <ellipse cx="270" cy="242" rx="17" ry="8" fill="#B07828"/>
-      </g>
-
-      {/* Right bat */}
-      <g transform="rotate(30, 410, 170)">
-        <rect x="402" y="68" width="16" height="58" rx="6" fill="#8B6410"/>
-        <rect x="405" y="72" width="10" height="50" rx="3" fill="#C49020" opacity="0.5"/>
-        <line x1="404" y1="80" x2="416" y2="80" stroke="#5a3e10" strokeWidth="2"/>
-        <line x1="404" y1="90" x2="416" y2="90" stroke="#5a3e10" strokeWidth="2"/>
-        <line x1="404" y1="100" x2="416" y2="100" stroke="#5a3e10" strokeWidth="2"/>
-        <rect x="393" y="124" width="34" height="118" rx="8" fill="#C8922A"/>
-        <rect x="397" y="128" width="26" height="110" rx="5" fill="#E8C060" opacity="0.4"/>
-        <line x1="410" y1="132" x2="410" y2="238" stroke="#A87020" strokeWidth="2.5"/>
-        <ellipse cx="410" cy="242" rx="17" ry="8" fill="#B07828"/>
-      </g>
-
-      {/* Ball */}
-      <circle cx="340" cy="180" r="52" fill="#CC1A00"/>
-      <circle cx="340" cy="180" r="52" fill="none" stroke="#991100" strokeWidth="2"/>
-      <path d="M 296 165 Q 318 148 340 180 Q 362 212 384 195" fill="none" stroke="#FFD700" strokeWidth="2.5" strokeLinecap="round"/>
-      <path d="M 296 195 Q 318 212 340 180 Q 362 148 384 165" fill="none" stroke="#FFD700" strokeWidth="2.5" strokeLinecap="round"/>
-
-      {/* Seam dots top */}
-      <circle cx="305" cy="165" r="1.8" fill="#FFD700"/>
-      <circle cx="315" cy="158" r="1.8" fill="#FFD700"/>
-      <circle cx="325" cy="154" r="1.8" fill="#FFD700"/>
-      <circle cx="335" cy="155" r="1.8" fill="#FFD700"/>
-      <circle cx="345" cy="165" r="1.8" fill="#FFD700"/>
-      <circle cx="355" cy="175" r="1.8" fill="#FFD700"/>
-      <circle cx="365" cy="182" r="1.8" fill="#FFD700"/>
-      <circle cx="375" cy="186" r="1.8" fill="#FFD700"/>
-
-      {/* Seam dots bottom */}
-      <circle cx="305" cy="195" r="1.8" fill="#FFD700"/>
-      <circle cx="315" cy="202" r="1.8" fill="#FFD700"/>
-      <circle cx="325" cy="206" r="1.8" fill="#FFD700"/>
-      <circle cx="335" cy="205" r="1.8" fill="#FFD700"/>
-      <circle cx="345" cy="195" r="1.8" fill="#FFD700"/>
-      <circle cx="355" cy="185" r="1.8" fill="#FFD700"/>
-      <circle cx="365" cy="178" r="1.8" fill="#FFD700"/>
-      <circle cx="375" cy="174" r="1.8" fill="#FFD700"/>
-
-      <ellipse cx="322" cy="157" rx="14" ry="9" fill="white" opacity="0.20" transform="rotate(-15 322 157)"/>
-
-      {/* Stars */}
-      <polygon points="260,72 263,82 273,82 265,88 268,98 260,92 252,98 255,88 247,82 257,82" fill="#D4AF37" opacity="0.85"/>
-      <polygon points="420,72 423,82 433,82 425,88 428,98 420,92 412,98 415,88 407,82 417,82" fill="#D4AF37" opacity="0.85"/>
-
-      <line x1="160" y1="316" x2="520" y2="316" stroke="#D4AF37" strokeWidth="1.5" opacity="0.6"/>
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      {/* Background circle */}
+      <circle cx="32" cy="32" r="30" fill="url(#bgGrad)" />
+      
+      {/* Motion lines - colorful streaks */}
+      <path d="M 8 20 Q 15 18 22 20" stroke="url(#streak1)" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
+      <path d="M 10 28 Q 18 26 26 28" stroke="url(#streak2)" strokeWidth="2.5" strokeLinecap="round" opacity="0.8" />
+      <path d="M 6 36 Q 16 34 26 36" stroke="url(#streak3)" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
+      <path d="M 38 18 Q 46 16 54 18" stroke="url(#streak4)" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
+      <path d="M 40 26 Q 48 24 56 26" stroke="url(#streak5)" strokeWidth="2.5" strokeLinecap="round" opacity="0.8" />
+      <path d="M 42 34 Q 50 32 58 34" stroke="url(#streak6)" strokeWidth="2" strokeLinecap="round" opacity="0.7" />
 
       {/* Stumps */}
-      <rect x="316" y="260" width="7" height="44" rx="2" fill="#F0ECD8" stroke="#C8A830" strokeWidth="1"/>
-      <rect x="329" y="260" width="7" height="44" rx="2" fill="#F0ECD8" stroke="#C8A830" strokeWidth="1"/>
-      <rect x="342" y="260" width="7" height="44" rx="2" fill="#F0ECD8" stroke="#C8A830" strokeWidth="1"/>
-      <rect x="313" y="256" width="14" height="6" rx="3" fill="#F5C030"/>
-      <rect x="326" y="256" width="16" height="6" rx="3" fill="#F5C030"/>
+      <rect x="14" y="44" width="3" height="12" rx="1.5" fill="url(#stumpGrad)" />
+      <rect x="18" y="44" width="3" height="12" rx="1.5" fill="url(#stumpGrad)" />
+      <rect x="22" y="44" width="3" height="12" rx="1.5" fill="url(#stumpGrad)" />
+      {/* Bails */}
+      <rect x="13" y="42" width="6" height="2" rx="1" fill="#fbbf24" />
+      <rect x="19" y="42" width="7" height="2" rx="1" fill="#fbbf24" />
 
-      {/* Text */}
-      <text x="340" y="368" fontFamily="'Arial Black', Impact, sans-serif" fontWeight="900" fontSize="68" fill="#FFFFFF" textAnchor="middle">PITCH</text>
-      <rect x="222" y="376" width="236" height="5" rx="2.5" fill="#D4AF37"/>
-      <text x="340" y="408" fontFamily="Arial, sans-serif" fontWeight="700" fontSize="16" fill="#D4AF37" textAnchor="middle" letterSpacing="8">CRICKET</text>
-      <text x="340" y="435" fontFamily="Arial, sans-serif" fontWeight="400" fontSize="11" fill="#8AACCC" textAnchor="middle" letterSpacing="3">LIVE  ·  SCORES  ·  STATS</text>
+      {/* Player silhouette - batting stance */}
+      <g transform="translate(28, 20)">
+        {/* Head - helmet */}
+        <ellipse cx="0" cy="0" rx="4.5" ry="5" fill="url(#helmetGrad)" />
+        <path d="M -3 -1 L 3 -1" stroke="#1e293b" strokeWidth="1.5" strokeLinecap="round" />
+        
+        {/* Body */}
+        <ellipse cx="0" cy="10" rx="5" ry="8" fill="url(#jerseyGrad)" />
+        
+        {/* Bat - raised */}
+        <rect x="-2" y="-8" width="3" height="18" rx="1.5" fill="url(#batGrad)" transform="rotate(-35 -2 -8)" />
+        <rect x="-1.5" y="-7" width="2" height="15" rx="1" fill="#e8c46a" opacity="0.4" transform="rotate(-35 -1.5 -7)" />
+        
+        {/* Arms */}
+        <path d="M -4 6 Q -8 2 -6 -2" stroke="url(#armGrad)" strokeWidth="3" strokeLinecap="round" />
+        <path d="M 4 8 Q 8 4 6 0" stroke="url(#armGrad)" strokeWidth="3" strokeLinecap="round" />
+        
+        {/* Legs - dynamic stance */}
+        <path d="M -2 18 L -6 28 L -8 32" stroke="url(#legGrad)" strokeWidth="3.5" strokeLinecap="round" />
+        <path d="M 2 18 L 4 26 L 2 32" stroke="url(#legGrad)" strokeWidth="3.5" strokeLinecap="round" />
+        
+        {/* Pads */}
+        <rect x="-10" y="26" width="4" height="8" rx="2" fill="#f1f5f9" opacity="0.9" />
+        <rect x="0" y="24" width="4" height="8" rx="2" fill="#f1f5f9" opacity="0.9" />
+      </g>
 
-      {/* Decorative dots */}
-      <circle cx="205" cy="390" r="4" fill="#D4AF37"/>
-      <circle cx="196" cy="390" r="2.5" fill="#D4AF37" opacity="0.5"/>
-      <circle cx="475" cy="390" r="4" fill="#D4AF37"/>
-      <circle cx="484" cy="390" r="2.5" fill="#D4AF37" opacity="0.5"/>
+      {/* Ball - in motion */}
+      <circle cx="48" cy="38" r="4" fill="url(#ballGrad)" />
+      <path d="M 45 36 Q 48 34 51 36" stroke="white" strokeWidth="0.8" opacity="0.9" />
+      <path d="M 45 40 Q 48 42 51 40" stroke="white" strokeWidth="0.8" opacity="0.9" />
+      
+      {/* Ball motion trail */}
+      <circle cx="44" cy="36" r="2" fill="#ef4444" opacity="0.3" />
+      <circle cx="40" cy="34" r="1.5" fill="#ef4444" opacity="0.2" />
+
+      {/* Energy dots */}
+      <circle cx="12" cy="24" r="1.5" fill="#fbbf24" opacity="0.8" />
+      <circle cx="52" cy="22" r="1.5" fill="#f97316" opacity="0.8" />
+      <circle cx="16" cy="40" r="1" fill="#22c55e" opacity="0.7" />
+      <circle cx="50" cy="42" r="1" fill="#3b82f6" opacity="0.7" />
+
+      {/* Gradients */}
+      <defs>
+        <radialGradient id="bgGrad" cx="50%" cy="40%">
+          <stop offset="0%" stopColor="#1e293b" />
+          <stop offset="100%" stopColor="#0f172a" />
+        </radialGradient>
+        
+        <linearGradient id="streak1" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#3b82f6" stopOpacity="0" />
+          <stop offset="50%" stopColor="#3b82f6" />
+          <stop offset="100%" stopColor="#3b82f6" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="streak2" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#f97316" stopOpacity="0" />
+          <stop offset="50%" stopColor="#f97316" />
+          <stop offset="100%" stopColor="#f97316" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="streak3" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#22c55e" stopOpacity="0" />
+          <stop offset="50%" stopColor="#22c55e" />
+          <stop offset="100%" stopColor="#22c55e" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="streak4" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#ec4899" stopOpacity="0" />
+          <stop offset="50%" stopColor="#ec4899" />
+          <stop offset="100%" stopColor="#ec4899" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="streak5" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#fbbf24" stopOpacity="0" />
+          <stop offset="50%" stopColor="#fbbf24" />
+          <stop offset="100%" stopColor="#fbbf24" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="streak6" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="#8b5cf6" stopOpacity="0" />
+          <stop offset="50%" stopColor="#8b5cf6" />
+          <stop offset="100%" stopColor="#8b5cf6" stopOpacity="0" />
+        </linearGradient>
+
+        <linearGradient id="helmetGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1e3a8a" />
+          <stop offset="100%" stopColor="#1e293b" />
+        </linearGradient>
+        <linearGradient id="jerseyGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#3b82f6" />
+          <stop offset="50%" stopColor="#2563eb" />
+          <stop offset="100%" stopColor="#1e40af" />
+        </linearGradient>
+        <linearGradient id="batGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fbbf24" />
+          <stop offset="50%" stopColor="#d4a84b" />
+          <stop offset="100%" stopColor="#92400e" />
+        </linearGradient>
+        <linearGradient id="armGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#60a5fa" />
+          <stop offset="100%" stopColor="#3b82f6" />
+        </linearGradient>
+        <linearGradient id="legGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#1e40af" />
+          <stop offset="100%" stopColor="#1e293b" />
+        </linearGradient>
+        <radialGradient id="ballGrad">
+          <stop offset="0%" stopColor="#ef4444" />
+          <stop offset="100%" stopColor="#991b1b" />
+        </radialGradient>
+        <linearGradient id="stumpGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fef3c7" />
+          <stop offset="100%" stopColor="#d4a373" />
+        </linearGradient>
+      </defs>
     </svg>
   );
 }

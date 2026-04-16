@@ -117,7 +117,7 @@ export default function Home() {
 
       {/* ── Navbar ── */}
       <nav className="sticky top-0 z-50 border-b border-white/[0.06] bg-[#07070e]/75 backdrop-blur-2xl">
-        <div className="max-w-6xl mx-auto px-5 h-14 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-3 sm:px-5 h-14 flex items-center justify-between">
           {/* Logo */}
           <div className="flex items-center gap-3">
             <div className="relative">
@@ -135,7 +135,7 @@ export default function Home() {
           </div>
 
           {/* Right */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {user?.role === 'admin' && (
               <button onClick={() => router.push('/admin')}
                 className="flex items-center gap-1.5 text-xs bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 px-2.5 py-1.5 rounded-lg text-yellow-400 transition-all">
@@ -143,8 +143,8 @@ export default function Home() {
                 <span className="hidden xs:inline">Admin</span>
               </button>
             )}
-            <div className="flex items-center gap-2 bg-white/[0.05] border border-white/[0.08] rounded-xl px-2.5 py-1.5">
-              <div className="w-5 h-5 rounded-md bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-[10px] font-bold text-white">
+            <div className="flex items-center gap-2 bg-white/[0.05] border border-white/[0.08] rounded-xl px-2 sm:px-2.5 py-1.5">
+              <div className="w-5 h-5 rounded-md bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-[10px] font-bold text-white flex-shrink-0">
                 {user?.email[0].toUpperCase()}
               </div>
               <span className="text-zinc-400 text-xs hidden sm:block max-w-[100px] truncate">{user?.email.split('@')[0]}</span>
@@ -204,7 +204,7 @@ export default function Home() {
           )}
 
           {/* Stats */}
-          <div className="flex items-center gap-5 sm:gap-10 pt-1">
+          <div className="flex items-center gap-4 sm:gap-10 pt-1">
             {[
               { val: liveMatches.length.toString(), label: 'Live Now', color: 'text-red-400' },
               { val: upcomingMatches.length.toString(), label: 'Upcoming', color: 'text-yellow-400' },
@@ -220,7 +220,7 @@ export default function Home() {
       </div>
 
       {/* ── Feature Ticker Strip ── */}
-      <div className="border-b border-white/[0.05] bg-white/[0.02] py-3 overflow-hidden">
+      <div className="border-b border-white/[0.05] bg-white/[0.02] py-3 overflow-hidden select-none">
         <div className="flex items-center gap-8 animate-[marquee_20s_linear_infinite] whitespace-nowrap w-max">
           {[...FEATURES, ...FEATURES].map((f, i) => (
             <div key={i} className="flex items-center gap-2 text-zinc-500 text-xs font-medium">
@@ -450,7 +450,17 @@ export default function Home() {
                     })()}
                     <p className="text-zinc-700 text-xs truncate">{match.venue}</p>
                   </div>
-                  <svg className="group-hover:translate-x-0.5 transition-transform flex-shrink-0" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <a
+                      href={`/match/${match.id}/summary`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 transition-colors"
+                    >
+                      <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                      Reel
+                    </a>
+                    <svg className="group-hover:translate-x-0.5 transition-transform" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+                  </div>
                 </div>
               ))}
             </div>
@@ -465,7 +475,7 @@ export default function Home() {
                 <h2 className="text-white font-bold text-xl">Kyun CricketLive?</h2>
                 <p className="text-zinc-500 text-sm">Sabse best cricket streaming experience</p>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-3">
                 {[
                   { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>, title: 'Zero Lag', desc: 'Ultra-low latency live stream' },
                   { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>, title: 'Har Device', desc: 'Mobile, tablet, desktop' },

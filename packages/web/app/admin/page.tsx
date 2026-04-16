@@ -1,10 +1,11 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import CricketLogo from '@/components/CricketLogo';
 import ScoreControl from '@/components/ScoreControl';
+import { io, Socket } from 'socket.io-client';
 
 interface Match {
   id: string;
@@ -25,12 +26,13 @@ interface Stream {
   is_active: boolean;
 }
 
-function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: {
+function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl, onForceReload }: {
   stream: Stream;
   matchTitle: string;
   onToggle: () => void;
   onDelete: () => void;
   onUpdateUrl: (url: string) => void;
+  onForceReload: () => void;
 }) {
   const [editUrl, setEditUrl] = useState(s.hls_url);
 
@@ -63,6 +65,14 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl }: 
           </button>
           <button onClick={onDelete} className="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+          </button>
+          <button
+            onClick={onForceReload}
+            className="text-xs px-3 py-1 rounded-lg border border-orange-500/30 text-orange-400 hover:bg-orange-500/10 transition-colors flex items-center gap-1"
+            title="Saare viewers ka stream force reload karo"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            Reload All
           </button>
         </div>
       </div>
@@ -106,6 +116,13 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const socketRef = useRef<Socket | null>(null);
+
+  useEffect(() => {
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    socketRef.current = io(API, { transports: ['websocket'] });
+    return () => { socketRef.current?.disconnect(); };
+  }, []);
 
   // Match form
   const [mTitle, setMTitle] = useState('');
@@ -264,6 +281,13 @@ export default function AdminPage() {
     } catch (e: any) {
       setErr(e.message);
     }
+  }
+
+  function forceReloadStream(matchId: string) {
+    if (!socketRef.current) return;
+    socketRef.current.emit('join:match', matchId);
+    socketRef.current.emit('stream:reload', { matchId });
+    setMsg('Stream reload signal bheja — saare viewers ka player restart ho raha hai!');
   }
 
   if (!_hasHydrated) return null;
@@ -491,6 +515,7 @@ export default function AdminPage() {
                       onToggle={() => toggleStream(s.id, s.is_active)}
                       onDelete={() => deleteStream(s.id)}
                       onUpdateUrl={(url) => updateStreamUrl(s.id, url)}
+                      onForceReload={() => forceReloadStream(s.match_id)}
                     />
                   );
                 })

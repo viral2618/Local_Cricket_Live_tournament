@@ -11,6 +11,7 @@ export interface Stream {
 interface Props {
   streams: Stream[];
   scoreOverlay?: React.ReactNode;
+  reloadKey?: number;
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -45,7 +46,7 @@ function getYouTubeEmbedUrl(url: string): string {
   } catch { return ''; }
 }
 
-export default function VideoPlayer({ streams, scoreOverlay }: Props) {
+export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -144,9 +145,15 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
   }, [load, isMjpeg, isYT]);
 
   useEffect(() => {
-    if (isYT) { setStatus('playing'); } else { setStatus('loading'); }
-    setStreamEnded(false); setRetryCount(0);
-  }, [activeCam, isYT]);
+    if (reloadKey === undefined || reloadKey === 0) return;
+    // Force reload: destroy HLS and restart
+    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
+    if (videoRef.current) { videoRef.current.pause(); videoRef.current.src = ''; videoRef.current.load(); }
+    setStatus('loading');
+    setStreamEnded(false);
+    setTimeout(load, 800);
+  }, [reloadKey]); // eslint-disable-line
 
   useEffect(() => {
     if (videoRef.current) { videoRef.current.volume = volume; videoRef.current.muted = muted; }
@@ -346,10 +353,10 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
 
         {/* Score overlay — always render, independent of stream status */}
         {scoreOverlay && (
-          <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 5 }}>{scoreOverlay}</div>
+          <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 4 }}>{scoreOverlay}</div>
         )}
 
-        {/* Controls overlay — sirf non-YT */}
+        {/* Controls overlay — HLS/MJPEG */}
         {!isYT && (
         <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
 
@@ -414,6 +421,16 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
                   )}
                 </div>
 
+                {/* Go Live — force restart */}
+                <button
+                  onClick={(e) => { e.stopPropagation(); if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; } setStatus('loading'); setStreamEnded(false); setTimeout(load, 500); }}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold transition-colors backdrop-blur-sm"
+                  title="Stream reload karo"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                  Go Live
+                </button>
+
                 {/* PiP */}
                 {typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && (
                   <button
@@ -447,6 +464,34 @@ export default function VideoPlayer({ streams, scoreOverlay }: Props) {
             </div>
           </div>
         </div>
+        )}
+
+        {/* Controls overlay — YouTube: fullscreen + Go Live */}
+        {isYT && (
+          <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
+            <div className="pointer-events-auto px-4 pb-4 flex items-center justify-end gap-2">
+              {/* Go Live — reload iframe */}
+              <button
+                onClick={(e) => { e.stopPropagation(); if (iframeRef.current) { const src = iframeRef.current.src; iframeRef.current.src = ''; setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 300); } }}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold transition-colors backdrop-blur-sm"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+                Go Live
+              </button>
+              {/* Fullscreen */}
+              <button
+                onClick={toggleFullscreen}
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+                title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+              >
+                {isFullscreen ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                )}
+              </button>
+            </div>
+          </div>
         )}
       </div>
 

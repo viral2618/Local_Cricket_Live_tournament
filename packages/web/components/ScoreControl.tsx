@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useLiveScore, useScoreSocket, MatchScore } from '@/hooks/useLiveScore';
 
 const BALLS: Record<string, string> = {
@@ -52,11 +52,23 @@ interface Props { matchId: string; matchTitle: string; }
 export default function ScoreControl({ matchId, matchTitle }: Props) {
   const score = useLiveScore(matchId);
   const socketRef = useScoreSocket(matchId);
+  const [summaryReady, setSummaryReady] = useState(false);
   const [bowlerPrompt, setBowlerPrompt] = useState(false);
   const [newBowlerName, setNewBowlerName] = useState('');
   const [batterPrompt, setBatterPrompt] = useState(false);
   const [newBatterName, setNewBatterName] = useState('');
   const [matchOver, setMatchOver] = useState(false);
+  const [ytVideoId, setYtVideoId] = useState('');
+  const streamStartRef = useRef<number | null>(null);
+  const [streamStartSet, setStreamStartSet] = useState(false);
+
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket) return;
+    const handler = () => setSummaryReady(true);
+    socket.on('highlight:summary', handler);
+    return () => { socket.off('highlight:summary', handler); };
+  }, [socketRef.current]);
 
   // Sync matchOver from socket score on mount/reconnect
   useEffect(() => {
@@ -73,6 +85,23 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
       setMatchOver(false);
     }
   }, [score?.inning, score?.wickets, score?.overs, score?.totalOvers]);
+
+  function emitHighlight(type: '4' | '6' | 'W', batter: string) {
+    const ytSeconds = streamStartRef.current !== null ? Math.floor((Date.now() - streamStartRef.current) / 1000) : 0;
+    const label = type === 'W' ? `Wicket! ${batter}` : type === '6' ? `SIX by ${batter}` : `FOUR by ${batter}`;
+    socketRef.current?.emit('highlight:add', {
+      matchId,
+      highlight: {
+        id: `${Date.now()}`,
+        type,
+        label,
+        ytVideoId: ytVideoId.trim() || '',
+        ytSeconds,
+        batter,
+        created_at: new Date().toISOString(),
+      },
+    });
+  }
 
   function push(updated: MatchScore) {
     socketRef.current?.emit('score:update', { matchId, score: updated });
@@ -212,6 +241,11 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
     if (isWicket && !isMatchOver && !(isInningOver && score.inning === 1)) {
       setBatterPrompt(true);
     }
+
+    // Emit highlight for 4, 6, W
+    if (ball === '4' || ball === '6' || ball === 'W') {
+      emitHighlight(ball as '4' | '6' | 'W', score.batter1Name || 'Batter');
+    }
   }
 
   if (!score) return (
@@ -336,10 +370,53 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
           <p className="text-white font-semibold">{matchTitle}</p>
           <p className="text-zinc-500 text-xs">Koi bhi change karo — instantly live ho jaega</p>
         </div>
-        <button onClick={() => socketRef.current?.emit('score:reset', { matchId })}
-          className="text-xs text-red-400 border border-red-500/20 px-3 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
-          Reset
-        </button>
+        <div className="flex items-center gap-2">
+          {summaryReady && (
+            <a
+              href={`/match/${matchId}/summary`}
+              target="_blank"
+              rel="noreferrer"
+              className="text-xs text-green-400 border border-green-500/20 px-3 py-1.5 rounded-lg hover:bg-green-500/10 transition-colors flex items-center gap-1"
+            >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              Summary
+            </a>
+          )}
+          <button
+            onClick={() => {
+              if (!confirm(`Score reset karna chahte ho?\n\nYeh saare highlights ka summary card save kar dega aur score zero ho jaega.`)) return;
+              setSummaryReady(false);
+              socketRef.current?.emit('score:reset', { matchId, matchTitle });
+            }}
+            className="text-xs text-red-400 border border-red-500/20 px-3 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors"
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+
+      {/* YT Highlights Config */}
+      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-3">
+        <p className="text-zinc-400 text-xs uppercase tracking-widest">YT Highlights Tracker</p>
+        <div className="flex flex-col gap-2">
+          <input
+            value={ytVideoId}
+            onChange={(e) => setYtVideoId(e.target.value)}
+            placeholder="YouTube Video ID (e.g. dQw4w9WgXcQ)"
+            className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600 font-mono"
+          />
+          <button
+            onClick={() => { streamStartRef.current = Date.now(); setStreamStartSet(true); }}
+            className={`text-xs font-semibold px-4 py-2 rounded-lg transition-colors ${
+              streamStartSet
+                ? 'bg-green-500/20 border border-green-500/40 text-green-400'
+                : 'bg-blue-500 hover:bg-blue-400 text-white'
+            }`}
+          >
+            {streamStartSet ? '✓ Stream Start Time Set' : 'Mark Stream Start Time'}
+          </button>
+          {streamStartSet && <p className="text-zinc-500 text-xs">Ab 4/6/W press karne pe auto highlight save hoga</p>}
+        </div>
       </div>
 
       {/* Live Preview */}

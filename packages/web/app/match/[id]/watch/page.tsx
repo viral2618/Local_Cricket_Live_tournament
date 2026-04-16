@@ -15,15 +15,14 @@ import CricketLogo from '@/components/CricketLogo';
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
-  { key: 'test2', label: 'Demo Stream 2', hls_url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8' },
+  { key: 'test2', label: 'Demo Stream 2', hls_url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8' },
 ];
 
 interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
-
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { user } = useAuthStore();
+  const { user, _hasHydrated } = useAuthStore();
   const [streams, setStreams] = useState<Stream[]>([]);
   const [match, setMatch] = useState<Match | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,6 +30,8 @@ export default function WatchPage() {
   const [hasRealStream, setHasRealStream] = useState(false);
   const [chatReady, setChatReady] = useState(false);
   const [showChat, setShowChat] = useState(true);
+  const [streamReloadKey, setStreamReloadKey] = useState(0);
+
 
   useEffect(() => {
     Promise.all([
@@ -56,6 +57,18 @@ export default function WatchPage() {
         media.load();
       });
     };
+  }, [id]);
+
+  // stream:reload — admin ne force reload kiya
+  useEffect(() => {
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const { io } = require('socket.io-client');
+    const socket = io(API, { transports: ['websocket'] });
+    socket.on('connect', () => {
+      socket.emit('join:match', id);
+    });
+    socket.on('stream:reload', () => setStreamReloadKey((k) => k + 1));
+    return () => socket.disconnect();
   }, [id]);
 
   const score = useLiveScore(id);
@@ -85,8 +98,8 @@ export default function WatchPage() {
 
         {/* Center — match title */}
         <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2">
-          <div className="w-9 h-9 rounded-xl flex items-center justify-center">
-            <CricketLogo size={36} />
+          <div className="w-9 h-9 rounded-xl bg-green-500/10 flex items-center justify-center">
+            <CricketLogo size={34} />
           </div>
           <span className="text-white font-bold text-sm hidden sm:block truncate max-w-[200px]">
             {match?.title || 'CricketLive'}
@@ -107,7 +120,14 @@ export default function WatchPage() {
               <span className="text-red-400 text-xs font-bold tracking-wide">LIVE</span>
             </div>
           )}
-          {user?.role === 'admin' && (
+          <button
+            onClick={() => router.push(`/match/${id}/highlights`)}
+            className="flex items-center gap-1.5 bg-white/5 hover:bg-white/10 border border-white/[0.08] px-2.5 py-1.5 rounded-full transition-colors"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            <span className="text-white text-xs font-semibold hidden sm:block">Highlights</span>
+          </button>
+          {_hasHydrated && user?.role === 'admin' && (
             <button
               onClick={() => router.push('/admin')}
               className="w-8 h-8 rounded-lg bg-yellow-500/10 hover:bg-yellow-500/20 border border-yellow-500/20 flex items-center justify-center transition-colors"
@@ -178,6 +198,7 @@ export default function WatchPage() {
               <VideoPlayer
                 streams={streams}
                 scoreOverlay={<ScoreOverlay matchId={id} teamA={teamA} teamB={teamB} />}
+                reloadKey={streamReloadKey}
               />
             )}
           </div>
@@ -193,6 +214,30 @@ export default function WatchPage() {
           {score && (
             <div className="px-4 md:px-5 mt-3">
               <ScoreHistory matchId={id} />
+            </div>
+          )}
+
+          {/* Match ended — Summary banner */}
+          {matchEnded && (
+            <div className="px-4 md:px-5 mt-3">
+              <div className="relative overflow-hidden rounded-2xl border border-green-500/20 flex items-center justify-between gap-3 px-4 py-3.5" style={{ background: 'linear-gradient(135deg, rgba(34,197,94,0.08) 0%, rgba(0,0,0,0.2) 100%)' }}>
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-green-500/15 flex items-center justify-center flex-shrink-0">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-white font-bold text-sm">Match Summary Ready!</span>
+                    <span className="text-zinc-500 text-xs">Highlights reel aur match stats dekho</span>
+                  </div>
+                </div>
+                <button
+                  onClick={() => router.push(`/match/${id}/summary`)}
+                  className="flex items-center gap-1.5 bg-green-500 hover:bg-green-400 text-white text-xs font-bold px-3.5 py-2 rounded-xl transition-colors flex-shrink-0"
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  View
+                </button>
+              </div>
             </div>
           )}
 

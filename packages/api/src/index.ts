@@ -105,6 +105,32 @@ const defaultScore = (): MatchScore => ({
 const matchScores = new Map<string, MatchScore>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
+export interface Highlight {
+  id: string;
+  type: '4' | '6' | 'W';
+  label: string;
+  ytVideoId: string;
+  ytSeconds: number;
+  batter: string;
+  created_at: string;
+}
+
+export interface MatchSummary {
+  matchId: string;
+  matchTitle: string;
+  score: MatchScore;
+  highlights: Highlight[];
+  createdAt: string;
+}
+
+const matchHighlights = new Map<string, Highlight[]>();
+const matchSummaries = new Map<string, MatchSummary>();
+
+function getHighlights(matchId: string) {
+  if (!matchHighlights.has(matchId)) matchHighlights.set(matchId, []);
+  return matchHighlights.get(matchId)!;
+}
+
 function getScore(matchId: string) {
   if (!matchScores.has(matchId)) matchScores.set(matchId, defaultScore());
   return matchScores.get(matchId)!;
@@ -210,10 +236,47 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('score', score);
   });
 
-  // Admin — reset score for match
-  socket.on('score:reset', ({ matchId }: { matchId: string }) => {
+  // Admin — add highlight
+  socket.on('highlight:add', ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
+    const list = getHighlights(matchId);
+    list.push(highlight);
+    if (list.length > 100) list.shift();
+    io.to(`match:${matchId}`).emit('highlight:list', list);
+  });
+
+  socket.on('highlight:get', ({ matchId }: { matchId: string }) => {
+    socket.emit('highlight:list', getHighlights(matchId));
+  });
+
+  // Admin — reset score for match (saves summary snapshot first)
+  socket.on('score:reset', ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
+    const currentScore = getScore(matchId);
+    const currentHighlights = [...getHighlights(matchId)];
+    if (currentHighlights.length > 0 || currentScore.runs > 0) {
+      const summary: MatchSummary = {
+        matchId,
+        matchTitle: matchTitle || 'Match',
+        score: { ...currentScore },
+        highlights: currentHighlights,
+        createdAt: new Date().toISOString(),
+      };
+      matchSummaries.set(matchId, summary);
+      io.to(`match:${matchId}`).emit('highlight:summary', summary);
+    }
+    matchHighlights.set(matchId, []);
     matchScores.set(matchId, defaultScore());
     io.to(`match:${matchId}`).emit('score', getScore(matchId));
+    io.to(`match:${matchId}`).emit('highlight:list', []);
+  });
+
+  socket.on('highlight:summary:get', ({ matchId }: { matchId: string }) => {
+    const summary = matchSummaries.get(matchId);
+    if (summary) socket.emit('highlight:summary', summary);
+  });
+
+  // Admin — force reload stream for all viewers
+  socket.on('stream:reload', ({ matchId }: { matchId: string }) => {
+    io.to(`match:${matchId}`).emit('stream:reload');
   });
 
   socket.on('disconnect', () => {
