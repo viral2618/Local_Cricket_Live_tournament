@@ -63,7 +63,7 @@ CREATE TABLE deliveries (
 -- Camera Streams
 CREATE TABLE streams (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  match_id UUID REFERENCES matches(id),
+  match_id UUID REFERENCES matches(id) ON DELETE CASCADE,
   camera_name VARCHAR(50),
   rtmp_key VARCHAR(100),
   hls_url TEXT,
