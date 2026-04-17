@@ -4,12 +4,31 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
-// GET /api/matches
-router.get('/', async (_req, res) => {
-  const { data, error } = await supabase
+// GET /api/matches — viewers see all, admins see only their own
+router.get('/', async (req, res) => {
+  const token = req.headers.authorization?.split(' ')[1];
+  let adminId: string | null = null;
+  if (token) {
+    try {
+      const jwt = await import('jsonwebtoken');
+      const decoded = jwt.default.verify(token, process.env.JWT_SECRET!, {
+        algorithms: ['HS256'],
+        issuer: 'cricket-live',
+        audience: 'cricket-live-client',
+      }) as any;
+      if (decoded.role === 'admin') adminId = decoded.id;
+    } catch {}
+  }
+
+  let query = supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by')
     .order('match_date', { ascending: false });
+
+  // Admin sees only their own matches
+  if (adminId) query = query.eq('created_by', adminId);
+
+  const { data, error } = await query;
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });
@@ -32,14 +51,14 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!title) return res.status(400).json({ error: 'title required' });
   const { data, error } = await supabase
     .from('matches')
-    .insert({ title, venue, match_date, status: status || 'live' })
+    .insert({ title, venue, match_date, status: status || 'live', created_by: (req as any).user.id })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
   res.status(201).json(data);
 });
 
-// PATCH /api/matches/:id — update status
+// PATCH /api/matches/:id — admin only, own matches only
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { status, title, venue, streaming_enabled } = req.body;
@@ -53,16 +72,21 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .from('matches')
     .update(updates)
     .eq('id', req.params.id)
+    .eq('created_by', (req as any).user.id)
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
   res.json(data);
 });
 
-// DELETE /api/matches/:id — admin only
+// DELETE /api/matches/:id — admin only, own matches only
 router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { error } = await supabase.from('matches').delete().eq('id', req.params.id);
+  const { error } = await supabase
+    .from('matches')
+    .delete()
+    .eq('id', req.params.id)
+    .eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
   res.json({ success: true });
 });

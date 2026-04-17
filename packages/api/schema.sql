@@ -26,6 +26,8 @@ CREATE TABLE matches (
   status VARCHAR(20) DEFAULT 'scheduled',
   toss_winner UUID REFERENCES teams(id),
   toss_decision VARCHAR(10),
+  streaming_enabled BOOLEAN DEFAULT true,
+  created_by UUID REFERENCES users(id),
   created_at TIMESTAMP DEFAULT NOW()
 );
 
