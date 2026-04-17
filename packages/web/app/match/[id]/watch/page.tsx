@@ -34,8 +34,15 @@ export default function WatchPage() {
   const [chatReady, setChatReady] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
-  const [adBreak, setAdBreak] = useState(false);
-  const [adList, setAdList] = useState<AdItem[]>([]);
+  const adKey = `ad_break_${id}`;
+  const [adBreak, setAdBreak] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return sessionStorage.getItem(adKey) === '1';
+  });
+  const [adList, setAdList] = useState<AdItem[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
+  });
 
 
   useEffect(() => {
@@ -75,8 +82,15 @@ export default function WatchPage() {
     socket.on('stream:reload', () => setStreamReloadKey((k) => k + 1));
     socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
-      if (ads?.length) setAdList(ads);
-      if (!isActive) setAdList([]);
+      if (isActive && ads?.length) {
+        setAdList(ads);
+        sessionStorage.setItem(adKey, '1');
+        sessionStorage.setItem(`${adKey}_list`, JSON.stringify(ads));
+      } else {
+        setAdList([]);
+        sessionStorage.removeItem(adKey);
+        sessionStorage.removeItem(`${adKey}_list`);
+      }
     });
     return () => socket.disconnect();
   }, [id]);
