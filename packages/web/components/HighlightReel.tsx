@@ -33,6 +33,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const playerRef = useRef<any>(null);
   const progressRafRef = useRef<number | null>(null);
 
+  // Refs to avoid stale closures in callbacks
+  const clipsRef = useRef(clips);
+  const currentIdxRef = useRef(0);
+  const durationRef = useRef(CLIP_DURATION);
+
   const [currentIdx, setCurrentIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [clipProgress, setClipProgress] = useState(0);
@@ -42,6 +47,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const [ytReady, setYtReady] = useState(false);
   const [clipStartTime, setClipStartTime] = useState<number | null>(null);
   const [duration, setDuration] = useState(CLIP_DURATION);
+
+  // Keep refs in sync
+  useEffect(() => { clipsRef.current = clips; }, [clips]);
+  useEffect(() => { currentIdxRef.current = currentIdx; }, [currentIdx]);
+  useEffect(() => { durationRef.current = duration; }, [duration]);
 
   const currentClip = clips[currentIdx];
   const cfg = currentClip ? TYPE_CONFIG[currentClip.type] : null;
@@ -72,26 +82,6 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     return () => { playerRef.current?.destroy?.(); };
   }, [ytReady]);
 
-  useEffect(() => {
-    if (!playing || clipStartTime === null) {
-      if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
-      return;
-    }
-    const tick = () => {
-      const pct = Math.min(((Date.now() - clipStartTime) / 1000 / duration) * 100, 100);
-      setClipProgress(pct);
-      if (pct < 100) progressRafRef.current = requestAnimationFrame(tick);
-    };
-    progressRafRef.current = requestAnimationFrame(tick);
-    return () => { if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current); };
-  }, [playing, clipStartTime, duration]);
-
-  useEffect(() => {
-    if (!playing || clipStartTime === null) return;
-    const t = setTimeout(() => goNext(), duration * 1000);
-    return () => clearTimeout(t);
-  }, [playing, clipStartTime, duration, currentIdx]);
-
   function triggerOverlay() {
     setShowOverlay(true);
     setOverlayAnim(false);
@@ -99,39 +89,64 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     setTimeout(() => setShowOverlay(false), 2200);
   }
 
+  // Uses refs — no stale closure issue
   const loadClip = useCallback((idx: number) => {
-    if (!playerRef.current || !clips[idx]) return;
+    const currentClips = clipsRef.current;
+    if (!playerRef.current || !currentClips[idx]) return;
     setFade(false);
     setShowOverlay(false);
     setTimeout(() => {
-      const clip = clips[idx];
+      const clip = currentClips[idx];
       playerRef.current.loadVideoById({ videoId: clip.ytVideoId, startSeconds: clip.ytSeconds });
       setCurrentIdx(idx);
+      currentIdxRef.current = idx;
       setClipProgress(0);
       setClipStartTime(Date.now());
       setFade(true);
       setTimeout(() => triggerOverlay(), 400);
     }, 220);
-  }, [clips]);
+  }, []);
 
   const goNext = useCallback(() => {
-    if (currentIdx + 1 >= clips.length) { setPlaying(false); setClipProgress(100); return; }
-    loadClip(currentIdx + 1);
-  }, [currentIdx, clips.length, loadClip]);
+    const idx = currentIdxRef.current;
+    const len = clipsRef.current.length;
+    if (idx + 1 >= len) { setPlaying(false); setClipProgress(100); return; }
+    loadClip(idx + 1);
+  }, [loadClip]);
 
-  const goPrev = useCallback(() => { loadClip(Math.max(0, currentIdx - 1)); }, [currentIdx, loadClip]);
+  const goPrev = useCallback(() => {
+    loadClip(Math.max(0, currentIdxRef.current - 1));
+  }, [loadClip]);
+
+  useEffect(() => {
+    if (!playing || clipStartTime === null) {
+      if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
+      return;
+    }
+    const tick = () => {
+      const pct = Math.min(((Date.now() - clipStartTime) / 1000 / durationRef.current) * 100, 100);
+      setClipProgress(pct);
+      if (pct < 100) progressRafRef.current = requestAnimationFrame(tick);
+    };
+    progressRafRef.current = requestAnimationFrame(tick);
+    return () => { if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current); };
+  }, [playing, clipStartTime]);
+
+  useEffect(() => {
+    if (!playing || clipStartTime === null) return;
+    const t = setTimeout(() => goNext(), durationRef.current * 1000);
+    return () => clearTimeout(t);
+  }, [playing, clipStartTime, currentIdx, goNext]);
 
   const togglePlay = () => {
     if (!playerRef.current) return;
     if (playing) {
       playerRef.current.pauseVideo();
     } else {
-      if (currentIdx >= clips.length - 1 && clipProgress >= 100) { loadClip(0); }
-      else { playerRef.current.playVideo(); setClipStartTime(Date.now() - (clipProgress / 100) * duration * 1000); }
+      if (currentIdxRef.current >= clipsRef.current.length - 1 && clipProgress >= 100) { loadClip(0); }
+      else { playerRef.current.playVideo(); setClipStartTime(Date.now() - (clipProgress / 100) * durationRef.current * 1000); }
     }
   };
-
-  const totalProgress = clips.length > 0 ? ((currentIdx + clipProgress / 100) / clips.length) * 100 : 0;
 
   if (!clips.length) {
     return (
@@ -164,7 +179,6 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
       {/* ── TOP BAR ── */}
       <div className="relative z-10 flex items-center justify-between px-5 pt-5">
         <div className="flex items-center gap-3">
-          {/* IPL-style logo dot */}
           <div className="w-8 h-8 rounded-lg flex items-center justify-center" style={{ background: cfg?.bg, border: `1px solid ${cfg?.color}30` }}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill={cfg?.color || '#22c55e'}><polygon points="5 3 19 12 5 21 5 3"/></svg>
           </div>
@@ -173,12 +187,27 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
             <span className="text-zinc-500 text-xs">Highlight Reel · {clips.length} clips</span>
           </div>
         </div>
-        <button onClick={onClose} className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+        <div className="flex items-center gap-2">
+          {/* Download current clip on YouTube */}
+          {currentClip && (
+            <a
+              href={`https://www.youtube.com/watch?v=${currentClip.ytVideoId}&t=${currentClip.ytSeconds}`}
+              target="_blank"
+              rel="noreferrer"
+              title="YouTube pe download karo"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </a>
+          )}
+          <button onClick={onClose} className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
       </div>
 
-      {/* ── CLIP TYPE OVERLAY (IPL broadcast style) ── */}
+      {/* ── CLIP TYPE OVERLAY ── */}
       {cfg && currentClip && showOverlay && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
           <div
@@ -189,7 +218,6 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
               transition: 'opacity 0.6s ease 1.4s, transform 0.6s ease 1.4s',
             }}
           >
-            {/* Big type badge */}
             <div
               className="px-10 py-4 rounded-2xl flex flex-col items-center gap-1"
               style={{
@@ -206,7 +234,6 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
                 {cfg.label}
               </span>
             </div>
-            {/* Batter name pill */}
             <div className="px-5 py-2 rounded-full bg-black/60 backdrop-blur-sm border border-white/10">
               <span className="text-white font-semibold text-base tracking-wide">{currentClip.batter}</span>
             </div>
@@ -283,7 +310,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/><line x1="9" y1="18" x2="9" y2="6"/></svg>
           </button>
 
-          {/* Play/Pause — big IPL-style button */}
+          {/* Play/Pause */}
           <button
             onClick={togglePlay}
             className="w-18 h-18 rounded-full flex items-center justify-center transition-all active:scale-95 relative"

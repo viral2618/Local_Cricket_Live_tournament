@@ -112,7 +112,15 @@ export default function HighlightsPage() {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
     fetch(`${API}/api/highlights/${id}`)
       .then((r) => r.json())
-      .then((data) => { if (Array.isArray(data)) setHighlights(data); })
+      .then((data) => { 
+        if (Array.isArray(data)) {
+          setHighlights((prev) => {
+            // Only update if DB data is different (avoid overwriting socket updates)
+            if (JSON.stringify(prev) !== JSON.stringify(data)) return data;
+            return prev;
+          });
+        }
+      })
       .catch(() => {});
   }, [id]);
 
@@ -144,7 +152,7 @@ export default function HighlightsPage() {
 
   return (
     <div className="min-h-screen bg-[#08080f] text-white flex flex-col">
-      {activeClip && matchEnded && (
+      {activeClip && (
         <SneekPeek h={activeClip} onClose={() => setActiveClip(null)} />
       )}
 
@@ -328,25 +336,8 @@ export default function HighlightsPage() {
           </div>
         )}
 
-        {/* Highlights Feed — sirf match end ke baad */}
-        {!mounted ? null : !matchEnded ? (
-          <div className="flex flex-col items-center justify-center py-16 gap-4">
-            <div className="w-14 h-14 rounded-full bg-red-500/10 border border-red-500/20 flex items-center justify-center">
-              <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
-            </div>
-            <div className="flex flex-col items-center gap-1 text-center">
-              <span className="text-white font-semibold">Match Abhi Live Hai</span>
-              <span className="text-zinc-500 text-sm">Highlights match khatam hone ke baad yahan dikhenge</span>
-            </div>
-            <button
-              onClick={() => router.push(`/match/${id}/watch`)}
-              className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 transition-colors text-sm font-medium"
-            >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              Live Dekhne Jao
-            </button>
-          </div>
-        ) : (
+        {/* Highlights Feed */}
+        {!mounted ? null : (
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <span className="text-white font-bold text-lg">Highlights</span>
@@ -389,7 +380,7 @@ export default function HighlightsPage() {
               {filtered.slice().reverse().map((h, idx) => (
                 <div
                   key={h.id}
-                  onClick={() => h.ytVideoId && setActiveClip(h)}
+                  onClick={() => h.ytVideoId && (matchEnded ? setActiveClip(h) : window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'))}
                   className={`flex items-center gap-4 bg-white/[0.03] border border-white/[0.06] rounded-2xl px-4 py-3.5 transition-all group ${h.ytVideoId ? 'hover:bg-white/[0.06] hover:border-white/[0.1] cursor-pointer' : 'cursor-default'}`}
                 >
                   {/* Index */}

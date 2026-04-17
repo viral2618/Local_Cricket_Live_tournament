@@ -47,7 +47,8 @@ const TYPE_CONFIG = {
 };
 
 export default function SummaryPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id: rawId } = useParams<{ id: string }>();
+  const id = Array.isArray(rawId) ? rawId[0] : rawId;
   const router = useRouter();
   const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [summaryList, setSummaryList] = useState<MatchSummary[]>([]);
@@ -60,6 +61,24 @@ export default function SummaryPage() {
   useEffect(() => {
     setMounted(true);
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+    // REST fetch — DB se highlights seedha lo (server restart pe bhi kaam karta hai)
+    fetch(`${API}/api/highlights/${id}`)
+      .then((r) => r.json())
+      .then((data: Highlight[]) => {
+        if (Array.isArray(data) && data.length > 0) {
+          // Build a synthetic summary from DB highlights
+          setSummary((prev) => prev ?? {
+            matchId: id,
+            matchTitle: 'Match Highlights',
+            score: { battingTeam: '', bowlingTeam: '', runs: 0, wickets: 0, overs: 0, totalOvers: 20, matchType: 'T20', inning: 1, target: null, crr: 0 },
+            highlights: data,
+            createdAt: data[0]?.created_at || new Date().toISOString(),
+          });
+        }
+      })
+      .catch(() => {});
+
     const { io } = require('socket.io-client');
     const socket = io(API, { transports: ['websocket'] });
     socket.on('connect', () => {
@@ -84,7 +103,13 @@ export default function SummaryPage() {
       <div className="min-h-screen bg-[#08080f] text-white flex flex-col items-center justify-center gap-4">
         <div className="w-10 h-10 border-2 border-white/5 border-t-green-500 rounded-full animate-spin" />
         <p className="text-zinc-500 text-sm">Summary load ho rahi hai...</p>
-        <p className="text-zinc-700 text-xs">Agar match reset nahi hua toh summary available nahi hogi</p>
+        <p className="text-zinc-700 text-xs">Highlights tab pe jao ya match reset karo summary ke liye</p>
+        <button
+          onClick={() => router.push(`/match/${id}/highlights`)}
+          className="mt-2 text-xs text-green-400 border border-green-500/20 px-4 py-2 rounded-xl hover:bg-green-500/10 transition-colors"
+        >
+          Highlights Dekho
+        </button>
       </div>
     );
   }

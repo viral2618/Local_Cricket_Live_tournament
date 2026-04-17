@@ -262,12 +262,29 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
 
-  socket.on('highlight:get', ({ matchId }: { matchId: string }) => {
-    socket.emit('highlight:list', getHighlights(matchId));
+  socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
+    // Always fetch from DB first, then merge with in-memory
+    const { data } = await supabase
+      .from('highlights')
+      .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
+      .eq('match_id', matchId)
+      .order('created_at', { ascending: true });
+    if (data && data.length > 0) {
+      const dbHighlights: Highlight[] = data.map((h: any) => ({
+        id: h.id, type: h.type, label: h.label,
+        ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
+        batter: h.batter, created_at: h.created_at,
+      }));
+      // Sync in-memory with DB
+      matchHighlights.set(matchId, dbHighlights);
+      socket.emit('highlight:list', dbHighlights);
+    } else {
+      socket.emit('highlight:list', getHighlights(matchId));
+    }
   });
 
   // Admin — reset score for match (saves summary snapshot first)
-  socket.on('score:reset', ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
+  socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
     const currentScore = getScore(matchId);
     const currentHighlights = [...getHighlights(matchId)];
     if (currentHighlights.length > 0 || currentScore.runs > 0) {
@@ -281,10 +298,11 @@ io.on('connection', (socket) => {
       const list = matchSummaries.get(matchId) || [];
       list.push(summary);
       matchSummaries.set(matchId, list);
-      // emit the latest summary + full list
       io.to(`match:${matchId}`).emit('highlight:summary', summary);
       io.to(`match:${matchId}`).emit('highlight:summary:list', list);
     }
+    // Delete highlights from DB so next highlight:get doesn't return old data
+    await supabase.from('highlights').delete().eq('match_id', matchId);
     matchHighlights.set(matchId, []);
     matchScores.set(matchId, defaultScore());
     io.to(`match:${matchId}`).emit('score', getScore(matchId));
