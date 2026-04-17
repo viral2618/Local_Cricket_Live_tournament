@@ -10,6 +10,7 @@ import authRoutes from './routes/auth';
 import streamRoutes from './routes/stream';
 import matchRoutes from './routes/matches';
 import highlightRoutes from './routes/highlights';
+import reelRoutes from './routes/reel';
 import { supabase } from './services/supabase';
 
 const app = express();
@@ -65,6 +66,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/streams', streamRoutes);
 app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
+app.use('/api/reel', reelRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });

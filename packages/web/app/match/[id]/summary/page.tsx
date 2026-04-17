@@ -40,6 +40,68 @@ function fmtTime(s: number) {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function DownloadReelBtn({ clips, matchTitle }: { clips: { ytVideoId: string; ytSeconds: number; label: string; type: string }[]; matchTitle: string }) {
+  const [status, setStatus] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [progress, setProgress] = useState('');
+
+  async function downloadReel() {
+    if (status === 'loading') return;
+    setStatus('loading');
+    setProgress('Clips compile ho rahi hain...');
+    try {
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const res = await fetch(`${API}/api/reel/compile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips, matchTitle, clipDuration: 10 }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: 'Failed' }));
+        throw new Error(err.error || 'Compilation failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${matchTitle.replace(/[^a-z0-9]/gi, '_')}_highlights.mp4`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setStatus('done');
+      setTimeout(() => setStatus('idle'), 3000);
+    } catch (e: any) {
+      setStatus('error');
+      setProgress(e.message || 'Error');
+      setTimeout(() => setStatus('idle'), 4000);
+    }
+  }
+
+  return (
+    <button
+      onClick={downloadReel}
+      disabled={status === 'loading'}
+      className="flex-shrink-0 flex flex-col items-center justify-center gap-1 px-4 py-4 rounded-2xl border transition-all disabled:opacity-70"
+      style={{
+        background: status === 'done' ? 'rgba(34,197,94,0.15)' : status === 'error' ? 'rgba(248,113,113,0.1)' : 'rgba(255,255,255,0.04)',
+        borderColor: status === 'done' ? 'rgba(34,197,94,0.3)' : status === 'error' ? 'rgba(248,113,113,0.3)' : 'rgba(255,255,255,0.08)',
+        minWidth: 72,
+      }}
+    >
+      {status === 'loading' ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+      ) : status === 'done' ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+      ) : status === 'error' ? (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f87171" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      ) : (
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      )}
+      <span className="text-[10px] font-semibold" style={{ color: status === 'done' ? '#22c55e' : status === 'error' ? '#f87171' : '#71717a' }}>
+        {status === 'loading' ? 'Wait...' : status === 'done' ? 'Done!' : status === 'error' ? 'Error' : 'Download'}
+      </span>
+    </button>
+  );
+}
+
 function DownloadBtn({ ytVideoId, ytSeconds, label }: { ytVideoId: string; ytSeconds: number; label: string }) {
   const [loading, setLoading] = useState(false);
   async function download(e: React.MouseEvent) {
@@ -47,20 +109,19 @@ function DownloadBtn({ ytVideoId, ytSeconds, label }: { ytVideoId: string; ytSec
     if (loading) return;
     setLoading(true);
     try {
-      const res = await fetch('https://api.cobalt.tools/api/json', {
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const res = await fetch(`${API}/api/reel/compile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips: [{ ytVideoId, ytSeconds, label, type: 'clip' }], matchTitle: label, clipDuration: 15 }),
       });
-      const data = await res.json();
-      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
-        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
-        : null;
-      if (url) {
-        const a = document.createElement('a');
-        a.href = url; a.download = `${label.replace(/[^a-z0-9]/gi, '_')}.mp4`; a.target = '_blank';
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      } else { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
+      if (!res.ok) throw new Error('Failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     } catch { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
     finally { setLoading(false); }
   }
@@ -287,25 +348,28 @@ export default function SummaryPage() {
 
         {/* ── WATCH REEL BUTTON ── */}
         {reelClips.length > 0 && (
-          <button
-            onClick={() => setReelOpen(true)}
-            className="w-full relative overflow-hidden rounded-2xl flex items-center justify-between px-5 py-4 transition-all active:scale-[0.99] group"
-            style={{ background: 'linear-gradient(135deg, #15803d 0%, #166534 100%)', boxShadow: '0 4px 24px rgba(34,197,94,0.2)' }}
-          >
-            <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity" style={{ background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)' }} />
-            <div className="relative flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="white" style={{ marginLeft: 2 }}><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          <div className="flex gap-3">
+            <button
+              onClick={() => setReelOpen(true)}
+              className="flex-1 relative overflow-hidden rounded-2xl flex items-center justify-between px-5 py-4 transition-all active:scale-[0.99] group"
+              style={{ background: 'linear-gradient(135deg, #15803d 0%, #166534 100%)', boxShadow: '0 4px 24px rgba(34,197,94,0.2)' }}
+            >
+              <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity" style={{ background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)' }} />
+              <div className="relative flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center flex-shrink-0">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="white" style={{ marginLeft: 2 }}><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                </div>
+                <div className="flex flex-col items-start">
+                  <span className="text-white font-bold text-base leading-tight">Watch Highlight Reel</span>
+                  <span className="text-green-300 text-xs">{reelClips.length} clips · auto-play</span>
+                </div>
               </div>
-              <div className="flex flex-col items-start">
-                <span className="text-white font-bold text-base leading-tight">Watch Highlight Reel</span>
-                <span className="text-green-300 text-xs">{reelClips.length} clips · auto-play</span>
+              <div className="relative flex items-center gap-1 text-green-300">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6"/></svg>
               </div>
-            </div>
-            <div className="relative flex items-center gap-1 text-green-300">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m9 18 6-6-6-6"/></svg>
-            </div>
-          </button>
+            </button>
+            <DownloadReelBtn clips={reelClips} matchTitle={summary.matchTitle} />
+          </div>
         )}
 
         {/* ── STATS ROW ── */}

@@ -12,22 +12,19 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
     if (downloading) return;
     setDownloading(true);
     try {
-      const res = await fetch('https://api.cobalt.tools/api/json', {
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const res = await fetch(`${API}/api/reel/compile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips: [{ ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds, label: h.label, type: h.type }], matchTitle: h.label, clipDuration: 15 }),
       });
-      const data = await res.json();
-      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
-        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
-        : null;
-      if (url) {
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
-        a.target = '_blank';
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      } else { window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'); }
+      if (!res.ok) throw new Error('Failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     } catch { window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'); }
     finally { setDownloading(false); }
   }

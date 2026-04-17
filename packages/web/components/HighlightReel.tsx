@@ -185,20 +185,19 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     if (downloading) return;
     setDownloading(true);
     try {
-      const res = await fetch('https://api.cobalt.tools/api/json', {
+      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const res = await fetch(`${API}/api/reel/compile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips: [{ ytVideoId: clip.ytVideoId, ytSeconds: clip.ytSeconds, label: clip.label, type: 'clip' }], matchTitle: clip.label, clipDuration: 15 }),
       });
-      const data = await res.json();
-      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
-        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
-        : null;
-      if (url) {
-        const a = document.createElement('a');
-        a.href = url; a.download = `${clip.label.replace(/[^a-z0-9]/gi, '_')}.mp4`; a.target = '_blank';
-        document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      } else { window.open(`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, '_blank'); }
+      if (!res.ok) throw new Error('Failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = `${clip.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     } catch { window.open(`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, '_blank'); }
     finally { setDownloading(false); }
   }
