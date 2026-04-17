@@ -78,7 +78,7 @@ export default function LiveChat({ matchId, onViewerCount }: { matchId: string; 
   }
 
   return (
-    <div className="flex flex-col h-[520px] bg-[#111118] border border-white/8 rounded-2xl overflow-hidden">
+    <div className="flex flex-col h-full min-h-[300px] bg-[#111118] border border-white/8 rounded-2xl overflow-hidden">
 
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/8 flex items-center justify-between bg-white/3">

@@ -153,7 +153,7 @@ export default function AuthPage() {
 
       {/* ── Right Auth Panel ── */}
       <div className="flex-1 flex items-center justify-center p-4 sm:p-6 overflow-y-auto min-h-screen lg:min-h-0">
-        <div className="w-full max-w-[420px] flex flex-col gap-5 sm:gap-6 py-6 sm:py-8">
+        <div className="w-full max-w-[420px] flex flex-col gap-4 sm:gap-6 py-4 sm:py-8">
 
           {/* Mobile logo */}
           <div className="flex lg:hidden items-center gap-2 justify-center mb-2">

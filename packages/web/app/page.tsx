@@ -204,7 +204,7 @@ export default function Home() {
           )}
 
           {/* Stats */}
-          <div className="flex items-center gap-4 sm:gap-10 pt-1">
+          <div className="flex items-center gap-6 sm:gap-10 pt-1">
             {[
               { val: liveMatches.length.toString(), label: 'Live Now', color: 'text-red-400' },
               { val: upcomingMatches.length.toString(), label: 'Upcoming', color: 'text-yellow-400' },

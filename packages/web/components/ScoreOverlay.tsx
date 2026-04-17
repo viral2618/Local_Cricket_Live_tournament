@@ -189,8 +189,8 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
 
   return (
     <>
-      {/* ── Score pill — top left corner ── */}
-      <div className="absolute top-3 left-3 flex items-center gap-3 bg-black/70 backdrop-blur-md px-3 py-2 rounded-xl border border-white/10 animate-score-pill">
+      {/* ── Score pill — top left corner, hidden on mobile ── */}
+      <div className="absolute top-3 left-3 hidden sm:flex items-center gap-3 bg-black/70 backdrop-blur-md px-3 py-2 rounded-xl border border-white/10 animate-score-pill">
         <div className="flex flex-col gap-0.5">
           <span className="text-white text-xs font-semibold leading-none">{teamA}</span>
           <span className="text-zinc-500 text-[10px]">vs {teamB}</span>

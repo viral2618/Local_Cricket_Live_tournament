@@ -24,21 +24,21 @@ export default function ScoreBar({ matchId }: Props) {
   const chaseWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
 
   return (
-    <div className="w-full bg-[#0d1117] border-t border-white/8 select-none">
+    <div className="w-full bg-[#0d1117] border-t border-white/8 select-none overflow-hidden">
 
       {/* Main Score Row */}
-      <div className="flex items-center px-4 py-2.5 gap-3 flex-wrap">
+      <div className="flex items-center px-3 sm:px-4 py-2.5 gap-2 sm:gap-3 flex-wrap">
 
         {/* Batting Team + Score */}
         <div className="flex items-center gap-3 flex-shrink-0">
           <div className="flex flex-col">
-            <span className="text-white font-bold text-lg leading-none tabular-nums">
-              {score.battingTeam}
-              <span className="text-zinc-400 font-normal text-base ml-1">
+            <span className="text-white font-bold text-base sm:text-lg leading-none tabular-nums">
+              <span className="hidden xs:inline">{score.battingTeam} </span>
+              <span className="text-zinc-400 font-normal text-sm sm:text-base">
                 {score.runs}/{score.wickets}
               </span>
             </span>
-            <span className="text-zinc-500 text-xs">
+            <span className="text-zinc-500 text-[10px] sm:text-xs">
               ({score.overs}/{score.totalOvers} ov) · {score.matchType}
             </span>
           </div>
@@ -71,24 +71,24 @@ export default function ScoreBar({ matchId }: Props) {
         )}
 
         {/* Batsmen */}
-        <div className="flex items-center gap-3 flex-shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
           <div className="flex flex-col">
-            <span className="text-white text-sm font-semibold leading-none">
+            <span className="text-white text-xs sm:text-sm font-semibold leading-none">
               🏏 {score.batter1Name}
               <span className="text-green-400 ml-1">{score.batter1Runs}*</span>
-              <span className="text-zinc-500 text-xs ml-1">({score.batter1Balls})</span>
+              <span className="text-zinc-500 text-[10px] sm:text-xs ml-1">({score.batter1Balls})</span>
             </span>
-            <span className="text-zinc-600 text-xs">
+            <span className="text-zinc-600 text-[10px] sm:text-xs">
               {score.batter1Fours}×4 · {score.batter1Sixes}×6
             </span>
           </div>
-          <div className="flex flex-col">
-            <span className="text-zinc-300 text-sm leading-none">
+          <div className="flex flex-col hidden xs:flex">
+            <span className="text-zinc-300 text-xs sm:text-sm leading-none">
               {score.batter2Name}
               <span className="text-zinc-400 ml-1">{score.batter2Runs}</span>
-              <span className="text-zinc-500 text-xs ml-1">({score.batter2Balls})</span>
+              <span className="text-zinc-500 text-[10px] sm:text-xs ml-1">({score.batter2Balls})</span>
             </span>
-            <span className="text-zinc-600 text-xs">
+            <span className="text-zinc-600 text-[10px] sm:text-xs">
               {score.batter2Fours}×4 · {score.batter2Sixes}×6
             </span>
           </div>
@@ -124,15 +124,15 @@ export default function ScoreBar({ matchId }: Props) {
         )}
 
         {/* CRR / RRR */}
-        <div className="ml-auto flex items-center gap-3 flex-shrink-0">
+        <div className="ml-auto flex items-center gap-2 sm:gap-3 flex-shrink-0">
           <div className="flex flex-col items-end">
-            <span className="text-zinc-400 text-xs">CRR</span>
-            <span className="text-white font-bold text-sm tabular-nums">{score.crr.toFixed(2)}</span>
+            <span className="text-zinc-400 text-[10px] sm:text-xs">CRR</span>
+            <span className="text-white font-bold text-xs sm:text-sm tabular-nums">{score.crr.toFixed(2)}</span>
           </div>
           {score.rrr > 0 && (
             <div className="flex flex-col items-end">
-              <span className="text-zinc-400 text-xs">RRR</span>
-              <span className={`font-bold text-sm tabular-nums ${score.rrr > 12 ? 'text-red-400' : score.rrr > 9 ? 'text-yellow-400' : 'text-green-400'}`}>
+              <span className="text-zinc-400 text-[10px] sm:text-xs">RRR</span>
+              <span className={`font-bold text-xs sm:text-sm tabular-nums ${score.rrr > 12 ? 'text-red-400' : score.rrr > 9 ? 'text-yellow-400' : 'text-green-400'}`}>
                 {score.rrr.toFixed(2)}
               </span>
             </div>
@@ -141,7 +141,7 @@ export default function ScoreBar({ matchId }: Props) {
       </div>
 
       {/* Stats Row */}
-      <div className="flex items-center gap-4 px-4 py-1.5 border-t border-white/5 bg-white/2 flex-wrap">
+      <div className="flex items-center gap-3 sm:gap-4 px-3 sm:px-4 py-1.5 border-t border-white/5 bg-white/2 flex-wrap">
         <span className="text-zinc-600 text-xs">
           Partnership: <span className="text-zinc-400">{score.partnership} ({score.partnershipBalls})</span>
         </span>

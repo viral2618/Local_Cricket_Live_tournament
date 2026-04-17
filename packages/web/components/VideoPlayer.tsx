@@ -42,7 +42,7 @@ function getYouTubeEmbedUrl(url: string): string {
       videoId = u.pathname.slice(1).split('?')[0];
     }
     if (!videoId) return '';
-    return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&vq=hd720`;
+    return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=1&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&vq=hd720&hd=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}`;
   } catch { return ''; }
 }
 
@@ -248,12 +248,12 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
               )}
             </div>
             {/* Cover YT title + show match info */}
-            <div className="absolute top-0 left-0 right-0 h-14 flex items-center justify-center gap-3 bg-black" style={{ zIndex: 3 }}>
-              <div className="flex items-center gap-1.5 bg-red-600 px-2.5 py-1 rounded-md">
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span className="text-white text-xs font-bold tracking-widest">LIVE</span>
+            <div className="absolute top-0 left-0 right-0 h-9 flex items-center justify-center gap-2 bg-black" style={{ zIndex: 3 }}>
+              <div className="flex items-center gap-1 bg-red-600 px-2 py-0.5 rounded">
+                <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
+                <span className="text-white text-[10px] font-bold tracking-widest">LIVE</span>
               </div>
-              <span className="text-white text-sm font-semibold truncate">{activeStream?.label}</span>
+              <span className="text-white text-[11px] font-medium truncate max-w-[60%]">{activeStream?.label}</span>
             </div>
             {/* Cover YT watermark bottom-right */}
             <div className="absolute bottom-0 right-0 w-36 h-10 bg-black" style={{ zIndex: 3 }} />
@@ -372,36 +372,46 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
             </div>
 
             {/* Buttons row */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
+            <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center gap-1.5 sm:gap-3">
 
                 {/* Mute / Volume */}
                 <button
                   onClick={() => setMuted(!muted)}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm flex-shrink-0"
                 >
                   {muted ? (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
                   ) : (
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
                   )}
                 </button>
 
-                {/* Volume slider */}
+                {/* Volume slider — hidden on xs */}
                 <input
                   type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume}
                   onChange={(e) => { setVolume(+e.target.value); setMuted(+e.target.value === 0); }}
-                  className="w-20 h-1 accent-white cursor-pointer"
+                  className="w-14 sm:w-20 h-1 accent-white cursor-pointer hidden xs:block"
                 />
 
                 {/* Stream title */}
-                <span className="text-white/70 text-xs font-medium hidden sm:block">{activeStream?.label}</span>
+                <span className="text-white/70 text-xs font-medium hidden sm:block truncate max-w-[80px]">{activeStream?.label}</span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 sm:gap-2">
 
-                {/* Quality badge */}
-                <div className="relative">
+                {/* Go Live — force restart */}
+                <button
+                  onClick={(e) => { e.stopPropagation(); if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; } setStatus('loading'); setStreamEnded(false); setTimeout(load, 500); }}
+                  className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] sm:text-xs font-bold transition-colors backdrop-blur-sm"
+                  title="Stream reload karo"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse flex-shrink-0" />
+                  <span className="hidden sm:inline">Go Live</span>
+                </button>
+
+                {/* Quality badge — hidden on mobile */}
+                <div className="relative hidden sm:block">
                   <button
                     onClick={() => setShowQuality(!showQuality)}
                     className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors backdrop-blur-sm"
@@ -421,17 +431,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
                   )}
                 </div>
 
-                {/* Go Live — force restart */}
-                <button
-                  onClick={(e) => { e.stopPropagation(); if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; } setStatus('loading'); setStreamEnded(false); setTimeout(load, 500); }}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold transition-colors backdrop-blur-sm"
-                  title="Stream reload karo"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
-                  Go Live
-                </button>
-
-                {/* PiP */}
+                {/* PiP — hidden on mobile */}
                 {typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && (
                   <button
                     onClick={async () => {
@@ -441,23 +441,23 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
                         else await videoRef.current.requestPictureInPicture();
                       } catch {}
                     }}
-                    className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 items-center justify-center transition-colors backdrop-blur-sm hidden sm:flex"
                     title="Picture in Picture"
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1"/></svg>
                   </button>
                 )}
 
                 {/* Fullscreen */}
                 <button
                   onClick={toggleFullscreen}
-                  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
                   title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                 >
                   {isFullscreen ? (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
                   ) : (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
                   )}
                 </button>
               </div>
@@ -495,25 +495,23 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
         )}
       </div>
 
-      {/* ── Camera switcher — Hotstar style tabs ── */}
+      {/* ── Camera switcher ── */}
       {streams.length > 1 && (
         <div className="flex bg-zinc-900 border-t border-white/5">
           {streams.map((s, i) => (
             <button
               key={s.key}
               onClick={() => setActiveCam(s.key)}
-              className={`flex-1 flex items-center justify-center gap-2 py-3 text-xs font-semibold transition-all relative ${
-                activeCam === s.key
-                  ? 'text-white bg-white/5'
-                  : 'text-zinc-500 hover:text-zinc-300 hover:bg-white/3'
+              className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 transition-all relative ${
+                activeCam === s.key ? 'text-white bg-white/5' : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
               {activeCam === s.key && (
-                <span className="absolute top-0 left-0 right-0 h-0.5 bg-gradient-to-r from-blue-500 to-purple-500" />
+                <span className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-blue-500 to-purple-500" />
               )}
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 7 16 12 23 17V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-              {s.label}
-              {activeCam === s.key && <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />}
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0"><path d="M23 7 16 12 23 17V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+              <span className="text-[10px] font-semibold truncate max-w-[80px] sm:max-w-[120px]">{s.label}</span>
+              {activeCam === s.key && <span className="w-1 h-1 rounded-full bg-red-500 animate-pulse flex-shrink-0" />}
             </button>
           ))}
         </div>

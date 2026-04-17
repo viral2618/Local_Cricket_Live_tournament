@@ -97,8 +97,8 @@ export default function WatchPage() {
         </button>
 
         {/* Center — match title */}
-        <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2">
-          <div className="w-9 h-9 rounded-xl bg-green-500/10 flex items-center justify-center">
+        <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2 max-w-[40%] sm:max-w-none">
+          <div className="w-9 h-9 rounded-xl bg-green-500/10 flex items-center justify-center flex-shrink-0">
             <CricketLogo size={34} />
           </div>
           <span className="text-white font-bold text-sm hidden sm:block truncate max-w-[200px]">
@@ -147,13 +147,13 @@ export default function WatchPage() {
       </nav>
 
       {/* ── Main Content ── */}
-      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto">
 
         {/* ── Left: Video + Score ── */}
         <div className="flex-1 flex flex-col min-w-0">
 
-          {/* Match title bar */}
-          <div className="px-3 sm:px-4 md:px-5 pt-3 sm:pt-4 pb-2 sm:pb-3 flex items-center justify-between">
+          {/* Match title bar — hidden on mobile (nav already shows logo), visible sm+ */}
+          <div className="hidden sm:flex px-4 md:px-5 pt-4 pb-2 items-center justify-between">
             <div className="flex flex-col gap-0.5">
               <div className="flex items-center gap-2">
                 {hasRealStream && (
@@ -164,7 +164,7 @@ export default function WatchPage() {
                 {!hasRealStream && (
                   <span className="text-[10px] bg-yellow-500/15 text-yellow-400 border border-yellow-500/20 px-2 py-0.5 rounded font-semibold">DEMO</span>
                 )}
-                <h1 className="text-white font-bold text-base sm:text-lg leading-none">{match?.title || 'Live Match'}</h1>
+                <h1 className="text-white font-bold text-lg leading-none">{match?.title || 'Live Match'}</h1>
               </div>
               {match?.venue && (
                 <p className="text-zinc-500 text-xs flex items-center gap-1 mt-0.5">
@@ -174,15 +174,15 @@ export default function WatchPage() {
               )}
             </div>
             {viewerCount !== null && (
-              <div className="sm:hidden flex items-center gap-1.5 bg-white/5 px-2.5 py-1.5 rounded-full">
+              <div className="flex items-center gap-1.5 bg-white/5 px-2.5 py-1.5 rounded-full">
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
                 <span className="text-zinc-400 text-xs">{viewerCount.toLocaleString()}</span>
               </div>
             )}
           </div>
 
-          {/* Video Player */}
-          <div className="px-3 sm:px-4 md:px-5">
+          {/* Video Player — flush to top on mobile, padded on sm+ */}
+          <div className="sm:px-4 md:px-5 sm:pt-0">
             {loading ? (
               <div className="w-full aspect-video bg-white/[0.03] border border-white/[0.06] rounded-2xl flex flex-col items-center justify-center gap-4">
                 <div className="relative w-14 h-14">
@@ -273,7 +273,7 @@ export default function WatchPage() {
 
         {/* ── Right: Chat ── */}
         <div className={`w-full lg:w-[360px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06] flex flex-col ${showChat ? 'flex' : 'hidden lg:flex'}`}>
-          <div className="flex-1 p-3 sm:p-4 h-[400px] lg:h-auto overflow-hidden">
+          <div className="flex-1 p-3 sm:p-4 h-[360px] sm:h-[420px] lg:h-auto overflow-hidden">
             {chatReady && <LiveChat matchId={id} onViewerCount={setViewerCount} />}
           </div>
         </div>

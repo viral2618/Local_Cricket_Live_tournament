@@ -329,12 +329,12 @@ export default function AdminPage() {
         )}
 
         {/* Tabs */}
-        <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1 overflow-x-auto scrollbar-none w-full sm:w-fit">
+        <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1 overflow-x-auto scrollbar-none">
           {(['matches', 'streams', 'score', 'setup'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`flex-1 sm:flex-none whitespace-nowrap px-3 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+              className={`flex-1 min-w-[70px] whitespace-nowrap px-2 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all ${
                 tab === t ? 'bg-green-500 text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
@@ -407,7 +407,7 @@ export default function AdminPage() {
                       <p className="text-white font-medium truncate">{m.title}</p>
                       <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap gap-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <select
                         value={m.status}
                         onChange={(e) => updateMatchStatus(m.id, e.target.value)}
