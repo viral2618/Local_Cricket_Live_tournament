@@ -51,6 +51,16 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Cache middleware for GET routes
+app.use((req, res, next) => {
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
+  } else {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/streams', streamRoutes);
 app.use('/api/matches', matchRoutes);
@@ -263,7 +273,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
-    // Always fetch from DB first, then merge with in-memory
+    // Use in-memory cache first — only hit DB if empty
+    const cached = getHighlights(matchId);
+    if (cached.length > 0) {
+      socket.emit('highlight:list', cached);
+      return;
+    }
     const { data } = await supabase
       .from('highlights')
       .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
@@ -275,11 +290,10 @@ io.on('connection', (socket) => {
         ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
         batter: h.batter, created_at: h.created_at,
       }));
-      // Sync in-memory with DB
       matchHighlights.set(matchId, dbHighlights);
       socket.emit('highlight:list', dbHighlights);
     } else {
-      socket.emit('highlight:list', getHighlights(matchId));
+      socket.emit('highlight:list', []);
     }
   });
 

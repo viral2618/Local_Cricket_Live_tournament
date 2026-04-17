@@ -29,7 +29,7 @@ export default function WatchPage() {
   const [viewerCount, setViewerCount] = useState<number | null>(null);
   const [hasRealStream, setHasRealStream] = useState(false);
   const [chatReady, setChatReady] = useState(false);
-  const [showChat, setShowChat] = useState(true);
+  const [showChat, setShowChat] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
 
 
@@ -272,7 +272,7 @@ export default function WatchPage() {
         </div>
 
         {/* ── Right: Chat ── */}
-        <div className={`w-full lg:w-[360px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06] flex flex-col ${showChat ? 'flex' : 'hidden lg:flex'}`}>
+        <div className={`w-full lg:w-[360px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06] flex-col ${showChat ? 'flex' : 'hidden lg:flex'}`}>
           <div className="flex-1 p-3 sm:p-4 h-[360px] sm:h-[420px] lg:h-auto overflow-hidden">
             {chatReady && <LiveChat matchId={id} onViewerCount={setViewerCount} />}
           </div>

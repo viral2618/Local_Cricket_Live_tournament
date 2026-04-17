@@ -23,7 +23,6 @@ function getSocket(matchId: string): Socket {
   if (!sockets.has(matchId)) {
     const socket = io(API, { transports: ['websocket'], reconnectionAttempts: 5, reconnectionDelay: 1000 });
     socket.on('connect', () => socket.emit('join:match', matchId));
-    socket.emit('join:match', matchId);
     sockets.set(matchId, { socket, refs: 0 });
   }
   sockets.get(matchId)!.refs++;
@@ -47,8 +46,8 @@ export function useLiveScore(matchId: string) {
     if (!matchId) return;
     const socket = getSocket(matchId);
     socket.on('score', setScore);
-    // If socket already has score cached, request fresh
-    socket.emit('join:match', matchId);
+    // If already connected, request score immediately
+    if (socket.connected) socket.emit('join:match', matchId);
     return () => {
       socket.off('score', setScore);
       releaseSocket(matchId);

@@ -475,7 +475,7 @@ export default function Home() {
                 <h2 className="text-white font-bold text-xl">Kyun CricketLive?</h2>
                 <p className="text-zinc-500 text-sm">Sabse best cricket streaming experience</p>
               </div>
-              <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {[
                   { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>, title: 'Zero Lag', desc: 'Ultra-low latency live stream' },
                   { icon: <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>, title: 'Har Device', desc: 'Mobile, tablet, desktop' },
