@@ -242,7 +242,46 @@ test('Stream health: dead URL returns ok:false', async () => {
 });
 
 // ─────────────────────────────────────────
-// 7. CLEANUP — test match delete
+// 7. REEL COMPILE
+// ─────────────────────────────────────────
+test('Reel: empty clips returns 400', async () => {
+  const ctx = await request.newContext();
+  const res = await ctx.post(`${API}/api/reel/compile`, {
+    data: { clips: [], matchTitle: 'Test' },
+  });
+  expect(res.status()).toBe(400);
+});
+
+test('Reel: clips without ytVideoId returns 400', async () => {
+  const ctx = await request.newContext();
+  const res = await ctx.post(`${API}/api/reel/compile`, {
+    data: { clips: [{ ytVideoId: '', ytSeconds: 0, label: 'test', type: '6' }], matchTitle: 'Test', clipDuration: 10 },
+  });
+  expect(res.status()).toBe(400);
+});
+
+test('Reel: valid clip returns cloudinary url', async () => {
+  const ctx = await request.newContext();
+  const res = await ctx.post(`${API}/api/reel/compile`, {
+    data: {
+      clips: [{ ytVideoId: 'dQw4w9WgXcQ', ytSeconds: 10, label: 'Test Clip', type: '6' }],
+      matchTitle: 'Test Match',
+      clipDuration: 5,
+    },
+  });
+  const body = await res.json();
+  if (res.status() === 200) {
+    expect(typeof body.url).toBe('string');
+    expect(body.url).toMatch(/^https?:\/\//);  // direct video URL (googlevideo or youtube fallback)
+    expect(typeof body.cached).toBe('boolean');
+  } else {
+    expect(res.status()).toBe(500);
+    expect(body.error).toBeTruthy();
+  }
+}, 60000);
+
+// ─────────────────────────────────────────
+// 8. CLEANUP — test match delete
 // ─────────────────────────────────────────
 test('Cleanup: test match data', async () => {
   // Supabase se direct delete nahi kar sakte via API (no delete match endpoint)

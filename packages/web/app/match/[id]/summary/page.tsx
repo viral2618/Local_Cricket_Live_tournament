@@ -59,13 +59,8 @@ function DownloadReelBtn({ clips, matchTitle }: { clips: { ytVideoId: string; yt
         const err = await res.json().catch(() => ({ error: 'Failed' }));
         throw new Error(err.error || 'Compilation failed');
       }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${matchTitle.replace(/[^a-z0-9]/gi, '_')}_highlights.mp4`;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const { url } = await res.json();
+      window.open(url, '_blank');
       setStatus('done');
       setTimeout(() => setStatus('idle'), 3000);
     } catch (e: any) {
@@ -116,12 +111,8 @@ function DownloadBtn({ ytVideoId, ytSeconds, label }: { ytVideoId: string; ytSec
         body: JSON.stringify({ clips: [{ ytVideoId, ytSeconds, label, type: 'clip' }], matchTitle: label, clipDuration: 15 }),
       });
       if (!res.ok) throw new Error('Failed');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `${label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const { url } = await res.json();
+      window.open(url, '_blank');
     } catch { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
     finally { setLoading(false); }
   }

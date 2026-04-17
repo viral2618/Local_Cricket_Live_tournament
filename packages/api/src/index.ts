@@ -11,6 +11,7 @@ import streamRoutes from './routes/stream';
 import matchRoutes from './routes/matches';
 import highlightRoutes from './routes/highlights';
 import reelRoutes from './routes/reel';
+import advertisementRoutes from './routes/advertisements';
 import { supabase } from './services/supabase';
 
 const app = express();
@@ -42,7 +43,7 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json({ limit: '10kb' }));
+app.use(express.json({ limit: '50kb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -67,6 +68,7 @@ app.use('/api/streams', streamRoutes);
 app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
 app.use('/api/reel', reelRoutes);
+app.use('/api/advertisements', advertisementRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -275,12 +277,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
-    // Use in-memory cache first — only hit DB if empty
-    const cached = getHighlights(matchId);
-    if (cached.length > 0) {
-      socket.emit('highlight:list', cached);
-      return;
-    }
+    // Always fetch from DB — ensures fresh data after score:reset
     const { data } = await supabase
       .from('highlights')
       .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
@@ -295,14 +292,32 @@ io.on('connection', (socket) => {
       matchHighlights.set(matchId, dbHighlights);
       socket.emit('highlight:list', dbHighlights);
     } else {
-      socket.emit('highlight:list', []);
+      // DB empty — use in-memory (live match highlights not yet persisted)
+      const cached = getHighlights(matchId);
+      socket.emit('highlight:list', cached);
     }
   });
 
   // Admin — reset score for match (saves summary snapshot first)
   socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
     const currentScore = getScore(matchId);
-    const currentHighlights = [...getHighlights(matchId)];
+    let currentHighlights = [...getHighlights(matchId)];
+
+    // If in-memory is empty, fetch from DB (handles server restart case)
+    if (currentHighlights.length === 0) {
+      const { data } = await supabase
+        .from('highlights')
+        .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
+        .eq('match_id', matchId)
+        .order('created_at', { ascending: true });
+      if (data && data.length > 0) {
+        currentHighlights = data.map((h: any) => ({
+          id: h.id, type: h.type, label: h.label,
+          ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
+          batter: h.batter, created_at: h.created_at,
+        }));
+      }
+    }
     if (currentHighlights.length > 0 || currentScore.runs > 0) {
       const summary: MatchSummary = {
         matchId,
@@ -344,6 +359,20 @@ io.on('connection', (socket) => {
   // Admin — force reload stream for all viewers
   socket.on('stream:reload', ({ matchId }: { matchId: string }) => {
     io.to(`match:${matchId}`).emit('stream:reload');
+  });
+
+  // Admin — ad break toggle (broadcast active ads to all viewers)
+  socket.on('ad:break', async ({ matchId, isActive }: { matchId: string; isActive: boolean }) => {
+    let adList: any[] = [];
+    if (isActive) {
+      const { data } = await supabase
+        .from('advertisements')
+        .select('id, title, image_url, link_url')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true });
+      adList = data || [];
+    }
+    io.to(`match:${matchId}`).emit('ad:break', { isActive, ads: adList });
   });
 
   socket.on('disconnect', () => {

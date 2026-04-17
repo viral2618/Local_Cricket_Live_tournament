@@ -192,12 +192,8 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
         body: JSON.stringify({ clips: [{ ytVideoId: clip.ytVideoId, ytSeconds: clip.ytSeconds, label: clip.label, type: 'clip' }], matchTitle: clip.label, clipDuration: 15 }),
       });
       if (!res.ok) throw new Error('Failed');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `${clip.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const { url } = await res.json();
+      window.open(url, '_blank');
     } catch { window.open(`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, '_blank'); }
     finally { setDownloading(false); }
   }

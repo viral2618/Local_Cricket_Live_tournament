@@ -6,6 +6,156 @@ import { apiFetch } from '@/lib/api';
 import CricketLogo from '@/components/CricketLogo';
 import { useLiveScore } from '@/hooks/useLiveScore';
 
+const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+
+function ReelCard({ url, title, fallback }: { url: string; title: string; fallback?: boolean }) {
+  const isYt = fallback || url.includes('youtube.com');
+  return (
+    <div className="mt-2 mx-4 mb-3 rounded-2xl border border-green-500/20 bg-green-500/5 overflow-hidden">
+      {!isYt && <video src={url} controls className="w-full rounded-t-2xl bg-black" style={{ maxHeight: 200 }} />}
+      <div className="flex items-center justify-between px-3 py-2.5 gap-2">
+        <span className="text-green-400 text-xs font-semibold truncate">
+          {isYt ? '▶ YouTube pe dekho' : '🎬 Highlights Reel ready'} — {title}
+        </span>
+        <a
+          href={url}
+          target="_blank"
+          rel="noreferrer"
+          className="flex items-center gap-1 text-[10px] font-bold px-2.5 py-1.5 rounded-lg bg-green-500/15 border border-green-500/25 text-green-400 hover:bg-green-500/25 transition-colors flex-shrink-0"
+        >
+          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          {isYt ? 'Watch' : 'Download'}
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function CompletedMatchCard({ match, onNavigate }: { match: Match; onNavigate: (id: string) => void }) {
+  const [reel, setReel] = useState<{ url: string; fallback?: boolean } | null>(null);
+  const reelClips = match.reel_clips?.filter((c) => c.ytVideoId) || [];
+  const teams = parseTeams(match.title);
+  return (
+    <div className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden transition-all duration-200 hover:border-white/[0.1]">
+      <div
+        onClick={() => onNavigate(match.id)}
+        className="cursor-pointer flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02] transition-colors"
+      >
+        <div className="w-9 h-9 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+        </div>
+        <div className="flex-1 min-w-0">
+          {teams ? (
+            <div className="flex items-center gap-1.5">
+              <span className="text-zinc-300 font-semibold text-sm">{teams.t1}</span>
+              <span className="text-zinc-600 text-xs">vs</span>
+              <span className="text-zinc-300 font-semibold text-sm">{teams.t2}</span>
+            </div>
+          ) : (
+            <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
+          )}
+          <p className="text-zinc-700 text-xs">{match.venue}</p>
+        </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {reelClips.length > 0 && (
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/20 text-green-400">
+              {reelClips.length} clips
+            </span>
+          )}
+          <ReelButton match={match} onReelReady={(url, fallback) => setReel({ url, fallback })} />
+        </div>
+      </div>
+
+      {/* Compiled reel card — shown inline below match header */}
+      {reel && <ReelCard url={reel.url} title={match.title} fallback={reel.fallback} />}
+
+      {/* Highlight clips horizontal scroll */}
+      {reelClips.length > 0 && (
+        <div className="px-4 pb-3">
+          <div className="flex gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+            {reelClips.map((clip, i) => {
+              const typeColor = clip.type === '6' ? '#22c55e' : clip.type === '4' ? '#60a5fa' : '#f87171';
+              const typeBg = clip.type === '6' ? 'rgba(34,197,94,0.1)' : clip.type === '4' ? 'rgba(96,165,250,0.1)' : 'rgba(248,113,113,0.1)';
+              return (
+                <a
+                  key={i}
+                  href={`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex-shrink-0 flex flex-col items-center gap-1 group/clip"
+                  title={clip.label}
+                >
+                  <div className="relative w-24 h-14 rounded-xl overflow-hidden border border-white/[0.06] group-hover/clip:border-white/20 transition-all">
+                    <img
+                      src={`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`}
+                      alt={clip.label}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/clip:opacity-100 transition-opacity">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                    </div>
+                    <div className="absolute top-1 left-1 text-[10px] font-black px-1.5 py-0.5 rounded" style={{ background: typeBg, color: typeColor }}>
+                      {clip.type}
+                    </div>
+                  </div>
+                  <span className="text-[9px] text-zinc-600 truncate w-24 text-center">{clip.batter || clip.label}</span>
+                </a>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ReelButton({ match, onReelReady }: { match: Match; onReelReady: (url: string, fallback?: boolean) => void }) {
+  const [state, setState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+
+  const clips = match.reel_clips?.filter((c) => c.ytVideoId) || [];
+  if (clips.length === 0) return null;
+
+  async function handleClick(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (state === 'done') return;
+    setState('loading');
+    try {
+      const res = await fetch(`${API}/api/reel/compile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clips, matchTitle: match.title, clipDuration: 10 }),
+      });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      onReelReady(data.url, data.fallback);
+      setState('done');
+    } catch {
+      setState('error');
+      setTimeout(() => setState('idle'), 2000);
+    }
+  }
+
+  return (
+    <button
+      onClick={handleClick}
+      disabled={state === 'loading'}
+      className={`flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg border transition-colors ${
+        state === 'error' ? 'bg-red-500/10 border-red-500/20 text-red-400' :
+        state === 'done' ? 'bg-green-500/20 border-green-500/30 text-green-300' :
+        'bg-green-500/10 border-green-500/20 text-green-400 hover:bg-green-500/20'
+      } disabled:opacity-60`}
+    >
+      {state === 'loading' ? (
+        <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+      ) : (
+        <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+      )}
+      {state === 'loading' ? 'Compiling...' : state === 'error' ? 'Retry' : 'Reel'}
+    </button>
+  );
+}
+
 function LiveScoreStrip({ matchId }: { matchId: string }) {
   const score = useLiveScore(matchId);
   if (!score) return (
@@ -429,95 +579,9 @@ export default function Home() {
             </div>
 
             <div className="flex flex-col gap-4">
-              {completedMatches.map((match) => {
-                const reelClips = match.reel_clips?.filter((c) => c.ytVideoId) || [];
-                const teams = parseTeams(match.title);
-                return (
-                  <div
-                    key={match.id}
-                    className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden transition-all duration-200 hover:border-white/[0.1]"
-                  >
-                    {/* Match header row */}
-                    <div
-                      onClick={() => goToMatch(match.id)}
-                      className="cursor-pointer flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02] transition-colors"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        {teams ? (
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-zinc-300 font-semibold text-sm">{teams.t1}</span>
-                            <span className="text-zinc-600 text-xs">vs</span>
-                            <span className="text-zinc-300 font-semibold text-sm">{teams.t2}</span>
-                          </div>
-                        ) : (
-                          <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
-                        )}
-                        <p className="text-zinc-700 text-xs">{match.venue}</p>
-                      </div>
-                      <div className="flex items-center gap-2 flex-shrink-0">
-                        {reelClips.length > 0 && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/20 text-green-400">
-                            {reelClips.length} clips
-                          </span>
-                        )}
-                        <a
-                          href={`/match/${match.id}/summary`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 transition-colors"
-                        >
-                          <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                          Reel
-                        </a>
-                      </div>
-                    </div>
-
-                    {/* Highlight clips horizontal scroll */}
-                    {reelClips.length > 0 && (
-                      <div className="px-4 pb-3">
-                        <div className="flex gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
-                          {reelClips.map((clip, i) => {
-                            const typeColor = clip.type === '6' ? '#22c55e' : clip.type === '4' ? '#60a5fa' : '#f87171';
-                            const typeBg = clip.type === '6' ? 'rgba(34,197,94,0.1)' : clip.type === '4' ? 'rgba(96,165,250,0.1)' : 'rgba(248,113,113,0.1)';
-                            const typeEmoji = clip.type === '6' ? '💥' : clip.type === '4' ? '🏏' : '🎯';
-                            return (
-                              <a
-                                key={i}
-                                href={`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="flex-shrink-0 flex flex-col items-center gap-1 group/clip"
-                                title={clip.label}
-                              >
-                                {/* YT thumbnail */}
-                                <div className="relative w-24 h-14 rounded-xl overflow-hidden border border-white/[0.06] group-hover/clip:border-white/20 transition-all">
-                                  <img
-                                    src={`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`}
-                                    alt={clip.label}
-                                    className="w-full h-full object-cover"
-                                    loading="lazy"
-                                  />
-                                  {/* Play overlay */}
-                                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/clip:opacity-100 transition-opacity">
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                                  </div>
-                                  {/* Type badge */}
-                                  <div className="absolute top-1 left-1 text-[10px] font-black px-1.5 py-0.5 rounded" style={{ background: typeBg, color: typeColor }}>
-                                    {clip.type}
-                                  </div>
-                                </div>
-                                <span className="text-[9px] text-zinc-600 truncate w-24 text-center">{clip.batter || clip.label}</span>
-                              </a>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {completedMatches.map((match) => (
+                <CompletedMatchCard key={match.id} match={match} onNavigate={goToMatch} />
+              ))}
             </div>
           </section>
         )}

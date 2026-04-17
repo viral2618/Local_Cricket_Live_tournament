@@ -12,6 +12,9 @@ import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import CricketLogo from '@/components/CricketLogo';
+import AdSlider from '@/components/AdBanner';
+
+interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
@@ -31,6 +34,8 @@ export default function WatchPage() {
   const [chatReady, setChatReady] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
+  const [adBreak, setAdBreak] = useState(false);
+  const [adList, setAdList] = useState<AdItem[]>([]);
 
 
   useEffect(() => {
@@ -68,6 +73,11 @@ export default function WatchPage() {
       socket.emit('join:match', id);
     });
     socket.on('stream:reload', () => setStreamReloadKey((k) => k + 1));
+    socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
+      setAdBreak(isActive);
+      if (ads?.length) setAdList(ads);
+      if (!isActive) setAdList([]);
+    });
     return () => socket.disconnect();
   }, [id]);
 
@@ -192,6 +202,8 @@ export default function WatchPage() {
                 </div>
                 <p className="text-zinc-500 text-sm">Loading stream...</p>
               </div>
+            ) : adBreak ? (
+              <AdSlider ads={adList} />
             ) : (match?.streaming_enabled === false) ? (
               <StreamOffScreen matchTitle={match?.title} matchId={id} />
             ) : (

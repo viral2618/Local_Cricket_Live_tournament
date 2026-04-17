@@ -13,18 +13,12 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
     setDownloading(true);
     try {
       const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-      const res = await fetch(`${API}/api/reel/compile`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clips: [{ ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds, label: h.label, type: h.type }], matchTitle: h.label, clipDuration: 15 }),
-      });
-      if (!res.ok) throw new Error('Failed');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
+      // Use direct stream endpoint — pipes MP4 as download
+      const url = `${API}/api/reel/stream/${h.ytVideoId}?label=${encodeURIComponent(h.label)}`;
       const a = document.createElement('a');
-      a.href = url; a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+      a.href = url;
+      a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
     } catch { window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'); }
     finally { setDownloading(false); }
   }
