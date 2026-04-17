@@ -6,23 +6,47 @@ import { apiFetch } from '@/lib/api';
 import CricketLogo from '@/components/CricketLogo';
 
 function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
+  const [downloading, setDownloading] = useState(false);
+
+  async function downloadClip() {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const res = await fetch('https://api.cobalt.tools/api/json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+      });
+      const data = await res.json();
+      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
+        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
+        : null;
+      if (url) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+        a.target = '_blank';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      } else { window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'); }
+    } catch { window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'); }
+    finally { setDownloading(false); }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
       <div
         className="w-full max-w-sm bg-[#111118] border border-white/10 rounded-2xl overflow-hidden shadow-2xl shadow-black/80 flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Mini player */}
         <div className="relative w-full" style={{ aspectRatio: '16/9' }}>
           <iframe
-            src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&rel=0&modestbranding=1&playsinline=1&controls=1`}
+            src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${h.ytSeconds}&rel=0&modestbranding=1&playsinline=1&controls=1`}
             className="absolute inset-0 w-full h-full"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
             allowFullScreen
             style={{ border: 'none' }}
           />
         </div>
-        {/* Info row */}
         <div className="flex items-center justify-between px-3 py-2.5 gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
@@ -33,16 +57,18 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
             <span className="text-white text-xs font-medium truncate">{h.label}</span>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
-            <a
-              href={`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="text-zinc-400 hover:text-white text-xs flex items-center gap-1 transition-colors"
+            <button
+              onClick={(e) => { e.stopPropagation(); downloadClip(); }}
+              disabled={downloading}
+              title="Download karo"
+              className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition-colors disabled:opacity-50"
             >
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              Replay
-            </a>
+              {downloading
+                ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+                : <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              }
+              Download
+            </button>
             <button onClick={onClose} className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors">
               <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
@@ -380,7 +406,7 @@ export default function HighlightsPage() {
               {filtered.slice().reverse().map((h, idx) => (
                 <div
                   key={h.id}
-                  onClick={() => h.ytVideoId && (matchEnded ? setActiveClip(h) : window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank'))}
+                  onClick={() => h.ytVideoId && setActiveClip(h)}
                   className={`flex items-center gap-4 bg-white/[0.03] border border-white/[0.06] rounded-2xl px-4 py-3.5 transition-all group ${h.ytVideoId ? 'hover:bg-white/[0.06] hover:border-white/[0.1] cursor-pointer' : 'cursor-default'}`}
                 >
                   {/* Index */}
@@ -414,21 +440,9 @@ export default function HighlightsPage() {
                   {/* Play + Download buttons */}
                   {h.ytVideoId && (
                     <div className="flex items-center gap-1.5 flex-shrink-0">
-                      <div
-                        className="w-8 h-8 rounded-full bg-white/5 group-hover:bg-red-500/20 flex items-center justify-center transition-colors text-zinc-600 group-hover:text-red-400"
-                      >
+                      <div className="w-8 h-8 rounded-full bg-white/5 group-hover:bg-red-500/20 flex items-center justify-center transition-colors text-zinc-600 group-hover:text-red-400">
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                       </div>
-                      <a
-                        href={`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        title="YouTube pe download karo"
-                        className="w-8 h-8 rounded-full bg-white/5 hover:bg-blue-500/20 flex items-center justify-center transition-colors text-zinc-600 hover:text-blue-400"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                      </a>
                     </div>
                   )}
                 </div>

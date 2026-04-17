@@ -317,6 +317,15 @@ io.on('connection', (socket) => {
     }
     // Delete highlights from DB so next highlight:get doesn't return old data
     await supabase.from('highlights').delete().eq('match_id', matchId);
+    // Save reel clip IDs to match for home page display
+    if (currentHighlights.length > 0) {
+      const reelClips = currentHighlights
+        .filter((h) => h.ytVideoId)
+        .map((h) => ({ ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds, type: h.type, label: h.label, batter: h.batter }));
+      if (reelClips.length > 0) {
+        await supabase.from('matches').update({ reel_clips: reelClips }).eq('id', matchId);
+      }
+    }
     matchHighlights.set(matchId, []);
     matchScores.set(matchId, defaultScore());
     io.to(`match:${matchId}`).emit('score', getScore(matchId));

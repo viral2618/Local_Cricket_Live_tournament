@@ -32,11 +32,13 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const clips = highlights.filter((h) => h.ytVideoId);
   const playerRef = useRef<any>(null);
   const progressRafRef = useRef<number | null>(null);
+  const clipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Refs to avoid stale closures in callbacks
+  // Refs to avoid stale closures
   const clipsRef = useRef(clips);
   const currentIdxRef = useRef(0);
   const durationRef = useRef(CLIP_DURATION);
+  const clipStartTimeRef = useRef<number | null>(null);
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -45,16 +47,57 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const [showOverlay, setShowOverlay] = useState(true);
   const [overlayAnim, setOverlayAnim] = useState(false);
   const [ytReady, setYtReady] = useState(false);
-  const [clipStartTime, setClipStartTime] = useState<number | null>(null);
   const [duration, setDuration] = useState(CLIP_DURATION);
+  const [downloading, setDownloading] = useState(false);
 
-  // Keep refs in sync
   useEffect(() => { clipsRef.current = clips; }, [clips]);
   useEffect(() => { currentIdxRef.current = currentIdx; }, [currentIdx]);
   useEffect(() => { durationRef.current = duration; }, [duration]);
 
   const currentClip = clips[currentIdx];
   const cfg = currentClip ? TYPE_CONFIG[currentClip.type] : null;
+
+  function triggerOverlay() {
+    setShowOverlay(true);
+    setOverlayAnim(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setOverlayAnim(true)));
+    setTimeout(() => setShowOverlay(false), 2200);
+  }
+
+  function startClipTimer() {
+    // Clear any existing timer
+    if (clipTimerRef.current) clearTimeout(clipTimerRef.current);
+    if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
+
+    const startTime = Date.now();
+    clipStartTimeRef.current = startTime;
+
+    // Progress bar RAF
+    const tick = () => {
+      const elapsed = (Date.now() - startTime) / 1000;
+      const pct = Math.min((elapsed / durationRef.current) * 100, 100);
+      setClipProgress(pct);
+      if (pct < 100) progressRafRef.current = requestAnimationFrame(tick);
+    };
+    progressRafRef.current = requestAnimationFrame(tick);
+
+    // Auto-advance timer — fires exactly at duration
+    clipTimerRef.current = setTimeout(() => {
+      const idx = currentIdxRef.current;
+      const len = clipsRef.current.length;
+      if (idx + 1 >= len) {
+        setPlaying(false);
+        setClipProgress(100);
+      } else {
+        loadClip(idx + 1);
+      }
+    }, durationRef.current * 1000);
+  }
+
+  function stopClipTimer() {
+    if (clipTimerRef.current) { clearTimeout(clipTimerRef.current); clipTimerRef.current = null; }
+    if (progressRafRef.current) { cancelAnimationFrame(progressRafRef.current); progressRafRef.current = null; }
+  }
 
   useEffect(() => {
     if (window.YT?.Player) { setYtReady(true); return; }
@@ -72,39 +115,46 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
       videoId: clip.ytVideoId,
       playerVars: { autoplay: 1, start: clip.ytSeconds, controls: 0, disablekb: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, fs: 0 },
       events: {
-        onReady: (e: any) => { e.target.playVideo(); setPlaying(true); setClipStartTime(Date.now()); triggerOverlay(); },
+        onReady: (e: any) => { e.target.playVideo(); },
         onStateChange: (e: any) => {
-          if (e.data === window.YT.PlayerState.PLAYING) setPlaying(true);
-          if (e.data === window.YT.PlayerState.PAUSED) setPlaying(false);
+          if (e.data === window.YT.PlayerState.PLAYING) {
+            setPlaying(true);
+            // Start timer only when video ACTUALLY starts playing — accurate clip cutting
+            startClipTimer();
+            triggerOverlay();
+          }
+          if (e.data === window.YT.PlayerState.PAUSED) {
+            setPlaying(false);
+            stopClipTimer();
+          }
+          if (e.data === window.YT.PlayerState.BUFFERING) {
+            // Stop timer while buffering — resume on PLAYING
+            stopClipTimer();
+          }
         },
       },
     });
-    return () => { playerRef.current?.destroy?.(); };
+    return () => {
+      stopClipTimer();
+      playerRef.current?.destroy?.();
+    };
   }, [ytReady]);
 
-  function triggerOverlay() {
-    setShowOverlay(true);
-    setOverlayAnim(false);
-    requestAnimationFrame(() => requestAnimationFrame(() => setOverlayAnim(true)));
-    setTimeout(() => setShowOverlay(false), 2200);
-  }
-
-  // Uses refs — no stale closure issue
   const loadClip = useCallback((idx: number) => {
     const currentClips = clipsRef.current;
     if (!playerRef.current || !currentClips[idx]) return;
+    stopClipTimer();
     setFade(false);
     setShowOverlay(false);
+    setClipProgress(0);
     setTimeout(() => {
       const clip = currentClips[idx];
+      // seekTo + loadVideoById — ensures exact timestamp
       playerRef.current.loadVideoById({ videoId: clip.ytVideoId, startSeconds: clip.ytSeconds });
       setCurrentIdx(idx);
       currentIdxRef.current = idx;
-      setClipProgress(0);
-      setClipStartTime(Date.now());
       setFade(true);
-      setTimeout(() => triggerOverlay(), 400);
-    }, 220);
+    }, 200);
   }, []);
 
   const goNext = useCallback(() => {
@@ -118,35 +168,40 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     loadClip(Math.max(0, currentIdxRef.current - 1));
   }, [loadClip]);
 
-  useEffect(() => {
-    if (!playing || clipStartTime === null) {
-      if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
-      return;
-    }
-    const tick = () => {
-      const pct = Math.min(((Date.now() - clipStartTime) / 1000 / durationRef.current) * 100, 100);
-      setClipProgress(pct);
-      if (pct < 100) progressRafRef.current = requestAnimationFrame(tick);
-    };
-    progressRafRef.current = requestAnimationFrame(tick);
-    return () => { if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current); };
-  }, [playing, clipStartTime]);
-
-  useEffect(() => {
-    if (!playing || clipStartTime === null) return;
-    const t = setTimeout(() => goNext(), durationRef.current * 1000);
-    return () => clearTimeout(t);
-  }, [playing, clipStartTime, currentIdx, goNext]);
-
   const togglePlay = () => {
     if (!playerRef.current) return;
     if (playing) {
       playerRef.current.pauseVideo();
     } else {
-      if (currentIdxRef.current >= clipsRef.current.length - 1 && clipProgress >= 100) { loadClip(0); }
-      else { playerRef.current.playVideo(); setClipStartTime(Date.now() - (clipProgress / 100) * durationRef.current * 1000); }
+      if (currentIdxRef.current >= clipsRef.current.length - 1 && clipProgress >= 100) {
+        loadClip(0);
+      } else {
+        playerRef.current.playVideo();
+      }
     }
   };
+
+  async function downloadClip(clip: { ytVideoId: string; ytSeconds: number; label: string }) {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const res = await fetch('https://api.cobalt.tools/api/json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+      });
+      const data = await res.json();
+      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
+        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
+        : null;
+      if (url) {
+        const a = document.createElement('a');
+        a.href = url; a.download = `${clip.label.replace(/[^a-z0-9]/gi, '_')}.mp4`; a.target = '_blank';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      } else { window.open(`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, '_blank'); }
+    } catch { window.open(`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`, '_blank'); }
+    finally { setDownloading(false); }
+  }
 
   if (!clips.length) {
     return (
@@ -166,7 +221,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     <div className="fixed inset-0 z-50 bg-black flex flex-col select-none">
 
       {/* YouTube Player */}
-      <div className="absolute inset-0" style={{ opacity: fade ? 1 : 0, transition: 'opacity 0.22s ease' }}>
+      <div className="absolute inset-0" style={{ opacity: fade ? 1 : 0, transition: 'opacity 0.2s ease' }}>
         <div id="yt-reel-player" className="w-full h-full" />
       </div>
 
@@ -188,18 +243,18 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {/* Download current clip on YouTube */}
           {currentClip && (
-            <a
-              href={`https://www.youtube.com/watch?v=${currentClip.ytVideoId}&t=${currentClip.ytSeconds}`}
-              target="_blank"
-              rel="noreferrer"
-              title="YouTube pe download karo"
-              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm"
-              onClick={(e) => e.stopPropagation()}
+            <button
+              onClick={(e) => { e.stopPropagation(); downloadClip(currentClip); }}
+              disabled={downloading}
+              title="Download karo"
+              className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm disabled:opacity-50"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </a>
+              {downloading
+                ? <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+                : <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              }
+            </button>
           )}
           <button onClick={onClose} className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors backdrop-blur-sm">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -227,10 +282,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
               }}
             >
               <span className="text-6xl leading-none">{cfg.emoji}</span>
-              <span
-                className="font-black text-5xl tracking-[0.15em] leading-none mt-1"
-                style={{ color: cfg.color, textShadow: `0 0 30px ${cfg.glow}` }}
-              >
+              <span className="font-black text-5xl tracking-[0.15em] leading-none mt-1" style={{ color: cfg.color, textShadow: `0 0 30px ${cfg.glow}` }}>
                 {cfg.label}
               </span>
             </div>
@@ -247,10 +299,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
         {/* Current clip info */}
         {currentClip && cfg && (
           <div className="flex items-center gap-2.5">
-            <span
-              className="text-xs font-black px-3 py-1 rounded-full tracking-widest flex-shrink-0"
-              style={{ background: cfg.bg, color: cfg.color, border: `1px solid ${cfg.color}40` }}
-            >
+            <span className="text-xs font-black px-3 py-1 rounded-full tracking-widest flex-shrink-0" style={{ background: cfg.bg, color: cfg.color, border: `1px solid ${cfg.color}40` }}>
               {cfg.label}
             </span>
             <span className="text-white text-sm font-medium truncate flex-1">{currentClip.label}</span>
@@ -261,11 +310,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
         {/* Segmented progress bar */}
         <div className="flex gap-1">
           {clips.map((_, i) => (
-            <button
-              key={i}
-              onClick={() => loadClip(i)}
-              className="flex-1 h-1 rounded-full overflow-hidden bg-white/15 relative"
-            >
+            <button key={i} onClick={() => loadClip(i)} className="flex-1 h-1 rounded-full overflow-hidden bg-white/15 relative">
               <div
                 className="absolute inset-y-0 left-0 rounded-full"
                 style={{
@@ -300,25 +345,14 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
 
         {/* Main controls row */}
         <div className="flex items-center justify-between">
-
-          {/* Prev */}
-          <button
-            onClick={goPrev}
-            disabled={currentIdx === 0}
-            className="w-12 h-12 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-20 flex items-center justify-center transition-all border border-white/10"
-          >
+          <button onClick={goPrev} disabled={currentIdx === 0} className="w-12 h-12 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-20 flex items-center justify-center transition-all border border-white/10">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="15 18 9 12 15 6"/><line x1="9" y1="18" x2="9" y2="6"/></svg>
           </button>
 
-          {/* Play/Pause */}
           <button
             onClick={togglePlay}
-            className="w-18 h-18 rounded-full flex items-center justify-center transition-all active:scale-95 relative"
-            style={{
-              width: 72, height: 72,
-              background: `linear-gradient(135deg, ${cfg?.color || '#22c55e'} 0%, ${cfg?.color || '#16a34a'}cc 100%)`,
-              boxShadow: `0 0 24px ${cfg?.glow || 'rgba(34,197,94,0.5)'}, 0 4px 16px rgba(0,0,0,0.4)`,
-            }}
+            className="rounded-full flex items-center justify-center transition-all active:scale-95"
+            style={{ width: 72, height: 72, background: `linear-gradient(135deg, ${cfg?.color || '#22c55e'} 0%, ${cfg?.color || '#16a34a'}cc 100%)`, boxShadow: `0 0 24px ${cfg?.glow || 'rgba(34,197,94,0.5)'}, 0 4px 16px rgba(0,0,0,0.4)` }}
           >
             {playing
               ? <svg width="22" height="22" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
@@ -326,12 +360,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
             }
           </button>
 
-          {/* Next */}
-          <button
-            onClick={goNext}
-            disabled={currentIdx >= clips.length - 1}
-            className="w-12 h-12 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-20 flex items-center justify-center transition-all border border-white/10"
-          >
+          <button onClick={goNext} disabled={currentIdx >= clips.length - 1} className="w-12 h-12 rounded-full bg-white/8 hover:bg-white/15 disabled:opacity-20 flex items-center justify-center transition-all border border-white/10">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="9 18 15 12 9 6"/><line x1="15" y1="18" x2="15" y2="6"/></svg>
           </button>
         </div>
@@ -342,25 +371,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
             const c = TYPE_CONFIG[h.type];
             const active = i === currentIdx;
             return (
-              <button
-                key={h.id}
-                onClick={() => loadClip(i)}
-                className="flex-shrink-0 flex flex-col items-center gap-1.5 transition-all"
-                style={{ opacity: active ? 1 : 0.4 }}
-              >
-                <div
-                  className="w-11 h-11 rounded-xl flex items-center justify-center text-xl transition-all"
-                  style={{
-                    background: active ? c.bg : 'rgba(255,255,255,0.04)',
-                    border: `1.5px solid ${active ? c.color : 'rgba(255,255,255,0.08)'}`,
-                    boxShadow: active ? `0 0 12px ${c.glow}` : 'none',
-                  }}
-                >
+              <button key={h.id} onClick={() => loadClip(i)} className="flex-shrink-0 flex flex-col items-center gap-1.5 transition-all" style={{ opacity: active ? 1 : 0.4 }}>
+                <div className="w-11 h-11 rounded-xl flex items-center justify-center text-xl transition-all" style={{ background: active ? c.bg : 'rgba(255,255,255,0.04)', border: `1.5px solid ${active ? c.color : 'rgba(255,255,255,0.08)'}`, boxShadow: active ? `0 0 12px ${c.glow}` : 'none' }}>
                   {c.emoji}
                 </div>
-                <span className="text-[10px] font-bold tracking-wider" style={{ color: active ? c.color : '#3f3f46' }}>
-                  {c.label.slice(0, 3)}
-                </span>
+                <span className="text-[10px] font-bold tracking-wider" style={{ color: active ? c.color : '#3f3f46' }}>{c.label.slice(0, 3)}</span>
               </button>
             );
           })}

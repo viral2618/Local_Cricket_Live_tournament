@@ -52,6 +52,7 @@ interface Match {
   match_date: string;
   team_home?: string;
   team_away?: string;
+  reel_clips?: { ytVideoId: string; ytSeconds: number; type: string; label: string; batter: string }[];
 }
 
 // Parse "MI vs CSK" → { t1: 'MI', t2: 'CSK' }
@@ -427,42 +428,96 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {completedMatches.map((match) => (
-                <div
-                  key={match.id}
-                  onClick={() => goToMatch(match.id)}
-                  className="cursor-pointer group rounded-2xl border border-white/[0.04] hover:border-white/[0.08] bg-white/[0.015] hover:bg-white/[0.03] transition-all duration-200 p-4 flex items-center gap-3 opacity-55 hover:opacity-80"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0 grayscale"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg></div>
-                  <div className="flex-1 min-w-0">
-                    {(() => {
-                      const teams = parseTeams(match.title);
-                      return teams ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-zinc-300 font-semibold text-sm">{teams.t1}</span>
-                          <span className="text-zinc-600 text-xs">vs</span>
-                          <span className="text-zinc-300 font-semibold text-sm">{teams.t2}</span>
-                        </div>
-                      ) : (
-                        <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
-                      );
-                    })()}
-                    <p className="text-zinc-700 text-xs truncate">{match.venue}</p>
-                  </div>
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <a
-                      href={`/match/${match.id}/summary`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 transition-colors"
+            <div className="flex flex-col gap-4">
+              {completedMatches.map((match) => {
+                const reelClips = match.reel_clips?.filter((c) => c.ytVideoId) || [];
+                const teams = parseTeams(match.title);
+                return (
+                  <div
+                    key={match.id}
+                    className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] overflow-hidden transition-all duration-200 hover:border-white/[0.1]"
+                  >
+                    {/* Match header row */}
+                    <div
+                      onClick={() => goToMatch(match.id)}
+                      className="cursor-pointer flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02] transition-colors"
                     >
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                      Reel
-                    </a>
-                    <svg className="group-hover:translate-x-0.5 transition-transform" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2"><path d="m9 18 6-6-6-6" /></svg>
+                      <div className="w-9 h-9 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        {teams ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-zinc-300 font-semibold text-sm">{teams.t1}</span>
+                            <span className="text-zinc-600 text-xs">vs</span>
+                            <span className="text-zinc-300 font-semibold text-sm">{teams.t2}</span>
+                          </div>
+                        ) : (
+                          <p className="text-zinc-300 font-medium text-sm truncate">{match.title}</p>
+                        )}
+                        <p className="text-zinc-700 text-xs">{match.venue}</p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {reelClips.length > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/10 border border-green-500/20 text-green-400">
+                            {reelClips.length} clips
+                          </span>
+                        )}
+                        <a
+                          href={`/match/${match.id}/summary`}
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded-lg bg-green-500/10 border border-green-500/20 text-green-400 hover:bg-green-500/20 transition-colors"
+                        >
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                          Reel
+                        </a>
+                      </div>
+                    </div>
+
+                    {/* Highlight clips horizontal scroll */}
+                    {reelClips.length > 0 && (
+                      <div className="px-4 pb-3">
+                        <div className="flex gap-2 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+                          {reelClips.map((clip, i) => {
+                            const typeColor = clip.type === '6' ? '#22c55e' : clip.type === '4' ? '#60a5fa' : '#f87171';
+                            const typeBg = clip.type === '6' ? 'rgba(34,197,94,0.1)' : clip.type === '4' ? 'rgba(96,165,250,0.1)' : 'rgba(248,113,113,0.1)';
+                            const typeEmoji = clip.type === '6' ? '💥' : clip.type === '4' ? '🏏' : '🎯';
+                            return (
+                              <a
+                                key={i}
+                                href={`https://www.youtube.com/watch?v=${clip.ytVideoId}&t=${clip.ytSeconds}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex-shrink-0 flex flex-col items-center gap-1 group/clip"
+                                title={clip.label}
+                              >
+                                {/* YT thumbnail */}
+                                <div className="relative w-24 h-14 rounded-xl overflow-hidden border border-white/[0.06] group-hover/clip:border-white/20 transition-all">
+                                  <img
+                                    src={`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`}
+                                    alt={clip.label}
+                                    className="w-full h-full object-cover"
+                                    loading="lazy"
+                                  />
+                                  {/* Play overlay */}
+                                  <div className="absolute inset-0 bg-black/40 flex items-center justify-center opacity-0 group-hover/clip:opacity-100 transition-opacity">
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                                  </div>
+                                  {/* Type badge */}
+                                  <div className="absolute top-1 left-1 text-[10px] font-black px-1.5 py-0.5 rounded" style={{ background: typeBg, color: typeColor }}>
+                                    {clip.type}
+                                  </div>
+                                </div>
+                                <span className="text-[9px] text-zinc-600 truncate w-24 text-center">{clip.batter || clip.label}</span>
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

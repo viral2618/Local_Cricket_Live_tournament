@@ -40,6 +40,41 @@ function fmtTime(s: number) {
   return `${m}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function DownloadBtn({ ytVideoId, ytSeconds, label }: { ytVideoId: string; ytSeconds: number; label: string }) {
+  const [loading, setLoading] = useState(false);
+  async function download(e: React.MouseEvent) {
+    e.stopPropagation();
+    if (loading) return;
+    setLoading(true);
+    try {
+      const res = await fetch('https://api.cobalt.tools/api/json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify({ url: `https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, vQuality: '720', filenamePattern: 'basic' }),
+      });
+      const data = await res.json();
+      const url = data.status === 'stream' || data.status === 'redirect' ? data.url
+        : data.status === 'picker' ? (data.picker?.find((p: any) => p.type === 'video') || data.picker?.[0])?.url
+        : null;
+      if (url) {
+        const a = document.createElement('a');
+        a.href = url; a.download = `${label.replace(/[^a-z0-9]/gi, '_')}.mp4`; a.target = '_blank';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      } else { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
+    } catch { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
+    finally { setLoading(false); }
+  }
+  return (
+    <button onClick={download} disabled={loading} className="flex items-center gap-1 text-zinc-500 hover:text-white text-xs transition-colors disabled:opacity-50">
+      {loading
+        ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+        : <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      }
+      Download
+    </button>
+  );
+}
+
 const TYPE_CONFIG = {
   '6': { bg: 'bg-green-500/10', ring: 'ring-green-500/20', text: 'text-green-400', border: 'border-green-500/20', label: 'SIX', color: '#22c55e', rawBg: 'rgba(34,197,94,0.1)' },
   '4': { bg: 'bg-blue-500/10', ring: 'ring-blue-500/20', text: 'text-blue-400', border: 'border-blue-500/20', label: 'FOUR', color: '#60a5fa', rawBg: 'rgba(96,165,250,0.1)' },
@@ -133,7 +168,7 @@ export default function SummaryPage() {
           <div className="w-full max-w-lg bg-[#0f0f17] border border-white/[0.08] rounded-3xl overflow-hidden shadow-2xl flex flex-col" onClick={(e) => e.stopPropagation()}>
             <div className="relative w-full" style={{ aspectRatio: '16/9' }}>
               <iframe
-                src={`https://www.youtube.com/embed/${activeClip.ytVideoId}?autoplay=1&start=${activeClip.ytSeconds}&rel=0&modestbranding=1`}
+                src={`https://www.youtube.com/embed/${activeClip.ytVideoId}?autoplay=1&start=${activeClip.ytSeconds}&rel=0&modestbranding=1&controls=1&playsinline=1`}
                 className="absolute inset-0 w-full h-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen style={{ border: 'none' }}
@@ -147,15 +182,8 @@ export default function SummaryPage() {
                 <span className="text-white text-sm font-medium truncate">{activeClip.label}</span>
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
-                <a
-                  href={`https://www.youtube.com/watch?v=${activeClip.ytVideoId}&t=${activeClip.ytSeconds}`}
-                  target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                  className="text-zinc-500 hover:text-white text-xs flex items-center gap-1 transition-colors"
-                >
-                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-                  YouTube
-                </a>
-                <button onClick={() => setActiveClip(null)} className="w-7 h-7 rounded-full bg-white/8 hover:bg-white/15 flex items-center justify-center transition-colors">
+                <DownloadBtn ytVideoId={activeClip.ytVideoId} ytSeconds={activeClip.ytSeconds} label={activeClip.label} />
+                <button onClick={() => setActiveClip(null)} className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-white/[0.15] flex items-center justify-center transition-colors">
                   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
                 </button>
               </div>

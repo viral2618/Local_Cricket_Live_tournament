@@ -8,7 +8,7 @@ const router = Router();
 router.get('/', async (_req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips')
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
@@ -19,7 +19,7 @@ router.get('/mine', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips')
     .eq('created_by', (req as any).user.id)
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
@@ -30,7 +30,7 @@ router.get('/mine', authMiddleware, async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, reel_clips')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
