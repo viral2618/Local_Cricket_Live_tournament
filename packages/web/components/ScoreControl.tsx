@@ -61,6 +61,8 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   const [ytVideoId, setYtVideoId] = useState('');
   const streamStartRef = useRef<number | null>(null);
   const [streamStartSet, setStreamStartSet] = useState(false);
+  const [endMatchPrompt, setEndMatchPrompt] = useState(false);
+  const [endMatchTitle, setEndMatchTitle] = useState('');
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -364,6 +366,50 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         </div>
       )}
 
+      {/* End Match Modal */}
+      {endMatchPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-full max-w-sm shadow-2xl">
+            <div className="flex flex-col gap-1">
+              <span className="text-white font-bold text-base">End Match & Save Highlights</span>
+              <span className="text-zinc-400 text-sm">Yeh match ka score aur saare highlights save ho jayenge. Phir score reset ho jaega naye match ke liye.</span>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-zinc-500 text-xs">Match ka naam (summary mein dikhega)</label>
+              <input
+                autoFocus
+                value={endMatchTitle}
+                onChange={(e) => setEndMatchTitle(e.target.value)}
+                placeholder={matchTitle}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-orange-500/50 placeholder-zinc-600"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => {
+                  setSummaryReady(false);
+                  socketRef.current?.emit('score:reset', { matchId, matchTitle: endMatchTitle.trim() || matchTitle });
+                  setEndMatchPrompt(false);
+                  setEndMatchTitle('');
+                  setStreamStartSet(false);
+                  streamStartRef.current = null;
+                }}
+                className="flex-1 bg-orange-500 hover:bg-orange-400 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v14a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+                Save & Start New Match
+              </button>
+              <button
+                onClick={() => { setEndMatchPrompt(false); setEndMatchTitle(''); }}
+                className="px-4 py-2.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white text-sm transition-colors"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -383,14 +429,11 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
             </a>
           )}
           <button
-            onClick={() => {
-              if (!confirm(`Score reset karna chahte ho?\n\nYeh saare highlights ka summary card save kar dega aur score zero ho jaega.`)) return;
-              setSummaryReady(false);
-              socketRef.current?.emit('score:reset', { matchId, matchTitle });
-            }}
-            className="text-xs text-red-400 border border-red-500/20 px-3 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors"
+            onClick={() => setEndMatchPrompt(true)}
+            className="text-xs text-orange-400 border border-orange-500/20 px-3 py-1.5 rounded-lg hover:bg-orange-500/10 transition-colors flex items-center gap-1.5"
           >
-            Reset
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            End Match
           </button>
         </div>
       </div>

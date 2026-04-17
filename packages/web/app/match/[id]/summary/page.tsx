@@ -50,6 +50,8 @@ export default function SummaryPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [summary, setSummary] = useState<MatchSummary | null>(null);
+  const [summaryList, setSummaryList] = useState<MatchSummary[]>([]);
+  const [selectedIdx, setSelectedIdx] = useState(0);
   const [activeClip, setActiveClip] = useState<Highlight | null>(null);
   const [filter, setFilter] = useState<'all' | '4' | '6' | 'W'>('all');
   const [mounted, setMounted] = useState(false);
@@ -65,6 +67,13 @@ export default function SummaryPage() {
       socket.emit('highlight:summary:get', { matchId: id });
     });
     socket.on('highlight:summary', (data: MatchSummary) => setSummary(data));
+    socket.on('highlight:summary:list', (list: MatchSummary[]) => {
+      if (list.length > 0) {
+        setSummaryList(list);
+        setSummary(list[list.length - 1]);
+        setSelectedIdx(list.length - 1);
+      }
+    });
     return () => socket.disconnect();
   }, [id]);
 
@@ -148,6 +157,30 @@ export default function SummaryPage() {
       </nav>
 
       <div className="max-w-4xl w-full mx-auto px-3 sm:px-4 md:px-6 py-5 sm:py-6 flex flex-col gap-4 sm:gap-5">
+
+        {/* ── MATCH SELECTOR (multiple matches in one stream) ── */}
+        {summaryList.length > 1 && (
+          <div className="flex flex-col gap-2">
+            <span className="text-zinc-500 text-xs uppercase tracking-widest">Matches in this stream ({summaryList.length})</span>
+            <div className="flex gap-2 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
+              {summaryList.map((s, i) => (
+                <button
+                  key={s.createdAt}
+                  onClick={() => { setSummary(s); setSelectedIdx(i); setFilter('all'); setActiveClip(null); }}
+                  className={`flex-shrink-0 flex flex-col items-start gap-0.5 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
+                    selectedIdx === i
+                      ? 'bg-green-500/10 border-green-500/30 text-white'
+                      : 'bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: selectedIdx === i ? '#22c55e' : '#52525b' }}>Match {i + 1}</span>
+                  <span className="text-xs font-semibold truncate max-w-[120px]">{s.matchTitle}</span>
+                  <span className="text-[10px] text-zinc-600">{s.score.runs}/{s.score.wickets} · {s.highlights.length} clips</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* ── HERO CARD ── */}
         <div className="relative rounded-3xl overflow-hidden border border-white/[0.06]" style={{ background: 'linear-gradient(135deg, #0d1f12 0%, #0a0a14 50%, #0d1220 100%)' }}>

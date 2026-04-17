@@ -124,7 +124,7 @@ export interface MatchSummary {
 }
 
 const matchHighlights = new Map<string, Highlight[]>();
-const matchSummaries = new Map<string, MatchSummary>();
+const matchSummaries = new Map<string, MatchSummary[]>();
 
 function getHighlights(matchId: string) {
   if (!matchHighlights.has(matchId)) matchHighlights.set(matchId, []);
@@ -260,8 +260,12 @@ io.on('connection', (socket) => {
         highlights: currentHighlights,
         createdAt: new Date().toISOString(),
       };
-      matchSummaries.set(matchId, summary);
+      const list = matchSummaries.get(matchId) || [];
+      list.push(summary);
+      matchSummaries.set(matchId, list);
+      // emit the latest summary + full list
       io.to(`match:${matchId}`).emit('highlight:summary', summary);
+      io.to(`match:${matchId}`).emit('highlight:summary:list', list);
     }
     matchHighlights.set(matchId, []);
     matchScores.set(matchId, defaultScore());
@@ -270,8 +274,10 @@ io.on('connection', (socket) => {
   });
 
   socket.on('highlight:summary:get', ({ matchId }: { matchId: string }) => {
-    const summary = matchSummaries.get(matchId);
-    if (summary) socket.emit('highlight:summary', summary);
+    const list = matchSummaries.get(matchId) || [];
+    // emit latest summary for backward compat + full list
+    if (list.length > 0) socket.emit('highlight:summary', list[list.length - 1]);
+    socket.emit('highlight:summary:list', list);
   });
 
   // Admin — force reload stream for all viewers
