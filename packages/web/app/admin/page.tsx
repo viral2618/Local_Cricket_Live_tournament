@@ -151,7 +151,7 @@ export default function AdminPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const m = await apiFetch('/api/matches', {}, token || undefined);
+      const m = await apiFetch('/api/matches/mine', {}, token || undefined);
       setMatches(m);
       // load streams for all matches
       const allStreams: Stream[] = [];

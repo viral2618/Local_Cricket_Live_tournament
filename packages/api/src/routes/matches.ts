@@ -4,31 +4,24 @@ import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
-// GET /api/matches — viewers see all, admins see only their own
-router.get('/', async (req, res) => {
-  const token = req.headers.authorization?.split(' ')[1];
-  let adminId: string | null = null;
-  if (token) {
-    try {
-      const jwt = await import('jsonwebtoken');
-      const decoded = jwt.default.verify(token, process.env.JWT_SECRET!, {
-        algorithms: ['HS256'],
-        issuer: 'cricket-live',
-        audience: 'cricket-live-client',
-      }) as any;
-      if (decoded.role === 'admin') adminId = decoded.id;
-    } catch {}
-  }
-
-  let query = supabase
+// GET /api/matches — public, returns all matches
+router.get('/', async (_req, res) => {
+  const { data, error } = await supabase
     .from('matches')
     .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by')
     .order('match_date', { ascending: false });
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data);
+});
 
-  // Admin sees only their own matches
-  if (adminId) query = query.eq('created_by', adminId);
-
-  const { data, error } = await query;
+// GET /api/matches/mine — admin only, returns only their own matches
+router.get('/mine', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { data, error } = await supabase
+    .from('matches')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by')
+    .eq('created_by', (req as any).user.id)
+    .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });
