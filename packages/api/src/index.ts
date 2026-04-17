@@ -9,6 +9,8 @@ import { v4 as uuidv4 } from 'uuid';
 import authRoutes from './routes/auth';
 import streamRoutes from './routes/stream';
 import matchRoutes from './routes/matches';
+import highlightRoutes from './routes/highlights';
+import { supabase } from './services/supabase';
 
 const app = express();
 const server = http.createServer(app);
@@ -52,6 +54,7 @@ app.use((_req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/streams', streamRoutes);
 app.use('/api/matches', matchRoutes);
+app.use('/api/highlights', highlightRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -236,10 +239,25 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('score', score);
   });
 
-  // Admin — add highlight
-  socket.on('highlight:add', ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
+  // Admin — add highlight (save to DB + broadcast)
+  socket.on('highlight:add', async ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
+    // Save to Supabase
+    const { data } = await supabase.from('highlights').insert({
+      match_id: matchId,
+      type: highlight.type,
+      label: highlight.label,
+      yt_video_id: highlight.ytVideoId || '',
+      yt_seconds: highlight.ytSeconds || 0,
+      batter: highlight.batter || '',
+    }).select().single();
+    // Use DB id if available, else fallback to in-memory
+    const saved: Highlight = data ? {
+      id: data.id, type: data.type, label: data.label,
+      ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
+      batter: data.batter, created_at: data.created_at,
+    } : { ...highlight };
     const list = getHighlights(matchId);
-    list.push(highlight);
+    list.push(saved);
     if (list.length > 100) list.shift();
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });

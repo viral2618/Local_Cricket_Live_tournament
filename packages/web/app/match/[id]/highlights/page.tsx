@@ -107,6 +107,16 @@ export default function HighlightsPage() {
     apiFetch(`/api/matches/${id}`).then(setMatch).catch(() => {});
   }, [id]);
 
+  // REST fetch — persistent highlights from DB
+  useEffect(() => {
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    fetch(`${API}/api/highlights/${id}`)
+      .then((r) => r.json())
+      .then((data) => { if (Array.isArray(data)) setHighlights(data); })
+      .catch(() => {});
+  }, [id]);
+
+  // Socket — live updates during match
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
     const { io } = require('socket.io-client');
@@ -410,13 +420,24 @@ export default function HighlightsPage() {
                     </div>
                   </div>
 
-                  {/* Play clip button */}
+                  {/* Play + Download buttons */}
                   {h.ytVideoId && (
-                    <div className="flex items-center gap-1.5 text-zinc-600 group-hover:text-red-400 transition-colors flex-shrink-0">
-                      <div className="w-8 h-8 rounded-full bg-white/5 group-hover:bg-red-500/20 flex items-center justify-center transition-colors">
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      <div
+                        className="w-8 h-8 rounded-full bg-white/5 group-hover:bg-red-500/20 flex items-center justify-center transition-colors text-zinc-600 group-hover:text-red-400"
+                      >
                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
                       </div>
-                      <span className="text-xs font-medium hidden sm:block">Play</span>
+                      <a
+                        href={`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        title="YouTube pe download karo"
+                        className="w-8 h-8 rounded-full bg-white/5 hover:bg-blue-500/20 flex items-center justify-center transition-colors text-zinc-600 hover:text-blue-400"
+                      >
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                      </a>
                     </div>
                   )}
                 </div>
