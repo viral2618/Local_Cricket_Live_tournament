@@ -236,6 +236,17 @@ export default function WatchPage() {
             </div>
           </div>
 
+          {/* Viewer count strip — always visible on all devices */}
+          {viewerCount !== null && (
+            <div className="px-3 sm:px-4 md:px-5 mt-2">
+              <div className="flex items-center gap-2 bg-white/[0.03] border border-white/[0.05] rounded-xl px-3 py-2">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span className="text-zinc-400 text-xs font-medium">{viewerCount.toLocaleString()} watching live</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse ml-auto" />
+              </div>
+            </div>
+          )}
+
           {/* Score History */}
           {score && (
             <div className="px-3 sm:px-4 md:px-5 mt-2 sm:mt-3">
@@ -303,6 +314,12 @@ export default function WatchPage() {
             {chatReady && <LiveChat matchId={id} onViewerCount={setViewerCount} />}
           </div>
         </div>
+        {/* Always-mounted hidden chat to track viewer count on mobile */}
+        {chatReady && !showChat && (
+          <div className="hidden">
+            <LiveChat matchId={id} onViewerCount={setViewerCount} />
+          </div>
+        )}
       </div>
     </div>
   );
