@@ -36,7 +36,7 @@ const loginSchema = z.object({
 
 function signToken(payload: object) {
   return jwt.sign(payload, process.env.JWT_SECRET!, {
-    expiresIn: '24h',
+    expiresIn: '10d',
     algorithm: 'HS256',
     issuer: 'cricket-live',
     audience: 'cricket-live-client',

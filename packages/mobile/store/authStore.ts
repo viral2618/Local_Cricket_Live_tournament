@@ -16,7 +16,7 @@ interface AuthStore {
   setHasHydrated: (val: boolean) => void;
 }
 
-const TOKEN_TTL = 24 * 60 * 60 * 1000;
+const TOKEN_TTL = 10 * 24 * 60 * 60 * 1000;
 
 export const useAuthStore = create<AuthStore>()(
   persist(
