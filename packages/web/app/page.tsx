@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import CricketLogo from '@/components/CricketLogo';
-import { useLiveScore } from '@/hooks/useLiveScore';
+import { useLiveScore as _useLiveScore, type MatchScore } from '@/hooks/useLiveScore';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -161,8 +161,7 @@ function ReelButton({ match, onReelReady }: { match: Match; onReelReady: (url: s
   );
 }
 
-function LiveScoreStrip({ matchId }: { matchId: string }) {
-  const score = useLiveScore(matchId);
+function ScoreDisplay({ score }: { score: MatchScore | null }) {
   if (!score) return (
     <div className="flex items-center justify-between bg-white/[0.04] border border-white/[0.06] rounded-xl px-3 py-2">
       <div className="flex items-center gap-1.5">
@@ -236,6 +235,46 @@ const FEATURES = [
   { label: 'Instant Alerts' },
 ];
 
+// Fetches scores for ALL live matches at once and waits until all have responded
+function useAllLiveScores(matchIds: string[]) {
+  const [scores, setScores] = useState<Record<string, MatchScore>>({});
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (matchIds.length === 0) { setReady(true); return; }
+    setScores({});
+    setReady(false);
+    const received = new Set<string>();
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const { io } = require('socket.io-client');
+    const socks: ReturnType<typeof io>[] = [];
+
+    // 1.5s timeout — show whatever we have by then
+    const timer = setTimeout(() => setReady(true), 1500);
+
+    matchIds.forEach((id) => {
+      const s = io(API, { transports: ['websocket'], reconnectionAttempts: 3 });
+      socks.push(s);
+      s.on('connect', () => s.emit('join:match', id));
+      s.on('score', (score: MatchScore) => {
+        received.add(id);
+        setScores((prev) => ({ ...prev, [id]: score }));
+        if (received.size === matchIds.length) {
+          clearTimeout(timer);
+          setReady(true);
+        }
+      });
+    });
+
+    return () => {
+      clearTimeout(timer);
+      socks.forEach((s) => s.disconnect());
+    };
+  }, [matchIds.join(',')]);
+
+  return { scores, ready };
+}
+
 export default function Home() {
   const { user, logout, token, isAuthenticated, _hasHydrated } = useAuthStore();
   const router = useRouter();
@@ -262,6 +301,11 @@ export default function Home() {
   const liveMatches = matches.filter((m) => m.status === 'live');
   const upcomingMatches = matches.filter((m) => m.status === 'upcoming');
   const completedMatches = matches.filter((m) => m.status === 'completed');
+
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  const { scores: liveScores, ready: scoresReady } = useAllLiveScores(
+    loading ? [] : liveMatches.map((m) => m.id)
+  );
 
   return (
     <div className="min-h-screen bg-[#07070e] text-white font-sans overflow-x-hidden">
@@ -393,19 +437,19 @@ export default function Home() {
       {/* ── Main Content ── */}
       <main className="relative max-w-6xl mx-auto px-4 sm:px-5 py-8 sm:py-10 flex flex-col gap-10 sm:gap-12">
 
-        {/* Loading */}
-        {loading && (
+        {/* Loading — matches fetch OR scores not ready yet */}
+        {(loading || (!loading && liveMatches.length > 0 && !scoresReady)) && (
           <div className="flex flex-col items-center justify-center py-32 gap-5">
             <div className="relative w-14 h-14">
               <div className="absolute inset-0 border-4 border-white/5 border-t-green-500 rounded-full animate-spin" />
               <div className="absolute inset-2 border-4 border-white/5 border-b-emerald-400 rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.8s' }} />
             </div>
-            <p className="text-zinc-600 text-sm">Matches load ho rahe hain...</p>
+            <p className="text-zinc-600 text-sm">{loading ? 'Matches load ho rahe hain...' : 'Live scores aa rahe hain...'}</p>
           </div>
         )}
 
         {/* Empty */}
-        {!loading && matches.length === 0 && (
+        {!loading && scoresReady && matches.length === 0 && (
           <div className="flex flex-col items-center justify-center py-32 gap-6">
             <div className="w-24 h-24 rounded-3xl bg-gradient-to-br from-green-500/10 to-emerald-500/5 border border-green-500/10 flex items-center justify-center"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg></div>
             <div className="text-center">
@@ -416,7 +460,7 @@ export default function Home() {
         )}
 
         {/* ── LIVE MATCHES ── */}
-        {liveMatches.length > 0 && (
+        {!loading && scoresReady && liveMatches.length > 0 && (
           <section className="flex flex-col gap-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -506,7 +550,7 @@ export default function Home() {
                           </div>
 
                           {/* Live Score Strip */}
-                          <LiveScoreStrip matchId={match.id} />
+                          <ScoreDisplay score={liveScores[match.id] ?? null} />
                         </div>
                       );
                     })()}
@@ -528,7 +572,7 @@ export default function Home() {
         )}
 
         {/* ── UPCOMING MATCHES ── */}
-        {upcomingMatches.length > 0 && (
+        {!loading && scoresReady && upcomingMatches.length > 0 && (
           <section className="flex flex-col gap-5">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/15 flex items-center justify-center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
@@ -583,7 +627,7 @@ export default function Home() {
         )}
 
         {/* ── COMPLETED MATCHES ── */}
-        {completedMatches.length > 0 && (
+        {!loading && scoresReady && completedMatches.length > 0 && (
           <section className="flex flex-col gap-5">
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-xl bg-zinc-800 border border-zinc-700/50 flex items-center justify-center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg></div>
@@ -601,8 +645,8 @@ export default function Home() {
           </section>
         )}
 
-        {/* ── Why CricketLive section (shown when no matches or always) ── */}
-        {!loading && (
+        {/* ── Why CricketLive section ── */}
+        {!loading && scoresReady && (
           <section className="rounded-3xl border border-white/[0.06] bg-gradient-to-br from-white/[0.03] to-transparent overflow-hidden">
             <div className="p-6 sm:p-8 flex flex-col gap-6">
               <div className="flex flex-col gap-1.5">
