@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import PWAInstallPrompt from '@/components/PWAInstallPrompt';
 import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
@@ -649,6 +650,8 @@ export default function Home() {
           </div>
         </div>
       </footer>
+
+      <PWAInstallPrompt />
 
       <style jsx global>{`
         @keyframes marquee {
