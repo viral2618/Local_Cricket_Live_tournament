@@ -65,7 +65,7 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl, on
             <span className="text-xs text-zinc-500 truncate">— {matchTitle}</span>
           </div>
         </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex flex-wrap items-center gap-2 flex-shrink-0">
           <button
             onClick={onToggle}
             className={`text-xs px-3 py-1 rounded-lg border transition-colors ${
@@ -76,16 +76,16 @@ function StreamCard({ stream: s, matchTitle, onToggle, onDelete, onUpdateUrl, on
           >
             {s.is_active ? 'Deactivate' : 'Activate'}
           </button>
-          <button onClick={onDelete} className="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-          </button>
           <button
             onClick={onForceReload}
             className="text-xs px-3 py-1 rounded-lg border border-orange-500/30 text-orange-400 hover:bg-orange-500/10 transition-colors flex items-center gap-1"
             title="Saare viewers ka stream force reload karo"
           >
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            Reload All
+            Reload
+          </button>
+          <button onClick={onDelete} className="text-xs px-2 py-1 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
           </button>
         </div>
       </div>
@@ -483,16 +483,23 @@ export default function AdminPage() {
         )}
 
         {/* Tabs */}
-        <div className="flex bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1 overflow-x-auto scrollbar-none">
-          {(['matches', 'streams', 'score', 'setup', 'advertise'] as Tab[]).map((t) => (
+        <div className="grid grid-cols-5 bg-zinc-900 border border-zinc-800 rounded-xl p-1 gap-1">
+          {([
+            { key: 'matches', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg>, label: 'Matches' },
+            { key: 'streams', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>, label: 'Streams' },
+            { key: 'score', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>, label: 'Score' },
+            { key: 'setup', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>, label: 'Setup' },
+            { key: 'advertise', icon: <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-4 0v2"/></svg>, label: 'Ads' },
+          ] as { key: Tab; icon: React.ReactNode; label: string }[]).map(({ key: t, icon, label }) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`flex-1 min-w-[70px] whitespace-nowrap px-2 sm:px-5 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all ${
+              className={`flex flex-col items-center justify-center gap-1 py-2 rounded-lg text-[10px] sm:text-xs font-medium transition-all ${
                 tab === t ? 'bg-green-500 text-white' : 'text-zinc-400 hover:text-white'
               }`}
             >
-              {t === 'matches' ? <><svg className="inline mr-1" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg>Matches</> : t === 'streams' ? <><svg className="inline mr-1" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>Streams</> : t === 'score' ? <><svg className="inline mr-1" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>Score</> : t === 'advertise' ? <><svg className="inline mr-1" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-4 0v2"/></svg>Ads</> : <><svg className="inline mr-1" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>Setup</>}
+              {icon}
+              <span>{label}</span>
             </button>
           ))}
         </div>
