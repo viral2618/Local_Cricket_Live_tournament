@@ -1,7 +1,11 @@
 import type { Metadata } from "next";
 import type { Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
+
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -14,17 +18,45 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CricketLive",
-  description: "Live cricket streaming with real-time scores",
+  metadataBase: new URL(BASE_URL),
+  title: { default: 'CricketLive', template: '%s | CricketLive' },
+  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match'],
   icons: {
-    icon: [
-      { url: '/favicon.svg', type: 'image/svg+xml' },
-    ],
+    icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
     apple: '/favicon.svg',
   },
+  openGraph: {
+    type: 'website',
+    url: BASE_URL,
+    siteName: 'CricketLive',
+    title: 'CricketLive — Watch Cricket Live & Free',
+    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+    images: [{ url: '/favicon.svg', width: 512, height: 512, alt: 'CricketLive' }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'CricketLive — Watch Cricket Live & Free',
+    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+    images: ['/favicon.svg'],
+  },
+  alternates: { canonical: BASE_URL },
   other: {
     'Cache-Control': 'no-store, no-cache, must-revalidate',
     'Pragma': 'no-cache',
+  },
+};
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'CricketLive',
+  url: BASE_URL,
+  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+  potentialAction: {
+    '@type': 'SearchAction',
+    target: { '@type': 'EntryPoint', urlTemplate: `${BASE_URL}/?q={search_term_string}` },
+    'query-input': 'required name=search_term_string',
   },
 };
 
@@ -48,6 +80,18 @@ export default function RootLayout({
     >
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
+        {GA_ID && (
+          <>
+            <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
+            <Script id="ga-init" strategy="afterInteractive">
+              {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');`}
+            </Script>
+          </>
+        )}
       </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
