@@ -1,6 +1,34 @@
 import { Router } from 'express';
+import multer from 'multer';
+import sharp from 'sharp';
+import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+
+async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
+  const webpBuffer = await sharp(buffer)
+    .resize({ width: 200, height: 200, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .webp({ quality: 85 })
+    .toBuffer();
+  return new Promise<{ url: string; public_id: string }>((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder, resource_type: 'image', format: 'webp' },
+      (err, result) => {
+        if (err || !result) return reject(err);
+        resolve({ url: result.secure_url, public_id: result.public_id });
+      }
+    );
+    stream.end(webpBuffer);
+  });
+}
 
 const router = Router();
 
@@ -8,7 +36,7 @@ const router = Router();
 router.get('/', async (_req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
@@ -19,7 +47,7 @@ router.get('/mine', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
     .eq('created_by', (req as any).user.id)
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
@@ -30,11 +58,23 @@ router.get('/mine', authMiddleware, async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, reel_clips')
+    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, reel_clips, team_logo_home, team_logo_away')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
   res.json(data);
+});
+
+// POST /api/matches/upload-team-logo — upload to temp, returns temp_public_id + temp_url
+router.post('/upload-team-logo', authMiddleware, upload.single('logo'), async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!req.file) return res.status(400).json({ error: 'Logo image required' });
+  try {
+    const result = await uploadLogoToCloudinary(req.file.buffer, 'cricket-live/team-logos/temp');
+    res.json({ temp_public_id: result.public_id, temp_url: result.url });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // POST /api/matches — admin only
@@ -54,12 +94,30 @@ router.post('/', authMiddleware, async (req, res) => {
 // PATCH /api/matches/:id — admin only, own matches only
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { status, title, venue, streaming_enabled } = req.body;
+  const { status, title, venue, streaming_enabled, team_logo_home_temp, team_logo_away_temp } = req.body;
   const updates: Record<string, unknown> = {};
   if (status !== undefined) updates.status = status;
   if (title !== undefined) updates.title = title;
   if (venue !== undefined) updates.venue = venue;
   if (streaming_enabled !== undefined) updates.streaming_enabled = streaming_enabled;
+
+  // Migrate temp logos to main folder
+  if (team_logo_home_temp) {
+    try {
+      const fileName = team_logo_home_temp.split('/').pop();
+      const moved = await cloudinary.uploader.rename(team_logo_home_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
+      updates.team_logo_home = moved.secure_url;
+      updates.team_logo_home_public_id = moved.public_id;
+    } catch (e: any) { return res.status(500).json({ error: e.message }); }
+  }
+  if (team_logo_away_temp) {
+    try {
+      const fileName = team_logo_away_temp.split('/').pop();
+      const moved = await cloudinary.uploader.rename(team_logo_away_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
+      updates.team_logo_away = moved.secure_url;
+      updates.team_logo_away_public_id = moved.public_id;
+    } catch (e: any) { return res.status(500).json({ error: e.message }); }
+  }
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase
     .from('matches')

@@ -15,6 +15,8 @@ interface Match {
   status: string;
   match_date: string;
   streaming_enabled: boolean;
+  team_logo_home?: string;
+  team_logo_away?: string;
 }
 
 interface Stream {
@@ -128,6 +130,9 @@ export default function AdminPage() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const socketRef = useRef<Socket | null>(null);
+
+  // Team logo upload state per match: { [matchId]: { homeTemp, awayTemp, homePreview, awayPreview, uploading } }
+  const [logoUploads, setLogoUploads] = useState<Record<string, { homeTemp?: string; awayTemp?: string; homePreview?: string; awayPreview?: string; uploading: boolean }>>({});
 
   // Advertisement state
   const [ads, setAds] = useState<Ad[]>([]);
@@ -288,6 +293,49 @@ export default function AdminPage() {
     } catch (e: any) {
       setErr(e.message);
     }
+  }
+
+  async function uploadTeamLogo(matchId: string, side: 'home' | 'away', file: File) {
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    setLogoUploads((prev) => ({ ...prev, [matchId]: { ...prev[matchId], uploading: true } }));
+    try {
+      const form = new FormData();
+      form.append('logo', file);
+      const res = await fetch(`${API}/api/matches/upload-team-logo`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form,
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      const preview = URL.createObjectURL(file);
+      setLogoUploads((prev) => ({
+        ...prev,
+        [matchId]: {
+          ...prev[matchId],
+          uploading: false,
+          ...(side === 'home' ? { homeTemp: json.temp_public_id, homePreview: preview } : { awayTemp: json.temp_public_id, awayPreview: preview }),
+        },
+      }));
+    } catch (e: any) {
+      setErr(e.message);
+      setLogoUploads((prev) => ({ ...prev, [matchId]: { ...prev[matchId], uploading: false } }));
+    }
+  }
+
+  async function saveTeamLogos(matchId: string) {
+    const lu = logoUploads[matchId];
+    if (!lu || (!lu.homeTemp && !lu.awayTemp)) return;
+    try {
+      await apiFetch(`/api/matches/${matchId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...(lu.homeTemp ? { team_logo_home_temp: lu.homeTemp } : {}),
+          ...(lu.awayTemp ? { team_logo_away_temp: lu.awayTemp } : {}),
+        }),
+      }, token || undefined);
+      setMsg('Team logos saved!');
+      setLogoUploads((prev) => ({ ...prev, [matchId]: { uploading: false } }));
+      loadAll();
+    } catch (e: any) { setErr(e.message); }
   }
 
   async function deleteStream(id: string) {
@@ -508,49 +556,94 @@ export default function AdminPage() {
                 <div className="text-center py-10 text-zinc-600">No matches yet. Create one above.</div>
               ) : (
                 matches.map((m) => (
-                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 sm:px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="flex flex-col gap-0.5 flex-1 min-w-0">
-                      <p className="text-white font-medium truncate">{m.title}</p>
-                      <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
+                  <div key={m.id} className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 sm:px-5 py-4 flex flex-col gap-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                      <div className="flex flex-col gap-0.5 flex-1 min-w-0">
+                        <p className="text-white font-medium truncate">{m.title}</p>
+                        <p className="text-zinc-500 text-xs truncate">{m.venue} · <span className="font-mono text-zinc-400">{m.id}</span></p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          value={m.status}
+                          onChange={(e) => updateMatchStatus(m.id, e.target.value)}
+                          className={`text-xs px-2 py-1.5 rounded-lg border outline-none bg-zinc-800 ${
+                            m.status === 'live' ? 'border-red-500/40 text-red-400' :
+                            m.status === 'upcoming' ? 'border-yellow-500/40 text-yellow-400' :
+                            'border-zinc-600 text-zinc-400'
+                          }`}
+                        >
+                          <option value="live"> Live</option>
+                          <option value="upcoming"> Upcoming</option>
+                          <option value="completed"> Completed</option>
+                        </select>
+                        <button
+                          onClick={() => toggleStreaming(m.id, m.streaming_enabled ?? true)}
+                          className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                            (m.streaming_enabled ?? true)
+                              ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400'
+                              : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:bg-blue-500/10 hover:border-blue-500/30 hover:text-blue-400'
+                          }`}
+                          title={(m.streaming_enabled ?? true) ? 'Stream band karo users ke liye' : 'Stream chalu karo users ke liye'}
+                        >
+                          {(m.streaming_enabled ?? true) ? <><svg className="inline mr-1" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><circle cx="12" cy="20" r="1"/></svg>Stream ON</> : <><svg className="inline mr-1" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="1" y1="1" x2="23" y2="23"/><path d="M5 12.55a11 11 0 0 1 14.08 0"/></svg>Stream OFF</>}
+                        </button>
+                        <button
+                          onClick={() => { setTab('streams'); setSMatchId(m.id); }}
+                          className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-zinc-300 transition-colors"
+                        >
+                          + Stream
+                        </button>
+                        <button
+                          onClick={() => deleteMatch(m.id)}
+                          className="text-xs px-2 py-1.5 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors"
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <select
-                        value={m.status}
-                        onChange={(e) => updateMatchStatus(m.id, e.target.value)}
-                        className={`text-xs px-2 py-1.5 rounded-lg border outline-none bg-zinc-800 ${
-                          m.status === 'live' ? 'border-red-500/40 text-red-400' :
-                          m.status === 'upcoming' ? 'border-yellow-500/40 text-yellow-400' :
-                          'border-zinc-600 text-zinc-400'
-                        }`}
-                      >
-                        <option value="live"> Live</option>
-                        <option value="upcoming"> Upcoming</option>
-                        <option value="completed"> Completed</option>
-                      </select>
-                      <button
-                        onClick={() => toggleStreaming(m.id, m.streaming_enabled ?? true)}
-                        className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
-                          (m.streaming_enabled ?? true)
-                            ? 'bg-blue-500/10 border-blue-500/30 text-blue-400 hover:bg-red-500/10 hover:border-red-500/30 hover:text-red-400'
-                            : 'bg-zinc-800 border-zinc-700 text-zinc-400 hover:bg-blue-500/10 hover:border-blue-500/30 hover:text-blue-400'
-                        }`}
-                        title={(m.streaming_enabled ?? true) ? 'Stream band karo users ke liye' : 'Stream chalu karo users ke liye'}
-                      >
-                        {(m.streaming_enabled ?? true) ? <><svg className="inline mr-1" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><circle cx="12" cy="20" r="1"/></svg>Stream ON</> : <><svg className="inline mr-1" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="1" y1="1" x2="23" y2="23"/><path d="M5 12.55a11 11 0 0 1 14.08 0"/></svg>Stream OFF</>}
-                      </button>
-                      <button
-                        onClick={() => { setTab('streams'); setSMatchId(m.id); }}
-                        className="text-xs bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 px-3 py-1.5 rounded-lg text-zinc-300 transition-colors"
-                      >
-                        + Stream
-                      </button>
-                      <button
-                        onClick={() => deleteMatch(m.id)}
-                        className="text-xs px-2 py-1.5 rounded-lg border border-zinc-700 text-zinc-500 hover:border-red-500/30 hover:text-red-400 transition-colors"
-                      >
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-                      </button>
-                    </div>
+
+                    {/* Team Logo Upload */}
+                    {(() => {
+                      const lu = logoUploads[m.id] || {};
+                      const teams = m.title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+                      const t1 = teams?.[1]?.trim() || 'Home';
+                      const t2 = teams?.[2]?.trim() || 'Away';
+                      return (
+                        <div className="border-t border-zinc-800 pt-3 flex flex-col gap-2">
+                          <p className="text-zinc-500 text-xs">Team Logos</p>
+                          <div className="flex gap-3 flex-wrap">
+                            {(['home', 'away'] as const).map((side) => {
+                              const label = side === 'home' ? t1 : t2;
+                              const existing = side === 'home' ? m.team_logo_home : m.team_logo_away;
+                              const preview = side === 'home' ? lu.homePreview : lu.awayPreview;
+                              return (
+                                <label key={side} className="flex items-center gap-2 cursor-pointer group">
+                                  <div className="w-10 h-10 rounded-xl bg-zinc-800 border border-zinc-700 group-hover:border-green-500/40 overflow-hidden flex items-center justify-center flex-shrink-0 transition-colors">
+                                    {(preview || existing) ? (
+                                      <img src={preview || existing} alt={label} className="w-full h-full object-contain" />
+                                    ) : (
+                                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                                    )}
+                                  </div>
+                                  <span className="text-zinc-400 text-xs">{label}</span>
+                                  <input type="file" accept="image/*" className="hidden"
+                                    onChange={(e) => e.target.files?.[0] && uploadTeamLogo(m.id, side, e.target.files[0])} />
+                                </label>
+                              );
+                            })}
+                            {(lu.homeTemp || lu.awayTemp) && (
+                              <button
+                                onClick={() => saveTeamLogos(m.id)}
+                                disabled={lu.uploading}
+                                className="text-xs bg-green-500 hover:bg-green-400 disabled:opacity-40 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors"
+                              >
+                                {lu.uploading ? 'Uploading...' : 'Save Logos'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 ))
               )}

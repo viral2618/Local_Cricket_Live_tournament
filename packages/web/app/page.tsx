@@ -41,8 +41,12 @@ function CompletedMatchCard({ match, onNavigate }: { match: Match; onNavigate: (
         onClick={() => onNavigate(match.id)}
         className="cursor-pointer flex items-center gap-3 px-4 py-3 hover:bg-white/[0.02] transition-colors"
       >
-        <div className="w-9 h-9 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+        <div className="w-9 h-9 rounded-xl bg-zinc-800/60 flex items-center justify-center flex-shrink-0 overflow-hidden">
+          {(match.team_logo_home || match.team_logo_away) ? (
+            <img src={match.team_logo_home || match.team_logo_away} alt="" className="w-full h-full object-contain p-1" />
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><polyline points="20 6 9 17 4 12"/></svg>
+          )}
         </div>
         <div className="flex-1 min-w-0">
           {teams ? (
@@ -202,6 +206,8 @@ interface Match {
   match_date: string;
   team_home?: string;
   team_away?: string;
+  team_logo_home?: string;
+  team_logo_away?: string;
   reel_clips?: { ytVideoId: string; ytSeconds: number; type: string; label: string; batter: string }[];
 }
 
@@ -469,8 +475,12 @@ export default function Home() {
                           <div className="flex items-center justify-between gap-2">
                             {/* Team 1 */}
                             <div className="flex flex-col items-center gap-1 flex-1">
-                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500/20 to-blue-600/5 border border-blue-500/20 flex items-center justify-center">
-                                <span className="text-blue-300 font-black text-sm"><TeamAbbr name={teams.t1} /></span>
+                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500/20 to-blue-600/5 border border-blue-500/20 flex items-center justify-center overflow-hidden">
+                                {match.team_logo_home ? (
+                                  <img src={match.team_logo_home} alt={teams.t1} className="w-full h-full object-contain p-1" />
+                                ) : (
+                                  <span className="text-blue-300 font-black text-sm"><TeamAbbr name={teams.t1} /></span>
+                                )}
                               </div>
                               <span className="text-white font-bold text-xs text-center leading-tight">{teams.t1}</span>
                             </div>
@@ -483,8 +493,12 @@ export default function Home() {
 
                             {/* Team 2 */}
                             <div className="flex flex-col items-center gap-1 flex-1">
-                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-yellow-500/20 to-yellow-600/5 border border-yellow-500/20 flex items-center justify-center">
-                                <span className="text-yellow-300 font-black text-sm"><TeamAbbr name={teams.t2} /></span>
+                              <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-yellow-500/20 to-yellow-600/5 border border-yellow-500/20 flex items-center justify-center overflow-hidden">
+                                {match.team_logo_away ? (
+                                  <img src={match.team_logo_away} alt={teams.t2} className="w-full h-full object-contain p-1" />
+                                ) : (
+                                  <span className="text-yellow-300 font-black text-sm"><TeamAbbr name={teams.t2} /></span>
+                                )}
                               </div>
                               <span className="text-white font-bold text-xs text-center leading-tight">{teams.t2}</span>
                             </div>

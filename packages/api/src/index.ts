@@ -6,6 +6,7 @@ import express from 'express';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
+import { v2 as cloudinary } from 'cloudinary';
 import authRoutes from './routes/auth';
 import streamRoutes from './routes/stream';
 import matchRoutes from './routes/matches';
@@ -13,6 +14,12 @@ import highlightRoutes from './routes/highlights';
 import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
 import { supabase } from './services/supabase';
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
 
 const app = express();
 const server = http.createServer(app);
@@ -383,6 +390,26 @@ io.on('connection', (socket) => {
     if (process.env.NODE_ENV !== 'production') console.log('Client disconnected:', socket.id);
   });
 });
+
+// ── Cron: Delete temp images every 24 hours ──
+async function cleanTempFolders() {
+  const folders = ['cricket-live/advertisements/temp', 'cricket-live/team-logos/temp'];
+  for (const folder of folders) {
+    try {
+      const result = await cloudinary.api.resources({ type: 'upload', prefix: folder, max_results: 500 });
+      if (result.resources?.length) {
+        const ids = result.resources.map((r: any) => r.public_id);
+        await cloudinary.api.delete_resources(ids);
+        console.log(`Cleaned ${ids.length} temp images from ${folder}`);
+      }
+    } catch (e: any) {
+      console.error(`Temp cleanup failed for ${folder}:`, e.message);
+    }
+  }
+}
+
+const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
+setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 
 server.listen(PORT, () => {
   console.log(`API server running on http://localhost:${PORT}`);
