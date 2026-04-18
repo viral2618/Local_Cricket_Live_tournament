@@ -1,11 +1,21 @@
-import { Resend } from 'resend';
+import { createTransport } from 'nodemailer';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+const transporter = createTransport({
+  host: 'smtp.gmail.com',
+  port: 587,
+  secure: false,
+  family: 4,
+  auth: {
+    user: process.env.SMTP_USER || '',
+    pass: (process.env.SMTP_PASS || '').replace(/\s/g, ''),
+  },
+  tls: { rejectUnauthorized: false },
+} as any);
 
 export async function sendVerificationEmail(email: string, verifyUrl: string) {
-  console.log(`[email] sending to ${email}`);
-  const { data, error } = await resend.emails.send({
-    from: 'CricketLive <onboarding@resend.dev>',
+  console.log(`[email] sending to ${email}, SMTP_USER=${process.env.SMTP_USER}`);
+  const info = await transporter.sendMail({
+    from: process.env.SMTP_USER,
     to: email,
     subject: 'Verify your CricketLive account',
     html: `
@@ -17,6 +27,5 @@ export async function sendVerificationEmail(email: string, verifyUrl: string) {
       </div>
     `,
   });
-  if (error) throw new Error(error.message);
-  console.log(`[email] sent OK, id=${data?.id}`);
+  console.log(`[email] sent OK, messageId=${info.messageId}`);
 }
