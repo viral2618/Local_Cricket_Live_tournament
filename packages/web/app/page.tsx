@@ -5,7 +5,8 @@ import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import CricketLogo from '@/components/CricketLogo';
-import { useLiveScore as _useLiveScore, type MatchScore } from '@/hooks/useLiveScore';
+import { useAllLiveScores } from '@/hooks/useAllLiveScores';
+import type { MatchScore } from '@/hooks/useLiveScore';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -236,44 +237,6 @@ const FEATURES = [
 ];
 
 // Fetches scores for ALL live matches at once and waits until all have responded
-function useAllLiveScores(matchIds: string[]) {
-  const [scores, setScores] = useState<Record<string, MatchScore>>({});
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    if (matchIds.length === 0) { setReady(true); return; }
-    setScores({});
-    setReady(false);
-    const received = new Set<string>();
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const { io } = require('socket.io-client');
-    const socks: ReturnType<typeof io>[] = [];
-
-    // 1.5s timeout — show whatever we have by then
-    const timer = setTimeout(() => setReady(true), 1500);
-
-    matchIds.forEach((id) => {
-      const s = io(API, { transports: ['websocket'], reconnectionAttempts: 3 });
-      socks.push(s);
-      s.on('connect', () => s.emit('join:match', id));
-      s.on('score', (score: MatchScore) => {
-        received.add(id);
-        setScores((prev) => ({ ...prev, [id]: score }));
-        if (received.size === matchIds.length) {
-          clearTimeout(timer);
-          setReady(true);
-        }
-      });
-    });
-
-    return () => {
-      clearTimeout(timer);
-      socks.forEach((s) => s.disconnect());
-    };
-  }, [matchIds.join(',')]);
-
-  return { scores, ready };
-}
 
 export default function Home() {
   const { user, logout, token, isAuthenticated, _hasHydrated } = useAuthStore();
@@ -296,16 +259,14 @@ export default function Home() {
       .finally(() => setLoading(false));
   }, [_hasHydrated]);
 
-  if (!_hasHydrated) return null;
-
   const liveMatches = matches.filter((m) => m.status === 'live');
   const upcomingMatches = matches.filter((m) => m.status === 'upcoming');
   const completedMatches = matches.filter((m) => m.status === 'completed');
 
-  // eslint-disable-next-line react-hooks/rules-of-hooks
-  const { scores: liveScores, ready: scoresReady } = useAllLiveScores(
-    loading ? [] : liveMatches.map((m) => m.id)
-  );
+  const liveMatchIds = liveMatches.map((m) => m.id);
+  const { scores: liveScores, ready: scoresReady } = useAllLiveScores(liveMatchIds);
+
+  if (!_hasHydrated) return null;
 
   return (
     <div className="min-h-screen bg-[#07070e] text-white font-sans overflow-x-hidden">
