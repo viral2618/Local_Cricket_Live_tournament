@@ -26,10 +26,11 @@ const server = http.createServer(app);
 const PORT = process.env.PORT || 4000;
 
 const ALLOWED_ORIGINS = [
-  process.env.WEB_URL || 'http://localhost:3000',
+  process.env.WEB_URL,
   'http://localhost:3000',
   'http://localhost:3001',
-].filter(Boolean);
+  ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',') : []),
+].filter(Boolean) as string[];
 
 const io = new Server(server, {
   cors: {
