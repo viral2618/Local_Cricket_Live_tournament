@@ -90,50 +90,30 @@ function PulseDot({ color = '#ef4444', size = 7 }: { color?: string; size?: numb
   );
 }
 
-// ── Score badge inside hero ─────────────────────────────────────────
-function LiveScoreBadge({ matchId }: { matchId: string }) {
-  const [score, setScore] = useState<{ runs: number; wickets: number; overs: number; battingTeam: string } | null>(null);
-  useEffect(() => {
-    const socket = getMatchSocket(matchId);
-    const onScore = (s: any) => setScore({ runs: s.runs, wickets: s.wickets, overs: s.overs, battingTeam: s.battingTeam });
-    socket.on('score', onScore);
-    return () => {
-      socket.off('score', onScore);
-      releaseMatchSocket(matchId);
-    };
-  }, [matchId]);
-
-  if (!score) return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#ffffff0d', borderWidth: 1, borderColor: '#ffffff14', borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 }}>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#334155' }} />
-      <Text style={{ color: '#475569', fontSize: 12, fontWeight: '600' }}>Score loading...</Text>
-    </View>
-  );
-
-  const { sp } = getDims();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp(6), backgroundColor: '#ffffff0d', borderWidth: 1, borderColor: '#ffffff14', borderRadius: sp(10), paddingHorizontal: sp(10), paddingVertical: sp(6) }}>
-      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: '#22c55e' }} />
-      <Text style={{ color: '#f1f5f9', fontSize: sp(12), fontWeight: '800', letterSpacing: 0.3 }}>
-        {score.battingTeam} {score.runs}/{score.wickets}
-      </Text>
-      <Text style={{ color: '#64748b', fontSize: sp(11) }}>({score.overs} ov)</Text>
-    </View>
-  );
+// ── Flag emoji for known teams ──────────────────────────────────────
+function teamFlag(name: string) {
+  const n = name.toLowerCase();
+  if (n.includes('india')) return '🇮🇳';
+  if (n.includes('australia')) return '🇦🇺';
+  if (n.includes('england')) return '🏴󠁧󠁢󠁥󠁮󠁧󠁿';
+  if (n.includes('pakistan')) return '🇵🇰';
+  if (n.includes('south africa')) return '🇿🇦';
+  if (n.includes('new zealand')) return '🇳🇿';
+  if (n.includes('west indies')) return '🏝️';
+  if (n.includes('sri lanka')) return '🇱🇰';
+  if (n.includes('bangladesh')) return '🇧🇩';
+  if (n.includes('afghanistan')) return '🇦🇫';
+  return '🏏';
 }
 
-// ── Hero banner ─────────────────────────────────────────────────────
+// ── Live Action Hero Card (screenshot style) ─────────────────────────
 function HeroBanner({ matches, onPress }: { matches: Match[]; onPress: (id: string) => void }) {
-  const { sp, width } = getDims();
+  const { sp } = getDims();
   const [active, setActive] = useState(0);
   const fade = useRef(new Animated.Value(0)).current;
-  const slide = useRef(new Animated.Value(20)).current;
 
   useEffect(() => {
-    Animated.parallel([
-      Animated.timing(fade,  { toValue: 1, duration: 500, useNativeDriver: true }),
-      Animated.timing(slide, { toValue: 0, duration: 440, useNativeDriver: true }),
-    ]).start();
+    Animated.timing(fade, { toValue: 1, duration: 500, useNativeDriver: true }).start();
   }, []);
 
   useEffect(() => {
@@ -145,103 +125,137 @@ function HeroBanner({ matches, onPress }: { matches: Match[]; onPress: (id: stri
   const match = matches[active] ?? matches[0];
   if (!match) return null;
   const { home, away } = getTeams(match);
-  const homeC = teamColor(home);
-  const awayC = teamColor(away);
-  const avatarSize = sp(62);
+  const flagSize = sp(72);
 
   return (
-    <Animated.View style={{ opacity: fade, transform: [{ translateY: slide }], marginHorizontal: sp(16), marginBottom: sp(20) }}>
-      <TouchableOpacity onPress={() => onPress(match.id)} activeOpacity={0.88}>
-        <LinearGradient
-          colors={['#111827', '#1c0808', '#111827']}
-          start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
-          style={{ borderRadius: sp(22), padding: sp(20), borderWidth: 1, borderColor: '#ef444422', overflow: 'hidden' }}
-        >
-          {/* Glow blobs */}
-          <View style={{ position: 'absolute', left: -30, top: -30, width: 180, height: 180, borderRadius: 90, backgroundColor: homeC + '1a' }} />
-          <View style={{ position: 'absolute', right: -30, bottom: -30, width: 180, height: 180, borderRadius: 90, backgroundColor: awayC + '1a' }} />
-          {/* Subtle grid lines */}
-          <View style={{ position: 'absolute', inset: 0, opacity: 0.03,
-            // @ts-ignore
-            backgroundImage: 'linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px)',
-          }} />
+    <Animated.View style={{ opacity: fade, marginHorizontal: sp(16), marginBottom: sp(20) }}>
+      {/* Red Live Action Card */}
+      <TouchableOpacity onPress={() => onPress(match.id)} activeOpacity={0.9}>
+        <View style={{
+          backgroundColor: '#c0392b',
+          borderRadius: sp(20),
+          padding: sp(18),
+          overflow: 'hidden',
+        }}>
+          {/* Subtle radial glow */}
+          <View style={{ position: 'absolute', top: -40, left: '30%', width: 200, height: 200, borderRadius: 100, backgroundColor: '#ffffff10' }} />
 
-          {/* Top row */}
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: sp(20) }}>
-            <View style={styles.livePill}>
-              <PulseDot color="#ef4444" size={6} />
-              <Text style={styles.livePillText}>LIVE NOW</Text>
-            </View>
+          {/* Top: tournament name + icons */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: sp(4) }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp(6) }}>
-              {!!match.venue && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                  <Ionicons name="location-outline" size={10} color="#475569" />
-                  <Text style={{ color: '#475569', fontSize: sp(10) }} numberOfLines={1}>{match.venue}</Text>
-                </View>
-              )}
-              {/* Dots for multiple matches */}
-              {matches.length > 1 && (
-                <View style={{ flexDirection: 'row', gap: 4, marginLeft: 6 }}>
-                  {matches.map((_, i) => (
-                    <TouchableOpacity key={i} onPress={() => setActive(i)}>
-                      <View style={{ width: i === active ? 16 : 5, height: 5, borderRadius: 3, backgroundColor: i === active ? '#ef4444' : '#334155' }} />
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              )}
+              <Ionicons name="radio" size={sp(14)} color="#ffcccc" />
+              <Text style={{ color: '#fff', fontSize: sp(14), fontWeight: '700' }}>
+                {match.venue || 'Asia Cup'}
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: sp(12) }}>
+              <Ionicons name="radio-button-on" size={sp(18)} color="#ffcccc" />
+              <Ionicons name="notifications-outline" size={sp(18)} color="#ffcccc" />
+              <Ionicons name="star-outline" size={sp(18)} color="#ffcccc" />
             </View>
           </View>
 
-          {/* Teams */}
-          <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: sp(22) }}>
-            {/* Home */}
-            <View style={{ flex: 1, alignItems: 'center', gap: sp(10) }}>
-              <LinearGradient
-                colors={[homeC + '50', homeC + '18']}
-                style={{ width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2, borderWidth: 2.5, borderColor: homeC + '99', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Text style={{ color: homeC, fontSize: sp(22), fontWeight: '900' }}>{initials(home)}</Text>
-              </LinearGradient>
-              <Text style={{ color: '#f1f5f9', fontSize: sp(13), fontWeight: '800', textAlign: 'center', letterSpacing: 0.2 }} numberOfLines={2}>{home}</Text>
+          {/* Match type */}
+          <Text style={{ color: '#ffcccc', fontSize: sp(11), marginBottom: sp(16) }}>T20</Text>
+
+          {/* Teams with flags */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginBottom: sp(16) }}>
+            {/* Home flag */}
+            <View style={{ alignItems: 'center', gap: sp(6) }}>
+              <View style={{
+                width: flagSize, height: flagSize, borderRadius: flagSize / 2,
+                backgroundColor: '#ffffff20',
+                borderWidth: 2, borderColor: '#ffffff40',
+                alignItems: 'center', justifyContent: 'center',
+              }}>
+                <Text style={{ fontSize: sp(36) }}>{teamFlag(home)}</Text>
+              </View>
             </View>
 
-            {/* VS */}
-            <View style={{ width: sp(56), alignItems: 'center', gap: sp(6) }}>
-              <View style={{ width: 1, height: sp(20), backgroundColor: '#1e293b' }} />
-              <Text style={{ color: '#334155', fontSize: sp(12), fontWeight: '900', letterSpacing: 3 }}>VS</Text>
-              <View style={{ width: 1, height: sp(20), backgroundColor: '#1e293b' }} />
+            {/* VS + Live pill */}
+            <View style={{ alignItems: 'center', gap: sp(8) }}>
+              <Text style={{ color: '#fff', fontSize: sp(18), fontWeight: '900', letterSpacing: 2 }}>VS</Text>
+              <View style={{ backgroundColor: '#e74c3c', borderWidth: 1, borderColor: '#ffffff40', paddingHorizontal: sp(14), paddingVertical: sp(4), borderRadius: 20 }}>
+                <Text style={{ color: '#fff', fontSize: sp(11), fontWeight: '800' }}>Live</Text>
+              </View>
             </View>
 
-            {/* Away */}
-            <View style={{ flex: 1, alignItems: 'center', gap: sp(10) }}>
-              <LinearGradient
-                colors={[awayC + '50', awayC + '18']}
-                style={{ width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2, borderWidth: 2.5, borderColor: awayC + '99', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <Text style={{ color: awayC, fontSize: sp(22), fontWeight: '900' }}>{initials(away)}</Text>
-              </LinearGradient>
-              <Text style={{ color: '#f1f5f9', fontSize: sp(13), fontWeight: '800', textAlign: 'center', letterSpacing: 0.2 }} numberOfLines={2}>{away}</Text>
+            {/* Away flag */}
+            <View style={{ alignItems: 'center', gap: sp(6) }}>
+              <View style={{
+                width: flagSize, height: flagSize, borderRadius: flagSize / 2,
+                backgroundColor: '#ffffff20',
+                borderWidth: 2, borderColor: '#ffffff40',
+                alignItems: 'center', justifyContent: 'center',
+              }}>
+                <Text style={{ fontSize: sp(36) }}>{teamFlag(away)}</Text>
+              </View>
             </View>
           </View>
 
-          {/* Live score hint */}
-          <View style={{ alignItems: 'center', marginBottom: sp(16) }}>
-            <LiveScoreBadge matchId={match.id} />
+          {/* Score rows */}
+          <View style={{ gap: sp(6), marginBottom: sp(14) }}>
+            <LiveScoreRow matchId={match.id} teamName={home} flag={teamFlag(home)} sp={sp} />
           </View>
 
-          {/* CTA */}
-          <LinearGradient
-            colors={['#dc2626', '#7f1d1d']}
-            start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}
-            style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: sp(8), borderRadius: sp(14), paddingVertical: sp(15) }}
-          >
-            <Ionicons name="play-circle" size={sp(20)} color="#fff" />
-            <Text style={{ color: '#fff', fontWeight: '800', fontSize: sp(15), letterSpacing: 0.4 }}>Watch Live Stream</Text>
-            <Ionicons name="chevron-forward" size={sp(16)} color="#ffffff88" />
-          </LinearGradient>
-        </LinearGradient>
+          {/* Watching count */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp(6) }}>
+              <View style={{ flexDirection: 'row' }}>
+                {['👤', '👤', '👤'].map((_, i) => (
+                  <View key={i} style={{ width: sp(22), height: sp(22), borderRadius: sp(11), backgroundColor: '#ffffff30', marginLeft: i > 0 ? -sp(6) : 0, alignItems: 'center', justifyContent: 'center' }}>
+                    <Text style={{ fontSize: sp(10) }}>👤</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={{ color: '#ffcccc', fontSize: sp(12), fontWeight: '600' }}>+4M Watching</Text>
+            </View>
+            <View style={{ flexDirection: 'row', gap: sp(10) }}>
+              <Ionicons name="settings-outline" size={sp(18)} color="#ffcccc" />
+              <Ionicons name="chevron-forward" size={sp(18)} color="#ffcccc" />
+            </View>
+          </View>
+        </View>
       </TouchableOpacity>
+
+      {/* Dots for multiple matches */}
+      {matches.length > 1 && (
+        <View style={{ flexDirection: 'row', justifyContent: 'center', gap: sp(6), marginTop: sp(10) }}>
+          {matches.map((_, i) => (
+            <TouchableOpacity key={i} onPress={() => setActive(i)}>
+              <View style={{ width: i === active ? 16 : 5, height: 5, borderRadius: 3, backgroundColor: i === active ? '#ef4444' : '#334155' }} />
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
     </Animated.View>
+  );
+}
+
+// ── Live score row inside hero card ─────────────────────────────────
+function LiveScoreRow({ matchId, teamName, flag, sp }: { matchId: string; teamName: string; flag: string; sp: (n: number) => number }) {
+  const [score, setScore] = useState<{ runs: number; wickets: number; overs: number; battingTeam: string } | null>(null);
+  useEffect(() => {
+    const socket = getMatchSocket(matchId);
+    const onScore = (s: any) => setScore({ runs: s.runs, wickets: s.wickets, overs: s.overs, battingTeam: s.battingTeam });
+    socket.on('score', onScore);
+    return () => { socket.off('score', onScore); releaseMatchSocket(matchId); };
+  }, [matchId]);
+
+  const isBatting = score?.battingTeam?.toLowerCase().includes(teamName.toLowerCase());
+
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff15', borderRadius: sp(10), paddingHorizontal: sp(12), paddingVertical: sp(10) }}>
+      <Text style={{ fontSize: sp(16), marginRight: sp(8) }}>{flag}</Text>
+      <Text style={{ color: '#fff', fontSize: sp(13), fontWeight: '700', flex: 1 }}>{teamName}</Text>
+      {score && isBatting ? (
+        <Text style={{ color: '#fff', fontSize: sp(14), fontWeight: '800' }}>
+          {score.runs}/{score.wickets} <Text style={{ color: '#ffcccc', fontWeight: '400', fontSize: sp(12) }}>({score.overs} ov)</Text>
+        </Text>
+      ) : (
+        <Text style={{ color: '#ffcccc', fontSize: sp(12) }}>—</Text>
+      )}
+    </View>
   );
 }
 
@@ -468,6 +482,13 @@ export default function HomeScreen() {
               </LinearGradient>
             </Animated.View>
 
+            {/* ── LIVE ACTION HEADER ── */}
+            {liveMatches.length > 0 && (
+              <View style={{ paddingHorizontal: sp(16), marginBottom: sp(12) }}>
+                <Text style={{ color: '#f8fafc', fontSize: sp(22), fontWeight: '800' }}>Live Action</Text>
+              </View>
+            )}
+
             {/* ── HERO ── */}
             {liveMatches.length > 0 && (
               <HeroBanner matches={liveMatches} onPress={(id) => router.push(`/match/${id}`)} />
@@ -480,7 +501,7 @@ export default function HomeScreen() {
 
             {/* ── SECTION HEADER ── */}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: sp(16), marginBottom: sp(12) }}>
-              <Text style={{ color: '#f8fafc', fontSize: sp(16), fontWeight: '800' }}>Matches</Text>
+              <Text style={{ color: '#f8fafc', fontSize: sp(16), fontWeight: '800' }}>Coming Soon</Text>
               <Text style={{ color: '#334155', fontSize: sp(12) }}>{filtered.length} total</Text>
             </View>
 

@@ -36,10 +36,15 @@ const router = Router();
 router.get('/', async (_req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
+    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
+  // Parse team names from title
+  const enriched = (data || []).map((m: any) => {
+    const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+    return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+  });
+  res.json(enriched);
 });
 
 // GET /api/matches/mine — admin only, returns only their own matches
@@ -47,22 +52,27 @@ router.get('/mine', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
+    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
     .eq('created_by', (req as any).user.id)
     .order('match_date', { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
+  const enriched = (data || []).map((m: any) => {
+    const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+    return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+  });
+  res.json(enriched);
 });
 
 // GET /api/matches/:id
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, team_home, team_away, streaming_enabled, reel_clips, team_logo_home, team_logo_away')
+    .select('id, title, venue, status, match_date, streaming_enabled, reel_clips, team_logo_home, team_logo_away')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
-  res.json(data);
+  const teams = data?.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  res.json({ ...data, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' });
 });
 
 // POST /api/matches/upload-team-logo — upload to temp, returns temp_public_id + temp_url
@@ -84,22 +94,30 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!title) return res.status(400).json({ error: 'title required' });
   const { data, error } = await supabase
     .from('matches')
-    .insert({ title, venue, match_date, status: status || 'live', created_by: (req as any).user.id })
+    .insert({ title, venue: venue || null, match_date: match_date || null, status: status || 'live', created_by: (req as any).user.id })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  res.status(201).json(data);
+  // Parse team names from title for frontend convenience
+  const teams = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  const responseData = {
+    ...data,
+    team_home: teams?.[1]?.trim() || '',
+    team_away: teams?.[2]?.trim() || '',
+  };
+  res.status(201).json(responseData);
 });
 
 // PATCH /api/matches/:id — admin only, own matches only
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { status, title, venue, streaming_enabled, team_logo_home_temp, team_logo_away_temp } = req.body;
+  const { status, title, venue, streaming_enabled, team_logo_home_temp, team_logo_away_temp, team_home, team_away } = req.body;
   const updates: Record<string, unknown> = {};
   if (status !== undefined) updates.status = status;
   if (title !== undefined) updates.title = title;
   if (venue !== undefined) updates.venue = venue;
   if (streaming_enabled !== undefined) updates.streaming_enabled = streaming_enabled;
+  // team_home/team_away are UUID FK columns — skip string values, use team_logo fields instead
 
   // Migrate temp logos to main folder
   if (team_logo_home_temp) {

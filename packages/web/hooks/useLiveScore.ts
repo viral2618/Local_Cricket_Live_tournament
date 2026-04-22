@@ -20,6 +20,11 @@ const sockets = new Map<string, { socket: Socket; refs: number }>();
 
 function getSocket(matchId: string): Socket {
   const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  // Only create socket for valid UUIDs
+  const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!matchId || !uuidRegex.test(matchId)) {
+    throw new Error(`Invalid matchId: ${matchId}`);
+  }
   if (!sockets.has(matchId)) {
     const socket = io(API, { transports: ['websocket'], reconnectionAttempts: 5, reconnectionDelay: 1000 });
     socket.on('connect', () => socket.emit('join:match', matchId));
@@ -43,7 +48,8 @@ export function useLiveScore(matchId: string) {
   const [score, setScore] = useState<MatchScore | null>(null);
 
   useEffect(() => {
-    if (!matchId) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) return;
     const socket = getSocket(matchId);
     socket.on('score', setScore);
     // If already connected, request score immediately
@@ -61,7 +67,8 @@ export function useScoreSocket(matchId: string) {
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-    if (!matchId) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) return;
     socketRef.current = getSocket(matchId);
     return () => releaseSocket(matchId);
   }, [matchId]);

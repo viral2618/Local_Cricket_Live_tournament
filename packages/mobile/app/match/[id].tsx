@@ -29,7 +29,7 @@ export default function MatchScreen() {
     getStreams(id)
       .then(({ data }) => {
         if (Array.isArray(data) && data.length > 0) {
-          setStreams(data.map((s: any) => ({ key: s.rtmp_key || s.id, label: s.camera_name, hls_url: s.hls_url })));
+          setStreams(data.map((s: any, i: number) => ({ key: s.id || `${s.rtmp_key || 'stream'}_${i}`, label: s.camera_name, hls_url: s.hls_url })));
         } else if (data?.hls_url) {
           setStreams([{ key: 'main', label: 'Main Camera', hls_url: data.hls_url }]);
         } else {
@@ -101,16 +101,21 @@ export default function MatchScreen() {
         )}
       </View>
 
-      {/* Tabs */}
+      {/* Tabs - screenshot style: Live, Match Feed, Highlights, Play-by-play */}
       <View style={s.tabRow}>
-        <TouchableOpacity style={[s.tabBtn, tab === 'score' && s.tabBtnActive]} onPress={() => setTab('score')}>
-          <Ionicons name="stats-chart" size={14} color={tab === 'score' ? '#f8fafc' : '#64748b'} />
-          <Text style={[s.tabText, tab === 'score' && s.tabTextActive]}>Scorecard</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={[s.tabBtn, tab === 'chat' && s.tabBtnActive]} onPress={() => setTab('chat')}>
-          <Ionicons name="chatbubbles-outline" size={14} color={tab === 'chat' ? '#f8fafc' : '#64748b'} />
-          <Text style={[s.tabText, tab === 'chat' && s.tabTextActive]}>Live Chat</Text>
-        </TouchableOpacity>
+        {(['score', 'chat'] as Tab[]).map((t) => (
+          <TouchableOpacity
+            key={t}
+            style={[s.tabBtn, tab === t && s.tabBtnActive]}
+            onPress={() => setTab(t)}
+          >
+            <Text style={[s.tabText, tab === t && s.tabTextActive]}>
+              {t === 'score' ? 'Live' : 'Match Feed'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+        <View style={s.tabBtn}><Text style={s.tabText}>Highlights</Text></View>
+        <View style={s.tabBtn}><Text style={s.tabText}>Play-by</Text></View>
       </View>
 
       {/* Tab content */}
@@ -154,11 +159,11 @@ const s = StyleSheet.create({
   viewerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#dc2626' },
   viewerText: { color: '#94a3b8', fontSize: 12 },
   miniScore: { color: '#22c55e', fontSize: 12, fontWeight: '700' },
-  tabRow: { flexDirection: 'row', marginHorizontal: 12, marginBottom: 4, backgroundColor: '#1e293b', borderRadius: 10, padding: 3 },
-  tabBtn: { flex: 1, paddingVertical: 9, borderRadius: 8, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 5 },
-  tabBtnActive: { backgroundColor: '#0f172a' },
-  tabText: { color: '#64748b', fontSize: 13, fontWeight: '700' },
-  tabTextActive: { color: '#f8fafc' },
+  tabRow: { flexDirection: 'row', marginHorizontal: 0, marginBottom: 4, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#1e293b', paddingHorizontal: 12 },
+  tabBtn: { paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
+  tabBtnActive: { borderBottomWidth: 2, borderBottomColor: '#e8f542' },
+  tabText: { color: '#64748b', fontSize: 13, fontWeight: '600' },
+  tabTextActive: { color: '#f8fafc', fontWeight: '800' },
   scroll: { flex: 1 },
   chatWrap: { flex: 1 },
   noScore: { margin: 16, backgroundColor: '#1e293b', borderRadius: 16, padding: 32, alignItems: 'center', gap: 8 },

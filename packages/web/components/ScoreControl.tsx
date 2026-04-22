@@ -14,6 +14,24 @@ const BALLS: Record<string, string> = {
   'NB': 'bg-orange-500 text-white text-xs',
 };
 
+// Box Cricket — NB ke baad free hit, free hit pe runs +1 bonus
+const BOX_BALLS: Record<string, string> = {
+  '0': 'bg-zinc-700 text-zinc-300',
+  '1': 'bg-zinc-600 text-white',
+  '2': 'bg-zinc-600 text-white',
+  '3': 'bg-zinc-600 text-white',
+  '4': 'bg-blue-500 text-white',
+  '6': 'bg-green-500 text-white',
+  'W': 'bg-red-500 text-white',
+  'NB': 'bg-orange-500 text-white text-xs',
+  // Free hit balls — shown after NB
+  'FH-0': 'bg-purple-700 text-white text-xs',
+  'FH-1': 'bg-purple-600 text-white text-xs',
+  'FH-2': 'bg-purple-600 text-white text-xs',
+  'FH-4': 'bg-purple-500 text-white text-xs',
+  'FH-6': 'bg-purple-400 text-white text-xs',
+};
+
 // Text input — local state, push only on blur
 function TextInput({ label, value, onBlur, placeholder = '' }: { label: string; value: string; onBlur: (v: string) => void; placeholder?: string }) {
   const [local, setLocal] = useState(value);
@@ -47,9 +65,9 @@ function NumInput({ label, value, onChange }: { label: string; value: number; on
   );
 }
 
-interface Props { matchId: string; matchTitle: string; }
+interface Props { matchId: string; matchTitle: string; teamHome?: string; teamAway?: string; }
 
-export default function ScoreControl({ matchId, matchTitle }: Props) {
+export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }: Props) {
   const score = useLiveScore(matchId);
   const socketRef = useScoreSocket(matchId);
   const [summaryReady, setSummaryReady] = useState(false);
@@ -63,6 +81,35 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   const [streamStartSet, setStreamStartSet] = useState(false);
   const [endMatchPrompt, setEndMatchPrompt] = useState(false);
   const [endMatchTitle, setEndMatchTitle] = useState('');
+  const [freeHit, setFreeHit] = useState(false);
+
+  // ── NEW: Setup wizard state ──
+  // step: 'toss' | 'playing11' | 'playing' — shown only when score is fresh
+  const [setupStep, setSetupStep] = useState<'toss' | 'playing11' | 'playing'>('toss');
+  const [tossWinner, setTossWinner] = useState('');
+  const [tossBatFirst, setTossBatFirst] = useState('');
+  // playing 11 — comma separated names
+  const [p11Home, setP11Home] = useState('');
+  const [p11Away, setP11Away] = useState('');
+  // parsed lists
+  const [homeSquad, setHomeSquad] = useState<string[]>([]);
+  const [awaySquad, setAwaySquad] = useState<string[]>([]);
+  // track which team is batting in inning 1
+  const [battingTeamInning1, setBattingTeamInning1] = useState('');
+
+  const isBoxCricket = score?.matchType === 'Box Cricket';
+
+  // Is this a fresh match (no balls bowled yet)?
+  const isFresh = !!score && score.runs === 0 && score.wickets === 0 && score.overs === 0 && score.inning === 1 && !score.battingTeam;
+
+  // Current batting squad for batter select
+  const battingSquad = score?.battingTeam === (teamHome || battingTeamInning1)
+    ? homeSquad
+    : awaySquad;
+  // Current bowling squad for bowler select
+  const bowlingSquad = score?.battingTeam === (teamHome || battingTeamInning1)
+    ? awaySquad
+    : homeSquad;
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -106,6 +153,10 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
   }
 
   function push(updated: MatchScore) {
+    if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
+      console.error('ScoreControl push — invalid matchId:', matchId);
+      return;
+    }
     socketRef.current?.emit('score:update', { matchId, score: updated });
   }
 
@@ -116,11 +167,18 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
   function addBall(ball: string) {
     if (!score || matchOver) return;
-    const isWide = ball === 'WD';
-    const isNoBall = ball === 'NB';
+
+    // Box Cricket: free hit pe W nahi hota, aur runs +1 bonus
+    const isFreeHitBall = ball.startsWith('FH-');
+    const actualBall = isFreeHitBall ? ball.replace('FH-', '') : ball;
+
+    const isWide = actualBall === 'WD';
+    const isNoBall = actualBall === 'NB';
     const isExtra = isWide || isNoBall;
-    const isWicket = ball === 'W';
-    const runs = ['1','2','3','4','6'].includes(ball) ? +ball : 0;
+    const isWicket = actualBall === 'W' && !freeHit; // free hit pe wicket nahi
+    const baseRuns = ['1','2','3','4','6'].includes(actualBall) ? +actualBall : 0;
+    // Box Cricket free hit bonus: +1 run
+    const runs = (isFreeHitBall || freeHit) && baseRuns > 0 ? baseRuns + 1 : baseRuns;
 
     // Ball counts — WD and NB don't count as legal deliveries
     const prevLegalBalls = Math.floor(score.overs) * 6 + Math.round((score.overs % 1) * 10);
@@ -239,6 +297,11 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
     push(updated);
 
+    // Box Cricket: NB ke baad next ball free hit
+    if (isBoxCricket) {
+      setFreeHit(isNoBall);
+    }
+
     // Batter prompt only if wicket fell and match/inning is not over
     if (isWicket && !isMatchOver && !(isInningOver && score.inning === 1)) {
       setBatterPrompt(true);
@@ -256,43 +319,192 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
     </div>
   );
 
+  // ── SETUP WIZARD — show only on fresh match ──
+  if (isFresh && setupStep !== 'playing') {
+    const t1 = teamHome || 'Team A';
+    const t2 = teamAway || 'Team B';
+
+    // Step 1: Toss
+    if (setupStep === 'toss') return (
+      <div className="flex flex-col gap-4">
+        <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-white font-bold text-base">Toss — Kaun jeeta?</span>
+            <span className="text-zinc-500 text-xs">Pehle toss winner select karo</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {[t1, t2].map(t => (
+              <button key={t} onClick={() => setTossWinner(t)}
+                className={`py-4 rounded-2xl font-bold text-sm border transition-all ${
+                  tossWinner === t
+                    ? 'bg-yellow-500/20 border-yellow-500/40 text-yellow-300'
+                    : 'bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-white'
+                }`}>
+                {t}
+              </button>
+            ))}
+          </div>
+          {tossWinner && (
+            <>
+              <div className="flex flex-col gap-1">
+                <span className="text-zinc-400 text-sm">{tossWinner} ne choose kiya:</span>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {['Batting', 'Bowling'].map(choice => (
+                  <button key={choice} onClick={() => setTossBatFirst(choice === 'Batting' ? tossWinner : (tossWinner === t1 ? t2 : t1))}
+                    className={`py-4 rounded-2xl font-bold text-sm border transition-all ${
+                      tossBatFirst === (choice === 'Batting' ? tossWinner : (tossWinner === t1 ? t2 : t1))
+                        ? 'bg-green-500/20 border-green-500/40 text-green-300'
+                        : 'bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-white'
+                    }`}>
+                    {choice} First
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          {tossBatFirst && (
+            <button
+              onClick={() => setSetupStep('playing11')}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold text-sm shadow-lg shadow-green-500/20 transition-all hover:from-green-400 hover:to-emerald-400">
+              Next → Playing 11
+            </button>
+          )}
+        </div>
+        {/* Skip option */}
+        <button onClick={() => {
+          setSetupStep('playing');
+          if (tossBatFirst) {
+            const bowlFirst = tossBatFirst === t1 ? t2 : t1;
+            push({ ...score, battingTeam: tossBatFirst, bowlingTeam: bowlFirst, tossInfo: `${tossWinner} won toss, chose to ${tossBatFirst === tossWinner ? 'bat' : 'bowl'} first` });
+            setBattingTeamInning1(tossBatFirst);
+          }
+        }} className="text-zinc-600 text-xs text-center hover:text-zinc-400 transition-colors">
+          Skip setup → Manual mode
+        </button>
+      </div>
+    );
+
+    // Step 2: Playing 11
+    if (setupStep === 'playing11') {
+      const batFirst = tossBatFirst || t1;
+      const bowlFirst = batFirst === t1 ? t2 : t1;
+      return (
+        <div className="flex flex-col gap-4">
+          <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
+              <span className="text-white font-bold text-base">Playing 11 Enter Karo</span>
+              <span className="text-zinc-500 text-xs">Comma se alag karo — e.g. Rohit, Virat, Dhoni</span>
+            </div>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-green-400 text-xs font-semibold">{batFirst} (Batting First)</label>
+                <textarea
+                  value={p11Home}
+                  onChange={e => setP11Home(e.target.value)}
+                  placeholder="Rohit, Virat, Dhoni, ..."
+                  rows={3}
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600 resize-none"
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-blue-400 text-xs font-semibold">{bowlFirst} (Bowling First)</label>
+                <textarea
+                  value={p11Away}
+                  onChange={e => setP11Away(e.target.value)}
+                  placeholder="Bumrah, Shami, Jadeja, ..."
+                  rows={3}
+                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-blue-500/50 placeholder-zinc-600 resize-none"
+                />
+              </div>
+            </div>
+            <button
+              onClick={() => {
+                const squad1 = p11Home.split(',').map(s => s.trim()).filter(Boolean);
+                const squad2 = p11Away.split(',').map(s => s.trim()).filter(Boolean);
+                setHomeSquad(squad1);
+                setAwaySquad(squad2);
+                setBattingTeamInning1(batFirst);
+                // Push initial score with teams + toss info
+                push({
+                  ...score,
+                  battingTeam: batFirst,
+                  bowlingTeam: bowlFirst,
+                  tossInfo: `${tossWinner} won toss, chose to ${tossBatFirst === tossWinner ? 'bat' : 'bowl'} first`,
+                });
+                setSetupStep('playing');
+              }}
+              className="w-full py-3 rounded-2xl bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold text-sm shadow-lg shadow-green-500/20 transition-all hover:from-green-400 hover:to-emerald-400">
+              🏏 Match Shuru Karo!
+            </button>
+          </div>
+          <button onClick={() => {
+            setBattingTeamInning1(batFirst);
+            push({ ...score, battingTeam: batFirst, bowlingTeam: bowlFirst, tossInfo: `${tossWinner} won toss, chose to ${tossBatFirst === tossWinner ? 'bat' : 'bowl'} first` });
+            setSetupStep('playing');
+          }} className="text-zinc-600 text-xs text-center hover:text-zinc-400 transition-colors">
+            Skip Playing 11 → Start without list
+          </button>
+        </div>
+      );
+    }
+  }
+
   return (
     <div className="flex flex-col gap-4">
 
       {/* New Batter Modal — striker out hone pe */}
       {batterPrompt && score && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-80 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-5 flex flex-col gap-4 w-full max-w-sm shadow-2xl">
             <div className="flex flex-col gap-1">
-          <span className="text-white font-bold text-base">Wicket!</span>
+              <span className="text-white font-bold text-base">🏏 Wicket!</span>
               <span className="text-zinc-400 text-sm">Naya batsman kaun aayega?</span>
             </div>
-            <input
-              autoFocus
-              value={newBatterName}
-              onChange={(e) => setNewBatterName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && newBatterName.trim()) {
+            {/* Show squad list if available */}
+            {battingSquad.length > 0 ? (
+              <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
+                {battingSquad
+                  .filter(p => p !== score.batter1Name && p !== score.batter2Name)
+                  .map(player => (
+                    <button key={player}
+                      onClick={() => {
+                        push({ ...score, batter1Name: player, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
+                        setBatterPrompt(false);
+                      }}
+                      className="text-left px-4 py-2.5 rounded-xl bg-white/[0.04] hover:bg-green-500/15 border border-white/[0.07] hover:border-green-500/30 text-white text-sm font-medium transition-all">
+                      {player}
+                    </button>
+                  ))}
+              </div>
+            ) : (
+              <input
+                autoFocus
+                value={newBatterName}
+                onChange={e => setNewBatterName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && newBatterName.trim()) {
+                    push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
+                    setNewBatterName(''); setBatterPrompt(false);
+                  }
+                }}
+                placeholder="Naye batsman ka naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-red-500/50 placeholder-zinc-600"
+              />
+            )}
+            {battingSquad.length === 0 && (
+              <button
+                onClick={() => {
+                  if (!newBatterName.trim()) return;
                   push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
-                  setNewBatterName('');
-                  setBatterPrompt(false);
-                }
-              }}
-              placeholder="Naye batsman ka naam..."
-              className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-red-500/50 placeholder-zinc-600"
-            />
-            <button
-              onClick={() => {
-                if (!newBatterName.trim()) return;
-                push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
-                setNewBatterName('');
-                setBatterPrompt(false);
-              }}
-              disabled={!newBatterName.trim()}
-              className="flex-1 bg-red-500 hover:bg-red-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors"
-            >
-              Confirm
-            </button>
+                  setNewBatterName(''); setBatterPrompt(false);
+                }}
+                disabled={!newBatterName.trim()}
+                className="bg-red-500 hover:bg-red-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors">
+                Confirm
+              </button>
+            )}
+            <button onClick={() => setBatterPrompt(false)} className="text-zinc-600 text-xs text-center hover:text-zinc-400">Cancel</button>
           </div>
         </div>
       )}
@@ -322,43 +534,58 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
       {/* Bowler Change Modal — over complete hone pe */}
       {bowlerPrompt && score && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 flex flex-col gap-4 w-80 shadow-2xl">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-5 flex flex-col gap-4 w-full max-w-sm shadow-2xl">
             <div className="flex flex-col gap-1">
-          <span className="text-white font-bold text-base">Over Complete!</span>
+              <span className="text-white font-bold text-base">Over Complete!</span>
               <span className="text-zinc-400 text-sm">Naya bowler kaun hai?</span>
             </div>
-            <input
-              autoFocus
-              value={newBowlerName}
-              onChange={(e) => setNewBowlerName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && newBowlerName.trim()) {
-                  push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
-                  setNewBowlerName('');
-                  setBowlerPrompt(false);
-                }
-              }}
-              placeholder="Bowler ka naam..."
-              className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-green-500/50 placeholder-zinc-600"
-            />
-            <div className="flex gap-2">
-              <button
-                onClick={() => {
-                  if (!newBowlerName.trim()) return;
-                  push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
-                  setNewBowlerName('');
-                  setBowlerPrompt(false);
+            {/* Show bowling squad if available */}
+            {bowlingSquad.length > 0 ? (
+              <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
+                {bowlingSquad
+                  .filter(p => p !== score.bowlerName)
+                  .map(player => (
+                    <button key={player}
+                      onClick={() => {
+                        push({ ...score, bowlerName: player, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
+                        setBowlerPrompt(false);
+                      }}
+                      className="text-left px-4 py-2.5 rounded-xl bg-white/[0.04] hover:bg-blue-500/15 border border-white/[0.07] hover:border-blue-500/30 text-white text-sm font-medium transition-all">
+                      {player}
+                    </button>
+                  ))}
+              </div>
+            ) : (
+              <input
+                autoFocus
+                value={newBowlerName}
+                onChange={e => setNewBowlerName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && newBowlerName.trim()) {
+                    push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
+                    setNewBowlerName(''); setBowlerPrompt(false);
+                  }
                 }}
-                disabled={!newBowlerName.trim()}
-                className="flex-1 bg-green-500 hover:bg-green-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors"
-              >
-                Confirm
-              </button>
-              <button
-                onClick={() => setBowlerPrompt(false)}
-                className="px-4 py-2.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white text-sm transition-colors"
-              >
+                placeholder="Bowler ka naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-2.5 text-white text-sm outline-none focus:border-green-500/50 placeholder-zinc-600"
+              />
+            )}
+            <div className="flex gap-2">
+              {bowlingSquad.length === 0 && (
+                <button
+                  onClick={() => {
+                    if (!newBowlerName.trim()) return;
+                    push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
+                    setNewBowlerName(''); setBowlerPrompt(false);
+                  }}
+                  disabled={!newBowlerName.trim()}
+                  className="flex-1 bg-green-500 hover:bg-green-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors">
+                  Confirm
+                </button>
+              )}
+              <button onClick={() => setBowlerPrompt(false)}
+                className="flex-1 px-4 py-2.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white text-sm transition-colors">
                 Skip
               </button>
             </div>
@@ -470,23 +697,70 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {score.lastBalls.slice(-6).map((b, i) => (
-            <span key={i} className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${BALLS[b] || 'bg-zinc-700 text-white'}`}>{b}</span>
+            <span key={i} className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
+              (isBoxCricket ? BOX_BALLS : BALLS)[b] || 'bg-zinc-700 text-white'
+            }`}>
+              {b.startsWith('FH-') ? b.replace('FH-','')+'✦' : b}
+            </span>
           ))}
         </div>
       </div>
 
       {/* Ball Buttons */}
       <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex flex-col gap-2">
-        <p className="text-zinc-400 text-xs uppercase tracking-widest">Ball Result</p>
-        <div className="grid grid-cols-5 sm:grid-cols-9 gap-2">
-          {Object.entries(BALLS).map(([ball, cls]) => (
-            <button key={ball} onClick={() => addBall(ball)}
-              disabled={matchOver}
-              className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}>
-              {ball}
-            </button>
-          ))}
+        <div className="flex items-center justify-between">
+          <p className="text-zinc-400 text-xs uppercase tracking-widest">Ball Result</p>
+          {isBoxCricket && freeHit && (
+            <span className="text-xs bg-purple-500/20 border border-purple-500/40 text-purple-300 px-2 py-0.5 rounded-full font-bold animate-pulse">
+              ⚡ FREE HIT — runs +1 bonus, no wicket
+            </span>
+          )}
+          {isBoxCricket && !freeHit && (
+            <span className="text-xs text-orange-400/60">Box Cricket Mode</span>
+          )}
         </div>
+
+        {/* Normal balls */}
+        {!isBoxCricket && (
+          <div className="grid grid-cols-5 sm:grid-cols-9 gap-2">
+            {Object.entries(BALLS).map(([ball, cls]) => (
+              <button key={ball} onClick={() => addBall(ball)}
+                disabled={matchOver}
+                className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}>
+                {ball}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Box Cricket balls */}
+        {isBoxCricket && !freeHit && (
+          <div className="grid grid-cols-5 sm:grid-cols-8 gap-2">
+            {Object.entries(BOX_BALLS).filter(([b]) => !b.startsWith('FH-')).map(([ball, cls]) => (
+              <button key={ball} onClick={() => addBall(ball)}
+                disabled={matchOver}
+                className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}>
+                {ball}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Box Cricket FREE HIT balls */}
+        {isBoxCricket && freeHit && (
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-5 gap-2">
+              {(['FH-0','FH-1','FH-2','FH-4','FH-6'] as const).map((ball) => (
+                <button key={ball} onClick={() => addBall(ball)}
+                  disabled={matchOver}
+                  className={`h-12 rounded-xl font-bold text-sm transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${BOX_BALLS[ball]}`}>
+                  {ball.replace('FH-', '')}+1
+                </button>
+              ))}
+            </div>
+            <p className="text-zinc-600 text-xs text-center">Free hit pe 6 dabao = 7 runs, 1 dabao = 2 runs</p>
+          </div>
+        )}
       </div>
 
       {/* All Fields */}
@@ -494,8 +768,40 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
 
         {/* Match Info */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <TextInput label="Batting Team" value={score.battingTeam} onBlur={(v) => field('battingTeam', v)} />
-          <TextInput label="Bowling Team" value={score.bowlingTeam} onBlur={(v) => field('bowlingTeam', v)} />
+          {/* Batting Team — dropdown if teams known */}
+          <div className="flex flex-col gap-1">
+            <label className="text-zinc-500 text-xs">Batting Team</label>
+            {teamHome && teamAway ? (
+              <select
+                value={score.battingTeam}
+                onChange={e => field('battingTeam', e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50"
+              >
+                <option value="">-- Select --</option>
+                <option value={teamHome}>{teamHome}</option>
+                <option value={teamAway}>{teamAway}</option>
+              </select>
+            ) : (
+              <TextInput label="" value={score.battingTeam} onBlur={v => field('battingTeam', v)} />
+            )}
+          </div>
+          {/* Bowling Team — dropdown if teams known */}
+          <div className="flex flex-col gap-1">
+            <label className="text-zinc-500 text-xs">Bowling Team</label>
+            {teamHome && teamAway ? (
+              <select
+                value={score.bowlingTeam}
+                onChange={e => field('bowlingTeam', e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50"
+              >
+                <option value="">-- Select --</option>
+                <option value={teamHome}>{teamHome}</option>
+                <option value={teamAway}>{teamAway}</option>
+              </select>
+            ) : (
+              <TextInput label="" value={score.bowlingTeam} onBlur={v => field('bowlingTeam', v)} />
+            )}
+          </div>
           <NumInput label="Runs" value={score.runs} onChange={(v) => field('runs', v)} />
           <NumInput label="Wickets" value={score.wickets} onChange={(v) => field('wickets', v)} />
           <NumInput label="Overs" value={score.overs} onChange={(v) => field('overs', v)} />
@@ -530,7 +836,7 @@ export default function ScoreControl({ matchId, matchTitle }: Props) {
             <label className="text-zinc-500 text-xs">Match Type</label>
             <select value={score.matchType} onChange={(e) => field('matchType', e.target.value)}
               className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
-              <option>T20</option><option>ODI</option><option>Test</option>
+              <option>T20</option><option>ODI</option><option>Test</option><option>Box Cricket</option>
             </select>
           </div>
           <div className="flex flex-col gap-1">

@@ -500,7 +500,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
         <div className="flex bg-zinc-900 border-t border-white/5">
           {streams.map((s, i) => (
             <button
-              key={s.key}
+              key={`${s.key}-${s.label}-${i}`}
               onClick={() => setActiveCam(s.key)}
               className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 transition-all relative ${
                 activeCam === s.key ? 'text-white bg-white/5' : 'text-zinc-500 hover:text-zinc-300'

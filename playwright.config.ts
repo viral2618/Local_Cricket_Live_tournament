@@ -27,7 +27,7 @@ export default defineConfig({
     {
       // Frontend E2E tests — browser chahiye
       name: 'e2e',
-      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts'],
+      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts'],
       use: { browserName: 'chromium' },
     },
   ],

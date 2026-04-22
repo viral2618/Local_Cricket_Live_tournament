@@ -113,12 +113,12 @@ export interface MatchScore {
 }
 
 const defaultScore = (): MatchScore => ({
-  battingTeam: 'India', bowlingTeam: 'Australia',
+  battingTeam: '', bowlingTeam: '',
   runs: 0, wickets: 0, overs: 0, totalOvers: 20,
   matchType: 'T20', inning: 1, target: null,
-  batter1Name: 'Rohit Sharma', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
-  batter2Name: 'Virat Kohli', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
-  bowlerName: 'Bumrah', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
+  batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
+  batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
+  bowlerName: '', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
   lastBalls: [],
   crr: 0, rrr: 0,
   partnership: 0, partnershipBalls: 0,
@@ -233,6 +233,11 @@ io.on('connection', (socket) => {
 
   // Admin — full score update
   socket.on('score:update', ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) {
+      console.error('score:update — invalid matchId:', matchId);
+      return;
+    }
     const current = getScore(matchId);
     const updated = { ...current, ...score };
     // Increment seq if lastBalls changed — triggers overlay on clients
@@ -263,6 +268,11 @@ io.on('connection', (socket) => {
 
   // Admin — add highlight (save to DB + broadcast)
   socket.on('highlight:add', async ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) {
+      console.error('highlight:add — invalid matchId:', matchId);
+      return;
+    }
     // Save to Supabase
     const { data } = await supabase.from('highlights').insert({
       match_id: matchId,
@@ -308,6 +318,12 @@ io.on('connection', (socket) => {
 
   // Admin — reset score for match (saves summary snapshot first)
   socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
+    // Validate UUID before any DB operation
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) {
+      console.error('score:reset — invalid matchId:', matchId);
+      return;
+    }
     const currentScore = getScore(matchId);
     let currentHighlights = [...getHighlights(matchId)];
 
