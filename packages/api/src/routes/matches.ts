@@ -67,12 +67,25 @@ router.get('/mine', authMiddleware, async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, streaming_enabled, reel_clips, team_logo_home, team_logo_away')
+    .select('id, title, venue, status, match_date, streaming_enabled, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
   const teams = data?.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
   res.json({ ...data, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' });
+});
+
+// PATCH /api/matches/:id/squad — save playing 11
+router.patch('/:id/squad', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { home_squad, away_squad } = req.body;
+  const { error } = await supabase
+    .from('matches')
+    .update({ home_squad: home_squad || [], away_squad: away_squad || [] })
+    .eq('id', req.params.id)
+    .eq('created_by', (req as any).user.id);
+  if (error) return res.status(400).json({ error: error.message });
+  res.json({ success: true });
 });
 
 // POST /api/matches/upload-team-logo — upload to temp, returns temp_public_id + temp_url

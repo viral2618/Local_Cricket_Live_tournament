@@ -8,6 +8,7 @@ import "./globals.css";
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
+const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -95,6 +96,13 @@ export default function RootLayout({
               {`window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${GA_ID}');`}
             </Script>
           </>
+        )}
+        {ADSENSE_ID && (
+          <Script
+            src={`https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${ADSENSE_ID}`}
+            strategy="afterInteractive"
+            crossOrigin="anonymous"
+          />
         )}
       </head>
       <body className="min-h-full flex flex-col">{children}<SpeedInsights /><Analytics /></body>

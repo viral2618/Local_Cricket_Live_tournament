@@ -1,6 +1,8 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { useLiveScore, useScoreSocket, MatchScore } from '@/hooks/useLiveScore';
+import { apiFetch } from '@/lib/api';
+import { useAuthStore } from '@/store/authStore';
 
 const BALLS: Record<string, string> = {
   '0': 'bg-zinc-700 text-zinc-300',
@@ -82,34 +84,55 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [endMatchPrompt, setEndMatchPrompt] = useState(false);
   const [endMatchTitle, setEndMatchTitle] = useState('');
   const [freeHit, setFreeHit] = useState(false);
+  // Optimistic local name state for dropdowns
+  const [localBatter1, setLocalBatter1] = useState('');
+  const [localBatter2, setLocalBatter2] = useState('');
+  const [localBowler, setLocalBowler] = useState('');
+  useEffect(() => { if (score?.batter1Name) setLocalBatter1(score.batter1Name); }, [score?.batter1Name]);
+  useEffect(() => { if (score?.batter2Name) setLocalBatter2(score.batter2Name); }, [score?.batter2Name]);
+  useEffect(() => { if (score?.bowlerName) setLocalBowler(score.bowlerName); }, [score?.bowlerName]);
+  // Track dismissed batters — removed from dropdown once out
+  const [dismissedBatters, setDismissedBatters] = useState<Set<string>>(new Set());
 
   // ── NEW: Setup wizard state ──
   // step: 'toss' | 'playing11' | 'playing' — shown only when score is fresh
   const [setupStep, setSetupStep] = useState<'toss' | 'playing11' | 'playing'>('toss');
   const [tossWinner, setTossWinner] = useState('');
   const [tossBatFirst, setTossBatFirst] = useState('');
-  // playing 11 — comma separated names
-  const [p11Home, setP11Home] = useState('');
-  const [p11Away, setP11Away] = useState('');
+  // playing 11 — 11 slots each
+  const [p11Home, setP11Home] = useState<string[]>(Array(11).fill(''));
+  const [p11Away, setP11Away] = useState<string[]>(Array(11).fill(''));
   // parsed lists
   const [homeSquad, setHomeSquad] = useState<string[]>([]);
   const [awaySquad, setAwaySquad] = useState<string[]>([]);
   // track which team is batting in inning 1
   const [battingTeamInning1, setBattingTeamInning1] = useState('');
 
+  const { token } = useAuthStore();
+
+  // Load squads from DB on mount — bypass cache
+  useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/matches/${matchId}`)
+      .then(r => r.json())
+      .then((m: any) => {
+        if (m.home_squad?.length) setHomeSquad(m.home_squad);
+        if (m.away_squad?.length) setAwaySquad(m.away_squad);
+      }).catch(() => {});
+  }, [matchId]);
+
   const isBoxCricket = score?.matchType === 'Box Cricket';
 
   // Is this a fresh match (no balls bowled yet)?
   const isFresh = !!score && score.runs === 0 && score.wickets === 0 && score.overs === 0 && score.inning === 1 && !score.battingTeam;
 
-  // Current batting squad for batter select
-  const battingSquad = score?.battingTeam === (teamHome || battingTeamInning1)
-    ? homeSquad
-    : awaySquad;
-  // Current bowling squad for bowler select
-  const bowlingSquad = score?.battingTeam === (teamHome || battingTeamInning1)
-    ? awaySquad
-    : homeSquad;
+  // battingSquad = home squad if batting team matches teamHome, else away squad
+  // Use score.battingTeam directly — no dependency on battingTeamInning1
+  const battingSquad = score?.battingTeam === teamHome ? homeSquad
+    : score?.battingTeam === teamAway ? awaySquad
+    : homeSquad.length ? homeSquad : awaySquad;
+  const bowlingSquad = score?.battingTeam === teamHome ? awaySquad
+    : score?.battingTeam === teamAway ? homeSquad
+    : awaySquad.length ? awaySquad : homeSquad;
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -180,24 +203,24 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     // Box Cricket free hit bonus: +1 run
     const runs = (isFreeHitBall || freeHit) && baseRuns > 0 ? baseRuns + 1 : baseRuns;
 
-    // Ball counts — WD and NB don't count as legal deliveries
+    // Ball counts — WD, NB and Free Hit don't count as legal deliveries
     const prevLegalBalls = Math.floor(score.overs) * 6 + Math.round((score.overs % 1) * 10);
-    const newLegalBalls = prevLegalBalls + (isExtra ? 0 : 1);
+    const newLegalBalls = prevLegalBalls + (isExtra || isFreeHitBall ? 0 : 1);
     const newOvers = parseFloat((Math.floor(newLegalBalls / 6) + (newLegalBalls % 6) / 10).toFixed(1));
-    const overComplete = !isExtra && newLegalBalls % 6 === 0;
+    const overComplete = !isExtra && !isFreeHitBall && newLegalBalls % 6 === 0;
 
-    // Bowler balls — WD counts against bowler (1 extra run), NB also counts
+    // Bowler balls — WD, NB and Free Hit don't count against bowler
     const prevBowlerBalls = Math.floor(score.bowlerOvers) * 6 + Math.round((score.bowlerOvers % 1) * 10);
-    const newBowlerBalls = prevBowlerBalls + (isExtra ? 0 : 1);
+    const newBowlerBalls = prevBowlerBalls + (isExtra || isFreeHitBall ? 0 : 1);
     const newBowlerOvers = parseFloat((Math.floor(newBowlerBalls / 6) + (newBowlerBalls % 6) / 10).toFixed(1));
 
     const newLastBalls = [...score.lastBalls.slice(-5), ball];
 
     // Batter stats — WD: batter gets no ball, no runs. NB: batter gets ball credit but it's a free hit
     const b1Runs = score.batter1Runs + runs;
-    const b1Balls = isWide ? score.batter1Balls : score.batter1Balls + 1; // WD = no ball faced; NB = ball faced
-    const b1Fours = ball === '4' ? score.batter1Fours + 1 : score.batter1Fours;
-    const b1Sixes = ball === '6' ? score.batter1Sixes + 1 : score.batter1Sixes;
+    const b1Balls = (isWide || isNoBall) ? score.batter1Balls : score.batter1Balls + 1; // WD & NB = no ball faced
+    const b1Fours = (actualBall === '4') ? score.batter1Fours + 1 : score.batter1Fours;
+    const b1Sixes = (actualBall === '6') ? score.batter1Sixes + 1 : score.batter1Sixes;
 
     // Strike rotates on odd runs (not on extras with 0 batter runs, not on wicket)
     const strikeRotate = !isWide && !isWicket && runs % 2 !== 0;
@@ -226,6 +249,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     // Auto-populate lastWicket when wicket falls
     if (isWicket && score.batter1Name) {
       updated.lastWicket = `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls}b)`;
+      setDismissedBatters(prev => new Set(prev).add(score.batter1Name));
     }
 
     // Strike swap on odd runs
@@ -286,6 +310,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         partnership: 0, partnershipBalls: 0,
         crr: 0, rrr: 0, lastWicket: '',
       };
+      setDismissedBatters(new Set());
       setBowlerPrompt(true);
       setBatterPrompt(false);
     } else if (isMatchOver) {
@@ -394,37 +419,54 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
             <div className="flex flex-col gap-1">
               <span className="text-white font-bold text-base">Playing 11 Enter Karo</span>
-              <span className="text-zinc-500 text-xs">Comma se alag karo — e.g. Rohit, Virat, Dhoni</span>
+              <span className="text-zinc-500 text-xs">Dono teams ke 11-11 players ke naam likho</span>
             </div>
-            <div className="flex flex-col gap-3">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-green-400 text-xs font-semibold">{batFirst} (Batting First)</label>
-                <textarea
-                  value={p11Home}
-                  onChange={e => setP11Home(e.target.value)}
-                  placeholder="Rohit, Virat, Dhoni, ..."
-                  rows={3}
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600 resize-none"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-blue-400 text-xs font-semibold">{bowlFirst} (Bowling First)</label>
-                <textarea
-                  value={p11Away}
-                  onChange={e => setP11Away(e.target.value)}
-                  placeholder="Bumrah, Shami, Jadeja, ..."
-                  rows={3}
-                  className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-blue-500/50 placeholder-zinc-600 resize-none"
-                />
-              </div>
+            <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-white/[0.06] bg-white/[0.02]">
+                    <th className="text-zinc-600 font-semibold text-left px-3 py-2 w-8">#</th>
+                    <th className="text-green-400 font-semibold text-left px-3 py-2">{batFirst} (Bat First)</th>
+                    <th className="text-blue-400 font-semibold text-left px-3 py-2">{bowlFirst} (Bowl First)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: 11 }).map((_, i) => (
+                    <tr key={i} className={`border-b border-white/[0.03] ${i % 2 !== 0 ? 'bg-white/[0.01]' : ''}`}>
+                      <td className="text-zinc-700 px-3 py-1.5 tabular-nums">{i + 1}</td>
+                      <td className="px-2 py-1">
+                        <input
+                          className="w-full bg-transparent border border-white/[0.06] focus:border-green-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
+                          placeholder="Player name"
+                          value={p11Home[i]}
+                          onChange={e => setP11Home(prev => prev.map((v, j) => j === i ? e.target.value : v))}
+                        />
+                      </td>
+                      <td className="px-2 py-1">
+                        <input
+                          className="w-full bg-transparent border border-white/[0.06] focus:border-blue-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
+                          placeholder="Player name"
+                          value={p11Away[i]}
+                          onChange={e => setP11Away(prev => prev.map((v, j) => j === i ? e.target.value : v))}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
             <button
               onClick={() => {
-                const squad1 = p11Home.split(',').map(s => s.trim()).filter(Boolean);
-                const squad2 = p11Away.split(',').map(s => s.trim()).filter(Boolean);
+                const squad1 = p11Home.filter(Boolean);
+                const squad2 = p11Away.filter(Boolean);
                 setHomeSquad(squad1);
                 setAwaySquad(squad2);
                 setBattingTeamInning1(batFirst);
+                // Save squads to DB
+                apiFetch(`/api/matches/${matchId}/squad`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ home_squad: squad1, away_squad: squad2 }),
+                }, token ?? undefined).catch(() => {});
                 // Push initial score with teams + toss info
                 push({
                   ...score,
@@ -864,7 +906,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               ⇄ Strike Swap
             </button>
           </div>
-          <TextInput label="Name" value={score.batter1Name} onBlur={(v) => field('batter1Name', v)} />
+          {battingSquad.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label className="text-zinc-500 text-xs">Name</label>
+              <select value={localBatter1} onChange={e => { setLocalBatter1(e.target.value); field('batter1Name', e.target.value); }}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select Batter --</option>
+                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter1Name).map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+          ) : (
+            <TextInput label="Name" value={score.batter1Name} onBlur={(v) => field('batter1Name', v)} />
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <NumInput label="Runs" value={score.batter1Runs} onChange={(v) => field('batter1Runs', v)} />
             <NumInput label="Balls" value={score.batter1Balls} onChange={(v) => field('batter1Balls', v)} />
@@ -878,7 +931,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         {/* Batter 2 */}
         <div className="flex flex-col gap-2">
           <span className="text-zinc-400 text-xs font-medium">Batter 2 (Non-striker)</span>
-          <TextInput label="Name" value={score.batter2Name} onBlur={(v) => field('batter2Name', v)} />
+          {battingSquad.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label className="text-zinc-500 text-xs">Name</label>
+              <select value={localBatter2} onChange={e => { setLocalBatter2(e.target.value); field('batter2Name', e.target.value); }}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select Batter --</option>
+                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter2Name).map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+          ) : (
+            <TextInput label="Name" value={score.batter2Name} onBlur={(v) => field('batter2Name', v)} />
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <NumInput label="Runs" value={score.batter2Runs} onChange={(v) => field('batter2Runs', v)} />
             <NumInput label="Balls" value={score.batter2Balls} onChange={(v) => field('batter2Balls', v)} />
@@ -892,7 +956,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         {/* Bowler */}
         <div className="flex flex-col gap-2">
           <span className="text-red-400 text-xs font-medium">Bowler</span>
-          <TextInput label="Name" value={score.bowlerName} onBlur={(v) => field('bowlerName', v)} />
+          {bowlingSquad.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label className="text-zinc-500 text-xs">Name</label>
+              <select value={localBowler} onChange={e => { setLocalBowler(e.target.value); field('bowlerName', e.target.value); }}
+                className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-red-500/50">
+                <option value="">-- Select Bowler --</option>
+                {bowlingSquad.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+          ) : (
+            <TextInput label="Name" value={score.bowlerName} onBlur={(v) => field('bowlerName', v)} />
+          )}
           <div className="grid grid-cols-3 gap-2">
             <NumInput label="Overs" value={score.bowlerOvers} onChange={(v) => field('bowlerOvers', v)} />
             <NumInput label="Runs" value={score.bowlerRuns} onChange={(v) => field('bowlerRuns', v)} />

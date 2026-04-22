@@ -271,6 +271,9 @@ interface AdsProps {
   adSaving: boolean;
   sliderActive: boolean;
   token: string | null;
+  matches: { id: string; title: string }[];
+  adMatchId: string;
+  setAdMatchId: (v: string) => void;
   onToggleAdBreak: (v: boolean) => void;
   onAdFilesSelected: (files: FileList) => void;
   onUploadAllSlots: () => void;
@@ -282,6 +285,7 @@ interface AdsProps {
 
 export function AdminAdsTab({
   ads, adSlots, adSaving, sliderActive, token,
+  matches, adMatchId, setAdMatchId,
   onToggleAdBreak, onAdFilesSelected, onUploadAllSlots, onSaveAllAds,
   onToggleAd, onDeleteAd, setAdSlots,
 }: AdsProps) {
@@ -289,6 +293,16 @@ export function AdminAdsTab({
 
   return (
     <div className="flex flex-col gap-5">
+
+      {/* Match selector */}
+      <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl p-4 flex flex-col gap-2">
+        <p className="text-zinc-400 text-xs uppercase tracking-widest">Match Select Karo (Ad Break ke liye)</p>
+        <select className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-sm text-white outline-none focus:border-yellow-500/50"
+          value={adMatchId} onChange={e => setAdMatchId(e.target.value)}>
+          <option value="">-- Match Select Karo --</option>
+          {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
+        </select>
+      </div>
 
       {/* Ad break toggle */}
       <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl p-5 flex items-center justify-between gap-4">

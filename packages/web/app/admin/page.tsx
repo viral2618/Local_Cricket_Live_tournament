@@ -32,6 +32,7 @@ export default function AdminPage() {
   const [adSlots, setAdSlots] = useState<{ file: File; preview: string; title: string; link: string; tempId: string; uploading: boolean; saved: boolean }[]>([]);
   const [adSaving, setAdSaving] = useState(false);
   const [sliderActive, setSliderActive] = useState(false);
+  const [adMatchId, setAdMatchId] = useState('');
 
   // Match form
   const [mTitle, setMTitle] = useState('');
@@ -186,9 +187,11 @@ export default function AdminPage() {
   }
 
   async function toggleAdBreak(newVal: boolean) {
+    if (!adMatchId) { setErr('Pehle match select karo!'); return; }
     setSliderActive(newVal);
     if (!socketRef.current) return;
-    for (const m of matches) { socketRef.current.emit('join:match', m.id); socketRef.current.emit('ad:break', { matchId: m.id, isActive: newVal }); }
+    socketRef.current.emit('join:match', adMatchId);
+    socketRef.current.emit('ad:break', { matchId: adMatchId, isActive: newVal });
     setMsg(newVal ? 'Ad break shuru!' : 'Ad break khatam!');
   }
 
@@ -309,6 +312,7 @@ export default function AdminPage() {
           <AdminAdsTab
             ads={ads} adSlots={adSlots} adSaving={adSaving}
             sliderActive={sliderActive} token={token}
+            matches={matches} adMatchId={adMatchId} setAdMatchId={setAdMatchId}
             onToggleAdBreak={toggleAdBreak}
             onAdFilesSelected={onAdFilesSelected}
             onUploadAllSlots={uploadAllSlots}

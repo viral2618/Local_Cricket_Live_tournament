@@ -40,52 +40,6 @@ const STATUS_STYLE: Record<string, string> = {
   completed: 'border-zinc-600/50 text-zinc-400 bg-zinc-800/30',
 };
 
-function Playing11Section({ t1, t2 }: { t1: string; t2: string }) {
-  const empty11 = () => Array(11).fill('');
-  const [home, setHome] = useState<string[]>(empty11());
-  const [away, setAway] = useState<string[]>(empty11());
-
-  return (
-    <div className="border-t border-white/[0.05] pt-3 flex flex-col gap-2">
-      <p className="text-zinc-600 text-[10px] uppercase tracking-wider">Playing 11</p>
-      <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-        <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b border-white/[0.06] bg-white/[0.02]">
-              <th className="text-zinc-600 font-semibold text-left px-3 py-2 w-8">#</th>
-              <th className="text-yellow-400 font-semibold text-left px-3 py-2">{t1}</th>
-              <th className="text-blue-400 font-semibold text-left px-3 py-2">{t2}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Array.from({ length: 11 }).map((_, i) => (
-              <tr key={i} className={`border-b border-white/[0.03] ${i % 2 !== 0 ? 'bg-white/[0.01]' : ''}`}>
-                <td className="text-zinc-700 px-3 py-1.5 tabular-nums">{i + 1}</td>
-                <td className="px-2 py-1">
-                  <input
-                    className="w-full bg-transparent border border-white/[0.06] focus:border-yellow-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
-                    placeholder="Player name"
-                    value={home[i]}
-                    onChange={e => setHome(prev => prev.map((v, j) => j === i ? e.target.value : v))}
-                  />
-                </td>
-                <td className="px-2 py-1">
-                  <input
-                    className="w-full bg-transparent border border-white/[0.06] focus:border-blue-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
-                    placeholder="Player name"
-                    value={away[i]}
-                    onChange={e => setAway(prev => prev.map((v, j) => j === i ? e.target.value : v))}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
 export default function AdminMatchesTab({
   matches, loading, mTitle, setMTitle, mVenue, setMVenue, mDate, setMDate,
   mStatus, setMStatus, mLoading, logoUploads,
@@ -271,8 +225,6 @@ export default function AdminMatchesTab({
                     </div>
                   </div>
 
-                  {/* Playing 11 */}
-                  <Playing11Section t1={t1} t2={t2} />
                 </div>
               </div>
             );
