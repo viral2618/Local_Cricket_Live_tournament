@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
     return [
       {
         // Dynamic pages — no cache taaki fresh content mile
-        source: '/((?!_next/static|_next/image|favicon.ico).*)',
+        // Excludes ALL /_next/* paths to avoid breaking Next.js internal caching
+        source: '/((?!_next/).*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

@@ -13,6 +13,7 @@ import matchRoutes from './routes/matches';
 import highlightRoutes from './routes/highlights';
 import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
+import turfRoutes from './routes/turfs';
 import { supabase } from './services/supabase';
 
 cloudinary.config({
@@ -77,6 +78,7 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
 app.use('/api/reel', reelRoutes);
 app.use('/api/advertisements', advertisementRoutes);
+app.use('/api/turfs', turfRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
