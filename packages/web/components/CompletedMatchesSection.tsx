@@ -199,7 +199,7 @@ export default function CompletedMatchesSection({ matches, onNavigate }: { match
   if (matches.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-4">
+    <section id="completed-matches" className="flex flex-col gap-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">

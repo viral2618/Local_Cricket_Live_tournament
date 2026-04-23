@@ -216,7 +216,7 @@ export default function UpcomingMatchesSection({ matches, navigating, onWatch }:
   if (matches.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-4">
+    <section id="upcoming-matches" className="flex flex-col gap-4">
 
       {/* Header */}
       <div className="flex items-center justify-between">

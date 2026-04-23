@@ -132,6 +132,10 @@ const defaultScore = (): MatchScore => ({
 const matchScores = new Map<string, MatchScore>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
+// ── Challenge Chat (global room) ──
+interface ChallengeMsg { id: string; username: string; teamName: string; location: string; lat: number | null; lng: number | null; message: string; type: 'challenge' | 'chat'; created_at: string; }
+const challengeHistory: ChallengeMsg[] = [];
+
 export interface Highlight {
   id: string;
   type: '4' | '6' | 'W';
@@ -399,6 +403,61 @@ io.on('connection', (socket) => {
       adList = data || [];
     }
     io.to(`match:${matchId}`).emit('ad:break', { isActive, ads: adList });
+  });
+
+  // ── Challenge Chat ──
+  socket.on('challenge:join', async () => {
+    socket.join('challenge:global');
+    // Try DB first, fall back to in-memory challengeHistory
+    const { data } = await supabase
+      .from('challenge_messages')
+      .select('id, username, team_name, location, lat, lng, message, type, created_at')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (data && data.length > 0) {
+      const msgs: ChallengeMsg[] = data.reverse().map((r: any) => ({
+        id: r.id, username: r.username, teamName: r.team_name,
+        location: r.location, lat: r.lat ?? null, lng: r.lng ?? null,
+        message: r.message, type: r.type, created_at: r.created_at,
+      }));
+      challengeHistory.length = 0;
+      challengeHistory.push(...msgs);
+      socket.emit('challenge:history', msgs);
+    } else {
+      // DB unavailable or empty — send in-memory history
+      socket.emit('challenge:history', challengeHistory.slice(-100));
+    }
+  });
+
+  socket.on('challenge:send', async ({ username, teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
+    if (!message?.trim()) return;
+    // Broadcast immediately (don't block on Supabase)
+    const msg: ChallengeMsg = {
+      id: uuidv4(),
+      username: (username || 'Guest').slice(0, 30),
+      teamName: (teamName || 'My Team').slice(0, 100),
+      location: (location || 'Unknown').slice(0, 150),
+      lat: typeof lat === 'number' ? lat : null,
+      lng: typeof lng === 'number' ? lng : null,
+      message: message.trim().slice(0, 200),
+      type: type === 'challenge' ? 'challenge' : 'chat',
+      created_at: new Date().toISOString(),
+    };
+    challengeHistory.push(msg);
+    if (challengeHistory.length > 200) challengeHistory.shift();
+    io.to('challenge:global').emit('challenge:message', msg);
+    // Persist in background — failure won't affect delivery
+    supabase.from('challenge_messages').insert({
+      username: msg.username,
+      team_name: msg.teamName,
+      location: msg.location,
+      lat: msg.lat,
+      lng: msg.lng,
+      message: msg.message,
+      type: msg.type,
+    }).then(({ error }) => {
+      if (error) console.error('challenge:send persist error:', error.message);
+    });
   });
 
   socket.on('disconnect', () => {

@@ -214,7 +214,7 @@ export default function LiveMatchesSection({ matches, scores, navigating, onWatc
   if (matches.length === 0) return null;
 
   return (
-    <section className="flex flex-col gap-4">
+    <section id="live-matches" className="flex flex-col gap-4">
 
       {/* Section header */}
       <div className="flex items-center justify-between">

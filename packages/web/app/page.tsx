@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
+import AppManual from '@/components/AppManual';
 import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
@@ -251,6 +252,7 @@ export default function Home() {
         </main>
 
         <HomeFooter />
+        <AppManual />
         <PWAInstallPrompt />
       </div>
     </AppShell>
