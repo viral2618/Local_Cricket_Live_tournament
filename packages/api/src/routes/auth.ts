@@ -5,6 +5,8 @@ import crypto from 'crypto';
 import { z } from 'zod';
 import { supabase } from '../services/supabase';
 import { sendVerificationEmail } from '../services/email';
+import { authMiddleware } from '../middleware/auth';
+import { removeAllTokensForUser } from '../notifications/redis';
 
 const router = Router();
 
@@ -194,6 +196,13 @@ router.post('/oauth/google', async (req, res) => {
 
   const token = signToken({ id: user.id, email: user.email, role: user.role });
   res.json({ token, user });
+});
+
+// POST /api/auth/logout — delete all FCM tokens for this user
+router.post('/logout', authMiddleware, async (req, res) => {
+  const userId = (req as any).user?.id as string;
+  if (userId) await removeAllTokensForUser(userId);
+  res.json({ success: true });
 });
 
 export default router;

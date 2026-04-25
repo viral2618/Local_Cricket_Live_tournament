@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { requestNotificationPermission } from '../lib/firebase-messaging';
+import { useAuthStore } from '../store/authStore';
 
 interface Props {
   matchId?: string;
@@ -8,6 +9,7 @@ interface Props {
 
 export default function NotificationBell({ matchId }: Props) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'granted' | 'denied' | 'unsupported'>('idle');
+  const { token: authToken } = useAuthStore();
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) {
@@ -16,20 +18,25 @@ export default function NotificationBell({ matchId }: Props) {
     }
     if (Notification.permission === 'granted') {
       setStatus('granted');
-      requestNotificationPermission(matchId);
+      requestNotificationPermission(matchId, authToken || undefined);
     } else if (Notification.permission === 'denied') {
       setStatus('denied');
     }
-  }, [matchId]);
+  }, [matchId, authToken]);
 
   async function handleClick() {
     if (status === 'loading' || status === 'unsupported') return;
     if (status === 'denied') {
-      alert('Notifications blocked hai. Browser settings mein jaake manually allow karo.');
+      const isChrome = /Chrome/.test(navigator.userAgent) && /Google Inc/.test(navigator.vendor);
+      if (isChrome) {
+        window.open('chrome://settings/content/notifications', '_blank');
+      } else {
+        alert('Notifications blocked hai. Browser settings mein jaake manually allow karo.');
+      }
       return;
     }
     setStatus('loading');
-    const token = await requestNotificationPermission(matchId);
+    const token = await requestNotificationPermission(matchId, authToken || undefined);
     setStatus(token ? 'granted' : 'denied');
   }
 

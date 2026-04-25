@@ -1,4 +1,5 @@
 import IORedis from 'ioredis';
+import { supabase } from '../services/supabase';
 
 let redisClient: IORedis | null = null;
 
@@ -34,10 +35,16 @@ export function getRedis(): IORedis | null {
 
 const TOKEN_PREFIX = 'fcm:tokens:';
 
-export async function saveToken(matchId: string, token: string): Promise<void> {
+export async function saveToken(matchId: string, token: string, userId?: string): Promise<void> {
   memSave(matchId, token);
-  // Only add to global 'all' set when subscribing globally
   if (matchId === 'all') memSave('all', token);
+
+  // Persist to DB if userId provided
+  if (userId) {
+    supabase.from('fcm_tokens')
+      .upsert({ user_id: userId, token, match_id: matchId }, { onConflict: 'user_id,token' })
+      .then(({ error }) => { if (error) console.warn('[FCM DB] saveToken failed:', error.message); });
+  }
 
   const redis = getRedis();
   if (!redis) return;
@@ -50,13 +57,47 @@ export async function saveToken(matchId: string, token: string): Promise<void> {
   }
 }
 
-export async function removeToken(matchId: string, token: string): Promise<void> {
+export async function removeToken(matchId: string, token: string, userId?: string): Promise<void> {
   memTokens.get(matchId)?.delete(token);
+
+  // Delete from DB
+  if (userId) {
+    supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token)
+      .then(({ error }) => { if (error) console.warn('[FCM DB] removeToken failed:', error.message); });
+  }
+
   const redis = getRedis();
   if (!redis) return;
   try {
     await redis.srem(`${TOKEN_PREFIX}${matchId}`, token);
   } catch {}
+}
+
+export async function removeAllTokensForUser(userId: string): Promise<void> {
+  // Get all tokens for this user from DB
+  const { data } = await supabase.from('fcm_tokens').select('token, match_id').eq('user_id', userId);
+  if (data && data.length > 0) {
+    // Remove from in-memory
+    for (const row of data) {
+      memTokens.get(row.match_id)?.delete(row.token);
+      memTokens.get('all')?.delete(row.token);
+    }
+    // Remove from Redis
+    const redis = getRedis();
+    if (redis) {
+      try {
+        const tokens = data.map((r) => r.token);
+        const keys = await redis.keys(`${TOKEN_PREFIX}*`);
+        if (keys.length > 0) {
+          const pipeline = redis.pipeline();
+          for (const key of keys) pipeline.srem(key, ...tokens);
+          await pipeline.exec();
+        }
+      } catch {}
+    }
+    // Delete from DB
+    await supabase.from('fcm_tokens').delete().eq('user_id', userId);
+  }
 }
 
 export async function removeStaleTokens(tokens: string[]): Promise<void> {

@@ -25,7 +25,16 @@ export const useAuthStore = create<AuthStore>()(
       tokenExpiry: null,
       _hasHydrated: false,
       setAuth: (token, user) => set({ token, user, tokenExpiry: Date.now() + TOKEN_TTL }),
-      logout: () => set({ token: null, user: null, tokenExpiry: null }),
+      logout: () => {
+        // Delete FCM tokens from backend + FCM before clearing auth
+        const { token } = get();
+        if (token && typeof window !== 'undefined') {
+          import('../lib/firebase-messaging').then(({ deleteNotificationToken }) => {
+            deleteNotificationToken(token).catch(() => {});
+          });
+        }
+        set({ token: null, user: null, tokenExpiry: null });
+      },
       isAdmin: () => get().user?.role === 'admin',
       isAuthenticated: () => {
         const { token, tokenExpiry } = get();

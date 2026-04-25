@@ -67,7 +67,7 @@ async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefi
   }
 }
 
-export async function requestNotificationPermission(matchId?: string): Promise<string | null> {
+export async function requestNotificationPermission(matchId?: string, authToken?: string): Promise<string | null> {
   const msg = getFirebaseMessaging();
   if (!msg) {
     console.error('[FCM] Messaging not initialized — check NEXT_PUBLIC_FIREBASE_API_KEY');
@@ -96,7 +96,10 @@ export async function requestNotificationPermission(matchId?: string): Promise<s
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
     const res = await fetch(`${apiUrl}/api/notifications/subscribe`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+      },
       body: JSON.stringify({ token, matchId }),
     });
     console.log('[FCM] Subscribe response:', res.status);
@@ -115,4 +118,38 @@ export function onForegroundMessage(callback: (payload: any) => void) {
     console.log('[FCM] Foreground message received:', payload.notification?.title);
     callback(payload);
   });
+}
+
+export async function deleteNotificationToken(authToken: string): Promise<void> {
+  try {
+    const msg = getFirebaseMessaging();
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    // Get current token if available
+    if (msg) {
+      const { deleteToken } = await import('firebase/messaging');
+      const swReg = await getFCMServiceWorker();
+      const { getToken: gt } = await import('firebase/messaging');
+      const token = await gt(msg, {
+        vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
+        serviceWorkerRegistration: swReg,
+      }).catch(() => null);
+      if (token) {
+        // Unsubscribe from backend (deletes from DB)
+        await fetch(`${apiUrl}/api/notifications/unsubscribe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+          body: JSON.stringify({ token }),
+        });
+        // Delete token from FCM
+        await deleteToken(msg).catch(() => {});
+      }
+    }
+    // Also call logout endpoint to wipe all tokens for this user from DB
+    await fetch(`${apiUrl}/api/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+  } catch (e: any) {
+    console.warn('[FCM] deleteNotificationToken failed:', e.message);
+  }
 }
