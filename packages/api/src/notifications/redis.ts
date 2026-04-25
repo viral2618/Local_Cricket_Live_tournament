@@ -37,9 +37,8 @@ const TOKEN_PREFIX = 'fcm:tokens:';
 
 export async function saveToken(matchId: string, token: string, userId?: string): Promise<void> {
   memSave(matchId, token);
-  if (matchId === 'all') memSave('all', token);
+  memSave('all', token); // always add to global set for broadcast notifications
 
-  // Persist to DB if userId provided
   if (userId) {
     supabase.from('fcm_tokens')
       .upsert({ user_id: userId, token, match_id: matchId }, { onConflict: 'user_id,token' })
@@ -50,8 +49,9 @@ export async function saveToken(matchId: string, token: string, userId?: string)
   if (!redis) return;
   try {
     await redis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
-    if (matchId === 'all') await redis.sadd(`${TOKEN_PREFIX}all`, token);
+    await redis.sadd(`${TOKEN_PREFIX}all`, token); // always in global set
     await redis.expire(`${TOKEN_PREFIX}${matchId}`, 60 * 60 * 24 * 30);
+    await redis.expire(`${TOKEN_PREFIX}all`, 60 * 60 * 24 * 30);
   } catch (e: any) {
     console.warn('[Redis] saveToken failed, using in-memory only:', e.message);
   }
