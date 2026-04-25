@@ -15,6 +15,12 @@ import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
 import { supabase } from './services/supabase';
+import notificationRoutes from './routes/notifications';
+import { initFirebase } from './notifications/fcm';
+import { initNotificationQueue, enqueueNotification } from './notifications/queue';
+
+initFirebase();
+initNotificationQueue();
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -79,6 +85,7 @@ app.use('/api/highlights', highlightRoutes);
 app.use('/api/reel', reelRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -238,7 +245,7 @@ io.on('connection', (socket) => {
   });
 
   // Admin — full score update
-  socket.on('score:update', ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
+  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
       console.error('score:update — invalid matchId:', matchId);
@@ -260,16 +267,44 @@ io.on('connection', (socket) => {
     }
     matchScores.set(matchId, updated);
     io.to(`match:${matchId}`).emit('score', updated);
+
+    // Notify on wicket
+    if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
+      const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
+      const title = matchData.data?.title || 'Match';
+      const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
+      enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
+    }
   });
 
   // Admin — add ball result
-  socket.on('score:ball', ({ matchId, ball }: { matchId: string; ball: string }) => {
+  socket.on('score:ball', async ({ matchId, ball }: { matchId: string; ball: string }) => {
     const score = getScore(matchId);
     score.lastBalls = [...score.lastBalls.slice(-5), ball];
     score.seq = (score.seq ?? 0) + 1;
+
+    // Update runs
+    const runMap: Record<string, number> = { '0': 0, '1': 1, '2': 2, '3': 3, '4': 4, '6': 6 };
+    if (ball in runMap) {
+      score.runs += runMap[ball];
+      // Increment balls — overs update every 6 legal balls
+      const totalBalls = Math.round(score.overs * 6) + 1;
+      score.overs = parseFloat((Math.floor(totalBalls / 6) + (totalBalls % 6) / 10).toFixed(1));
+      if (score.overs > 0) score.crr = parseFloat((score.runs / score.overs).toFixed(2));
+    }
+    // Wicket
+    if (ball === 'W') score.wickets = Math.min((score.wickets ?? 0) + 1, 10);
+
     matchScores.set(matchId, score);
-    // Broadcast full score so all clients stay in sync
     io.to(`match:${matchId}`).emit('score', score);
+
+    // Notify on six or four
+    if (ball === '6' || ball === '4') {
+      const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
+      const title = matchData.data?.title || 'Match';
+      const batter = score.batter1Name || score.batter2Name || 'Batter';
+      enqueueNotification({ type: ball === '6' ? 'six' : 'four', matchId, matchTitle: title, batter });
+    }
   });
 
   // Admin — add highlight (save to DB + broadcast)

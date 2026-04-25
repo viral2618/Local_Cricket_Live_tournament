@@ -4,7 +4,7 @@ import { AdminCard, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
 
-interface Match { id: string; title: string; team_home?: string; team_away?: string; }
+interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; display_order: number; is_active: boolean; cloudinary_public_id: string; }
 
 // ── Score Tab ────────────────────────────────────────────────
@@ -18,10 +18,44 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   return (
     <div className="flex flex-col gap-4">
       <AdminCard title="Match Select Karo">
-        <select className={`${selectCls} w-full`} value={selected} onChange={e => onSelect(e.target.value)}>
-          <option value="">-- Match Select Karo --</option>
-          {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
-        </select>
+        <div className="flex flex-col gap-2">
+          {matches.map(m => (
+            <button
+              key={m.id}
+              onClick={() => onSelect(m.id)}
+              className={`flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left ${
+                selected === m.id
+                  ? 'bg-yellow-500/10 border-yellow-500/40 text-white'
+                  : 'bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+              }`}
+            >
+              {/* Team logos */}
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+                  {m.team_logo_home
+                    ? <img src={m.team_logo_home} alt={m.team_home || 'Home'} className="w-full h-full object-contain p-0.5" />
+                    : <span className="text-[10px] font-bold text-zinc-500">{(m.team_home || 'H').slice(0, 2).toUpperCase()}</span>
+                  }
+                </div>
+                <span className="text-zinc-600 text-xs">vs</span>
+                <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+                  {m.team_logo_away
+                    ? <img src={m.team_logo_away} alt={m.team_away || 'Away'} className="w-full h-full object-contain p-0.5" />
+                    : <span className="text-[10px] font-bold text-zinc-500">{(m.team_away || 'A').slice(0, 2).toUpperCase()}</span>
+                  }
+                </div>
+              </div>
+              {/* Title */}
+              <span className="text-sm font-medium truncate">{m.title}</span>
+              {selected === m.id && (
+                <svg className="ml-auto flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+              )}
+            </button>
+          ))}
+          {matches.length === 0 && (
+            <p className="text-zinc-700 text-sm text-center py-4">Koi match nahi. Pehle match create karo.</p>
+          )}
+        </div>
       </AdminCard>
       {selected
         ? <ScoreControl

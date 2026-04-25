@@ -1,6 +1,7 @@
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
+import NotificationToast from '../components/NotificationToast';
 import type { Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Script from "next/script";
@@ -22,9 +23,9 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
-  title: { default: 'CricketLive', template: '%s | CricketLive' },
+  title: { default: 'Gullycast', template: '%s | Gullycast' },
   description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match'],
+  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match', 'gullycast'],
   icons: {
     icon: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
     apple: '/favicon.svg',
@@ -32,16 +33,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: BASE_URL,
-    siteName: 'CricketLive',
-    title: 'CricketLive — Watch Cricket Live & Free',
+    siteName: 'Gullycast',
+    title: 'Gullycast — Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: [{ url: '/favicon.svg', width: 512, height: 512, alt: 'CricketLive' }],
+    images: [{ url: '/gullycast-logo.svg', width: 400, height: 120, alt: 'Gullycast' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'CricketLive — Watch Cricket Live & Free',
+    title: 'Gullycast — Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: ['/favicon.svg'],
+    images: ['/gullycast-logo.svg'],
   },
   alternates: { canonical: BASE_URL },
   other: {
@@ -53,7 +54,7 @@ export const metadata: Metadata = {
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'WebSite',
-  name: 'CricketLive',
+  name: 'Gullycast',
   url: BASE_URL,
   description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
   potentialAction: {
@@ -86,7 +87,7 @@ export default function RootLayout({
         <link rel="manifest" href="/manifest.json" />
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
         <Script id="sw-register" strategy="afterInteractive">
-          {`if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');`}
+          {`if('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }); }`}
         </Script>
         <Script
           id="json-ld"
@@ -110,7 +111,7 @@ export default function RootLayout({
           />
         )}
       </head>
-      <body className="min-h-full flex flex-col">{children}<SpeedInsights /><Analytics /></body>
+      <body className="min-h-full flex flex-col">{children}<NotificationToast /><SpeedInsights /><Analytics /></body>
     </html>
   );
 }

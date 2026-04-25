@@ -1,6 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import CricketLogo from '@/components/CricketLogo';
+import Image from 'next/image';
+import NotificationBell from './NotificationBell';
 
 interface Props {
   matchId: string;
@@ -33,12 +34,10 @@ export default function WatchNavbar({ matchId, matchTitle, hasRealStream, viewer
 
       {/* Center — logo + match title */}
       <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2 max-w-[42%] sm:max-w-none">
-        <div className="w-8 h-8 rounded-xl bg-green-500/10 border border-green-500/15 flex items-center justify-center flex-shrink-0">
-          <CricketLogo size={28} />
-        </div>
-        <div className="hidden sm:flex flex-col">
+        <Image src="/gullycast-logo.svg" alt="Gullycast" width={110} height={33} priority className="flex-shrink-0" />
+        <div className="hidden sm:flex flex-col border-l border-white/[0.08] pl-2.5">
           <span className="text-white font-bold text-sm leading-none truncate max-w-[220px]">
-            {matchTitle || 'CricketLive'}
+            {matchTitle || ''}
           </span>
           {hasRealStream && (
             <span className="text-zinc-600 text-[10px] mt-0.5">Live Match</span>
@@ -72,6 +71,9 @@ export default function WatchNavbar({ matchId, matchTitle, hasRealStream, viewer
             <span className="text-red-400 text-[10px] font-black tracking-widest">LIVE</span>
           </div>
         )}
+
+        {/* Notification bell — subscribe to this match */}
+        <NotificationBell matchId={matchId} />
 
         {/* Highlights */}
         <button

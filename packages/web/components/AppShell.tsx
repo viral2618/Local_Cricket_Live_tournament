@@ -1,9 +1,10 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter, usePathname } from 'next/navigation';
-import CricketLogo from '@/components/CricketLogo';
 import { useAuthStore } from '@/store/authStore';
+import NotificationBell from './NotificationBell';
 
 const NAV_ITEMS = [
   {
@@ -110,18 +111,12 @@ export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
       `}>
 
         {/* Logo */}
-        <div className="flex items-center gap-3 px-5 py-5 border-b border-white/[0.05]">
+        <div className="flex items-center gap-2 px-4 py-4 border-b border-white/[0.05]">
           <div className="relative flex-shrink-0">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-green-500/20 to-emerald-600/10 flex items-center justify-center">
-              <CricketLogo size={36} />
-            </div>
+            <Image src="/gullycast-logo.svg" alt="Gullycast" width={150} height={45} priority />
             {liveCount > 0 && (
               <span className="absolute -top-1 -right-1 w-3 h-3 bg-red-500 rounded-full border-2 border-[#0e0f1a] animate-pulse" />
             )}
-          </div>
-          <div className="flex flex-col">
-            <span className="text-white font-bold text-sm tracking-tight leading-none">CricketLive</span>
-            <span className="text-zinc-600 text-[10px] mt-0.5">T20 Cricket League</span>
           </div>
         </div>
 
@@ -188,7 +183,7 @@ export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
 
         {/* Bottom user card */}
         <div className="px-3 py-4 border-t border-white/[0.05]">
-          <div className="flex items-center gap-2.5 bg-white/[0.03] border border-white/[0.06] rounded-xl px-3 py-2.5">
+          <div className="flex items-center gap-2.5 bg-white/[0.03] border border-green-500/[0.12] rounded-xl px-3 py-2.5">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-green-500 to-emerald-600 flex items-center justify-center text-xs font-black text-white flex-shrink-0">
               {user?.email?.[0]?.toUpperCase() || 'U'}
             </div>
@@ -208,7 +203,7 @@ export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
               </svg>
             </button>
           </div>
-          <p className="text-center text-zinc-800 text-[10px] mt-3">© 2025 CricketLive</p>
+          <p className="text-center text-zinc-800 text-[10px] mt-3">© 2025 Gullycast</p>
         </div>
       </aside>
 
@@ -261,15 +256,7 @@ export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
             </div>
 
             {/* Notification bell */}
-            <button className="relative w-8 h-8 flex items-center justify-center rounded-lg bg-white/[0.04] border border-white/[0.06] text-zinc-500 hover:text-white hover:bg-white/[0.08] transition-all">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-              </svg>
-              {liveCount > 0 && (
-                <span className="absolute top-1 right-1 w-1.5 h-1.5 bg-red-500 rounded-full" />
-              )}
-            </button>
+            <NotificationBell />
 
             {/* User avatar */}
             <div className="flex items-center gap-2 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2 py-1.5">

@@ -74,7 +74,7 @@ export default function AuthScreen() {
           <View style={[s.logoBox, isAdmin && s.logoBoxAdmin]}>
             <Text style={s.logoEmoji}>{isAdmin ? '🛡' : '🏏'}</Text>
           </View>
-          <Text style={s.logoText}>CricketLive</Text>
+          <Text style={s.logoText}>Gullycast</Text>
           {isAdmin && <View style={s.adminBadge}><Text style={s.adminBadgeText}>Admin</Text></View>}
         </View>
 
@@ -245,7 +245,7 @@ const s = StyleSheet.create({
   logoBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center' },
   logoBoxAdmin: { backgroundColor: '#eab308' },
   logoEmoji: { fontSize: 18 },
-  logoText: { color: '#fff', fontWeight: '700', fontSize: 18 },
+  logoText: { color: '#fff', fontWeight: '800', fontSize: 20, letterSpacing: -0.5 },
   adminBadge: { backgroundColor: 'rgba(234,179,8,0.15)', borderWidth: 1, borderColor: 'rgba(234,179,8,0.3)', borderRadius: 20, paddingHorizontal: 8, paddingVertical: 2 },
   adminBadgeText: { color: '#eab308', fontSize: 11, fontWeight: '600' },
   tabRow: { flexDirection: 'row', backgroundColor: '#18181b', borderWidth: 1, borderColor: '#27272a', borderRadius: 16, padding: 6, gap: 6 },

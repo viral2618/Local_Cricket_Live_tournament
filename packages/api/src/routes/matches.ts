@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { enqueueNotification } from '../notifications/queue';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -111,13 +112,16 @@ router.post('/', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  // Parse team names from title for frontend convenience
   const teams = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
   const responseData = {
     ...data,
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   };
+  // Notify all subscribers that a new match has started
+  if ((status || 'live') === 'live') {
+    enqueueNotification({ type: 'match_started', matchId: data.id, matchTitle: title });
+  }
   res.status(201).json(responseData);
 });
 
@@ -158,6 +162,9 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  // Notify when match status changes
+  if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
+  if (status === 'completed') enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
   res.json(data);
 });
 

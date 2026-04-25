@@ -10,6 +10,7 @@ export default defineConfig({
   timeout: 30000,
   retries: 0,
   reporter: 'list',
+  workers: 5,
 
   use: {
     baseURL: 'http://localhost:3000',
@@ -25,10 +26,24 @@ export default defineConfig({
       use: { browserName: 'chromium' },
     },
     {
+      // Notification system tests — 5 workers, API + socket
+      name: 'notifications',
+      testMatch: ['**/notification.spec.ts'],
+      use: { browserName: 'chromium' },
+      timeout: 60000,
+    },
+    {
       // Frontend E2E tests — browser chahiye
       name: 'e2e',
       testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts'],
       use: { browserName: 'chromium' },
+    },
+    {
+      // Desktop background notification test — headed browser, real FCM token
+      name: 'desktop-notif',
+      testMatch: ['**/desktop-notification.spec.ts'],
+      use: { browserName: 'chromium', headless: false, permissions: ['notifications'] },
+      timeout: 60000,
     },
   ],
 

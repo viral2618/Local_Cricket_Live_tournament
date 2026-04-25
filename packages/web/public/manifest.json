@@ -1,14 +1,14 @@
 {
-  "name": "CricketLive",
-  "short_name": "CricketLive",
+  "name": "Gullycast",
+  "short_name": "Gullycast",
   "description": "Live cricket streaming with real-time ball-by-ball scores",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#07070e",
-  "theme_color": "#0D1B2A",
+  "theme_color": "#22c55e",
   "icons": [
     {
-      "src": "/favicon.svg",
+      "src": "/gullycast-logo.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

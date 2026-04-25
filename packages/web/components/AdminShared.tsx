@@ -1,6 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import CricketLogo from '@/components/CricketLogo';
+import Image from 'next/image';
 
 type Tab = 'matches' | 'streams' | 'score' | 'setup' | 'advertise';
 
@@ -38,10 +38,7 @@ export function AdminNavbar({ email }: NavProps) {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m15 18-6-6 6-6"/></svg>
         </button>
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-yellow-500/10 border border-yellow-500/15 flex items-center justify-center flex-shrink-0">
-            <CricketLogo size={28} />
-          </div>
-          <span className="text-white font-bold text-sm tracking-tight">CricketLive</span>
+          <Image src="/gullycast-logo-admin.svg" alt="Gullycast" width={110} height={33} priority className="flex-shrink-0" />
           <span className="text-[10px] font-black bg-yellow-500/15 text-yellow-400 border border-yellow-500/25 px-2 py-0.5 rounded-full tracking-wider">ADMIN</span>
         </div>
       </div>

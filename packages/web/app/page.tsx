@@ -5,7 +5,7 @@ import AppManual from '@/components/AppManual';
 import { useAuthStore } from '@/store/authStore';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import CricketLogo from '@/components/CricketLogo';
+import Image from 'next/image';
 import AppShell from '@/components/AppShell';
 import HeroMatchBanner from '@/components/HeroMatchBanner';
 import LiveMatchesSection from '@/components/LiveMatchesSection';
@@ -138,13 +138,7 @@ function HomeFooter() {
       <div className="px-4 sm:px-6 py-6 flex flex-col sm:flex-row items-center justify-between gap-4">
         {/* Brand */}
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl flex items-center justify-center bg-white/[0.04] border border-white/[0.06]">
-            <CricketLogo size={28} />
-          </div>
-          <div>
-            <span className="text-zinc-300 text-sm font-bold">CricketLive</span>
-            <p className="text-zinc-700 text-[10px]">T20 Cricket Platform</p>
-          </div>
+          <Image src="/gullycast-logo.svg" alt="Gullycast" width={130} height={39} />
         </div>
 
         {/* Links */}
@@ -158,7 +152,7 @@ function HomeFooter() {
         </div>
 
         {/* Copyright */}
-        <p className="text-zinc-800 text-[11px]">© 2025 CricketLive · Made with ❤️ for cricket fans</p>
+        <p className="text-zinc-800 text-[11px]">© 2025 Gullycast · Made with ❤️ for cricket fans</p>
       </div>
     </footer>
   );

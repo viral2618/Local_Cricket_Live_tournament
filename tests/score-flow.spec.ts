@@ -122,22 +122,29 @@ test.describe('Admin Score Flow — Full E2E', () => {
     const tossVisible = await page.locator('text=Kaun jeeta').isVisible({ timeout: 5000 }).catch(() => false);
     if (!tossVisible) { console.log('[info] Toss wizard not shown'); return; }
 
-    // Click first team button (whatever it is)
-    const teamBtns = page.locator('text=Kaun jeeta').locator('..').locator('button');
-    const firstTeamBtn = teamBtns.first();
-    await expect(firstTeamBtn).toBeVisible({ timeout: 3000 });
-    await firstTeamBtn.click();
+    // Team buttons are in a grid — click first team name button
+    const firstTeamBtn = page.locator('button').filter({ hasText: new RegExp(`^(${TEAM_HOME}|${TEAM_AWAY})$`) }).first();
+    if (await firstTeamBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await firstTeamBtn.click();
+    } else {
+      // fallback: click first button in the toss card
+      await page.locator('div.grid button').first().click();
+    }
     await page.waitForTimeout(500);
 
-    await expect(page.locator('button:has-text("Batting First")')).toBeVisible({ timeout: 3000 });
-    await page.click('button:has-text("Batting First")');
+    const batFirstBtn = page.locator('button:has-text("Batting First")');
+    if (await batFirstBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await batFirstBtn.click();
+    }
     await page.waitForTimeout(500);
 
-    await expect(page.locator('button:has-text("Next")')).toBeVisible({ timeout: 3000 });
-    await page.click('button:has-text("Next")');
+    const nextBtn = page.locator('button:has-text("Next")');
+    if (await nextBtn.isVisible({ timeout: 3000 }).catch(() => false)) {
+      await nextBtn.click();
+    }
     await page.waitForTimeout(500);
 
-    await expect(page.locator('text=Playing 11')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('text=Playing 11').first()).toBeVisible({ timeout: 5000 });
   });
 
   // 4. Playing 11
@@ -153,27 +160,34 @@ test.describe('Admin Score Flow — Full E2E', () => {
 
     const tossVisible = await page.locator('text=Kaun jeeta').isVisible({ timeout: 3000 }).catch(() => false);
     if (tossVisible) {
-      const teamBtns = page.locator('text=Kaun jeeta').locator('..').locator('button');
-      const firstBtn = teamBtns.first();
-      if (await firstBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await firstBtn.click(); await page.waitForTimeout(300);
-        const batFirst = page.locator('button:has-text("Batting First")');
-        if (await batFirst.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await batFirst.click(); await page.waitForTimeout(300);
-        }
-        const nextBtn = page.locator('button:has-text("Next")');
-        if (await nextBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await nextBtn.click(); await page.waitForTimeout(500);
-        }
+      const firstTeamBtn = page.locator('button').filter({ hasText: new RegExp(`^(${TEAM_HOME}|${TEAM_AWAY})$`) }).first();
+      if (await firstTeamBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await firstTeamBtn.click(); await page.waitForTimeout(300);
+      } else {
+        await page.locator('div.grid button').first().click(); await page.waitForTimeout(300);
+      }
+      const batFirst = page.locator('button:has-text("Batting First")');
+      if (await batFirst.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await batFirst.click(); await page.waitForTimeout(300);
+      }
+      const nextBtn = page.locator('button:has-text("Next")');
+      if (await nextBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await nextBtn.click(); await page.waitForTimeout(500);
       }
     }
 
     const p11Visible = await page.locator('text=Playing 11').isVisible({ timeout: 3000 }).catch(() => false);
     if (!p11Visible) { console.log('[info] Playing 11 screen not shown'); return; }
 
-    const textareas = page.locator('textarea');
-    await textareas.first().fill('Rohit, Virat, Dhoni, Hardik, Jadeja, Bumrah, Shami, Gill, Pant, Iyer, Siraj');
-    await textareas.nth(1).fill('Warner, Smith, Maxwell, Starc, Cummins, Hazlewood, Inglis, Head, Stoinis, Zampa, Green');
+    // Playing 11 uses individual inputs, not textareas
+    const p11Inputs = page.locator('table input[placeholder="Player name"]');
+    const count = await p11Inputs.count();
+    const homeNames = ['Rohit','Virat','Dhoni','Hardik','Jadeja','Bumrah','Shami','Gill','Pant','Iyer','Siraj'];
+    const awayNames = ['Warner','Smith','Maxwell','Starc','Cummins','Hazlewood','Inglis','Head','Stoinis','Zampa','Green'];
+    for (let i = 0; i < Math.min(11, count / 2); i++) {
+      await p11Inputs.nth(i * 2).fill(homeNames[i] || '');
+      await p11Inputs.nth(i * 2 + 1).fill(awayNames[i] || '');
+    }
     await page.click('button:has-text("Match Shuru Karo")');
     await page.waitForTimeout(1500);
 
@@ -275,18 +289,19 @@ test.describe('Admin Score Flow — Full E2E', () => {
     // Complete toss if shown
     const tossVisible = await page.locator('text=Kaun jeeta').isVisible({ timeout: 2000 }).catch(() => false);
     if (tossVisible) {
-      const teamBtns = page.locator('text=Kaun jeeta').locator('..').locator('button');
-      const firstBtn = teamBtns.first();
-      if (await firstBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await firstBtn.click(); await page.waitForTimeout(200);
-        const batFirst = page.locator('button:has-text("Batting First")');
-        if (await batFirst.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await batFirst.click(); await page.waitForTimeout(200);
-        }
-        const nextBtn = page.locator('button:has-text("Next")');
-        if (await nextBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await nextBtn.click(); await page.waitForTimeout(300);
-        }
+      const firstTeamBtn = page.locator('button').filter({ hasText: new RegExp(`^(${TEAM_HOME}|${TEAM_AWAY})$`) }).first();
+      if (await firstTeamBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await firstTeamBtn.click(); await page.waitForTimeout(200);
+      } else {
+        await page.locator('div.grid button').first().click(); await page.waitForTimeout(200);
+      }
+      const batFirst = page.locator('button:has-text("Batting First")');
+      if (await batFirst.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await batFirst.click(); await page.waitForTimeout(200);
+      }
+      const nextBtn = page.locator('button:has-text("Next")');
+      if (await nextBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await nextBtn.click(); await page.waitForTimeout(300);
       }
     }
 
@@ -313,17 +328,21 @@ test.describe('Admin Score Flow — Full E2E', () => {
 
     const wicketModal = page.locator('text=Wicket!');
     if (await wicketModal.isVisible({ timeout: 3000 }).catch(() => false)) {
-      const squadBtns = page.locator('.fixed button').filter({ hasNot: page.locator(':has-text("Cancel")') });
-      const count = await squadBtns.count();
+      // Squad list buttons (player name buttons, not Cancel)
+      const playerBtns = page.locator('.fixed .flex.flex-col button').filter({ hasNot: page.locator(':has-text("Cancel")') });
+      const count = await playerBtns.count();
       if (count > 0) {
-        await squadBtns.first().click();
+        await playerBtns.first().click();
         await page.waitForTimeout(500);
         await expect(page.locator('text=Wicket!')).not.toBeVisible({ timeout: 3000 });
       } else {
+        // No squad — use text input
         const input = page.locator('input[placeholder*="batsman"]');
         if (await input.isVisible({ timeout: 1000 }).catch(() => false)) {
           await input.fill('Virat');
-          await page.click('button:has-text("Confirm")');
+          const confirmBtn = page.locator('button:has-text("Confirm")');
+          await confirmBtn.waitFor({ state: 'visible' });
+          await confirmBtn.click();
           await expect(page.locator('text=Wicket!')).not.toBeVisible({ timeout: 3000 });
         }
       }

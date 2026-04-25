@@ -1,10 +1,11 @@
 'use client';
 import { useState } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import CricketLogo from '@/components/CricketLogo';
 import { useAuthStore } from '@/store/authStore';
 import { supabase } from '@/lib/supabase';
-import CricketLogo from '@/components/CricketLogo';
 
 type Tab = 'user' | 'admin';
 type Mode = 'login' | 'signup';
@@ -36,18 +37,10 @@ function LeftPanel({ isAdmin }: { isAdmin: boolean }) {
 
       {/* Logo */}
       <div className="relative z-10 flex items-center gap-3">
-        <div className={`w-11 h-11 rounded-xl flex items-center justify-center border ${isAdmin ? 'bg-yellow-500/15 border-yellow-500/20' : 'bg-green-500/10 border-green-500/15'}`}>
-          {isAdmin
-            ? <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            : <CricketLogo size={38} />
-          }
-        </div>
-        <div>
-          <p className="text-white font-bold text-lg tracking-tight leading-none">CricketLive</p>
-          <p className={`text-xs mt-0.5 ${isAdmin ? 'text-yellow-500/70' : 'text-green-500/70'}`}>
-            {isAdmin ? 'Admin Portal' : 'T20 Cricket Platform'}
-          </p>
-        </div>
+        <Image src={isAdmin ? '/gullycast-logo-admin.svg' : '/gullycast-logo.svg'} alt="Gullycast" width={160} height={48} priority />
+        {isAdmin && (
+          <span className="text-xs font-semibold text-yellow-400/80 border border-yellow-500/20 bg-yellow-500/10 rounded-full px-2 py-0.5">Admin</span>
+        )}
       </div>
 
       {/* Center content */}
@@ -102,7 +95,7 @@ function LeftPanel({ isAdmin }: { isAdmin: boolean }) {
         </div>
       </div>
 
-      <p className="relative z-10 text-zinc-700 text-xs">© 2025 CricketLive. All rights reserved.</p>
+      <p className="relative z-10 text-zinc-700 text-xs">© 2025 Gullycast. All rights reserved.</p>
     </div>
   );
 }
@@ -191,14 +184,8 @@ export default function AuthPage() {
         <div className="w-full max-w-[400px] flex flex-col gap-5 py-6 opacity-0 animate-float-up" style={{ animationFillMode: 'forwards' }}>
 
           {/* Mobile logo */}
-          <div className="flex lg:hidden items-center gap-2.5 justify-center mb-1">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center border ${isAdmin ? 'bg-yellow-500/15 border-yellow-500/20' : 'bg-green-500/10 border-green-500/15'}`}>
-              {isAdmin
-                ? <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#eab308" strokeWidth="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                : <CricketLogo size={34} />
-              }
-            </div>
-            <span className="text-white font-bold text-lg">CricketLive</span>
+          <div className="flex lg:hidden items-center justify-center mb-1">
+            <Image src={isAdmin ? '/gullycast-logo-admin.svg' : '/gullycast-logo.svg'} alt="Gullycast" width={150} height={45} priority />
           </div>
 
           {/* ── User / Admin toggle ── */}

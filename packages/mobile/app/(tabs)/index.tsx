@@ -467,7 +467,7 @@ export default function HomeScreen() {
                     <Ionicons name="trophy" size={sp(22)} color="#22c55e" />
                   </LinearGradient>
                   <View>
-                    <Text style={{ color: '#f8fafc', fontSize: sp(22), fontWeight: '800', letterSpacing: 0.2 }}>Cricket Live</Text>
+                    <Text style={{ color: '#f8fafc', fontSize: sp(22), fontWeight: '800', letterSpacing: 0.2 }}>Gullycast</Text>
                     <Text style={{ color: '#475569', fontSize: sp(11), marginTop: 2 }}>
                       {liveMatches.length > 0 ? `${liveMatches.length} match${liveMatches.length > 1 ? 'es' : ''} live now` : 'Live cricket streaming'}
                     </Text>

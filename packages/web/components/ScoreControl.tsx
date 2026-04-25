@@ -912,7 +912,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <select value={localBatter1} onChange={e => { setLocalBatter1(e.target.value); field('batter1Name', e.target.value); }}
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
                 <option value="">-- Select Batter --</option>
-                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter1Name).map(p => <option key={p} value={p}>{p}</option>)}
+                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter1Name).map((p, i) => <option key={`b1-${p}-${i}`} value={p}>{p}</option>)}
               </select>
             </div>
           ) : (
@@ -937,7 +937,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <select value={localBatter2} onChange={e => { setLocalBatter2(e.target.value); field('batter2Name', e.target.value); }}
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
                 <option value="">-- Select Batter --</option>
-                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter2Name).map(p => <option key={p} value={p}>{p}</option>)}
+                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter2Name).map((p, i) => <option key={`b2-${p}-${i}`} value={p}>{p}</option>)}
               </select>
             </div>
           ) : (
@@ -962,7 +962,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <select value={localBowler} onChange={e => { setLocalBowler(e.target.value); field('bowlerName', e.target.value); }}
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-red-500/50">
                 <option value="">-- Select Bowler --</option>
-                {bowlingSquad.map(p => <option key={p} value={p}>{p}</option>)}
+                {bowlingSquad.map((p, i) => <option key={`bowl-${p}-${i}`} value={p}>{p}</option>)}
               </select>
             </div>
           ) : (
