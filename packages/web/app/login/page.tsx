@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
 import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
@@ -102,7 +102,7 @@ function LeftPanel({ isAdmin }: { isAdmin: boolean }) {
 }
 
 // ── Main Page ─────────────────────────────────────────────────
-export default function AuthPage() {
+function AuthPageInner() {
   const router = useRouter();
   const setAuth = useAuthStore(s => s.setAuth);
   const [tab, setTab] = useState<Tab>('user');
@@ -419,5 +419,13 @@ export default function AuthPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function AuthPage() {
+  return (
+    <Suspense>
+      <AuthPageInner />
+    </Suspense>
   );
 }
