@@ -104,7 +104,10 @@ export default function AdminPage() {
         const json = await res.json(); if (res.ok) awayTemp = json.temp_public_id;
       }
       // Create match with team names
-      const created = await apiFetch('/api/matches', { method: 'POST', body: JSON.stringify({ title: mTitle, venue: mVenue, match_date: mDate || null, status: mStatus, team_home: mTeamHome, team_away: mTeamAway }) }, token || undefined);
+      const autoTitle = mTeamHome && mTeamAway && !mTitle.toLowerCase().includes('vs')
+        ? `${mTeamHome} vs ${mTeamAway}`
+        : mTitle;
+      const created = await apiFetch('/api/matches', { method: 'POST', body: JSON.stringify({ title: autoTitle, venue: mVenue, match_date: mDate || null, status: mStatus, team_home: mTeamHome, team_away: mTeamAway }) }, token || undefined);
       // Save logos if uploaded
       if (homeTemp || awayTemp) {
         await apiFetch(`/api/matches/${created.id}`, { method: 'PATCH', body: JSON.stringify({ ...(homeTemp ? { team_logo_home_temp: homeTemp } : {}), ...(awayTemp ? { team_logo_away_temp: awayTemp } : {}) }) }, token || undefined);

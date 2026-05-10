@@ -195,6 +195,60 @@ function removeViewer(matchId: string, socketId: string) {
   matchViewers.get(matchId)?.delete(socketId);
 }
 
+// ── Special moment detection ──
+// Returns a notification payload only when something genuinely special happens.
+// Returns null for ordinary balls — no notification sent.
+function detectSpecialMoment(
+  score: MatchScore,
+  prev: MatchScore,
+  ball: string
+): { title: string; body: string } | null {
+  const batter = score.batter1Name || score.batter2Name || 'Batter';
+  const last3 = score.lastBalls.slice(-3);
+
+  // ─ SIXES ─
+  // Hat-trick of sixes: last 3 balls are all 6
+  if (ball === '6' && last3.length === 3 && last3.every((b) => b === '6'))
+    return { title: `💥💥💥 HAT-TRICK OF SIXES!`, body: `${batter} hits 3 sixes in a row! ${score.battingTeam} on fire!` };
+
+  // ─ FOURS ─
+  // Boundary burst: 3+ fours in last 5 balls
+  if (ball === '4') {
+    const foursInLast5 = score.lastBalls.slice(-5).filter((b) => b === '4').length;
+    if (foursInLast5 >= 3)
+      return { title: `🔥 Boundary Burst!`, body: `${foursInLast5} fours in 5 balls by ${batter}!` };
+  }
+
+  // ─ WICKETS ─
+  if (ball === 'W') {
+    const w = score.wickets;
+    // Hat-trick: 3 wickets in last 3 balls
+    if (last3.every((b) => b === 'W'))
+      return { title: `🎓🎓🎓 HAT-TRICK!`, body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls!` };
+    // 5-wicket haul
+    if (score.bowlerWickets === 5)
+      return { title: `🌟 5-Wicket Haul!`, body: `${score.bowlerName || 'Bowler'} takes 5 wickets!` };
+    // Tail-end collapse: 8th, 9th, 10th wicket
+    if (w >= 8)
+      return { title: `⚡ Wicket #${w}!`, body: `${score.battingTeam} in deep trouble at ${score.runs}/${w}` };
+  }
+
+  // ─ RUN MILESTONES ─
+  // Team century / 150 / 200
+  const prevRuns = prev.runs;
+  const currRuns = score.runs;
+  for (const milestone of [50, 100, 150, 200, 250]) {
+    if (prevRuns < milestone && currRuns >= milestone)
+      return { title: `🎉 ${score.battingTeam} ${milestone}!`, body: `${score.battingTeam} reach ${milestone} runs in ${score.overs} overs` };
+  }
+
+  // Halfway point in T20 (10 overs)
+  if (score.matchType === 'T20' && prev.overs < 10 && score.overs >= 10)
+    return { title: `⏱️ Halfway!`, body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs` };
+
+  return null;
+}
+
 io.on('connection', (socket) => {
   if (process.env.NODE_ENV !== 'production') console.log('Client connected:', socket.id);
 
@@ -203,13 +257,31 @@ io.on('connection', (socket) => {
 
   const joinedMatches = new Set<string>();
 
-  socket.on('join:match', (matchId: string) => {
+  socket.on('join:match', async (matchId: string) => {
     socket.join(`match:${matchId}`);
     socket.emit('score', getScore(matchId));
     // Only send chat history once per socket per match — prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
+    }
+    // Send full ball history from DB so late joiners see complete history
+    const { data: ballRows } = await supabase
+      .from('ball_history')
+      .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
+      .eq('match_id', matchId)
+      .order('created_at', { ascending: true });
+    if (ballRows && ballRows.length > 0) {
+      socket.emit('score:history', ballRows.map((r: any) => ({
+        inning: r.inning,
+        overLabel: r.over_label,
+        ball: r.ball,
+        bowler: r.bowler_name,
+        batter1: r.batter1_name,
+        batter1Runs: r.batter1_runs,
+        batter2: r.batter2_name,
+        batter2Runs: r.batter2_runs,
+      })));
     }
   });
 
@@ -268,18 +340,44 @@ io.on('connection', (socket) => {
     matchScores.set(matchId, updated);
     io.to(`match:${matchId}`).emit('score', updated);
 
-    // Notify on wicket
+    // Persist new ball to DB if lastBalls changed
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
+      const newBall = updated.lastBalls[updated.lastBalls.length - 1];
+      if (newBall) {
+        const overLabel = Math.floor(updated.overs) + 1;
+        supabase.from('ball_history').insert({
+          match_id: matchId,
+          inning: updated.inning,
+          over_label: overLabel,
+          ball: newBall,
+          bowler_name: updated.bowlerName || '',
+          batter1_name: updated.batter1Name || '',
+          batter1_runs: updated.batter1Runs || 0,
+          batter2_name: updated.batter2Name || '',
+          batter2_runs: updated.batter2Runs || 0,
+        }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
+      }
+    }
+
+    // Notify on wicket — only special wicket moments
     if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
       const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
       const title = matchData.data?.title || 'Match';
       const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
-      enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
+      const moment = detectSpecialMoment(updated, current, 'W');
+      if (moment) {
+        enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
+      } else {
+        // Always notify on any wicket — it's a high-value event
+        enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
+      }
     }
   });
 
   // Admin — add ball result
   socket.on('score:ball', async ({ matchId, ball }: { matchId: string; ball: string }) => {
     const score = getScore(matchId);
+    const prevScore = { ...score };
     score.lastBalls = [...score.lastBalls.slice(-5), ball];
     score.seq = (score.seq ?? 0) + 1;
 
@@ -298,12 +396,26 @@ io.on('connection', (socket) => {
     matchScores.set(matchId, score);
     io.to(`match:${matchId}`).emit('score', score);
 
-    // Notify on six or four
-    if (ball === '6' || ball === '4') {
+    // Persist ball to DB
+    const overLabel = Math.floor(score.overs) + 1;
+    supabase.from('ball_history').insert({
+      match_id: matchId,
+      inning: score.inning,
+      over_label: overLabel,
+      ball,
+      bowler_name: score.bowlerName || '',
+      batter1_name: score.batter1Name || '',
+      batter1_runs: score.batter1Runs || 0,
+      batter2_name: score.batter2Name || '',
+      batter2_runs: score.batter2Runs || 0,
+    }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
+
+    // Detect and notify special moments only
+    const moment = detectSpecialMoment(score, prevScore, ball);
+    if (moment) {
       const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
-      const title = matchData.data?.title || 'Match';
-      const batter = score.batter1Name || score.batter2Name || 'Batter';
-      enqueueNotification({ type: ball === '6' ? 'six' : 'four', matchId, matchTitle: title, batter });
+      const matchTitle = matchData.data?.title || 'Match';
+      enqueueNotification({ type: 'special_moment', matchId, matchTitle, title: moment.title, body: moment.body });
     }
   });
 
@@ -397,8 +509,9 @@ io.on('connection', (socket) => {
       io.to(`match:${matchId}`).emit('highlight:summary', summary);
       io.to(`match:${matchId}`).emit('highlight:summary:list', list);
     }
-    // Delete highlights from DB so next highlight:get doesn't return old data
+    // Delete highlights + ball history from DB so next requests don't return old data
     await supabase.from('highlights').delete().eq('match_id', matchId);
+    await supabase.from('ball_history').delete().eq('match_id', matchId);
     // Save reel clip IDs to match for home page display
     if (currentHighlights.length > 0) {
       const reelClips = currentHighlights

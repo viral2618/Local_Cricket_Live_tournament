@@ -3,6 +3,7 @@ import { useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { sendVerificationEmail } from '@/lib/emailjs';
 import CricketLogo from '@/components/CricketLogo';
 import { useAuthStore } from '@/store/authStore';
 import { supabase } from '@/lib/supabase';
@@ -126,10 +127,11 @@ export default function AuthPage() {
     setError(''); setInfo(''); setLoading(true);
     try {
       if (mode === 'signup') {
-        await apiFetch('/api/auth/register', {
+        const { verifyUrl } = await apiFetch('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ email, password, role: isAdmin ? 'admin' : 'viewer' }),
         });
+        try { await sendVerificationEmail(email, verifyUrl); } catch (e) { console.error('[emailjs]', e); }
         setInfo('Account created! Check your email to verify.');
       } else {
         const { token, user } = await apiFetch('/api/auth/login', {

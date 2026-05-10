@@ -34,10 +34,12 @@ export function getRedis(): IORedis | null {
 }
 
 const TOKEN_PREFIX = 'fcm:tokens:';
+const THROTTLE_PREFIX = 'notif:throttle:';
+const SCAN_PAGE_SIZE = 500; // tokens per SSCAN page — matches FCM chunk size
 
 export async function saveToken(matchId: string, token: string, userId?: string): Promise<void> {
   memSave(matchId, token);
-  memSave('all', token); // always add to global set for broadcast notifications
+  memSave('all', token);
 
   if (userId) {
     supabase.from('fcm_tokens')
@@ -49,7 +51,7 @@ export async function saveToken(matchId: string, token: string, userId?: string)
   if (!redis) return;
   try {
     await redis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
-    await redis.sadd(`${TOKEN_PREFIX}all`, token); // always in global set
+    await redis.sadd(`${TOKEN_PREFIX}all`, token);
     await redis.expire(`${TOKEN_PREFIX}${matchId}`, 60 * 60 * 24 * 30);
     await redis.expire(`${TOKEN_PREFIX}all`, 60 * 60 * 24 * 30);
   } catch (e: any) {
@@ -60,7 +62,6 @@ export async function saveToken(matchId: string, token: string, userId?: string)
 export async function removeToken(matchId: string, token: string, userId?: string): Promise<void> {
   memTokens.get(matchId)?.delete(token);
 
-  // Delete from DB
   if (userId) {
     supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token)
       .then(({ error }) => { if (error) console.warn('[FCM DB] removeToken failed:', error.message); });
@@ -74,15 +75,12 @@ export async function removeToken(matchId: string, token: string, userId?: strin
 }
 
 export async function removeAllTokensForUser(userId: string): Promise<void> {
-  // Get all tokens for this user from DB
   const { data } = await supabase.from('fcm_tokens').select('token, match_id').eq('user_id', userId);
   if (data && data.length > 0) {
-    // Remove from in-memory
     for (const row of data) {
       memTokens.get(row.match_id)?.delete(row.token);
       memTokens.get('all')?.delete(row.token);
     }
-    // Remove from Redis
     const redis = getRedis();
     if (redis) {
       try {
@@ -95,14 +93,13 @@ export async function removeAllTokensForUser(userId: string): Promise<void> {
         }
       } catch {}
     }
-    // Delete from DB
     await supabase.from('fcm_tokens').delete().eq('user_id', userId);
   }
 }
 
 export async function removeStaleTokens(tokens: string[]): Promise<void> {
   if (tokens.length === 0) return;
-  for (const [key, set] of memTokens) tokens.forEach((t) => set.delete(t));
+  for (const [, set] of memTokens) tokens.forEach((t) => set.delete(t));
   const redis = getRedis();
   if (!redis) return;
   try {
@@ -119,13 +116,46 @@ export async function getTokensForMatch(matchId: string): Promise<string[]> {
   const redis = getRedis();
   if (redis) {
     try {
+      // Match-specific sets are smaller (users watching one match), smembers is fine here
       return await redis.smembers(`${TOKEN_PREFIX}${matchId}`);
     } catch {}
   }
-  // Fallback to in-memory
   return Array.from(memTokens.get(matchId) || []);
 }
 
+// ── Streaming token reader using SSCAN ──
+// Yields pages of SCAN_PAGE_SIZE tokens — never loads all 1M into RAM at once.
+// Use this for global sends (match_started, match_ended).
+export async function* streamAllTokens(): AsyncGenerator<string[]> {
+  const redis = getRedis();
+  if (!redis) {
+    // In-memory fallback — chunk the set manually
+    const all = Array.from(memTokens.get('all') || []);
+    for (let i = 0; i < all.length; i += SCAN_PAGE_SIZE) {
+      yield all.slice(i, i + SCAN_PAGE_SIZE);
+    }
+    return;
+  }
+
+  let cursor = '0';
+  do {
+    try {
+      const [nextCursor, tokens] = await redis.sscan(
+        `${TOKEN_PREFIX}all`,
+        cursor,
+        'COUNT',
+        SCAN_PAGE_SIZE
+      );
+      cursor = nextCursor;
+      if (tokens.length > 0) yield tokens;
+    } catch (e: any) {
+      console.error('[Redis] SSCAN error:', e.message);
+      break;
+    }
+  } while (cursor !== '0');
+}
+
+// Legacy — kept for match-specific sends where token count is manageable
 export async function getAllTokens(): Promise<string[]> {
   const redis = getRedis();
   if (redis) {
@@ -133,6 +163,24 @@ export async function getAllTokens(): Promise<string[]> {
       return await redis.smembers(`${TOKEN_PREFIX}all`);
     } catch {}
   }
-  // Fallback to in-memory
   return Array.from(memTokens.get('all') || []);
+}
+
+// ── Redis-based throttle — works across multiple server instances ──
+// Returns true if the event is throttled (should be skipped).
+// Uses SET NX EX — atomic, no race conditions.
+export async function checkAndSetThrottle(key: string, ttlSeconds: number): Promise<boolean> {
+  const redis = getRedis();
+  if (!redis) {
+    // No Redis — throttle is best-effort in-memory (single instance only)
+    return false;
+  }
+  try {
+    // SET key 1 NX EX ttl — sets only if key doesn't exist, returns OK or null
+    const result = await redis.set(`${THROTTLE_PREFIX}${key}`, '1', 'EX', ttlSeconds, 'NX');
+    // result === 'OK' means we just set it (not throttled), null means key existed (throttled)
+    return result === null;
+  } catch {
+    return false; // Redis error — allow the send
+  }
 }

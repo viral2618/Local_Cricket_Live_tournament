@@ -250,7 +250,7 @@ export default function LiveMatchesSection({ matches, scores, navigating, onWatc
       <div className={`grid gap-4 ${matches.length === 1 ? 'grid-cols-1 max-w-sm' : 'grid-cols-1 sm:grid-cols-2'}`}>
         {matches.map((match, i) => (
           <LiveCard
-            key={match.id}
+            key={`live-${match.id}`}
             match={match}
             score={scores[match.id] ?? null}
             navigating={navigating === match.id}

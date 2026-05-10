@@ -55,8 +55,8 @@ export default function AdminMatchesTab({
       {/* Create form */}
       <AdminCard title="Create New Match">
         <form onSubmit={onCreateMatch} className="flex flex-col gap-3">
-          <input className={inputCls} placeholder="Match Title (e.g. India vs Australia)"
-            value={mTitle} onChange={e => setMTitle(e.target.value)} required />
+          <input className={inputCls} placeholder="Match Title (auto-filled from team names, or type custom)"
+            value={mTitle} onChange={e => setMTitle(e.target.value)} />
           <input className={inputCls} placeholder="Venue (e.g. Wankhede Stadium)"
             value={mVenue} onChange={e => setMVenue(e.target.value)} />
 

@@ -221,7 +221,7 @@ export default function CompletedMatchesSection({ matches, onNavigate }: { match
       {/* Cards */}
       <div className="flex flex-col gap-2.5">
         {matches.map((match, i) => (
-          <CompletedCard key={match.id} match={match} index={i} onNavigate={onNavigate} />
+          <CompletedCard key={`completed-${match.id}`} match={match} index={i} onNavigate={onNavigate} />
         ))}
       </div>
     </section>

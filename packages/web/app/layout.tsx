@@ -86,15 +86,19 @@ export default function RootLayout({
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
         <link rel="manifest" href="/manifest.json" />
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        />
+      </head>
+      <body className="min-h-full flex flex-col">
+        {children}
+        <NotificationToast />
+        <SpeedInsights />
+        <Analytics />
         <Script id="sw-register" strategy="afterInteractive">
           {`if('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }); }`}
         </Script>
-        <Script
-          id="json-ld"
-          type="application/ld+json"
-          strategy="beforeInteractive"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-        />
         {GA_ID && (
           <>
             <Script src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`} strategy="afterInteractive" />
@@ -110,8 +114,7 @@ export default function RootLayout({
             crossOrigin="anonymous"
           />
         )}
-      </head>
-      <body className="min-h-full flex flex-col">{children}<NotificationToast /><SpeedInsights /><Analytics /></body>
+      </body>
     </html>
   );
 }

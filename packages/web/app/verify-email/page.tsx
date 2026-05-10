@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
+import { sendVerificationEmail } from '@/lib/emailjs';
 import CricketLogo from '@/components/CricketLogo';
 
 type Status = 'idle' | 'verifying' | 'success' | 'error' | 'resent';
@@ -28,10 +29,11 @@ function VerifyEmailContent() {
     e.preventDefault();
     setLoading(true);
     try {
-      await apiFetch('/api/auth/resend-verification', {
+      const { verifyUrl } = await apiFetch('/api/auth/resend-verification', {
         method: 'POST',
         body: JSON.stringify({ email: resendEmail }),
       });
+      if (verifyUrl) await sendVerificationEmail(resendEmail, verifyUrl);
       setStatus('resent');
     } catch (err: unknown) {
       setMessage(err instanceof Error ? err.message : 'Failed to resend');

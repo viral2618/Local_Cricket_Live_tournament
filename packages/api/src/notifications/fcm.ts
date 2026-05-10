@@ -20,61 +20,95 @@ export function initFirebase() {
   }
 }
 
+const FCM_CHUNK_SIZE = 500;       // FCM multicast limit
+const FCM_CONCURRENCY = 10;       // parallel FCM calls at a time — safe for FCM rate limits
+
+async function sendChunk(
+  chunk: string[],
+  title: string,
+  body: string,
+  data: Record<string, string>
+): Promise<string[]> {
+  try {
+    const response = await admin.messaging().sendEachForMulticast({
+      tokens: chunk,
+      data,
+      notification: { title, body },
+      webpush: {
+        notification: { title, body, icon: '/favicon.svg', badge: '/favicon.svg' },
+        fcmOptions: { link: data?.url || '/' },
+      },
+      android: { priority: 'high', notification: { sound: 'default' } },
+      apns: { payload: { aps: { sound: 'default', badge: 1 } } },
+    });
+
+    const stale: string[] = [];
+    response.responses.forEach((r, i) => {
+      if (!r.success) {
+        if (r.error?.code === 'messaging/registration-token-not-registered') stale.push(chunk[i]);
+      }
+    });
+    const sent = response.responses.filter((r) => r.success).length;
+    console.log(`[FCM] ${sent}/${chunk.length} delivered`);
+    return stale;
+  } catch (e: any) {
+    console.error('[FCM] sendEachForMulticast error:', e.message);
+    return [];
+  }
+}
+
+// Sends to tokens in chunks of 500, with FCM_CONCURRENCY parallel calls.
+// Never loads all tokens at once — caller should pass tokens in pages via sendPushInPages.
 export async function sendPushToTokens(
   tokens: string[],
   title: string,
   body: string,
   data?: Record<string, string>
-): Promise<string[]> {  // returns stale tokens to remove
-  if (!initialized) {
-    console.error('[FCM] Not initialized — cannot send push');
-    return [];
-  }
-  if (tokens.length === 0) {
-    console.warn('[FCM] No tokens to send to');
-    return [];
-  }
+): Promise<string[]> {
+  if (!initialized) { console.error('[FCM] Not initialized'); return []; }
+  if (tokens.length === 0) return [];
 
   console.log(`[FCM] Sending "${title}" to ${tokens.length} token(s)`);
 
-  const allStale: string[] = [];
   const chunks: string[][] = [];
-  for (let i = 0; i < tokens.length; i += 500) chunks.push(tokens.slice(i, i + 500));
-
-  for (const chunk of chunks) {
-    try {
-      const response = await admin.messaging().sendEachForMulticast({
-        tokens: chunk,
-        // Top-level data — available in SW as payload.data
-        data: data || {},
-        notification: { title, body },
-        webpush: {
-          notification: {
-            title,
-            body,
-            icon: '/favicon.svg',
-            badge: '/favicon.svg',
-          },
-          // fcmOptions.link opens this URL when notification is clicked
-          fcmOptions: { link: data?.url || '/' },
-        },
-        android: { priority: 'high', notification: { sound: 'default' } },
-        apns: { payload: { aps: { sound: 'default', badge: 1 } } },
-      });
-
-      const stale: string[] = [];
-      response.responses.forEach((r, i) => {
-        if (!r.success) {
-          console.error(`[FCM] Token[${i}] failed: ${r.error?.code} — ${r.error?.message}`);
-          if (r.error?.code === 'messaging/registration-token-not-registered') stale.push(chunk[i]);
-        }
-      });
-      const sent = response.responses.filter((r) => r.success).length;
-      console.log(`[FCM] ${sent}/${chunk.length} delivered`);
-      allStale.push(...stale);
-    } catch (e: any) {
-      console.error('[FCM] sendEachForMulticast error:', e.message);
-    }
+  for (let i = 0; i < tokens.length; i += FCM_CHUNK_SIZE) {
+    chunks.push(tokens.slice(i, i + FCM_CHUNK_SIZE));
   }
+
+  const allStale: string[] = [];
+
+  // Process chunks in concurrent batches of FCM_CONCURRENCY
+  for (let i = 0; i < chunks.length; i += FCM_CONCURRENCY) {
+    const batch = chunks.slice(i, i + FCM_CONCURRENCY);
+    const results = await Promise.all(
+      batch.map((chunk) => sendChunk(chunk, title, body, data || {}))
+    );
+    results.forEach((stale) => allStale.push(...stale));
+  }
+
+  return allStale;
+}
+
+// Streaming send — reads tokens page by page from a generator, never holds all in RAM.
+// Use this for global sends (match_started etc.) where token count can be 1M+.
+export async function sendPushInPages(
+  tokenPageGenerator: AsyncGenerator<string[]>,
+  title: string,
+  body: string,
+  data?: Record<string, string>
+): Promise<string[]> {
+  if (!initialized) { console.error('[FCM] Not initialized'); return []; }
+
+  const allStale: string[] = [];
+  let totalSent = 0;
+
+  for await (const page of tokenPageGenerator) {
+    if (page.length === 0) continue;
+    totalSent += page.length;
+    const stale = await sendPushToTokens(page, title, body, data);
+    allStale.push(...stale);
+  }
+
+  console.log(`[FCM] Total streamed: ${totalSent} tokens`);
   return allStale;
 }

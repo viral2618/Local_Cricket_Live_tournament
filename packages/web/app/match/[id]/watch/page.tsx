@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { Stream } from '@/components/VideoPlayer';
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
@@ -17,9 +17,10 @@ const TEST_STREAMS: Stream[] = [
   { key: 'test2', label: 'Demo Stream 2', hls_url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8' },
 ];
 
+export type WatchTab = 'score' | 'chat' | 'history' | 'report';
+
 export default function WatchPage() {
   const { id } = useParams<{ id: string }>();
-  const router = useRouter();
   const { user, _hasHydrated } = useAuthStore();
 
   const [streams, setStreams] = useState<Stream[]>([]);
@@ -28,8 +29,8 @@ export default function WatchPage() {
   const [viewerCount, setViewerCount] = useState<number | null>(null);
   const [hasRealStream, setHasRealStream] = useState(false);
   const [chatReady, setChatReady] = useState(false);
-  const [showChat, setShowChat] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
+  const [activeTab, setActiveTab] = useState<WatchTab>('score');
 
   const adKey = `ad_break_${id}`;
   const [adBreak, setAdBreak] = useState(() => {
@@ -41,14 +42,12 @@ export default function WatchPage() {
     try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
   });
 
-  // Load streams + match
   useEffect(() => {
     Promise.all([
       apiFetch(`/api/streams/${id}`).catch(() => []),
       apiFetch(`/api/matches/${id}`).catch(() => null),
     ]).then(([streamData, matchData]) => {
       if (Array.isArray(streamData) && streamData.length > 0) {
-        // Ensure unique keys by appending index if duplicates exist
         const uniqueStreams = streamData.map((s: any, idx: number) => ({
           key: `${s.rtmp_key || s.id}-${idx}`,
           label: s.camera_name,
@@ -71,7 +70,6 @@ export default function WatchPage() {
     };
   }, [id]);
 
-  // Socket — stream reload + ad break
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
     const { io } = require('socket.io-client');
@@ -102,44 +100,60 @@ export default function WatchPage() {
   );
 
   return (
-    <div className="min-h-screen bg-[#08080f] text-white flex flex-col">
-
+    <div
+      className="min-h-screen text-white flex flex-col"
+      style={{ background: 'linear-gradient(180deg, #08080f 0%, #0a0a14 100%)' }}
+    >
       <WatchNavbar
         matchId={id}
         matchTitle={match?.title ?? null}
         hasRealStream={hasRealStream}
         viewerCount={viewerCount}
-        showChat={showChat}
+        showChat={activeTab === 'chat'}
         isAdmin={!!(_hasHydrated && user?.role === 'admin')}
-        onToggleChat={() => setShowChat(v => !v)}
+        onToggleChat={() => setActiveTab(t => t === 'chat' ? 'score' : 'chat')}
       />
 
-      <div className="flex-1 flex flex-col lg:flex-row max-w-[1600px] w-full mx-auto">
+      {/* ── Main layout ── */}
+      <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden" style={{ height: 'calc(100vh - 54px)' }}>
 
-        <WatchVideoSection
-          matchId={id}
-          matchTitle={match?.title || 'Live Match'}
-          matchVenue={match?.venue}
-          streams={streams}
-          hasRealStream={hasRealStream}
-          loading={loading}
-          streamingEnabled={match?.streaming_enabled ?? true}
-          streamReloadKey={streamReloadKey}
-          adBreak={adBreak}
-          adList={adList}
-          viewerCount={viewerCount}
-          score={score}
-          matchEnded={!!matchEnded}
-          teamA={teamA}
-          teamB={teamB}
-        />
+        {/* Left — video + content */}
+        <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto">
+          <WatchVideoSection
+            matchId={id}
+            matchTitle={match?.title || 'Live Match'}
+            matchVenue={match?.venue}
+            streams={streams}
+            hasRealStream={hasRealStream}
+            loading={loading}
+            streamingEnabled={match?.streaming_enabled ?? true}
+            streamReloadKey={streamReloadKey}
+            adBreak={adBreak}
+            adList={adList}
+            viewerCount={viewerCount}
+            score={score}
+            matchEnded={!!matchEnded}
+            teamA={teamA}
+            teamB={teamB}
+            activeTab={activeTab}
+            onTabChange={setActiveTab}
+            chatReady={chatReady}
+            onViewerCount={setViewerCount}
+          />
+        </div>
 
-        <WatchChatSection
-          matchId={id}
-          show={showChat}
-          chatReady={chatReady}
-          onViewerCount={setViewerCount}
-        />
+        {/* Right — chat sidebar desktop only */}
+        <div
+          className="hidden lg:flex flex-col w-[320px] xl:w-[360px] flex-shrink-0 border-l border-white/[0.06]"
+          style={{ background: 'rgba(10,10,20,1)' }}
+        >
+          <WatchChatSection
+            matchId={id}
+            show={true}
+            chatReady={chatReady}
+            onViewerCount={setViewerCount}
+          />
+        </div>
       </div>
     </div>
   );

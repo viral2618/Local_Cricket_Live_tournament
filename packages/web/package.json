@@ -8,6 +8,7 @@
     "start": "next start"
   },
   "dependencies": {
+    "@emailjs/browser": "^4.4.1",
     "@supabase/supabase-js": "^2.103.0",
     "@types/leaflet": "^1.9.21",
     "@vercel/analytics": "^2.0.1",

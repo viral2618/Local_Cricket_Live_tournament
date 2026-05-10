@@ -78,13 +78,15 @@ const NAV_ITEMS = [
 interface AppShellProps {
   children: React.ReactNode;
   liveCount?: number;
+  onSearch?: (query: string) => void;
 }
 
-export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
+export default function AppShell({ children, liveCount = 0, onSearch }: AppShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { user, logout } = useAuthStore();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   const activeKey = pathname === '/' ? 'home' : NAV_ITEMS.find(n => pathname.startsWith(n.href.split('#')[0]) && n.href !== '/')?.key || 'home';
 
@@ -252,7 +254,22 @@ export default function AppShell({ children, liveCount = 0 }: AppShellProps) {
               <input
                 placeholder="Search matches..."
                 className="bg-transparent text-xs text-white placeholder-zinc-600 outline-none w-full"
+                value={searchQuery}
+                onChange={e => {
+                  setSearchQuery(e.target.value);
+                  onSearch?.(e.target.value);
+                }}
               />
+              {searchQuery && (
+                <button
+                  onClick={() => { setSearchQuery(''); onSearch?.(''); }}
+                  className="text-zinc-600 hover:text-zinc-300 transition-colors flex-shrink-0"
+                >
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path d="M18 6 6 18M6 6l12 12" />
+                  </svg>
+                </button>
+              )}
             </div>
 
             {/* Notification bell */}

@@ -240,7 +240,7 @@ export default function UpcomingMatchesSection({ matches, navigating, onWatch }:
       <div className="flex flex-col gap-3">
         {matches.map((match, i) => (
           <UpcomingCard
-            key={match.id}
+            key={`upcoming-${match.id}`}
             match={match}
             index={i}
             navigating={navigating === match.id}

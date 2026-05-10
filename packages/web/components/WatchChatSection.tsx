@@ -8,40 +8,50 @@ interface Props {
   onViewerCount: (n: number) => void;
 }
 
-export default function WatchChatSection({ matchId, show, chatReady, onViewerCount }: Props) {
+export default function WatchChatSection({ matchId, chatReady, onViewerCount }: Props) {
   return (
-    <>
-      {/* Visible chat panel */}
-      <div className={`w-full lg:w-[340px] xl:w-[360px] flex-shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.06] flex-col bg-[#09090f] ${show ? 'flex' : 'hidden lg:flex'}`}>
+    <div className="flex flex-col h-full" style={{ background: 'rgba(10,10,20,1)' }}>
 
-        {/* Chat header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.05] flex-shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded-lg bg-green-500/10 border border-green-500/15 flex items-center justify-center">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-              </svg>
-            </div>
-            <span className="text-white text-sm font-bold">Live Chat</span>
+      {/* Chat header — premium gradient */}
+      <div
+        className="flex items-center justify-between px-4 py-3.5 flex-shrink-0 border-b border-white/[0.06]"
+        style={{ background: 'linear-gradient(180deg, rgba(16,16,30,1) 0%, rgba(12,12,22,1) 100%)' }}
+      >
+        <div className="flex items-center gap-2.5">
+          <div
+            className="w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0"
+            style={{ background: 'linear-gradient(135deg, rgba(99,102,241,0.2), rgba(139,92,246,0.1))', border: '1px solid rgba(99,102,241,0.25)' }}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#818cf8" strokeWidth="2">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            </svg>
           </div>
-          <div className="flex items-center gap-1.5 bg-green-500/10 border border-green-500/15 rounded-full px-2 py-0.5">
-            <span className="w-1 h-1 bg-green-400 rounded-full animate-pulse" />
-            <span className="text-green-400 text-[10px] font-bold">LIVE</span>
+          <div>
+            <p className="text-white text-sm font-bold leading-none">Live Chat</p>
+            <p className="text-zinc-600 text-[10px] mt-0.5">Join the conversation</p>
           </div>
         </div>
 
-        {/* Chat body */}
-        <div className="flex-1 h-[360px] sm:h-[420px] lg:h-auto overflow-hidden p-3">
-          {chatReady && <LiveChat matchId={matchId} onViewerCount={onViewerCount} />}
+        {/* Animated LIVE badge */}
+        <div
+          className="flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+          style={{ background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.25)' }}
+        >
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-red-500" />
+          </span>
+          <span className="text-red-400 text-[9px] font-black tracking-widest">LIVE</span>
         </div>
       </div>
 
-      {/* Hidden chat — tracks viewer count on mobile when panel is closed */}
-      {chatReady && !show && (
-        <div className="hidden">
-          <LiveChat matchId={matchId} onViewerCount={onViewerCount} />
-        </div>
-      )}
-    </>
+      {/* Subtle gradient divider */}
+      <div className="h-[1px] flex-shrink-0" style={{ background: 'linear-gradient(90deg, transparent, rgba(99,102,241,0.3), transparent)' }} />
+
+      {/* Chat body */}
+      <div className="flex-1 overflow-hidden">
+        {chatReady && <LiveChat matchId={matchId} onViewerCount={onViewerCount} />}
+      </div>
+    </div>
   );
 }

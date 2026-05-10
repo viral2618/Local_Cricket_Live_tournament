@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useLiveScore } from '@/hooks/useLiveScore';
+import { io } from 'socket.io-client';
 
 interface BallEntry {
   ball: string;
@@ -44,6 +45,28 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   const prevOvers = useRef<number>(0);
   const currentOverLabel = useRef<number>(1);
   const [history, setHistory] = useState<BallEntry[]>([]);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const seededRef = useRef(false);
+
+  // Seed full history from DB when user joins mid-match
+  useEffect(() => {
+    if (seededRef.current) return;
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const socket = io(API, { transports: ['websocket'] });
+    socket.on('connect', () => socket.emit('join:match', matchId));
+    socket.on('score:history', (entries: BallEntry[]) => {
+      if (seededRef.current || entries.length === 0) return;
+      seededRef.current = true;
+      setHistory(entries);
+      // Sync refs to last entry so live updates continue correctly
+      const last = entries[entries.length - 1];
+      prevInning.current = last.inning;
+      currentOverLabel.current = last.overLabel;
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+    });
+    return () => { socket.disconnect(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchId]);
 
   useEffect(() => {
     if (!score) return;
@@ -100,6 +123,7 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
         inning: score.inning,
       };
       setHistory(h => [...h, entry]);
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
     }
 
     // Advance over label AFTER stamping the ball — only once per overs change
@@ -127,7 +151,8 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
     if (e.ball === 'W') g.wickets++;
     g.bowler = e.bowler;
   }
-  const groups = [...groupMap.values()].reverse();
+  // oldest over first → newest last (start to end order)
+  const groups = [...groupMap.values()];
 
   // Split into innings for section headers
   const inning1Groups = groups.filter(g => g.inning === 1);
@@ -182,15 +207,29 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   return (
     <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
       <div className="flex items-center gap-2 px-5 py-3.5 border-b border-zinc-800">
-        <span className="text-base">📜</span>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2">
+          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+        </svg>
         <span className="text-white font-bold text-sm">Score History</span>
         <span className="ml-auto text-zinc-600 text-xs">{history.length} ball{history.length !== 1 ? 's' : ''}</span>
       </div>
 
-      {/* 2nd Inning section */}
+      {/* 1st Innings — always first */}
+      {inning1Groups.length > 0 && (
+        <>
+          <div className="flex items-center gap-2 px-5 py-2 bg-green-500/5 border-b border-green-500/20">
+            <span className="text-green-400 text-[10px] font-bold uppercase tracking-widest">1st Innings</span>
+          </div>
+          <div className="flex flex-col divide-y divide-zinc-800/60">
+            {renderGroups(inning1Groups)}
+          </div>
+        </>
+      )}
+
+      {/* 2nd Innings — always after 1st */}
       {hasInning2 && (
         <>
-          <div className="flex items-center gap-2 px-5 py-2 bg-blue-500/5 border-b border-blue-500/20">
+          <div className={`flex items-center gap-2 px-5 py-2 bg-blue-500/5 border-b border-blue-500/20 ${inning1Groups.length > 0 ? 'border-t border-zinc-800' : ''}`}>
             <span className="text-blue-400 text-[10px] font-bold uppercase tracking-widest">2nd Innings</span>
           </div>
           <div className="flex flex-col divide-y divide-zinc-800/60">
@@ -199,17 +238,8 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
         </>
       )}
 
-      {/* 1st Inning section */}
-      {inning1Groups.length > 0 && (
-        <>
-          <div className={`flex items-center gap-2 px-5 py-2 bg-green-500/5 border-b border-green-500/20 ${hasInning2 ? 'border-t border-zinc-800' : ''}`}>
-            <span className="text-green-400 text-[10px] font-bold uppercase tracking-widest">1st Innings</span>
-          </div>
-          <div className="flex flex-col divide-y divide-zinc-800/60">
-            {renderGroups(inning1Groups)}
-          </div>
-        </>
-      )}
+      {/* Scroll anchor — always at bottom */}
+      <div ref={bottomRef} />
     </div>
   );
 }

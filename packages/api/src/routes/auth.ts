@@ -4,7 +4,6 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { z } from 'zod';
 import { supabase } from '../services/supabase';
-import { sendVerificationEmail } from '../services/email';
 import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
 
@@ -69,11 +68,11 @@ router.post('/register', async (req, res) => {
   if (error) return res.status(400).json({ error: error.message });
 
   const verifyUrl = `${process.env.WEB_URL}/verify-email?token=${verification_token}`;
-  try { await sendVerificationEmail(email, verifyUrl); } catch (e) { console.error('SMTP error:', e); }
 
   res.status(201).json({
     message: 'Registration successful. Please verify your email.',
     user: data,
+    verifyUrl,
   });
 });
 
@@ -164,9 +163,8 @@ router.post('/resend-verification', async (req, res) => {
     .eq('id', user.id);
 
   const verifyUrl = `${process.env.WEB_URL}/verify-email?token=${verification_token}`;
-  await sendVerificationEmail(email, verifyUrl);
 
-  res.json({ message: 'If that email exists and is unverified, a new link has been sent.' });
+  res.json({ message: 'If that email exists and is unverified, a new link has been sent.', verifyUrl });
 });
 
 // POST /api/auth/oauth/google  — exchange Supabase OAuth session

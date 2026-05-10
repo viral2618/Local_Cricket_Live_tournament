@@ -107,16 +107,30 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [awaySquad, setAwaySquad] = useState<string[]>([]);
   // track which team is batting in inning 1
   const [battingTeamInning1, setBattingTeamInning1] = useState('');
+  // true when squads were already saved to DB for this match — skip playing11 step
+  const [squadsAlreadySaved, setSquadsAlreadySaved] = useState(false);
 
   const { token } = useAuthStore();
 
   // Load squads from DB on mount — bypass cache
+  // If squads already exist in DB, skip playing11 step entirely
   useEffect(() => {
     fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/matches/${matchId}`)
       .then(r => r.json())
       .then((m: any) => {
-        if (m.home_squad?.length) setHomeSquad(m.home_squad);
-        if (m.away_squad?.length) setAwaySquad(m.away_squad);
+        if (m.home_squad?.length) {
+          setHomeSquad(m.home_squad);
+          setP11Home(m.home_squad.concat(Array(Math.max(0, 11 - m.home_squad.length)).fill('')));
+        }
+        if (m.away_squad?.length) {
+          setAwaySquad(m.away_squad);
+          setP11Away(m.away_squad.concat(Array(Math.max(0, 11 - m.away_squad.length)).fill('')));
+        }
+        // Squads already saved — skip playing11 step on next fresh match start
+        if (m.home_squad?.length || m.away_squad?.length) {
+          setSquadsAlreadySaved(true);
+          setSetupStep('playing');
+        }
       }).catch(() => {});
   }, [matchId]);
 
@@ -390,9 +404,19 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           )}
           {tossBatFirst && (
             <button
-              onClick={() => setSetupStep('playing11')}
+              onClick={() => {
+                // If squads already saved in DB, skip playing11 step
+                if (squadsAlreadySaved) {
+                  const bowlFirst = tossBatFirst === t1 ? t2 : t1;
+                  push({ ...score, battingTeam: tossBatFirst, bowlingTeam: bowlFirst, tossInfo: `${tossWinner} won toss, chose to ${tossBatFirst === tossWinner ? 'bat' : 'bowl'} first` });
+                  setBattingTeamInning1(tossBatFirst);
+                  setSetupStep('playing');
+                } else {
+                  setSetupStep('playing11');
+                }
+              }}
               className="w-full py-3 rounded-2xl bg-gradient-to-r from-green-500 to-emerald-500 text-white font-bold text-sm shadow-lg shadow-green-500/20 transition-all hover:from-green-400 hover:to-emerald-400">
-              Next → Playing 11
+              {squadsAlreadySaved ? '🏏 Match Shuru Karo!' : 'Next → Playing 11'}
             </button>
           )}
         </div>
@@ -462,6 +486,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 setHomeSquad(squad1);
                 setAwaySquad(squad2);
                 setBattingTeamInning1(batFirst);
+                setSquadsAlreadySaved(true);
                 // Save squads to DB
                 apiFetch(`/api/matches/${matchId}/squad`, {
                   method: 'PATCH',
@@ -508,8 +533,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
                 {battingSquad
                   .filter(p => p !== score.batter1Name && p !== score.batter2Name)
-                  .map(player => (
-                    <button key={player}
+                  .map((player, i) => (
+                    <button key={`batter-${i}-${player}`}
                       onClick={() => {
                         push({ ...score, batter1Name: player, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
                         setBatterPrompt(false);
@@ -587,8 +612,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
                 {bowlingSquad
                   .filter(p => p !== score.bowlerName)
-                  .map(player => (
-                    <button key={player}
+                  .map((player, i) => (
+                    <button key={`bowler-${i}-${player}`}
                       onClick={() => {
                         push({ ...score, bowlerName: player, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
                         setBowlerPrompt(false);

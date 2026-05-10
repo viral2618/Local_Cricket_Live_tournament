@@ -165,6 +165,7 @@ export default function Home() {
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [navigating, setNavigating] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
 
   function goToMatch(id: string) {
     setNavigating(id);
@@ -180,18 +181,30 @@ export default function Home() {
       .finally(() => setLoading(false));
   }, [_hasHydrated]);
 
-  const liveMatches    = matches.filter(m => m.status === 'live');
-  const upcomingMatches = matches.filter(m => m.status === 'upcoming');
-  const completedMatches = matches.filter(m => m.status === 'completed');
+  const q = searchQuery.trim().toLowerCase();
+  const filteredMatches = q
+    ? matches.filter(m =>
+        m.title.toLowerCase().includes(q) ||
+        m.venue?.toLowerCase().includes(q) ||
+        m.team_home?.toLowerCase().includes(q) ||
+        m.team_away?.toLowerCase().includes(q)
+      )
+    : matches;
+
+  const liveMatches    = filteredMatches.filter(m => m.status === 'live');
+  const upcomingMatches = filteredMatches.filter(m => m.status === 'upcoming');
+  const completedMatches = filteredMatches.filter(m => m.status === 'completed');
 
   const { scores: liveScores, ready: scoresReady } = useAllLiveScores(liveMatches.map(m => m.id));
 
   const isLoading = loading || (!loading && liveMatches.length > 0 && !scoresReady);
+  const isSearching = q.length > 0;
+  const noResults = isSearching && filteredMatches.length === 0 && !loading;
 
   if (!_hasHydrated) return null;
 
   return (
-    <AppShell liveCount={liveMatches.length}>
+    <AppShell liveCount={liveMatches.length} onSearch={setSearchQuery}>
       <div className="min-h-screen bg-[#0b0c14] text-white font-sans">
 
         {/* Ambient blobs */}
@@ -221,7 +234,21 @@ export default function Home() {
             <LoadingState message={loading ? 'Matches load ho rahe hain...' : 'Live scores aa rahe hain...'} />
           )}
 
-          {!isLoading && matches.length === 0 && <EmptyState />}
+          {!isLoading && noResults && (
+            <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+              <div className="w-14 h-14 rounded-2xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-center">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="2">
+                  <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+                </svg>
+              </div>
+              <div>
+                <p className="text-white font-semibold text-sm">No matches found</p>
+                <p className="text-zinc-600 text-xs mt-1">No results for &quot;{searchQuery}&quot;</p>
+              </div>
+            </div>
+          )}
+
+          {!isLoading && !noResults && matches.length === 0 && <EmptyState />}
 
           {!isLoading && matches.length > 0 && (
             <>
