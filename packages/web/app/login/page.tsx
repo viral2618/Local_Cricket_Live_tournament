@@ -1,7 +1,7 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { sendVerificationEmail } from '@/lib/emailjs';
 import CricketLogo from '@/components/CricketLogo';
@@ -114,7 +114,14 @@ export default function AuthPage() {
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const searchParams = useSearchParams();
   const isAdmin = tab === 'admin';
+
+  // Show OAuth error if redirected back from failed OAuth
+  useEffect(() => {
+    const oauthErr = searchParams.get('oauth_error');
+    if (oauthErr) setError(decodeURIComponent(oauthErr));
+  }, [searchParams]);
 
   const pwStrength = [password.length >= 8, /[A-Z]/.test(password), /[0-9]/.test(password)];
   const pwCount = pwStrength.filter(Boolean).length;

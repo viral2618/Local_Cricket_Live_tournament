@@ -1,15 +1,12 @@
-import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { createBrowserClient } from '@supabase/ssr';
 
-let client: SupabaseClient | null = null;
+// createBrowserClient stores PKCE code verifier in cookies (not localStorage)
+// so it survives cross-origin redirects from Google → Supabase → your app
+export const supabase = createBrowserClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
+);
 
 export function getSupabase() {
-  if (!client) {
-    client = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    );
-  }
-  return client;
+  return supabase;
 }
-
-export const supabase = getSupabase();
