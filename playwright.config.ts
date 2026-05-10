@@ -22,7 +22,7 @@ export default defineConfig({
     {
       // Auth + API tests — no browser, sirf HTTP requests
       name: 'api',
-      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts'],
+      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts', '**/oauth.spec.ts'],
       use: { browserName: 'chromium' },
     },
     {
@@ -35,7 +35,7 @@ export default defineConfig({
     {
       // Frontend E2E tests — browser chahiye
       name: 'e2e',
-      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts'],
+      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts', '**/oauth-e2e.spec.ts'],
       use: { browserName: 'chromium' },
     },
     {

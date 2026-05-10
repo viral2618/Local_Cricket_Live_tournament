@@ -3,9 +3,10 @@ import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL || 'http://localhost:3000';
 
 export async function GET(request: NextRequest) {
+  const origin = new URL(request.url).origin;
+  const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL || origin;
   const { searchParams } = new URL(request.url);
 
   // Supabase server-side error
