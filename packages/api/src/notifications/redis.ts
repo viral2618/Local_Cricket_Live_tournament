@@ -42,8 +42,10 @@ export async function saveToken(matchId: string, token: string, userId?: string)
   memSave('all', token);
 
   if (userId) {
+    // Store NULL for global ('all') subscriptions to avoid FK constraint violations
+    const dbMatchId = matchId === 'all' ? null : matchId;
     supabase.from('fcm_tokens')
-      .upsert({ user_id: userId, token, match_id: matchId }, { onConflict: 'user_id,token' })
+      .upsert({ user_id: userId, token, match_id: dbMatchId }, { onConflict: 'user_id,token' })
       .then(({ error }) => { if (error) console.warn('[FCM DB] saveToken failed:', error.message); });
   }
 

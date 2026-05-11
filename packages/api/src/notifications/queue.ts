@@ -5,6 +5,8 @@ export type NotificationJobData =
   | { type: 'match_started'; matchId: string; matchTitle: string }
   | { type: 'match_ended'; matchId: string; matchTitle: string }
   | { type: 'wicket'; matchId: string; matchTitle: string; batter: string; score: string }
+  | { type: 'six'; matchId: string; matchTitle: string; batter: string }
+  | { type: 'four'; matchId: string; matchTitle: string; batter: string }
   | { type: 'special_moment'; matchId: string; matchTitle: string; title: string; body: string }
   | { type: 'upcoming_reminder'; matchId: string; matchTitle: string; minutesLeft: number };
 
@@ -26,6 +28,10 @@ function buildMessage(job: NotificationJobData): { title: string; body: string; 
       return { title: '🏆 Match Ended', body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'wicket':
       return { title: `🎯 WICKET! ${job.batter} is out`, body: `${job.matchTitle} — ${job.score}`, url: `/match/${job.matchId}` };
+    case 'six':
+      return { title: `💥 SIX! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
+    case 'four':
+      return { title: `🔥 FOUR! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'special_moment':
       return { title: job.title, body: job.body, url: `/match/${job.matchId}` };
     case 'upcoming_reminder':

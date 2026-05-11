@@ -11,6 +11,7 @@ import authRoutes from './routes/auth';
 import streamRoutes from './routes/stream';
 import matchRoutes from './routes/matches';
 import highlightRoutes from './routes/highlights';
+import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
@@ -82,6 +83,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/streams', streamRoutes);
 app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
+app.use('/api/summaries', summaryRoutes);
 app.use('/api/reel', reelRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
@@ -416,6 +418,11 @@ io.on('connection', (socket) => {
       const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
       const matchTitle = matchData.data?.title || 'Match';
       enqueueNotification({ type: 'special_moment', matchId, matchTitle, title: moment.title, body: moment.body });
+    } else if (ball === '6' || ball === '4') {
+      const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
+      const matchTitle = matchData.data?.title || 'Match';
+      const batter = score.batter1Name || score.batter2Name || 'Batter';
+      enqueueNotification({ type: ball === '6' ? 'six' : 'four', matchId, matchTitle, batter });
     }
   });
 
@@ -454,19 +461,14 @@ io.on('connection', (socket) => {
       .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
-    if (data && data.length > 0) {
-      const dbHighlights: Highlight[] = data.map((h: any) => ({
-        id: h.id, type: h.type, label: h.label,
-        ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-        batter: h.batter, created_at: h.created_at,
-      }));
-      matchHighlights.set(matchId, dbHighlights);
-      socket.emit('highlight:list', dbHighlights);
-    } else {
-      // DB empty — use in-memory (live match highlights not yet persisted)
-      const cached = getHighlights(matchId);
-      socket.emit('highlight:list', cached);
-    }
+    const dbHighlights: Highlight[] = (data || []).map((h: any) => ({
+      id: h.id, type: h.type, label: h.label,
+      ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
+      batter: h.batter, created_at: h.created_at,
+    }));
+    // Always sync in-memory with DB — prevents stale cache after reset
+    matchHighlights.set(matchId, dbHighlights);
+    socket.emit('highlight:list', dbHighlights);
   });
 
   // Admin — reset score for match (saves summary snapshot first)
@@ -496,13 +498,22 @@ io.on('connection', (socket) => {
       }
     }
     if (currentHighlights.length > 0 || currentScore.runs > 0) {
+      const createdAt = new Date().toISOString();
       const summary: MatchSummary = {
         matchId,
         matchTitle: matchTitle || 'Match',
         score: { ...currentScore },
         highlights: currentHighlights,
-        createdAt: new Date().toISOString(),
+        createdAt,
       };
+      // Persist to DB so summaries survive server restarts
+      await supabase.from('match_summaries').insert({
+        match_id: matchId,
+        match_title: summary.matchTitle,
+        score: summary.score,
+        highlights: summary.highlights,
+        created_at: createdAt,
+      });
       const list = matchSummaries.get(matchId) || [];
       list.push(summary);
       matchSummaries.set(matchId, list);
@@ -527,9 +538,27 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', []);
   });
 
-  socket.on('highlight:summary:get', ({ matchId }: { matchId: string }) => {
-    const list = matchSummaries.get(matchId) || [];
-    // emit latest summary for backward compat + full list
+  socket.on('highlight:summary:get', async ({ matchId }: { matchId: string }) => {
+    // First check in-memory (fast path)
+    let list = matchSummaries.get(matchId) || [];
+    // If in-memory empty (e.g. server restart), fetch from DB
+    if (list.length === 0) {
+      const { data } = await supabase
+        .from('match_summaries')
+        .select('match_id, match_title, score, highlights, created_at')
+        .eq('match_id', matchId)
+        .order('created_at', { ascending: true });
+      if (data && data.length > 0) {
+        list = data.map((r: any) => ({
+          matchId: r.match_id,
+          matchTitle: r.match_title,
+          score: r.score,
+          highlights: r.highlights,
+          createdAt: r.created_at,
+        }));
+        matchSummaries.set(matchId, list);
+      }
+    }
     if (list.length > 0) socket.emit('highlight:summary', list[list.length - 1]);
     socket.emit('highlight:summary:list', list);
   });

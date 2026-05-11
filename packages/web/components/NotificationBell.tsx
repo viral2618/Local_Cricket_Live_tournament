@@ -52,12 +52,12 @@ export default function NotificationBell({ matchId }: Props) {
   // Load from storage on mount
   useEffect(() => { setItems(load()); }, []);
 
-  // Request permission silently
+  // Request permission silently + register token
   useEffect(() => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
-    if (Notification.permission === 'granted') {
-      requestNotificationPermission(matchId, authToken || undefined);
-    }
+    // Always attempt — requestNotificationPermission handles permission state internally
+    // This ensures returning users with 'granted' permission get re-registered on every mount
+    requestNotificationPermission(matchId, authToken || undefined);
   }, [matchId, authToken]);
 
   // Listen for foreground FCM messages
@@ -116,7 +116,7 @@ export default function NotificationBell({ matchId }: Props) {
   }
 
   async function handleBellClick() {
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted') {
       await requestNotificationPermission(matchId, authToken || undefined);
     }
     setOpen((v) => !v);

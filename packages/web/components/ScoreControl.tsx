@@ -91,8 +91,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   useEffect(() => { if (score?.batter1Name) setLocalBatter1(score.batter1Name); }, [score?.batter1Name]);
   useEffect(() => { if (score?.batter2Name) setLocalBatter2(score.batter2Name); }, [score?.batter2Name]);
   useEffect(() => { if (score?.bowlerName) setLocalBowler(score.bowlerName); }, [score?.bowlerName]);
-  // Track dismissed batters — removed from dropdown once out
-  const [dismissedBatters, setDismissedBatters] = useState<Set<string>>(new Set());
+  // Track dismissed batters — array so it persists correctly across renders
+  const [dismissedBatters, setDismissedBatters] = useState<string[]>([]);
+
+  // ── Opener + Bowler selection before 1st ball of each inning ──
+  const [openerStep, setOpenerStep] = useState<'select' | 'playing'>('select');
+  const [opener1, setOpener1] = useState('');
+  const [opener2, setOpener2] = useState('');
+  const [openingBowler, setOpeningBowler] = useState('');
+  const [inning2OpenerStep, setInning2OpenerStep] = useState<'select' | 'playing'>('playing');
+  const [inning2Opener1, setInning2Opener1] = useState('');
+  const [inning2Opener2, setInning2Opener2] = useState('');
+  const [inning2Bowler, setInning2Bowler] = useState('');
 
   // ── NEW: Setup wizard state ──
   // step: 'toss' | 'playing11' | 'playing' — shown only when score is fresh
@@ -260,10 +270,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       bowlerWickets: isWicket ? score.bowlerWickets + 1 : score.bowlerWickets,
     };
 
-    // Auto-populate lastWicket when wicket falls
+    // Auto-populate lastWicket when wicket falls — capture name BEFORE any strike swap
     if (isWicket && score.batter1Name) {
       updated.lastWicket = `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls}b)`;
-      setDismissedBatters(prev => new Set(prev).add(score.batter1Name));
+      const dismissedName = score.batter1Name;
+      setDismissedBatters(prev => prev.includes(dismissedName) ? prev : [...prev, dismissedName]);
     }
 
     // Strike swap on odd runs
@@ -324,8 +335,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         partnership: 0, partnershipBalls: 0,
         crr: 0, rrr: 0, lastWicket: '',
       };
-      setDismissedBatters(new Set());
-      setBowlerPrompt(true);
+      setDismissedBatters([]);
+      // Show 2nd inning opener selection instead of bowlerPrompt
+      setInning2OpenerStep('select');
+      setInning2Opener1(''); setInning2Opener2(''); setInning2Bowler('');
       setBatterPrompt(false);
     } else if (isMatchOver) {
       setMatchOver(true);
@@ -357,6 +370,151 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       <div className="w-6 h-6 border-2 border-white/10 border-t-green-500 rounded-full animate-spin" />
     </div>
   );
+
+  // ── 1st Inning opener + bowler selection ──
+  const showOpenerSelect =
+    setupStep === 'playing' &&
+    score.inning === 1 &&
+    openerStep === 'select' &&
+    !score.batter1Name &&
+    !!score.battingTeam;
+
+  if (showOpenerSelect) {
+    const batSquad = score.battingTeam === teamHome ? homeSquad : score.battingTeam === teamAway ? awaySquad : [];
+    const bowlSquad = score.battingTeam === teamHome ? awaySquad : score.battingTeam === teamAway ? homeSquad : [];
+    const canStart = opener1 && opener2 && opener1 !== opener2 && openingBowler;
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-white font-bold text-base">🏏 Openers &amp; Bowler Select Karo</span>
+            <span className="text-zinc-500 text-xs">{score.battingTeam} batting — pehle 2 batters aur opening bowler choose karo</span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-green-400 text-xs font-semibold">Opener 1 (On Strike)</label>
+            {batSquad.length > 0 ? (
+              <select value={opener1} onChange={e => setOpener1(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select --</option>
+                {batSquad.filter(p => p !== opener2).map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={opener1} onChange={e => setOpener1(e.target.value)} placeholder="Opener 1 naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-zinc-400 text-xs font-semibold">Opener 2 (Non-striker)</label>
+            {batSquad.length > 0 ? (
+              <select value={opener2} onChange={e => setOpener2(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select --</option>
+                {batSquad.filter(p => p !== opener1).map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={opener2} onChange={e => setOpener2(e.target.value)} placeholder="Opener 2 naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-red-400 text-xs font-semibold">Opening Bowler</label>
+            {bowlSquad.length > 0 ? (
+              <select value={openingBowler} onChange={e => setOpeningBowler(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-red-500/50">
+                <option value="">-- Select --</option>
+                {bowlSquad.map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={openingBowler} onChange={e => setOpeningBowler(e.target.value)} placeholder="Bowler naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-red-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <button disabled={!canStart}
+            onClick={() => {
+              push({ ...score, batter1Name: opener1, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0, batter2Name: opener2, batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0, bowlerName: openingBowler, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
+              setOpenerStep('playing');
+            }}
+            className="w-full py-3 rounded-2xl bg-gradient-to-r from-green-500 to-emerald-500 disabled:opacity-40 text-white font-bold text-sm shadow-lg shadow-green-500/20 transition-all hover:from-green-400 hover:to-emerald-400">
+            🏏 Match Shuru Karo!
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 2nd Inning opener + bowler selection ──
+  const showInning2Select =
+    score.inning === 2 &&
+    inning2OpenerStep === 'select' &&
+    !score.batter1Name &&
+    !!score.battingTeam;
+
+  if (showInning2Select) {
+    const batSquad2 = score.battingTeam === teamHome ? homeSquad : score.battingTeam === teamAway ? awaySquad : [];
+    const bowlSquad2 = score.battingTeam === teamHome ? awaySquad : score.battingTeam === teamAway ? homeSquad : [];
+    const canStart2 = inning2Opener1 && inning2Opener2 && inning2Opener1 !== inning2Opener2 && inning2Bowler;
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl px-4 py-3 flex items-center gap-2">
+          <span className="text-blue-400 font-bold text-sm">2nd Inning!</span>
+          <span className="text-zinc-400 text-xs">{score.battingTeam} ko target hai {score.target} runs</span>
+        </div>
+        <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-white font-bold text-base">🏏 2nd Inning Openers &amp; Bowler</span>
+            <span className="text-zinc-500 text-xs">{score.battingTeam} batting — openers aur bowler select karo</span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-green-400 text-xs font-semibold">Opener 1 (On Strike)</label>
+            {batSquad2.length > 0 ? (
+              <select value={inning2Opener1} onChange={e => setInning2Opener1(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select --</option>
+                {batSquad2.filter(p => p !== inning2Opener2).map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={inning2Opener1} onChange={e => setInning2Opener1(e.target.value)} placeholder="Opener 1 naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-zinc-400 text-xs font-semibold">Opener 2 (Non-striker)</label>
+            {batSquad2.length > 0 ? (
+              <select value={inning2Opener2} onChange={e => setInning2Opener2(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50">
+                <option value="">-- Select --</option>
+                {batSquad2.filter(p => p !== inning2Opener1).map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={inning2Opener2} onChange={e => setInning2Opener2(e.target.value)} placeholder="Opener 2 naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-green-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-red-400 text-xs font-semibold">Opening Bowler</label>
+            {bowlSquad2.length > 0 ? (
+              <select value={inning2Bowler} onChange={e => setInning2Bowler(e.target.value)}
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-red-500/50">
+                <option value="">-- Select --</option>
+                {bowlSquad2.map((p, i) => <option key={i} value={p}>{p}</option>)}
+              </select>
+            ) : (
+              <input value={inning2Bowler} onChange={e => setInning2Bowler(e.target.value)} placeholder="Bowler naam..."
+                className="bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-red-500/50 placeholder-zinc-600" />
+            )}
+          </div>
+          <button disabled={!canStart2}
+            onClick={() => {
+              push({ ...score, batter1Name: inning2Opener1, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0, batter2Name: inning2Opener2, batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0, bowlerName: inning2Bowler, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
+              setInning2OpenerStep('playing');
+            }}
+            className="w-full py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-indigo-500 disabled:opacity-40 text-white font-bold text-sm shadow-lg shadow-blue-500/20 transition-all hover:from-blue-400 hover:to-indigo-400">
+            🏏 2nd Inning Shuru Karo!
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // ── SETUP WIZARD — show only on fresh match ──
   if (isFresh && setupStep !== 'playing') {
@@ -532,7 +690,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             {battingSquad.length > 0 ? (
               <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
                 {battingSquad
-                  .filter(p => p !== score.batter1Name && p !== score.batter2Name)
+                  .filter(p => !dismissedBatters.includes(p) && p !== score.batter2Name)
                   .map((player, i) => (
                     <button key={`batter-${i}-${player}`}
                       onClick={() => {
@@ -937,7 +1095,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <select value={localBatter1} onChange={e => { setLocalBatter1(e.target.value); field('batter1Name', e.target.value); }}
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
                 <option value="">-- Select Batter --</option>
-                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter1Name).map((p, i) => <option key={`b1-${p}-${i}`} value={p}>{p}</option>)}
+                {battingSquad.filter(p => !dismissedBatters.includes(p) || p === score.batter1Name).map((p, i) => <option key={`b1-${p}-${i}`} value={p}>{p}</option>)}
               </select>
             </div>
           ) : (
@@ -962,7 +1120,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <select value={localBatter2} onChange={e => { setLocalBatter2(e.target.value); field('batter2Name', e.target.value); }}
                 className="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white outline-none focus:border-green-500/50">
                 <option value="">-- Select Batter --</option>
-                {battingSquad.filter(p => !dismissedBatters.has(p) || p === score.batter2Name).map((p, i) => <option key={`b2-${p}-${i}`} value={p}>{p}</option>)}
+                {battingSquad.filter(p => !dismissedBatters.includes(p) || p === score.batter2Name).map((p, i) => <option key={`b2-${p}-${i}`} value={p}>{p}</option>)}
               </select>
             </div>
           ) : (

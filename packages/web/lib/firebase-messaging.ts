@@ -24,42 +24,13 @@ export function getFirebaseMessaging(): Messaging | null {
   return messaging;
 }
 
-// Wait for a SW to reach 'activated' state
-function waitForActivation(sw: ServiceWorker): Promise<void> {
-  return new Promise((resolve) => {
-    if (sw.state === 'activated') return resolve();
-    sw.addEventListener('statechange', function handler() {
-      if (sw.state === 'activated') {
-        sw.removeEventListener('statechange', handler);
-        resolve();
-      }
-    });
-  });
-}
-
-// Get or register the firebase-messaging-sw.js and wait until it's active
+// Register firebase-messaging-sw.js and wait until fully active via navigator.serviceWorker.ready
 async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
   try {
-    // Check if already registered
-    const regs = await navigator.serviceWorker.getRegistrations();
-    const existing = regs.find((r) =>
-      (r.active || r.waiting || r.installing)?.scriptURL.includes('firebase-messaging-sw.js')
-    );
-
-    if (existing) {
-      const sw = existing.active || existing.waiting || existing.installing;
-      if (sw && sw.state !== 'activated') await waitForActivation(sw);
-      console.log('[FCM] Using existing SW registration');
-      return existing;
-    }
-
-    // Register fresh
-    console.log('[FCM] Registering firebase-messaging-sw.js');
-    const reg = await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
-    const sw = reg.active || reg.waiting || reg.installing;
-    if (sw && sw.state !== 'activated') await waitForActivation(sw);
-
-    console.log('[FCM] SW registered and activated');
+    await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
+    // navigator.serviceWorker.ready resolves only when a SW is fully activated — no race condition
+    const reg = await navigator.serviceWorker.ready;
+    console.log('[FCM] SW ready and active');
     return reg;
   } catch (e: any) {
     console.error('[FCM] SW registration failed:', e.message);
@@ -106,7 +77,13 @@ export async function requestNotificationPermission(matchId?: string, authToken?
 
     return token;
   } catch (e: any) {
-    console.error('[FCM] getToken failed:', e.message);
+    if (e?.code === 'messaging/invalid-vapid-key') {
+      console.error('[FCM] Invalid VAPID key — regenerate it in Firebase Console > Project Settings > Cloud Messaging > Web Push certificates');
+    } else if (e?.code === 'messaging/permission-blocked') {
+      console.warn('[FCM] Notification permission blocked by user');
+    } else {
+      console.error('[FCM] getToken failed:', e.message);
+    }
     return null;
   }
 }

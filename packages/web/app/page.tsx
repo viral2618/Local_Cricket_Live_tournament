@@ -172,6 +172,10 @@ export default function Home() {
     router.push(`/match/${id}/watch`);
   }
 
+  function goToCompleted(id: string) {
+    router.push(`/match/${id}/summary`);
+  }
+
   useEffect(() => {
     if (!_hasHydrated) return;
     if (!isAuthenticated()) { router.replace('/login'); return; }
@@ -266,7 +270,7 @@ export default function Home() {
               />
               <CompletedMatchesSection
                 matches={completedMatches}
-                onNavigate={goToMatch}
+                onNavigate={goToCompleted}
               />
             </>
           )}

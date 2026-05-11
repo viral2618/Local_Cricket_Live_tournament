@@ -97,7 +97,7 @@ export default function RootLayout({
         <SpeedInsights />
         <Analytics />
         <Script id="sw-register" strategy="afterInteractive">
-          {`if('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }); }`}
+          {`if('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); }`}
         </Script>
         {GA_ID && (
           <>

@@ -23,65 +23,93 @@ export default function SummaryPage() {
   const id = Array.isArray(rawId) ? rawId[0] : rawId;
   const router = useRouter();
 
-  const [summary, setSummary] = useState<MatchSummary | null>(null);
   const [summaryList, setSummaryList] = useState<MatchSummary[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [mounted, setMounted] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setMounted(true);
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
-    // REST — DB se highlights
-    fetch(`${API}/api/highlights/${id}`)
+    // REST fetch first — DB-backed, survives server restarts
+    fetch(`${API}/api/summaries/${id}`)
       .then(r => r.json())
-      .then((data: Highlight[]) => {
-        if (Array.isArray(data) && data.length > 0) {
-          setSummary(prev => prev ?? {
-            matchId: id, matchTitle: 'Match Highlights',
-            score: { battingTeam: '', bowlingTeam: '', runs: 0, wickets: 0, overs: 0, totalOvers: 20, matchType: 'T20', inning: 1, target: null, crr: 0 },
-            highlights: data, createdAt: data[0]?.created_at || new Date().toISOString(),
-          });
+      .then((list: MatchSummary[]) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setSummaryList(list);
+          setSelectedIdx(list.length - 1);
         }
-      }).catch(() => {});
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
 
-    // Socket
+    // Socket — for live updates when admin resets mid-session
     const { io } = require('socket.io-client');
     const socket = io(API, { transports: ['websocket'] });
     socket.on('connect', () => {
       socket.emit('join:match', id);
       socket.emit('highlight:summary:get', { matchId: id });
     });
-    socket.on('highlight:summary', (data: MatchSummary) => setSummary(data));
     socket.on('highlight:summary:list', (list: MatchSummary[]) => {
       if (list.length > 0) {
         setSummaryList(list);
-        setSummary(list[list.length - 1]);
-        setSelectedIdx(list.length - 1);
+        setSelectedIdx(prev => {
+          // Only auto-advance to latest if user was already on latest
+          const wasOnLatest = prev === summaryList.length - 1;
+          return wasOnLatest ? list.length - 1 : prev;
+        });
+        setLoading(false);
       }
+    });
+    // Single new summary pushed (e.g. just reset)
+    socket.on('highlight:summary', (data: MatchSummary) => {
+      setSummaryList(prev => {
+        const exists = prev.some(s => s.createdAt === data.createdAt);
+        if (exists) return prev;
+        const updated = [...prev, data];
+        setSelectedIdx(updated.length - 1);
+        return updated;
+      });
+      setLoading(false);
     });
     return () => socket.disconnect();
   }, [id]);
 
   if (!mounted) return null;
 
+  const summary = summaryList[selectedIdx] ?? null;
+
   // Loading state
-  if (!summary) return (
+  if (loading || !summary) return (
     <div className="min-h-screen bg-[#08080f] text-white flex flex-col">
       <SummaryNavbar matchId={id} />
       <div className="flex-1 flex flex-col items-center justify-center gap-5">
-        <div className="relative w-12 h-12">
-          <div className="absolute inset-0 border-2 border-white/[0.06] border-t-green-500 rounded-full animate-spin" />
-          <div className="absolute inset-2 border-2 border-white/[0.04] border-b-emerald-400 rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.7s' }} />
-        </div>
-        <div className="flex flex-col items-center gap-1.5 text-center">
-          <p className="text-zinc-400 text-sm font-medium">Summary load ho rahi hai...</p>
-          <p className="text-zinc-700 text-xs">Highlights tab pe jao ya match reset karo</p>
-        </div>
-        <button onClick={() => router.push(`/match/${id}/highlights`)}
-          className="text-xs text-green-400 border border-green-500/20 px-4 py-2 rounded-xl hover:bg-green-500/10 transition-colors">
-          Highlights Dekho
-        </button>
+        {loading ? (
+          <>
+            <div className="relative w-12 h-12">
+              <div className="absolute inset-0 border-2 border-white/[0.06] border-t-green-500 rounded-full animate-spin" />
+              <div className="absolute inset-2 border-2 border-white/[0.04] border-b-emerald-400 rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.7s' }} />
+            </div>
+            <p className="text-zinc-500 text-sm">Summary load ho rahi hai...</p>
+          </>
+        ) : (
+          <>
+            <div className="w-16 h-16 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-center">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="1.5">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+              </svg>
+            </div>
+            <div className="flex flex-col items-center gap-1.5 text-center">
+              <p className="text-zinc-400 text-sm font-medium">Koi summary nahi mili</p>
+              <p className="text-zinc-700 text-xs">Match reset hone ke baad summary yahan dikhegi</p>
+            </div>
+            <button onClick={() => router.push(`/match/${id}/highlights`)}
+              className="text-xs text-green-400 border border-green-500/20 px-4 py-2 rounded-xl hover:bg-green-500/10 transition-colors">
+              Highlights Dekho
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -107,7 +135,7 @@ export default function SummaryPage() {
           summary={summary}
           summaryList={summaryList}
           selectedIdx={selectedIdx}
-          onSelectSummary={(s, i) => { setSummary(s); setSelectedIdx(i); }}
+          onSelectSummary={(s, i) => { setSelectedIdx(i); }}
           foursCount={fours.length}
           sixesCount={sixes.length}
           wicketsCount={wickets.length}

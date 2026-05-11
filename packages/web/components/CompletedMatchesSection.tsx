@@ -76,6 +76,9 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   const teams = parseTeams(match.title);
   const clips = match.reel_clips?.filter(c => c.ytVideoId) || [];
 
+  // Navigate to summary page (not highlights) — summary has the frozen final scorecard
+  function handleCardClick() { onNavigate(match.id); }
+
   return (
     <div
       className="group relative overflow-hidden rounded-2xl border border-white/[0.06] hover:border-white/[0.1] transition-all duration-300 opacity-0 animate-float-up"
@@ -86,7 +89,7 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
 
       {/* Clickable header */}
       <div
-        onClick={() => onNavigate(match.id)}
+        onClick={() => handleCardClick()}
         className="cursor-pointer pl-4 pr-4 pt-4 pb-3 flex items-center gap-3 hover:bg-white/[0.02] transition-colors"
       >
         {/* Team logos stacked */}
