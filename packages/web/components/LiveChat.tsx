@@ -1,14 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '@/store/authStore';
-import { useScoreSocket } from '@/hooks/useLiveScore';
-
-interface Message {
-  id: string;
-  username: string;
-  message: string;
-  created_at: string;
-}
+import type { ChatMessage } from '@/hooks/useChatMessages';
 
 const COLORS = ['#22c55e','#3b82f6','#f59e0b','#ec4899','#8b5cf6','#06b6d4','#f97316'];
 function userColor(name: string) {
@@ -18,61 +11,31 @@ function userColor(name: string) {
 }
 function avatar(name: string) { return name.slice(0, 1).toUpperCase(); }
 
-export default function LiveChat({ matchId, onViewerCount }: { matchId: string; onViewerCount?: (n: number) => void }) {
+interface Props {
+  messages: ChatMessage[];
+  connected: boolean;
+  onSend: (message: string, username: string) => void;
+}
+
+export default function LiveChat({ messages, connected, onSend }: Props) {
   const { user } = useAuthStore();
-  const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [connected, setConnected] = useState(false);
-  const socketRef = useScoreSocket(matchId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const lastMsgCount = useRef(0);
+  const prevCountRef = useRef(0);
 
+  // Only scroll on new messages, not on initial history load
   useEffect(() => {
-    const socket = socketRef.current;
-    if (!socket) return;
-    const onConnectChange = () => setConnected(socket.connected);
-    setConnected(socket.connected);
-    socket.emit('viewer:join', matchId);
-    socket.on('connect', onConnectChange);
-    socket.on('disconnect', onConnectChange);
-    socket.on('chat:history', (msgs: Message[]) => {
-      setMessages(msgs);
-      lastMsgCount.current = msgs.length;
-    });
-    const onNewMsg = (msg: Message) => setMessages((prev) => {
-      if (prev.some((m) => m.id === msg.id)) return prev; // dedupe
-      return [...prev, msg];
-    });
-    socket.on('chat:message', onNewMsg);
-    socket.on('viewers', (count: number) => onViewerCount?.(count));
-    return () => {
-      socket.emit('viewer:leave', matchId);
-      socket.off('connect', onConnectChange);
-      socket.off('disconnect', onConnectChange);
-      socket.off('chat:history');
-      socket.off('chat:message', onNewMsg);
-      socket.off('viewers');
-    };
-  }, [matchId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Only scroll when new messages arrive, not on history load
-  useEffect(() => {
-    if (messages.length > lastMsgCount.current) {
+    if (messages.length > prevCountRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-    lastMsgCount.current = messages.length;
+    prevCountRef.current = messages.length;
   }, [messages]);
 
   function sendMessage(e: React.FormEvent) {
     e.preventDefault();
-    const socket = socketRef.current;
-    if (!input.trim() || !socket) return;
-    socket.emit('chat:send', {
-      matchId,
-      message: input.trim(),
-      username: user?.email?.split('@')[0] || 'Guest',
-    });
+    if (!input.trim()) return;
+    onSend(input.trim(), user?.email?.split('@')[0] || 'Guest');
     setInput('');
     inputRef.current?.focus();
   }
@@ -83,9 +46,7 @@ export default function LiveChat({ matchId, onViewerCount }: { matchId: string; 
       {/* Header */}
       <div className="px-4 py-3 border-b border-white/8 flex items-center justify-between bg-white/3">
         <div className="flex items-center gap-2">
-          <div className="relative">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          </div>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           <span className="text-white text-sm font-semibold">Live Chat</span>
         </div>
         <div className="flex items-center gap-1.5">
@@ -110,7 +71,6 @@ export default function LiveChat({ matchId, onViewerCount }: { matchId: string; 
           const showAvatar = i === 0 || messages[i - 1].username !== msg.username;
           return (
             <div key={msg.id} className={`flex items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
-              {/* Avatar */}
               {showAvatar ? (
                 <div
                   className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5"
@@ -121,8 +81,6 @@ export default function LiveChat({ matchId, onViewerCount }: { matchId: string; 
               ) : (
                 <div className="w-7 flex-shrink-0" />
               )}
-
-              {/* Bubble */}
               <div className={`flex flex-col gap-0.5 max-w-[75%] ${isMe ? 'items-end' : 'items-start'}`}>
                 {showAvatar && (
                   <span className="text-xs font-semibold px-1" style={{ color }}>
@@ -130,9 +88,7 @@ export default function LiveChat({ matchId, onViewerCount }: { matchId: string; 
                   </span>
                 )}
                 <div className={`px-3 py-2 rounded-2xl text-sm leading-snug ${
-                  isMe
-                    ? 'bg-green-500 text-white rounded-tr-sm'
-                    : 'bg-white/8 text-zinc-200 rounded-tl-sm'
+                  isMe ? 'bg-green-500 text-white rounded-tr-sm' : 'bg-white/8 text-zinc-200 rounded-tl-sm'
                 }`}>
                   {msg.message}
                 </div>

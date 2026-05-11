@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Stream } from '@/components/VideoPlayer';
 import { useLiveScore } from '@/hooks/useLiveScore';
+import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import WatchNavbar from '@/components/WatchNavbar';
@@ -92,6 +93,7 @@ export default function WatchPage() {
   }, [id]);
 
   const score = useLiveScore(id);
+  const { messages: chatMessages, connected: chatConnected, sendMessage: sendChatMessage } = useChatMessages(id, setViewerCount);
   const teamA = match?.title?.split(' vs ')[0] || 'Team A';
   const teamB = match?.title?.split(' vs ')[1] || 'Team B';
 
@@ -139,6 +141,9 @@ export default function WatchPage() {
             onTabChange={setActiveTab}
             chatReady={chatReady}
             onViewerCount={setViewerCount}
+            chatMessages={chatMessages}
+            chatConnected={chatConnected}
+            onChatSend={sendChatMessage}
           />
         </div>
 
@@ -148,10 +153,9 @@ export default function WatchPage() {
           style={{ background: 'rgba(10,10,20,1)' }}
         >
           <WatchChatSection
-            matchId={id}
-            show={true}
-            chatReady={chatReady}
-            onViewerCount={setViewerCount}
+            chatMessages={chatMessages}
+            chatConnected={chatConnected}
+            onChatSend={sendChatMessage}
           />
         </div>
       </div>

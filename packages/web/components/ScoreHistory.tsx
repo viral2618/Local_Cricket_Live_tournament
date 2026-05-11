@@ -136,7 +136,24 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [JSON.stringify(score?.lastBalls), score?.inning, score?.runs, score?.wickets, score?.overs]);
 
-  if (history.length === 0) return null;
+  if (history.length === 0) {
+    return (
+      <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
+        <div className="flex items-center gap-2 px-5 py-3.5 border-b border-zinc-800">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2">
+            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+          </svg>
+          <span className="text-white font-bold text-sm">Score History</span>
+        </div>
+        <div className="flex flex-col items-center justify-center py-10 gap-3">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3f3f46" strokeWidth="1.5">
+            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+          </svg>
+          <p className="text-zinc-600 text-xs">Match shuru hone ka wait karo</p>
+        </div>
+      </div>
+    );
+  }
 
   // Group by inning + overLabel
   const groupMap = new Map<string, OverGroup>();

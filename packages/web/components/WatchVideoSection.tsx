@@ -9,6 +9,7 @@ import StreamOffScreen from '@/components/StreamOffScreen';
 import AdSlider from '@/components/AdBanner';
 import LiveChat from '@/components/LiveChat';
 import type { MatchScore } from '@/hooks/useLiveScore';
+import type { ChatMessage } from '@/hooks/useChatMessages';
 import type { WatchTab } from '@/app/match/[id]/watch/page';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
@@ -33,6 +34,9 @@ interface Props {
   onTabChange: (tab: WatchTab) => void;
   chatReady: boolean;
   onViewerCount: (n: number) => void;
+  chatMessages: ChatMessage[];
+  chatConnected: boolean;
+  onChatSend: (message: string, username: string) => void;
 }
 
 const TABS: { key: WatchTab; label: string }[] = [
@@ -47,6 +51,7 @@ export default function WatchVideoSection({
   loading, streamingEnabled, streamReloadKey,
   adBreak, adList, viewerCount, score, matchEnded, teamA, teamB,
   activeTab, onTabChange, chatReady, onViewerCount,
+  chatMessages, chatConnected, onChatSend,
 }: Props) {
   const router = useRouter();
 
@@ -335,8 +340,8 @@ export default function WatchVideoSection({
 
         {/* Chat Tab */}
         {activeTab === 'chat' && (
-          <div style={{ height: '520px' }} className="flex flex-col animate-tab-in">
-            {chatReady && <LiveChat matchId={matchId} onViewerCount={onViewerCount} />}
+          <div className="flex flex-col animate-tab-in" style={{ height: 'calc(100svh - 220px)', minHeight: '400px' }}>
+            <LiveChat messages={chatMessages} connected={chatConnected} onSend={onChatSend} />
           </div>
         )}
 

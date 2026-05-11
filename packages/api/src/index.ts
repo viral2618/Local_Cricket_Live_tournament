@@ -141,6 +141,21 @@ const defaultScore = (): MatchScore => ({
 const matchScores = new Map<string, MatchScore>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
+async function loadChatHistory(matchId: string) {
+  if (chatHistory.has(matchId)) return;
+  const { data } = await supabase
+    .from('chat_messages')
+    .select('id, username, message, created_at')
+    .eq('match_id', matchId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+  if (data && data.length > 0) {
+    chatHistory.set(matchId, data.reverse());
+  } else {
+    chatHistory.set(matchId, []);
+  }
+}
+
 // ── Challenge Chat (global room) ──
 interface ChallengeMsg { id: string; username: string; teamName: string; location: string; lat: number | null; lng: number | null; message: string; type: 'challenge' | 'chat'; created_at: string; }
 const challengeHistory: ChallengeMsg[] = [];
@@ -265,6 +280,7 @@ io.on('connection', (socket) => {
     // Only send chat history once per socket per match — prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
+      await loadChatHistory(matchId);
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
     }
     // Send full ball history from DB so late joiners see complete history
@@ -306,7 +322,7 @@ io.on('connection', (socket) => {
 
   // Rate limiting — max 1 message per second per socket
   let lastMsgTime = 0;
-  socket.on('chat:send', ({ matchId, message, username }: { matchId: string; message: string; username: string }) => {
+  socket.on('chat:send', async ({ matchId, message, username }: { matchId: string; message: string; username: string }) => {
     if (!message?.trim() || !matchId) return;
     const now = Date.now();
     if (now - lastMsgTime < 1000) return; // drop silently
@@ -316,6 +332,14 @@ io.on('connection', (socket) => {
     history.push(msg);
     if (history.length > 200) history.shift();
     io.to(`match:${matchId}`).emit('chat:message', msg);
+    // Persist to DB
+    supabase.from('chat_messages').insert({
+      id: msg.id,
+      match_id: matchId,
+      username: msg.username,
+      message: msg.message,
+      created_at: msg.created_at,
+    }).then(({ error }) => { if (error) console.error('chat:send persist error:', error.message); });
   });
 
   // Admin — full score update
