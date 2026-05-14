@@ -600,47 +600,41 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         <div className="flex flex-col gap-4">
           <div className="bg-white/[0.03] border border-white/[0.07] rounded-2xl p-5 flex flex-col gap-4">
             <div className="flex flex-col gap-1">
-              <span className="text-white font-bold text-base">Playing 11 Enter Karo</span>
-              <span className="text-zinc-500 text-xs">Dono teams ke 11-11 players ke naam likho</span>
+              <span className="text-white font-bold text-base">Squad Enter Karo</span>
+              <span className="text-zinc-500 text-xs">Kitne bhi players dal sakte ho — 4v4, 5v5, 6v6, 11v11 sab chalega. Comma se alag karo.</span>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="border-b border-white/[0.06] bg-white/[0.02]">
-                    <th className="text-zinc-600 font-semibold text-left px-3 py-2 w-8">#</th>
-                    <th className="text-green-400 font-semibold text-left px-3 py-2">{batFirst} (Bat First)</th>
-                    <th className="text-blue-400 font-semibold text-left px-3 py-2">{bowlFirst} (Bowl First)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Array.from({ length: 11 }).map((_, i) => (
-                    <tr key={i} className={`border-b border-white/[0.03] ${i % 2 !== 0 ? 'bg-white/[0.01]' : ''}`}>
-                      <td className="text-zinc-700 px-3 py-1.5 tabular-nums">{i + 1}</td>
-                      <td className="px-2 py-1">
-                        <input
-                          className="w-full bg-transparent border border-white/[0.06] focus:border-green-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
-                          placeholder="Player name"
-                          value={p11Home[i]}
-                          onChange={e => setP11Home(prev => prev.map((v, j) => j === i ? e.target.value : v))}
-                        />
-                      </td>
-                      <td className="px-2 py-1">
-                        <input
-                          className="w-full bg-transparent border border-white/[0.06] focus:border-blue-500/40 rounded-lg px-2 py-1 text-white placeholder-zinc-700 outline-none transition-all text-xs"
-                          placeholder="Player name"
-                          value={p11Away[i]}
-                          onChange={e => setP11Away(prev => prev.map((v, j) => j === i ? e.target.value : v))}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="text-green-400 text-xs font-semibold">{batFirst} (Bat First)</label>
+                <textarea
+                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-zinc-600 outline-none focus:border-green-500/50 resize-none h-24"
+                  placeholder="e.g. Rohit, Virat, Dhoni, Hardik"
+                  value={p11Home.filter(Boolean).join(', ')}
+                  onChange={e => {
+                    const vals = e.target.value.split(',').map(s => s.trimStart());
+                    setP11Home(vals);
+                  }}
+                />
+                <p className="text-zinc-700 text-[10px]">{p11Home.filter(Boolean).length} players</p>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-blue-400 text-xs font-semibold">{bowlFirst} (Bowl First)</label>
+                <textarea
+                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-xs text-white placeholder-zinc-600 outline-none focus:border-blue-500/50 resize-none h-24"
+                  placeholder="e.g. Warner, Smith, Maxwell"
+                  value={p11Away.filter(Boolean).join(', ')}
+                  onChange={e => {
+                    const vals = e.target.value.split(',').map(s => s.trimStart());
+                    setP11Away(vals);
+                  }}
+                />
+                <p className="text-zinc-700 text-[10px]">{p11Away.filter(Boolean).length} players</p>
+              </div>
             </div>
             <button
               onClick={() => {
-                const squad1 = p11Home.filter(Boolean);
-                const squad2 = p11Away.filter(Boolean);
+                const squad1 = p11Home.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
+                const squad2 = p11Away.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
                 setHomeSquad(squad1);
                 setAwaySquad(squad2);
                 setBattingTeamInning1(batFirst);

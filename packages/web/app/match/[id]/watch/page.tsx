@@ -9,6 +9,7 @@ import { useAuthStore } from '@/store/authStore';
 import WatchNavbar from '@/components/WatchNavbar';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
+import CommentaryOverlay from '@/components/CommentaryOverlay';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
 interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
@@ -147,7 +148,9 @@ export default function WatchPage() {
           />
         </div>
 
-        {/* Right — chat sidebar desktop only */}
+        <CommentaryOverlay matchId={id} />
+
+      {/* Right — chat sidebar desktop only */}
         <div
           className="hidden lg:flex flex-col w-[320px] xl:w-[360px] flex-shrink-0 border-l border-white/[0.06]"
           style={{ background: 'rgba(10,10,20,1)' }}

@@ -1,8 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { AdminCard, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
+import { io, Socket } from 'socket.io-client';
 
 interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; display_order: number; is_active: boolean; cloudinary_public_id: string; }
@@ -15,48 +16,124 @@ interface ScoreProps {
 }
 export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   const selectedMatch = matches.find(m => m.id === selected);
+  const [commentaryOn, setCommentaryOn] = useState(false);
+  const [showMatchList, setShowMatchList] = useState(!selected);
+  const socketRef = useRef<Socket | null>(null);
+
+  useEffect(() => {
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    socketRef.current = io(API, { transports: ['websocket'] });
+    return () => { socketRef.current?.disconnect(); };
+  }, []);
+
+  function toggleCommentary(val: boolean) {
+    if (!selected) return;
+    setCommentaryOn(val);
+    if (!socketRef.current) return;
+    socketRef.current.emit('join:match', selected);
+    setTimeout(() => {
+      socketRef.current?.emit('commentary:toggle', { matchId: selected, enabled: val });
+    }, 100);
+  }
+
+  function handleSelect(id: string) {
+    onSelect(id);
+    setShowMatchList(false);
+  }
+
+  // Reset commentary toggle when match changes
+  useEffect(() => { setCommentaryOn(false); }, [selected]);
+
+  // Show list when no match selected
+  useEffect(() => { if (!selected) setShowMatchList(true); }, [selected]);
+
   return (
     <div className="flex flex-col gap-4">
-      <AdminCard title="Match Select Karo">
-        <div className="flex flex-col gap-2">
-          {matches.map(m => (
-            <button
-              key={m.id}
-              onClick={() => onSelect(m.id)}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left ${
-                selected === m.id
-                  ? 'bg-yellow-500/10 border-yellow-500/40 text-white'
-                  : 'bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:bg-white/[0.05] hover:text-white'
-              }`}
-            >
-              {/* Team logos */}
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
-                  {m.team_logo_home
-                    ? <img src={m.team_logo_home} alt={m.team_home || 'Home'} className="w-full h-full object-contain p-0.5" />
-                    : <span className="text-[10px] font-bold text-zinc-500">{(m.team_home || 'H').slice(0, 2).toUpperCase()}</span>
-                  }
-                </div>
-                <span className="text-zinc-600 text-xs">vs</span>
-                <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
-                  {m.team_logo_away
-                    ? <img src={m.team_logo_away} alt={m.team_away || 'Away'} className="w-full h-full object-contain p-0.5" />
-                    : <span className="text-[10px] font-bold text-zinc-500">{(m.team_away || 'A').slice(0, 2).toUpperCase()}</span>
-                  }
-                </div>
-              </div>
-              {/* Title */}
-              <span className="text-sm font-medium truncate">{m.title}</span>
-              {selected === m.id && (
-                <svg className="ml-auto flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-              )}
-            </button>
-          ))}
-          {matches.length === 0 && (
-            <p className="text-zinc-700 text-sm text-center py-4">Koi match nahi. Pehle match create karo.</p>
-          )}
+
+      {/* ── Compact selected bar (shown when match is selected and list is hidden) ── */}
+      {selected && !showMatchList && selectedMatch && (
+        <div className="flex items-center gap-3 bg-yellow-500/10 border border-yellow-500/30 rounded-2xl px-4 py-3">
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+              {selectedMatch.team_logo_home
+                ? <img src={selectedMatch.team_logo_home} alt="" className="w-full h-full object-contain p-0.5" />
+                : <span className="text-[9px] font-bold text-zinc-500">{(selectedMatch.team_home || 'H').slice(0,2).toUpperCase()}</span>}
+            </div>
+            <span className="text-zinc-600 text-[10px]">vs</span>
+            <div className="w-7 h-7 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+              {selectedMatch.team_logo_away
+                ? <img src={selectedMatch.team_logo_away} alt="" className="w-full h-full object-contain p-0.5" />
+                : <span className="text-[9px] font-bold text-zinc-500">{(selectedMatch.team_away || 'A').slice(0,2).toUpperCase()}</span>}
+            </div>
+          </div>
+          <span className="text-white font-semibold text-sm truncate flex-1">{selectedMatch.title}</span>
+          <button
+            onClick={() => setShowMatchList(true)}
+            className="text-[11px] text-yellow-400 border border-yellow-500/30 px-2.5 py-1 rounded-lg hover:bg-yellow-500/10 transition-colors flex-shrink-0"
+          >
+            Change
+          </button>
         </div>
-      </AdminCard>
+      )}
+
+      {/* ── Match list (shown when no match selected OR user clicks Change) ── */}
+      {showMatchList && (
+        <AdminCard title="Match Select Karo">
+          <div className="flex flex-col gap-2">
+            {matches.map(m => (
+              <button
+                key={m.id}
+                onClick={() => handleSelect(m.id)}
+                className={`flex items-center gap-3 px-4 py-3 rounded-xl border transition-all text-left ${
+                  selected === m.id
+                    ? 'bg-yellow-500/10 border-yellow-500/40 text-white'
+                    : 'bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+                    {m.team_logo_home
+                      ? <img src={m.team_logo_home} alt={m.team_home || 'Home'} className="w-full h-full object-contain p-0.5" />
+                      : <span className="text-[10px] font-bold text-zinc-500">{(m.team_home || 'H').slice(0, 2).toUpperCase()}</span>}
+                  </div>
+                  <span className="text-zinc-600 text-xs">vs</span>
+                  <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/[0.08] overflow-hidden flex items-center justify-center">
+                    {m.team_logo_away
+                      ? <img src={m.team_logo_away} alt={m.team_away || 'Away'} className="w-full h-full object-contain p-0.5" />
+                      : <span className="text-[10px] font-bold text-zinc-500">{(m.team_away || 'A').slice(0, 2).toUpperCase()}</span>}
+                  </div>
+                </div>
+                <span className="text-sm font-medium truncate">{m.title}</span>
+                {selected === m.id && (
+                  <svg className="ml-auto flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+                )}
+              </button>
+            ))}
+            {matches.length === 0 && (
+              <p className="text-zinc-700 text-sm text-center py-4">Koi match nahi. Pehle match create karo.</p>
+            )}
+          </div>
+        </AdminCard>
+      )}
+      {selected && (
+        <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-white font-bold text-sm flex items-center gap-2">
+              🎙️ AI Commentator
+              {commentaryOn && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/25 text-green-400 animate-pulse">LIVE</span>
+              )}
+            </p>
+            <p className="text-zinc-600 text-xs mt-0.5">Har ball pe AI commentary + voice generate hogi</p>
+          </div>
+          <button
+            onClick={() => toggleCommentary(!commentaryOn)}
+            className={`relative w-14 h-7 rounded-full transition-all flex-shrink-0 ${commentaryOn ? 'bg-green-500 shadow-lg shadow-green-500/30' : 'bg-zinc-800'}`}
+          >
+            <span className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-200 ${commentaryOn ? 'left-8' : 'left-1'}`} />
+          </button>
+        </div>
+      )}
       {selected
         ? <ScoreControl
             matchId={selected}
@@ -227,7 +304,8 @@ export function AdminPlaying11Tab({ matches }: Playing11Props) {
 
   return (
     <div className="flex flex-col gap-5">
-      <AdminCard title="Playing 11 Enter Karo">
+      <AdminCard title="Squad Enter Karo">
+        <p className="text-zinc-600 text-xs -mt-2">Kitne bhi players dal sakte ho — 4v4, 5v5, 6v6, 11v11 sab chalega</p>
         <select className={`${selectCls} w-full`} value={selectedMatch} onChange={e => { setSelectedMatch(e.target.value); setHomePlayers([]); setAwayPlayers([]); }}>
           <option value="">-- Match Select Karo --</option>
           {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
@@ -237,29 +315,31 @@ export function AdminPlaying11Tab({ matches }: Playing11Props) {
           <div className="flex flex-col gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
-                <label className="text-zinc-500 text-[10px] uppercase tracking-wider">{homeTeam} — Players</label>
+                <label className="text-zinc-500 text-[10px] uppercase tracking-wider">{homeTeam} — Players (comma separated)</label>
                 <textarea
-                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-yellow-500/40 transition-all resize-none h-20 text-xs"
-                  placeholder="Rohit, Virat, Dhoni, ..."
+                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-yellow-500/40 transition-all resize-none h-24 text-xs"
+                  placeholder="e.g. Rohit, Virat, Dhoni, Hardik, Jadeja, Bumrah"
                   value={homeInput}
                   onChange={e => setHomeInput(e.target.value)}
                 />
+                <p className="text-zinc-700 text-[10px]">{homeInput.split(',').filter(s => s.trim()).length} players</p>
               </div>
               <div className="flex flex-col gap-1.5">
-                <label className="text-zinc-500 text-[10px] uppercase tracking-wider">{awayTeam} — Players</label>
+                <label className="text-zinc-500 text-[10px] uppercase tracking-wider">{awayTeam} — Players (comma separated)</label>
                 <textarea
-                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-yellow-500/40 transition-all resize-none h-20 text-xs"
-                  placeholder="Warner, Smith, Finch, ..."
+                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-yellow-500/40 transition-all resize-none h-24 text-xs"
+                  placeholder="e.g. Warner, Smith, Finch, Maxwell"
                   value={awayInput}
                   onChange={e => setAwayInput(e.target.value)}
                 />
+                <p className="text-zinc-700 text-[10px]">{awayInput.split(',').filter(s => s.trim()).length} players</p>
               </div>
             </div>
             <button
               onClick={parseAndSet}
               disabled={!homeInput.trim() && !awayInput.trim()}
               className="w-full py-2.5 rounded-xl bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-400 hover:to-amber-400 text-black font-bold text-sm transition-all disabled:opacity-40 shadow-lg shadow-yellow-500/20">
-              Show Playing 11
+              Show Squad
             </button>
           </div>
         )}
@@ -269,21 +349,25 @@ export function AdminPlaying11Tab({ matches }: Playing11Props) {
         <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl overflow-hidden">
           <div className="h-[2px] bg-gradient-to-r from-yellow-500 to-amber-500" />
           <div className="px-4 py-3 border-b border-white/[0.05] flex items-center justify-between">
-            <span className="text-white font-bold text-sm">Playing 11</span>
-            <span className="text-zinc-600 text-xs">{match?.title}</span>
+            <span className="text-white font-bold text-sm">Squad</span>
+            <div className="flex items-center gap-3">
+              <span className="text-green-400 text-xs">{homePlayers.length} players</span>
+              <span className="text-zinc-600 text-xs">vs</span>
+              <span className="text-blue-400 text-xs">{awayPlayers.length} players</span>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-white/[0.06]">
-                  <th className="text-zinc-500 text-[10px] uppercase tracking-wider font-semibold text-left px-4 py-2.5 w-10">#</th>
+                  <th className="text-zinc-500 text-[10px] uppercase tracking-wider font-semibold text-left px-4 py-2.5 w-8">#</th>
                   <th className="text-yellow-400 text-[10px] uppercase tracking-wider font-semibold text-left px-4 py-2.5">{homeTeam}</th>
                   <th className="text-blue-400 text-[10px] uppercase tracking-wider font-semibold text-left px-4 py-2.5">{awayTeam}</th>
                 </tr>
               </thead>
               <tbody>
                 {Array.from({ length: maxRows }).map((_, i) => (
-                  <tr key={i} className={`border-b border-white/[0.03] ${i % 2 === 0 ? '' : 'bg-white/[0.01]'}`}>
+                  <tr key={i} className={`border-b border-white/[0.03] ${i % 2 !== 0 ? 'bg-white/[0.01]' : ''}`}>
                     <td className="text-zinc-700 text-xs tabular-nums px-4 py-2.5">{i + 1}</td>
                     <td className="text-white text-xs px-4 py-2.5">{homePlayers[i] || <span className="text-zinc-800">—</span>}</td>
                     <td className="text-white text-xs px-4 py-2.5">{awayPlayers[i] || <span className="text-zinc-800">—</span>}</td>

@@ -3,6 +3,8 @@ dotenv.config();
 
 import http from 'http';
 import express from 'express';
+import { generateCommentary } from './services/commentary';
+import { textToSpeech } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -93,6 +95,17 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
+// Commentary audio endpoint — serves latest MP3 for a match
+app.get('/commentary/:matchId/audio.mp3', (req, res) => {
+  const buf = commentaryAudioCache.get(req.params.matchId);
+  console.log(`[CMT] HTTP audio request matchId=${req.params.matchId} bufSize=${buf?.length ?? 'NOT FOUND'}`);
+  if (!buf) return res.status(404).end();
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Content-Length', buf.length);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(buf);
+});
+
 // ── Full IPL-style score structure ──
 export interface MatchScore {
   battingTeam: string;
@@ -140,6 +153,13 @@ const defaultScore = (): MatchScore => ({
 
 const matchScores = new Map<string, MatchScore>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
+
+// Commentary state — per match
+const commentaryEnabled = new Map<string, boolean>();
+const commentaryBusy = new Map<string, boolean>(); // per-match lock
+
+// Commentary audio cache — store latest audio buffer per match, served via HTTP
+const commentaryAudioCache = new Map<string, Buffer>();
 
 async function loadChatHistory(matchId: string) {
   if (chatHistory.has(matchId)) return;
@@ -382,6 +402,41 @@ io.on('connection', (socket) => {
           batter2_name: updated.batter2Name || '',
           batter2_runs: updated.batter2Runs || 0,
         }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
+
+        // AI Commentary on score:update too — triggered when lastBalls changes
+        console.log(`[CMT] score:update ball=${newBall} matchId=${matchId} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
+        if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
+          commentaryBusy.set(matchId, true);
+          const snap = { ...updated };
+          setImmediate(async () => {
+            try {
+              console.log(`[CMT] generating text for ball=${newBall}...`);
+              const text = await generateCommentary({
+                ball: newBall,
+                batter: snap.batter1Name || 'Batter',
+                bowler: snap.bowlerName || 'Bowler',
+                runs: snap.runs, wickets: snap.wickets,
+                overs: snap.overs, totalOvers: snap.totalOvers,
+                battingTeam: snap.battingTeam, bowlingTeam: snap.bowlingTeam,
+                inning: snap.inning, target: snap.target,
+                crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
+              });
+              console.log(`[CMT] text: "${text?.slice(0, 80)}"`);
+              if (text) {
+                const audioBuffer = await textToSpeech(text);
+                console.log(`[CMT] audio size=${audioBuffer.length}`);
+                commentaryAudioCache.set(matchId, audioBuffer);
+                const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
+                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
+                console.log(`[CMT] emitted commentary:audio`);
+              }
+            } catch (e: any) {
+              console.error('[CMT] error:', e.message);
+            } finally {
+              commentaryBusy.set(matchId, false);
+            }
+          });
+        }
       }
     }
 
@@ -398,6 +453,20 @@ io.on('connection', (socket) => {
         enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
       }
     }
+  });
+
+  // Admin — toggle AI commentary on/off for a match
+  socket.on('commentary:toggle', ({ matchId, enabled }: { matchId: string; enabled: boolean }) => {
+    commentaryEnabled.set(matchId, enabled);
+    console.log(`[CMT] toggle matchId=${matchId} enabled=${enabled}`);
+    socket.emit('commentary:state', { enabled });
+    io.to(`match:${matchId}`).emit('commentary:state', { enabled });
+  });
+
+  socket.on('commentary:state:get', ({ matchId }: { matchId: string }) => {
+    const state = commentaryEnabled.get(matchId) ?? false;
+    console.log(`[CMT] state:get matchId=${matchId} => ${state}`);
+    socket.emit('commentary:state', { enabled: state });
   });
 
   // Admin — add ball result
@@ -435,6 +504,49 @@ io.on('connection', (socket) => {
       batter2_name: score.batter2Name || '',
       batter2_runs: score.batter2Runs || 0,
     }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
+
+    // AI Commentary — async, non-blocking, only if enabled and not busy
+    console.log(`[CMT] ball=${ball} matchId=${matchId} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
+    if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
+      commentaryBusy.set(matchId, true);
+      const commentaryScore = { ...score };
+      setImmediate(async () => {
+        try {
+          console.log(`[CMT] generating text for ball=${ball}...`);
+          const text = await generateCommentary({
+            ball,
+            batter: commentaryScore.batter1Name || 'Batter',
+            bowler: commentaryScore.bowlerName || 'Bowler',
+            runs: commentaryScore.runs,
+            wickets: commentaryScore.wickets,
+            overs: commentaryScore.overs,
+            totalOvers: commentaryScore.totalOvers,
+            battingTeam: commentaryScore.battingTeam,
+            bowlingTeam: commentaryScore.bowlingTeam,
+            inning: commentaryScore.inning,
+            target: commentaryScore.target,
+            crr: commentaryScore.crr,
+            rrr: commentaryScore.rrr,
+            lastBalls: commentaryScore.lastBalls,
+          });
+          console.log(`[CMT] text generated: "${text?.slice(0, 80)}"`);
+          if (text) {
+            console.log(`[CMT] generating TTS audio...`);
+            const audioBuffer = await textToSpeech(text);
+            console.log(`[CMT] audio ready, size=${audioBuffer.length} bytes`);
+            commentaryAudioCache.set(matchId, audioBuffer);
+            const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
+            console.log(`[CMT] emitting commentary:audio to room match:${matchId}, url=${audioUrl}`);
+            io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
+            console.log(`[CMT] emit done`);
+          }
+        } catch (e: any) {
+          console.error('[Commentary] error:', e.message);
+        } finally {
+          commentaryBusy.set(matchId, false);
+        }
+      });
+    }
 
     // Detect and notify special moments only
     const moment = detectSpecialMoment(score, prevScore, ball);

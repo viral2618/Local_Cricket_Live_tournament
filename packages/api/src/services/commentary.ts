@@ -1,0 +1,63 @@
+import Groq from 'groq-sdk';
+
+const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+
+interface ScoreContext {
+  ball: string;
+  batter: string;
+  bowler: string;
+  runs: number;
+  wickets: number;
+  overs: number;
+  totalOvers: number;
+  battingTeam: string;
+  bowlingTeam: string;
+  inning: number;
+  target: number | null;
+  crr: number;
+  rrr: number;
+  lastBalls: string[];
+}
+
+export async function generateCommentary(ctx: ScoreContext): Promise<string> {
+  const ballDesc: Record<string, string> = {
+    '0': 'dot ball — no run',
+    '1': 'single run',
+    '2': 'two runs',
+    '3': 'three runs',
+    '4': 'FOUR — boundary!',
+    '6': 'SIX — maximum!',
+    'W': 'WICKET!',
+    'WD': 'wide ball',
+    'NB': 'no ball',
+  };
+
+  const situation = ctx.inning === 2 && ctx.target
+    ? `Chasing ${ctx.target}, need ${ctx.target - ctx.runs} more in ${Math.round((ctx.totalOvers - ctx.overs) * 6)} balls. RRR: ${ctx.rrr}`
+    : `First innings, CRR: ${ctx.crr}`;
+
+  const prompt = `You are an energetic IPL-style cricket commentator. Give 1-2 sentences of live commentary for this ball.
+
+Ball: ${ballDesc[ctx.ball] || ctx.ball}
+Batter: ${ctx.batter || 'Batter'}
+Bowler: ${ctx.bowler || 'Bowler'}
+Score: ${ctx.battingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs} overs (${ctx.totalOvers} over match)
+${situation}
+Last 3 balls: ${ctx.lastBalls.slice(-3).join(', ') || 'match start'}
+
+Rules:
+- Be energetic and dramatic for 4s, 6s, wickets
+- Be brief and factual for dot balls and singles
+- Mention batter/bowler names naturally
+- No hashtags, no emojis, plain text only
+- Max 2 sentences`;
+
+  const response = await groq.chat.completions.create({
+    model: 'llama-3.1-8b-instant',
+    messages: [{ role: 'user', content: prompt }],
+    max_tokens: 50,
+    temperature: 0.8,
+  });
+
+  return response.choices[0]?.message?.content?.trim() || '';
+}
