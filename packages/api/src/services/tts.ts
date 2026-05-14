@@ -1,32 +1,17 @@
-import { spawn } from 'child_process';
-import { tmpdir } from 'os';
-import { join } from 'path';
-import { readFile, unlink } from 'fs/promises';
-import { randomUUID } from 'crypto';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
-// Voice options — Microsoft neural voices via edge-tts
-const VOICE = 'en-IN-PrabhatNeural'; // Indian English male — perfect for cricket
+const VOICE = 'en-IN-PrabhatNeural';
 
 export async function textToSpeech(text: string): Promise<Buffer> {
-  const outFile = join(tmpdir(), `commentary-${randomUUID()}.mp3`);
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
-  await new Promise<void>((resolve, reject) => {
-    const proc = spawn('edge-tts', [
-      '--voice', VOICE,
-      '--text', text,
-      '--write-media', outFile,
-    ]);
+  const { audioStream } = tts.toStream(text);
 
-    let stderr = '';
-    proc.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
-    proc.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`edge-tts failed (code ${code}): ${stderr}`));
-    });
-    proc.on('error', reject);
+  return new Promise<Buffer>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
+    audioStream.on('end', () => resolve(Buffer.concat(chunks)));
+    audioStream.on('error', reject);
   });
-
-  const buffer = await readFile(outFile);
-  await unlink(outFile).catch(() => {});
-  return buffer;
 }
