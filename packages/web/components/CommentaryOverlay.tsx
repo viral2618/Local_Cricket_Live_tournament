@@ -4,24 +4,37 @@ import { useCommentary } from '@/hooks/useCommentary';
 
 interface Props { matchId: string; }
 
+// Silence MP3 — 0.1s silent audio to unlock iOS audio session
+const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAADQADMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM////////////////////////////////////////////////////////////////AAAAAExhdmM1OC41NQAAAAAAAAAAAAAAACQAAAAAAAAAA0BHkAAAAAAAAAAAAAAAAAAAAAD/+xBkAA==';
+
 export default function CommentaryOverlay({ matchId }: Props) {
   const { latest, enabled } = useCommentary(matchId);
   const [visible, setVisible] = useState(false);
   const [text, setText] = useState('');
-  const [userInteracted, setUserInteracted] = useState(false);
+  const [unlocked, setUnlocked] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
 
+  // Unlock iOS audio session by playing a silent MP3 directly in the user gesture call stack
+  const unlockAudio = () => {
+    if (unlocked) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    audio.src = SILENCE_MP3;
+    audio.play()
+      .then(() => { audio.pause(); setUnlocked(true); })
+      .catch(() => setUnlocked(true));
+  };
+
   useEffect(() => {
-    const unlock = () => setUserInteracted(true);
-    window.addEventListener('click', unlock, { once: true });
-    window.addEventListener('touchstart', unlock, { once: true });
+    window.addEventListener('click', unlockAudio, { once: true });
+    window.addEventListener('touchstart', unlockAudio, { once: true });
     return () => {
-      window.removeEventListener('click', unlock);
-      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('click', unlockAudio);
+      window.removeEventListener('touchstart', unlockAudio);
     };
-  }, []);
+  }, [unlocked]);
 
   useEffect(() => {
     if (!latest || !enabled) return;
@@ -46,13 +59,13 @@ export default function CommentaryOverlay({ matchId }: Props) {
 
   return (
     <>
-      <audio ref={audioRef} style={{ display: 'none' }} />
+      <audio ref={audioRef} style={{ display: 'none' }} playsInline />
 
-      {/* Unlock nudge */}
-      {!userInteracted && (
+      {/* Unlock nudge — shown until user taps */}
+      {!unlocked && (
         <div className="fixed top-[60px] left-0 right-0 flex justify-center z-50 px-4 pointer-events-auto">
           <button
-            onClick={() => setUserInteracted(true)}
+            onClick={unlockAudio}
             className="flex items-center gap-2 bg-green-500 hover:bg-green-400 active:scale-95 text-black font-bold text-xs px-4 py-2 rounded-full shadow-lg shadow-green-500/30 transition-all animate-bounce"
           >
             🎙️ Tap to enable AI Commentary
