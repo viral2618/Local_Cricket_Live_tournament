@@ -4,7 +4,7 @@ dotenv.config();
 import http from 'http';
 import express from 'express';
 import { generateCommentary } from './services/commentary';
-import { textToSpeech } from './services/tts';
+import { textToSpeech, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -24,6 +24,9 @@ import { initNotificationQueue, enqueueNotification } from './notifications/queu
 
 initFirebase();
 initNotificationQueue();
+
+// CWE-117: sanitize any value before logging — strips newline/CR chars
+const slog = (v: unknown): string => String(v ?? '').replace(/[\r\n]/g, '');
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -96,9 +99,27 @@ app.get('/health', (_req, res) => {
 });
 
 // Commentary audio endpoint — serves latest MP3 for a match
-app.get('/commentary/:matchId/audio.mp3', (req, res) => {
-  const buf = commentaryAudioCache.get(req.params.matchId);
-  console.log(`[CMT] HTTP audio request matchId=${req.params.matchId} bufSize=${buf?.length ?? 'NOT FOUND'}`);
+// Optional ?voice= param lets users fetch audio in their preferred voice
+app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
+  const matchId = req.params.matchId;
+  const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
+  const serverVoice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+
+  // If user requests a different voice than server voice, generate on-the-fly
+  if (requestedVoice && requestedVoice !== serverVoice) {
+    const textCache = commentaryTextCache.get(matchId);
+    if (!textCache) return res.status(404).end();
+    try {
+      const buf = await textToSpeech(textCache, requestedVoice);
+      res.setHeader('Content-Type', 'audio/mpeg');
+      res.setHeader('Content-Length', buf.length);
+      res.setHeader('Cache-Control', 'no-store');
+      return res.end(buf);
+    } catch { return res.status(500).end(); }
+  }
+
+  const buf = commentaryAudioCache.get(matchId);
+  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} bufSize=${buf?.length ?? 'NOT FOUND'}`);
   if (!buf) return res.status(404).end();
   res.setHeader('Content-Type', 'audio/mpeg');
   res.setHeader('Content-Length', buf.length);
@@ -157,9 +178,12 @@ const chatHistory = new Map<string, Array<{ id: string; username: string; messag
 // Commentary state — per match
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
+const commentaryVoice = new Map<string, string>(); // per-match selected voice
 
 // Commentary audio cache — store latest audio buffer per match, served via HTTP
 const commentaryAudioCache = new Map<string, Buffer>();
+// Commentary text cache — store latest commentary text per match for user voice re-render
+const commentaryTextCache = new Map<string, string>();
 
 async function loadChatHistory(matchId: string) {
   if (chatHistory.has(matchId)) return;
@@ -287,7 +311,7 @@ function detectSpecialMoment(
 }
 
 io.on('connection', (socket) => {
-  if (process.env.NODE_ENV !== 'production') console.log('Client connected:', socket.id);
+  if (process.env.NODE_ENV !== 'production') console.log('Client connected:', slog(socket.id));
 
   // Track which match this socket is viewing
   let currentMatchId: string | null = null;
@@ -404,13 +428,14 @@ io.on('connection', (socket) => {
         }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
 
         // AI Commentary on score:update too — triggered when lastBalls changes
-        console.log(`[CMT] score:update ball=${newBall} matchId=${matchId} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
+        console.log(`[CMT] score:update ball=${slog(newBall)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
         if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
           commentaryBusy.set(matchId, true);
           const snap = { ...updated };
+          const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
           setImmediate(async () => {
             try {
-              console.log(`[CMT] generating text for ball=${newBall}...`);
+              console.log(`[CMT] generating text for ball=${slog(newBall)}...`);
               const text = await generateCommentary({
                 ball: newBall,
                 batter: snap.batter1Name || 'Batter',
@@ -421,10 +446,11 @@ io.on('connection', (socket) => {
                 inning: snap.inning, target: snap.target,
                 crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
               });
-              console.log(`[CMT] text: "${text?.slice(0, 80)}"`);
+              console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
               if (text) {
-                const audioBuffer = await textToSpeech(text);
+                const audioBuffer = await textToSpeech(text, voice);
                 console.log(`[CMT] audio size=${audioBuffer.length}`);
+                commentaryTextCache.set(matchId, text);
                 commentaryAudioCache.set(matchId, audioBuffer);
                 const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
                 io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
@@ -458,15 +484,23 @@ io.on('connection', (socket) => {
   // Admin — toggle AI commentary on/off for a match
   socket.on('commentary:toggle', ({ matchId, enabled }: { matchId: string; enabled: boolean }) => {
     commentaryEnabled.set(matchId, enabled);
-    console.log(`[CMT] toggle matchId=${matchId} enabled=${enabled}`);
+    console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${enabled}`);
     socket.emit('commentary:state', { enabled });
     io.to(`match:${matchId}`).emit('commentary:state', { enabled });
   });
 
   socket.on('commentary:state:get', ({ matchId }: { matchId: string }) => {
     const state = commentaryEnabled.get(matchId) ?? false;
-    console.log(`[CMT] state:get matchId=${matchId} => ${state}`);
-    socket.emit('commentary:state', { enabled: state });
+    const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+    console.log(`[CMT] state:get matchId=${slog(matchId)} => ${state}`);
+    socket.emit('commentary:state', { enabled: state, voice, voices: TTS_VOICES });
+  });
+
+  socket.on('commentary:voice:set', ({ matchId, voice }: { matchId: string; voice: string }) => {
+    if (!TTS_VOICES[voice]) return;
+    commentaryVoice.set(matchId, voice);
+    console.log(`[CMT] voice set matchId=${slog(matchId)} voice=${slog(voice)}`);
+    io.to(`match:${matchId}`).emit('commentary:state', { enabled: commentaryEnabled.get(matchId) ?? false, voice, voices: TTS_VOICES });
   });
 
   // Admin — add ball result
@@ -506,13 +540,14 @@ io.on('connection', (socket) => {
     }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
 
     // AI Commentary — async, non-blocking, only if enabled and not busy
-    console.log(`[CMT] ball=${ball} matchId=${matchId} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
+    console.log(`[CMT] ball=${slog(ball)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
     if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
       commentaryBusy.set(matchId, true);
       const commentaryScore = { ...score };
+      const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
       setImmediate(async () => {
         try {
-          console.log(`[CMT] generating text for ball=${ball}...`);
+          console.log(`[CMT] generating text for ball=${slog(ball)}...`);
           const text = await generateCommentary({
             ball,
             batter: commentaryScore.batter1Name || 'Batter',
@@ -529,14 +564,15 @@ io.on('connection', (socket) => {
             rrr: commentaryScore.rrr,
             lastBalls: commentaryScore.lastBalls,
           });
-          console.log(`[CMT] text generated: "${text?.slice(0, 80)}"`);
+          console.log(`[CMT] text generated: "${slog(text?.slice(0, 80))}"`);
           if (text) {
             console.log(`[CMT] generating TTS audio...`);
-            const audioBuffer = await textToSpeech(text);
+            const audioBuffer = await textToSpeech(text, voice);
             console.log(`[CMT] audio ready, size=${audioBuffer.length} bytes`);
+            commentaryTextCache.set(matchId, text);
             commentaryAudioCache.set(matchId, audioBuffer);
             const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
-            console.log(`[CMT] emitting commentary:audio to room match:${matchId}, url=${audioUrl}`);
+            console.log(`[CMT] emitting commentary:audio to room match:${slog(matchId)}, url=${slog(audioUrl)}`);
             io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
             console.log(`[CMT] emit done`);
           }
@@ -778,7 +814,7 @@ io.on('connection', (socket) => {
       removeViewer(currentMatchId, socket.id);
       io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
     }
-    if (process.env.NODE_ENV !== 'production') console.log('Client disconnected:', socket.id);
+    if (process.env.NODE_ENV !== 'production') console.log('Client disconnected:', slog(socket.id));
   });
 });
 

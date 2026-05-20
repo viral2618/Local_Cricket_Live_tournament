@@ -230,6 +230,11 @@ export default function AppShell({ children, liveCount = 0, onSearch }: AppShell
               </svg>
             </button>
 
+            {/* Logo — only on mobile (sidebar hidden) */}
+            <div className="lg:hidden">
+              <Image src="/gullycast-logo.svg" alt="Gullycast" width={110} height={33} priority />
+            </div>
+
             {/* Live ticker badge */}
             {liveCount > 0 && (
               <div className="flex items-center gap-2 bg-red-500/10 border border-red-500/20 rounded-full px-3 py-1">

@@ -52,10 +52,13 @@ export async function saveToken(matchId: string, token: string, userId?: string)
   const redis = getRedis();
   if (!redis) return;
   try {
-    await redis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
-    await redis.sadd(`${TOKEN_PREFIX}all`, token);
-    await redis.expire(`${TOKEN_PREFIX}${matchId}`, 60 * 60 * 24 * 30);
-    await redis.expire(`${TOKEN_PREFIX}all`, 60 * 60 * 24 * 30);
+    const pipeline = redis.pipeline();
+    pipeline.sadd(`${TOKEN_PREFIX}${matchId}`, token);
+    pipeline.sadd(`${TOKEN_PREFIX}all`, token);
+    // Only set expire if key is new (EXPIRE NX — Redis 7+), fallback: set once per day max
+    pipeline.expire(`${TOKEN_PREFIX}${matchId}`, 60 * 60 * 24 * 30, 'NX');
+    pipeline.expire(`${TOKEN_PREFIX}all`, 60 * 60 * 24 * 30, 'NX');
+    await pipeline.exec();
   } catch (e: any) {
     console.warn('[Redis] saveToken failed, using in-memory only:', e.message);
   }
@@ -86,13 +89,12 @@ export async function removeAllTokensForUser(userId: string): Promise<void> {
     const redis = getRedis();
     if (redis) {
       try {
-        const tokens = data.map((r) => r.token);
-        const keys = await redis.keys(`${TOKEN_PREFIX}*`);
-        if (keys.length > 0) {
-          const pipeline = redis.pipeline();
-          for (const key of keys) pipeline.srem(key, ...tokens);
-          await pipeline.exec();
-        }
+        const userTokens = data.map((r) => r.token);
+        const matchIds = [...new Set(data.map((r) => r.match_id).filter(Boolean))];
+        const pipeline = redis.pipeline();
+        pipeline.srem(`${TOKEN_PREFIX}all`, ...userTokens);
+        for (const mid of matchIds) pipeline.srem(`${TOKEN_PREFIX}${mid}`, ...userTokens);
+        await pipeline.exec();
       } catch {}
     }
     await supabase.from('fcm_tokens').delete().eq('user_id', userId);
@@ -105,12 +107,10 @@ export async function removeStaleTokens(tokens: string[]): Promise<void> {
   const redis = getRedis();
   if (!redis) return;
   try {
-    const keys = await redis.keys(`${TOKEN_PREFIX}*`);
-    if (keys.length > 0) {
-      const pipeline = redis.pipeline();
-      for (const key of keys) pipeline.srem(key, ...tokens);
-      await pipeline.exec();
-    }
+    // Only remove from 'all' set — avoids expensive KEYS scan
+    const pipeline = redis.pipeline();
+    pipeline.srem(`${TOKEN_PREFIX}all`, ...tokens);
+    await pipeline.exec();
   } catch {}
 }
 

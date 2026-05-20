@@ -8,12 +8,13 @@ interface Props { matchId: string; }
 const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAADQADMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM////////////////////////////////////////////////////////////////AAAAAExhdmM1OC41NQAAAAAAAAAAAAAAACQAAAAAAAAAA0BHkAAAAAAAAAAAAAAAAAAAAAD/+xBkAA==';
 
 export default function CommentaryOverlay({ matchId }: Props) {
-  const { latest, enabled } = useCommentary(matchId);
+  const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId);
   const [visible, setVisible] = useState(false);
   const [text, setText] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestAudioBaseUrl = useRef<string>('');
   const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
 
   // Unlock iOS audio session by playing a silent MP3 directly in the user gesture call stack
@@ -45,15 +46,31 @@ export default function CommentaryOverlay({ matchId }: Props) {
 
     const audio = audioRef.current;
     if (!audio) return;
-    const fullUrl = `${API}${latest.audioUrl}`;
-    console.log('[CMT overlay] playing audio from:', fullUrl);
+    // Strip existing ?t= and store base url for voice switching
+    const baseUrl = latest.audioUrl.split('?')[0];
+    latestAudioBaseUrl.current = baseUrl;
+    const fullUrl = `${API}${baseUrl}?t=${Date.now()}&voice=${encodeURIComponent(voice)}`;
+    console.log('[CMT overlay] playing audio from:', fullUrl.replace(/[\r\n]/g, ''));
     audio.pause();
     audio.src = fullUrl;
     audio.load();
-    audio.play().catch(err => console.warn('[CMT overlay] play() failed:', err.message));
+    audio.play().catch(err => console.warn('[CMT overlay] play() failed:', String(err.message).replace(/[\r\n]/g, '')));
   }, [latest]);
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+
+  // Re-play current commentary in new voice when user switches voice
+  useEffect(() => {
+    const base = latestAudioBaseUrl.current;
+    if (!base || !enabled || !unlocked) return;
+    const audio = audioRef.current;
+    if (!audio) return;
+    const fullUrl = `${API}${base}?t=${Date.now()}&voice=${encodeURIComponent(voice)}`;
+    audio.pause();
+    audio.src = fullUrl;
+    audio.load();
+    audio.play().catch(() => {});
+  }, [voice]);
 
   if (!enabled) return null;
 
@@ -108,9 +125,20 @@ export default function CommentaryOverlay({ matchId }: Props) {
               </p>
             </div>
 
-            {/* Right — animated mic pulse */}
-            <div className="flex-shrink-0 px-3 sm:px-4 flex items-center self-stretch">
-              <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse" />
+            {/* Right — voice picker + mic pulse */}
+            <div className="flex-shrink-0 flex items-center gap-2 px-2 sm:px-3 self-stretch pointer-events-auto">
+              {unlocked && Object.keys(voices).length > 0 && (
+                <select
+                  value={voice}
+                  onChange={e => setVoice(e.target.value)}
+                  className="bg-black/60 border border-green-500/30 text-green-400 text-[9px] font-bold rounded-md px-1.5 py-1 outline-none cursor-pointer max-w-[90px] sm:max-w-[120px]"
+                >
+                  {Object.entries(voices).map(([key, v]) => (
+                    <option key={key} value={key}>{v.label}</option>
+                  ))}
+                </select>
+              )}
+              <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse flex-shrink-0" />
             </div>
 
           </div>

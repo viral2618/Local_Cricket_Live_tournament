@@ -458,17 +458,12 @@ export default function HomeScreen() {
                 flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
                 paddingHorizontal: sp(20), paddingTop: sp(14), paddingBottom: sp(18),
               }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp(12) }}>
-                  <LinearGradient colors={['#0f2a1a', '#0a1a10']} style={{
-                    width: sp(46), height: sp(46), borderRadius: sp(14),
-                    borderWidth: 1, borderColor: '#22c55e30',
-                    alignItems: 'center', justifyContent: 'center',
-                  }}>
-                    <Ionicons name="trophy" size={sp(22)} color="#22c55e" />
-                  </LinearGradient>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: sp(10) }}>
                   <View>
-                    <Text style={{ color: '#f8fafc', fontSize: sp(22), fontWeight: '800', letterSpacing: 0.2 }}>Gullycast</Text>
-                    <Text style={{ color: '#475569', fontSize: sp(11), marginTop: 2 }}>
+                    <Text style={{ fontSize: sp(26), fontWeight: '900', letterSpacing: -0.5 }}>
+                      <Text style={{ color: '#ffffff' }}>Gully</Text><Text style={{ color: '#22c55e' }}>cast</Text>
+                    </Text>
+                    <Text style={{ color: '#475569', fontSize: sp(11), marginTop: 1 }}>
                       {liveMatches.length > 0 ? `${liveMatches.length} match${liveMatches.length > 1 ? 'es' : ''} live now` : 'Live cricket streaming'}
                     </Text>
                   </View>

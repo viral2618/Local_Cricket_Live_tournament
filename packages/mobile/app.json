@@ -15,7 +15,8 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.criclive.app",
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "icon": "./assets/icon-ios.png"
     },
     "android": {
       "adaptiveIcon": {

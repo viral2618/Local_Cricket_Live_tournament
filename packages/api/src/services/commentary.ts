@@ -19,6 +19,11 @@ interface ScoreContext {
   lastBalls: string[];
 }
 
+// CWE-94: sanitize all user-supplied strings before injecting into LLM prompt
+function sanitizeForPrompt(value: string, maxLen = 50): string {
+  return value.replace(/[^\w\s\-\.]/g, '').slice(0, maxLen);
+}
+
 export async function generateCommentary(ctx: ScoreContext): Promise<string> {
   const ballDesc: Record<string, string> = {
     '0': 'dot ball — no run',
@@ -32,18 +37,25 @@ export async function generateCommentary(ctx: ScoreContext): Promise<string> {
     'NB': 'no ball',
   };
 
+  const safeBatter      = sanitizeForPrompt(ctx.batter || 'Batter');
+  const safeBowler      = sanitizeForPrompt(ctx.bowler || 'Bowler');
+  const safeBattingTeam = sanitizeForPrompt(ctx.battingTeam || 'Team A', 60);
+  const safeBowlingTeam = sanitizeForPrompt(ctx.bowlingTeam || 'Team B', 60);
+  const safeBall        = ballDesc[ctx.ball] ?? sanitizeForPrompt(ctx.ball, 10);
+  const safeLastBalls   = ctx.lastBalls.slice(-3).map(b => sanitizeForPrompt(b, 5)).join(', ') || 'match start';
+
   const situation = ctx.inning === 2 && ctx.target
     ? `Chasing ${ctx.target}, need ${ctx.target - ctx.runs} more in ${Math.round((ctx.totalOvers - ctx.overs) * 6)} balls. RRR: ${ctx.rrr}`
     : `First innings, CRR: ${ctx.crr}`;
 
   const prompt = `You are an energetic IPL-style cricket commentator. Give 1-2 sentences of live commentary for this ball.
 
-Ball: ${ballDesc[ctx.ball] || ctx.ball}
-Batter: ${ctx.batter || 'Batter'}
-Bowler: ${ctx.bowler || 'Bowler'}
-Score: ${ctx.battingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs} overs (${ctx.totalOvers} over match)
+Ball: ${safeBall}
+Batter: ${safeBatter}
+Bowler: ${safeBowler}
+Score: ${safeBattingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs} overs (${ctx.totalOvers} over match)
 ${situation}
-Last 3 balls: ${ctx.lastBalls.slice(-3).join(', ') || 'match start'}
+Last 3 balls: ${safeLastBalls}
 
 Rules:
 - Be energetic and dramatic for 4s, 6s, wickets

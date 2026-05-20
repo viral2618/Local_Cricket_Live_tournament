@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { saveToken, removeToken, getAllTokens, getTokensForMatch } from '../notifications/redis';
+import { saveToken, removeToken, getTokensForMatch } from '../notifications/redis';
 import { sendPushToTokens } from '../notifications/fcm';
 
 const router = Router();
@@ -58,12 +58,9 @@ router.post('/unsubscribe', async (req, res) => {
 // GET /api/notifications/debug
 router.get('/debug', async (req, res) => {
   const matchId = req.query.matchId as string | undefined;
-  const allTokens = await getAllTokens();
   const matchTokens = matchId ? await getTokensForMatch(matchId) : [];
   res.json({
-    allTokenCount: allTokens.length,
     matchTokenCount: matchTokens.length,
-    allTokens: allTokens.map((t) => t.slice(0, 20) + '...'),
   });
 });
 
