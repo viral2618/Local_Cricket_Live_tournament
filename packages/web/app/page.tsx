@@ -97,7 +97,7 @@ function EmptyState() {
       <div className="flex flex-col gap-2">
         <h3 className="text-white font-bold text-xl">Koi match schedule nahi</h3>
         <p className="text-zinc-600 text-sm max-w-xs leading-relaxed">
-          Admin se match add karwao — phir yahan live, upcoming aur completed matches dikhenge
+          Admin se match add karwao — phir yahan live, upcoming aur completed matches dikhenge aap sabko 
         </p>
       </div>
 
