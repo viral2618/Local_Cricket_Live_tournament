@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { saveToken, removeToken, getTokensForMatch } from '../notifications/redis';
+import { saveToken, removeToken, getTokensForMatch, getAllTokens } from '../notifications/redis';
 import { sendPushToTokens } from '../notifications/fcm';
 
 const router = Router();
