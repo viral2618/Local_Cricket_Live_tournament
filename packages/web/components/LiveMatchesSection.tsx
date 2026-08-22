@@ -54,6 +54,8 @@ function LiveCard({ match, score, navigating, onWatch, onPrefetch, index }: {
 }) {
   const teams = parseTeams(match.title);
   const lastBalls = score?.lastBalls?.slice(-6) ?? [];
+  const [brokenLogos, setBrokenLogos] = useState<Record<string, boolean>>({});
+  const markBroken = (url: string) => setBrokenLogos((prev) => ({ ...prev, [url]: true }));
 
   return (
     <div
@@ -108,8 +110,8 @@ function LiveCard({ match, score, navigating, onWatch, onPrefetch, index }: {
             {/* Team 1 */}
             <div className="flex flex-col items-center gap-1.5 flex-1">
               <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500/20 to-indigo-900/20 border border-blue-500/20 flex items-center justify-center overflow-hidden shadow-lg shadow-blue-900/20 group-hover:border-blue-400/30 transition-all duration-300">
-                {match.team_logo_home
-                  ? <img src={match.team_logo_home} alt={teams.t1} className="w-full h-full object-contain p-1.5" />
+                {match.team_logo_home && !brokenLogos[match.team_logo_home]
+                  ? <img src={match.team_logo_home} alt={teams.t1} className="w-full h-full object-contain p-1.5" onError={() => markBroken(match.team_logo_home!)} />
                   : <span className="text-blue-300 font-black text-base"><TeamAbbr name={teams.t1} /></span>
                 }
               </div>
@@ -132,8 +134,8 @@ function LiveCard({ match, score, navigating, onWatch, onPrefetch, index }: {
             {/* Team 2 */}
             <div className="flex flex-col items-center gap-1.5 flex-1">
               <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-orange-500/20 to-red-900/20 border border-orange-500/20 flex items-center justify-center overflow-hidden shadow-lg shadow-orange-900/20 group-hover:border-orange-400/30 transition-all duration-300">
-                {match.team_logo_away
-                  ? <img src={match.team_logo_away} alt={teams.t2} className="w-full h-full object-contain p-1.5" />
+                {match.team_logo_away && !brokenLogos[match.team_logo_away]
+                  ? <img src={match.team_logo_away} alt={teams.t2} className="w-full h-full object-contain p-1.5" onError={() => markBroken(match.team_logo_away!)} />
                   : <span className="text-orange-300 font-black text-base"><TeamAbbr name={teams.t2} /></span>
                 }
               </div>
