@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
-import { io, Socket } from 'socket.io-client';
+import { Socket } from 'socket.io-client';
+import { appSocket } from '@/lib/appSocket';
 
 export interface MatchScore {
   battingTeam: string; bowlingTeam: string;
@@ -26,7 +27,8 @@ function getSocket(matchId: string): Socket {
     throw new Error(`Invalid matchId: ${matchId}`);
   }
   if (!sockets.has(matchId)) {
-    const socket = io(API, { transports: ['websocket'], reconnectionAttempts: 5, reconnectionDelay: 1000 });
+    // appSocket survives bfcache restore / tab sleep / network switch
+    const socket = appSocket(API);
     socket.on('connect', () => socket.emit('join:match', matchId));
     sockets.set(matchId, { socket, refs: 0 });
   }

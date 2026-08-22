@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
+import { appSocket } from '@/lib/appSocket';
 import HighlightsNavbar from '@/components/HighlightsNavbar';
 import HighlightsScoreboard from '@/components/HighlightsScoreboard';
 import HighlightsFeed from '@/components/HighlightsFeed';
@@ -49,14 +50,13 @@ export default function HighlightsPage() {
   // Socket — live updates
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const { io } = require('socket.io-client');
-    const socket = io(API, { transports: ['websocket'] });
+    const socket = appSocket(API);
     socket.on('connect', () => {
       socket.emit('join:match', id);
       socket.emit('highlight:get', { matchId: id });
     });
     socket.on('highlight:list', (list: Highlight[]) => setHighlights(list));
-    return () => socket.disconnect();
+    return () => { socket.disconnect(); };
   }, [id]);
 
   const matchEnded =

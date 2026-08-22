@@ -3,7 +3,8 @@ import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { io, Socket } from 'socket.io-client';
+import { Socket } from 'socket.io-client';
+import { appSocket } from '@/lib/appSocket';
 import { AdminNavbar, AdminTabs, AdminAlerts } from '@/components/AdminShared';
 import AdminMatchesTab from '@/components/AdminMatchesTab';
 import AdminStreamsTab from '@/components/AdminStreamsTab';
@@ -57,7 +58,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    socketRef.current = io(API, { transports: ['websocket'] });
+    socketRef.current = appSocket(API);
     return () => { socketRef.current?.disconnect(); };
   }, []);
 

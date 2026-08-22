@@ -3,7 +3,8 @@ import { useState, useRef, useEffect } from 'react';
 import { AdminCard, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
-import { io, Socket } from 'socket.io-client';
+import { Socket } from 'socket.io-client';
+import { appSocket } from '@/lib/appSocket';
 
 interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; display_order: number; is_active: boolean; cloudinary_public_id: string; }
@@ -22,7 +23,7 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
 
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    socketRef.current = io(API, { transports: ['websocket'] });
+    socketRef.current = appSocket(API);
     return () => { socketRef.current?.disconnect(); };
   }, []);
 

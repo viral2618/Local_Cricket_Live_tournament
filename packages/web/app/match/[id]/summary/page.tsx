@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { appSocket } from '@/lib/appSocket';
 import { SummaryNavbar, SummaryHeroCard } from '@/components/SummaryHeroCard';
 import SummaryHighlightsFeed from '@/components/SummaryHighlightsFeed';
 
@@ -45,8 +46,7 @@ export default function SummaryPage() {
       .catch(() => setLoading(false));
 
     // Socket — for live updates when admin resets mid-session
-    const { io } = require('socket.io-client');
-    const socket = io(API, { transports: ['websocket'] });
+    const socket = appSocket(API);
     socket.on('connect', () => {
       socket.emit('join:match', id);
       socket.emit('highlight:summary:get', { matchId: id });
@@ -73,7 +73,7 @@ export default function SummaryPage() {
       });
       setLoading(false);
     });
-    return () => socket.disconnect();
+    return () => { socket.disconnect(); };
   }, [id]);
 
   if (!mounted) return null;

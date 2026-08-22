@@ -6,6 +6,7 @@ import { useLiveScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { appSocket } from '@/lib/appSocket';
 import WatchNavbar from '@/components/WatchNavbar';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
@@ -74,8 +75,7 @@ export default function WatchPage() {
 
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const { io } = require('socket.io-client');
-    const socket = io(API, { transports: ['websocket'] });
+    const socket = appSocket(API);
     socket.on('connect', () => socket.emit('join:match', id));
     socket.on('stream:reload', () => setStreamReloadKey(k => k + 1));
     socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
@@ -90,7 +90,7 @@ export default function WatchPage() {
         sessionStorage.removeItem(`${adKey}_list`);
       }
     });
-    return () => socket.disconnect();
+    return () => { socket.disconnect(); };
   }, [id]);
 
   const score = useLiveScore(id);

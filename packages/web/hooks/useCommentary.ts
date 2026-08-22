@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { appSocket } from '@/lib/appSocket';
 
 export interface CommentaryEvent {
   text: string;
@@ -21,8 +22,7 @@ export function useCommentary(matchId: string) {
 
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const { io } = require('socket.io-client');
-    const socket = io(API, { transports: ['websocket'] });
+    const socket = appSocket(API);
     socketRef.current = socket;
 
     socket.on('connect', () => {
@@ -43,7 +43,7 @@ export function useCommentary(matchId: string) {
       if (vs) setVoices(vs);
     });
 
-    return () => socket.disconnect();
+    return () => { socket.disconnect(); };
   }, [matchId]);
 
   const setVoice = (v: string) => setVoiceState(v);

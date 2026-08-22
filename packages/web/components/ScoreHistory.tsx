@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useLiveScore } from '@/hooks/useLiveScore';
-import { io } from 'socket.io-client';
+import { appSocket } from '@/lib/appSocket';
 
 interface BallEntry {
   ball: string;
@@ -52,7 +52,7 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   useEffect(() => {
     if (seededRef.current) return;
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const socket = io(API, { transports: ['websocket'] });
+    const socket = appSocket(API);
     socket.on('connect', () => socket.emit('join:match', matchId));
     socket.on('score:history', (entries: BallEntry[]) => {
       if (seededRef.current || entries.length === 0) return;

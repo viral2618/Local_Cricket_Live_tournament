@@ -64,12 +64,16 @@ Rules:
 - No hashtags, no emojis, plain text only
 - Max 2 sentences`;
 
-  const response = await groq.chat.completions.create({
-    model: 'llama-3.1-8b-instant',
-    messages: [{ role: 'user', content: prompt }],
-    max_tokens: 50,
+  // reasoning_effort not yet in installed groq-sdk typings — cast keeps runtime value
+  const params = {
+    model: 'openai/gpt-oss-20b',
+    messages: [{ role: 'user' as const, content: prompt }],
+    max_tokens: 200,
     temperature: 0.8,
-  });
+    reasoning_effort: 'low' as const,
+  };
+  const response = await groq.chat.completions.create(params as any);
 
-  return response.choices[0]?.message?.content?.trim() || '';
+  // Strip markdown artifacts (gpt-oss tends to wrap output in **bold**)
+  return (response.choices[0]?.message?.content?.trim() || '').replace(/[*_#`]/g, '');
 }
