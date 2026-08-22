@@ -1,0 +1,50 @@
+# ============================================================
+#  VERCEL — WEB (packages/web) ENV VARIABLES
+#  READY TO PASTE — real values filled, sirf 3 cheezein dalni baaki hain
+#
+#  KAHAN DALNA HAI:
+#  Vercel dashboard -> tera web project -> Settings ->
+#  Environment Variables -> har line ka KEY aur VALUE alag-alag add kar
+#  (Environment: Production, Preview, Development — teeno select kar)
+#
+#  IMPORTANT: Root Directory = packages/web set hona chahiye Vercel mein
+# ============================================================
+
+# --- Core URLs (⚠️ YEH 3 TUJHE KHUD FILL KARNE HAIN) ---
+# Apna Vercel prod domain (Vercel project page pe dikhta hai)
+NEXT_PUBLIC_SITE_URL=https://YOUR-APP.vercel.app
+NEXT_PUBLIC_WEB_URL=https://YOUR-APP.vercel.app
+# Tera Railway API ka URL (Railway dashboard -> API service -> Settings -> Domains)
+NEXT_PUBLIC_API_URL=https://YOUR-API.up.railway.app
+
+# --- Supabase (public anon key hai — frontend pe allowed) ---
+NEXT_PUBLIC_SUPABASE_URL=https://hxatiilgwttgpmkhbust.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh4YXRpaWxnd3R0Z3Bta2hidXN0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU4NjI5MzYsImV4cCI6MjA5MTQzODkzNn0.pqvvBr7dL9zRNl4JD7n5p8PDxfxAlgg6-Cw4XN9_6Xg
+
+# --- Firebase Web SDK (push notifications) — gullycast-97bde project ---
+NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyAVDHmhTCUIwAzqYQ9wtoNyBXDzDHNibRw
+NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=gullycast-97bde.firebaseapp.com
+NEXT_PUBLIC_FIREBASE_PROJECT_ID=gullycast-97bde
+NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=gullycast-97bde.firebasestorage.app
+NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=645359627586
+NEXT_PUBLIC_FIREBASE_APP_ID=1:645359627586:web:42278f4df5bfbe5a46ecdb
+NEXT_PUBLIC_FIREBASE_VAPID_KEY=BFtCM0va4fSBk6t26LmrNLm82McnnfnuXEOZn55-T1pYbdmEvqw0BN9Ke1DXPYOqVtwlsUBqO84T3xRqKlA-iiU
+
+# --- EmailJS (email verification) — abhi set nahi hai, baad mein dalna ho toh ---
+# NEXT_PUBLIC_EMAILJS_SERVICE_ID=
+# NEXT_PUBLIC_EMAILJS_TEMPLATE_ID=
+# NEXT_PUBLIC_EMAILJS_PUBLIC_KEY=
+
+# --- Optional (abhi zaroorat nahi) ---
+# NEXT_PUBLIC_GA_ID=G-XXXXXXXXXX
+# NEXT_PUBLIC_ADSENSE_ID=ca-pub-xxxxxxxxxxxxxxxx
+# NEXT_PUBLIC_ORS_KEY=
+
+# ============================================================
+#  YAAD RAKHNA:
+#  - Yahan SIRF NEXT_PUBLIC_* vars — koi SECRET key nahi!
+#  - SUPABASE_SERVICE_KEY / JWT_SECRET / GROQ_API_KEY /
+#    FIREBASE_SERVICE_ACCOUNT_JSON / CLOUDINARY_SECRET
+#    yeh SAB SIRF RAILWAY pe (packages/api/.env.production dekh)
+#  - Values change karne ke baad Vercel pe "Redeploy" karna padega
+# ============================================================
