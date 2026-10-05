@@ -177,10 +177,10 @@ function EventCard({ event, animKey }: { event: EventType; animKey: number }) {
   }, [animKey]);
 
   const cfg = {
-    SIX:    { label: 'SIX!',   sub: '✦ MAXIMUM ✦',  textColor: '#22c55e', subColor: '#86efac', bg: 'rgba(34,197,94,0.55)',   confettiColors: ['#22c55e','#facc15','#f97316','#3b82f6','#ec4899','#fff','#a78bfa'] },
-    FOUR:   { label: 'FOUR!',  sub: '✦ BOUNDARY ✦', textColor: '#3b82f6', subColor: '#93c5fd', bg: 'rgba(59,130,246,0.55)',  confettiColors: ['#3b82f6','#facc15','#22c55e','#ec4899','#fff','#a78bfa','#f97316'] },
-    WICKET: { label: 'OUT!',   sub: '✦ WICKET ✦',   textColor: '#ef4444', subColor: '#fca5a5', bg: 'rgba(220,38,38,0.6)',    confettiColors: [] },
-    WIDE:   { label: 'WIDE',   sub: '✦ +1 EXTRA ✦', textColor: '#f59e0b', subColor: '#fde68a', bg: 'rgba(245,158,11,0.45)', confettiColors: [] },
+    SIX:    { label: 'SIX!',   sub: 'Maximum',  textColor: '#4f8a5b', subColor: '#9ccfa7', bg: 'rgba(34,197,94,0.55)',   confettiColors: ['#4f8a5b','#e8bc6a','#c2703c','#5b7c99','#a85f82','#fff','#b98fd0'] },
+    FOUR:   { label: 'FOUR!',  sub: 'Boundary', textColor: '#5b7c99', subColor: '#b3c9da', bg: 'rgba(59,130,246,0.55)',  confettiColors: ['#5b7c99','#e8bc6a','#4f8a5b','#a85f82','#fff','#b98fd0','#c2703c'] },
+    WICKET: { label: 'OUT!',   sub: '✦ WICKET ✦',   textColor: '#d2432e', subColor: '#e8a09a', bg: 'rgba(220,38,38,0.6)',    confettiColors: [] },
+    WIDE:   { label: 'WIDE',   sub: 'One extra', textColor: '#d9a441', subColor: '#f2d9a2', bg: 'rgba(245,158,11,0.45)', confettiColors: [] },
   }[event!];
 
   if (!cfg) return null;
@@ -330,7 +330,7 @@ const s = StyleSheet.create({
   },
   wideArrow: {
     fontSize: 22,
-    color: '#fde68a',
+    color: '#f2d9a2',
     textShadowColor: 'rgba(0,0,0,0.7)',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 6,

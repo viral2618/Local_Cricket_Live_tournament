@@ -1,30 +1,40 @@
 'use client';
+
 import { useEffect, useRef, useState } from 'react';
 import { useAuthStore } from '@/store/authStore';
+import { Icon } from '@/components/Icon';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 
-const COLORS = ['#22c55e','#3b82f6','#f59e0b','#ec4899','#8b5cf6','#06b6d4','#f97316'];
+/* Same muted team palette as the avatars, so a person's colour is stable
+   everywhere they appear. */
+const COLORS = ['#4f8a5b', '#5b7c99', '#d9a441', '#a85f82', '#7a4e8c', '#4f8c93', '#c2703c'];
+
 function userColor(name: string) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
   return COLORS[Math.abs(hash) % COLORS.length];
 }
-function avatar(name: string) { return name.slice(0, 1).toUpperCase(); }
+
+const MAX = 200;
 
 interface Props {
   messages: ChatMessage[];
   connected: boolean;
   onSend: (message: string, username: string) => void;
+  /** set false when the parent already draws the header */
+  showHeader?: boolean;
 }
 
-export default function LiveChat({ messages, connected, onSend }: Props) {
+export default function LiveChat({ messages, connected, onSend, showHeader = true }: Props) {
   const { user } = useAuthStore();
   const [input, setInput] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevCountRef = useRef(0);
 
-  // Only scroll on new messages, not on initial history load
+  const me = user?.email?.split('@')[0] || 'Guest';
+
+  /* scroll only on new messages, never on the initial history load */
   useEffect(() => {
     if (messages.length > prevCountRef.current) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -34,62 +44,77 @@ export default function LiveChat({ messages, connected, onSend }: Props) {
 
   function sendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!input.trim()) return;
-    onSend(input.trim(), user?.email?.split('@')[0] || 'Guest');
+    const text = input.trim();
+    if (!text) return;
+    onSend(text, me);
     setInput('');
     inputRef.current?.focus();
   }
 
+  const nearLimit = input.length > MAX * 0.9;
+
   return (
-    <div className="flex flex-col h-full min-h-[300px] bg-[#111118] border border-white/8 rounded-2xl overflow-hidden">
+    <div className="flex flex-col h-full min-h-[300px] bg-[var(--gc-surface)] overflow-hidden">
 
-      {/* Header */}
-      <div className="px-4 py-3 border-b border-white/8 flex items-center justify-between bg-white/3">
-        <div className="flex items-center gap-2">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <span className="text-white text-sm font-semibold">Live Chat</span>
+      {showHeader && (
+        <div className="px-4 h-[46px] border-b border-[var(--gc-border)] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2">
+            <Icon name="users" size={16} className="text-[var(--gc-text-2)]" />
+            <span className="text-[13.5px] font-semibold text-[var(--gc-text)]">Live chat</span>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--gc-text-3)]">
+            <i className={`w-[7px] h-[7px] rounded-full ${connected ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-text-3)]'}`} />
+            {connected ? 'Connected' : 'Connecting'}
+          </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className={`w-1.5 h-1.5 rounded-full ${connected ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
-          <span className="text-zinc-500 text-xs">{connected ? 'Connected' : 'Connecting...'}</span>
-        </div>
-      </div>
+      )}
 
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-1 scrollbar-thin">
+      {/* messages */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-1">
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
-            <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52525b" strokeWidth="1.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            </div>
-            <p className="text-zinc-600 text-xs">Koi message nahi abhi<br/>Pehle message karo! 🏏</p>
+            <span className="w-12 h-12 rounded-[10px] grid place-items-center bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[var(--gc-text-3)]">
+              <Icon name="users" size={22} />
+            </span>
+            <p className="text-[13px] text-[var(--gc-text-3)] leading-[1.5]">
+              No messages yet.<br />Be the first to say something.
+            </p>
           </div>
         )}
+
         {messages.map((msg, i) => {
           const color = userColor(msg.username);
-          const isMe = msg.username === (user?.email?.split('@')[0] || 'Guest');
+          const isMe = msg.username === me;
+          /* grouped avatars: consecutive messages from one person share an avatar */
           const showAvatar = i === 0 || messages[i - 1].username !== msg.username;
+
           return (
             <div key={msg.id} className={`flex items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
               {showAvatar ? (
-                <div
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5"
-                  style={{ backgroundColor: color + '22', color }}
+                <span
+                  className="w-7 h-7 rounded-full grid place-items-center text-[11px] font-bold shrink-0 mt-0.5 border-2 border-[var(--gc-surface)]"
+                  style={{ background: `${color}33`, color }}
+                  aria-hidden="true"
                 >
-                  {avatar(msg.username)}
-                </div>
+                  {msg.username.slice(0, 1).toUpperCase()}
+                </span>
               ) : (
-                <div className="w-7 flex-shrink-0" />
+                <span className="w-7 shrink-0" aria-hidden="true" />
               )}
-              <div className={`flex flex-col gap-0.5 max-w-[75%] ${isMe ? 'items-end' : 'items-start'}`}>
+
+              <div className={`flex flex-col gap-0.5 max-w-[78%] ${isMe ? 'items-end' : 'items-start'}`}>
                 {showAvatar && (
-                  <span className="text-xs font-semibold px-1" style={{ color }}>
+                  <span className="text-[11.5px] font-semibold px-1" style={{ color }}>
                     {isMe ? 'You' : msg.username}
                   </span>
                 )}
-                <div className={`px-3 py-2 rounded-2xl text-sm leading-snug ${
-                  isMe ? 'bg-green-500 text-white rounded-tr-sm' : 'bg-white/8 text-zinc-200 rounded-tl-sm'
-                }`}>
+                <div
+                  className={`px-3 py-2 text-[14px] leading-[1.4] border ${
+                    isMe
+                      ? 'bg-[var(--gc-brand-press)] text-[#fff8f2] border-[var(--gc-brand-press)] rounded-[12px] rounded-tr-[4px]'
+                      : 'bg-[var(--gc-raised)] text-[var(--gc-text)] border-[var(--gc-border)] rounded-[12px] rounded-tl-[4px]'
+                  }`}
+                >
                   {msg.message}
                 </div>
               </div>
@@ -99,23 +124,34 @@ export default function LiveChat({ messages, connected, onSend }: Props) {
         <div ref={bottomRef} />
       </div>
 
-      {/* Input */}
-      <form onSubmit={sendMessage} className="px-3 py-3 border-t border-white/8 flex gap-2 items-center bg-white/2">
-        <input
-          ref={inputRef}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          placeholder="Message likhoo..."
-          maxLength={200}
-          className="flex-1 bg-white/6 border border-white/10 rounded-xl px-3 py-2.5 text-white text-sm placeholder-zinc-600 outline-none focus:border-green-500/40 focus:bg-white/8 transition-all"
-        />
-        <button
-          type="submit"
-          disabled={!input.trim()}
-          className="w-10 h-10 rounded-xl bg-green-500 hover:bg-green-400 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center transition-all flex-shrink-0"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="m22 2-7 20-4-9-9-4 20-7z"/></svg>
-        </button>
+      {/* composer */}
+      <form onSubmit={sendMessage} className="px-3 py-3 border-t border-[var(--gc-border)] flex flex-col gap-1.5 shrink-0">
+        <div className="flex gap-2 items-end">
+          <input
+            ref={inputRef}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Write a message"
+            maxLength={MAX}
+            aria-label="Write a message"
+            className="flex-1 min-h-[42px] px-3 rounded-[10px] bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] text-[14.5px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"
+          />
+          <button
+            type="submit"
+            disabled={!input.trim()}
+            aria-label="Send message"
+            className="w-[42px] h-[42px] shrink-0 grid place-items-center rounded-[10px] bg-[var(--gc-brand-press)] text-[#fff8f2] disabled:bg-[var(--gc-border)] disabled:text-[var(--gc-text-3)] transition-colors"
+          >
+            <Icon name="send" size={18} />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-[var(--gc-text-3)]">
+          <span>{connected ? 'Everyone in this match can see your message' : 'Reconnecting'}</span>
+          <span className={nearLimit ? 'text-[var(--gc-ochre-ink)] tabular-nums' : 'tabular-nums'}>
+            {input.length}/{MAX}
+          </span>
+        </div>
       </form>
     </div>
   );

@@ -14,7 +14,7 @@ export default function RootLayout() {
           <Stack.Screen name="index" />
           <Stack.Screen name="(auth)" />
           <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="match/[id]" options={{ headerShown: true, title: 'Live Match', headerStyle: { backgroundColor: '#0f172a' }, headerTintColor: '#fff' }} />
+          <Stack.Screen name="match/[id]" options={{ headerShown: true, title: 'Live Match', headerStyle: { backgroundColor: '#1f1b18' }, headerTintColor: '#fff' }} />
         </Stack>
       </SafeAreaProvider>
     </GestureHandlerRootView>

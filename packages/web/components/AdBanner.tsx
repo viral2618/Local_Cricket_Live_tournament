@@ -35,7 +35,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
           <div className="flex items-center gap-2">
             {ads.length > 1 && <span className="text-zinc-400 text-[10px]">{idx + 1}/{ads.length}</span>}
             <div className="flex items-center gap-1 bg-black/50 px-2 py-0.5 rounded-full">
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#a1a1aa" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#b8ac9c" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <span className="text-zinc-300 text-[10px] font-mono w-3 text-center">{timer}s</span>
             </div>
           </div>

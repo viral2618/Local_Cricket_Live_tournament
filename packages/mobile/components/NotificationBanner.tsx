@@ -20,12 +20,12 @@ interface BannerData {
 }
 
 const TEMPLATES: Record<EventType, { icon: string; bg: string; accent: string }> = {
-  six:               { icon: '💥', bg: '#2d1a00', accent: '#facc15' },
-  four:              { icon: '🔥', bg: '#001a2d', accent: '#38bdf8' },
-  wicket:            { icon: '🎯', bg: '#2d0000', accent: '#f87171' },
-  match_started:     { icon: '🏏', bg: '#002d0a', accent: '#4ade80' },
-  match_ended:       { icon: '🏆', bg: '#1a002d', accent: '#c084fc' },
-  upcoming_reminder: { icon: '⏰', bg: '#00162d', accent: '#7dd3fc' },
+  six:               { icon: '💥', bg: '#2c2419', accent: '#e8bc6a' },
+  four:              { icon: '🔥', bg: '#1a232a', accent: '#8fb8c9' },
+  wicket:            { icon: '🎯', bg: '#2b1a1a', accent: '#e07575' },
+  match_started:     { icon: '🏏', bg: '#17231b', accent: '#7fbe8c' },
+  match_ended:       { icon: '🏆', bg: '#221a2a', accent: '#c9a3dd' },
+  upcoming_reminder: { icon: '⏰', bg: '#1a232a', accent: '#a8c9d8' },
 };
 
 let bannerId = 0;

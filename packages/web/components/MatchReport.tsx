@@ -124,7 +124,7 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
         <div className="flex items-center gap-2">
-          <span className="text-lg">📋</span>
+          
           <span className="text-white font-bold text-sm">Match Report</span>
         </div>
         <button
@@ -145,7 +145,7 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
         <div>
           <h1 className="text-yellow-400 font-black text-xl leading-none">{matchTitle}</h1>
           <p className="text-zinc-500 text-xs mt-1">
-            {matchVenue && `📍 ${matchVenue} · `}{score.matchType} · {score.tossInfo || 'Toss info not available'}
+            {matchVenue && `${matchVenue} · `}{score.matchType} · {score.tossInfo || 'Toss info not available'}
           </p>
         </div>
 

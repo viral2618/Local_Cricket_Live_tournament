@@ -26,9 +26,9 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
     });
 
   const TAB_CFG: Record<string, { icon: string; activeIcon: string; label: string; activeColor: string }> = {
-    index:   { icon: 'tennisball-outline',      activeIcon: 'tennisball',      label: 'Matches', activeColor: '#22c55e' },
-    admin:   { icon: 'shield-outline',          activeIcon: 'shield',          label: 'Admin',   activeColor: '#f59e0b' },
-    profile: { icon: 'person-circle-outline',   activeIcon: 'person-circle',   label: 'Profile', activeColor: '#3b82f6' },
+    index:   { icon: 'tennisball-outline',      activeIcon: 'tennisball',      label: 'Matches', activeColor: '#4f8a5b' },
+    admin:   { icon: 'shield-outline',          activeIcon: 'shield',          label: 'Admin',   activeColor: '#d9a441' },
+    profile: { icon: 'person-circle-outline',   activeIcon: 'person-circle',   label: 'Profile', activeColor: '#5b7c99' },
   };
 
   return (
@@ -69,7 +69,7 @@ function CustomTabBar({ state, descriptors, navigation }: any) {
                 <Ionicons
                   name={(isFocused ? cfg.activeIcon : cfg.icon) as any}
                   size={22}
-                  color={isFocused ? cfg.activeColor : '#334155'}
+                  color={isFocused ? cfg.activeColor : '#4c4239'}
                 />
                 {/* Active dot */}
                 {isFocused && (
@@ -154,7 +154,7 @@ const s = StyleSheet.create({
   tabLabel: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#334155',
+    color: '#4c4239',
     letterSpacing: 0.2,
   },
 });

@@ -26,7 +26,7 @@ router.get('/yt-proxy', async (req, res) => {
   }
 });
 
-// GET /api/streams/health?url=...  — stream live hai ya nahi
+// GET /api/streams/health?url=...  — whether the stream is live
 router.get('/health', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
@@ -82,7 +82,7 @@ router.get('/proxy', (req, res) => {
     else res.end();
   });
 
-  // Client disconnect hone pe upstream bhi band karo
+  // Close the upstream when the client disconnects
   req.on('close', () => upstream.destroy());
 });
 

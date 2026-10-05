@@ -41,11 +41,11 @@ function AuthCompleteInner() {
 
 export default function AuthCompletePage() {
   return (
-    <div className="min-h-screen bg-[#0a0a0f] flex items-center justify-center p-6">
+    <div className="min-h-screen bg-[#151210] flex items-center justify-center p-6">
       <div className="w-full max-w-md flex flex-col gap-6 items-center">
         <div className="flex items-center gap-3">
           <CricketLogo size={44} />
-          <span className="text-white font-bold text-xl tracking-tight">CricketLive</span>
+          <span className="text-white font-bold text-xl tracking-tight">Gullycast</span>
         </div>
         <Suspense fallback={
           <div className="bg-white/5 border border-white/[0.08] rounded-2xl p-8 flex flex-col gap-4 text-center w-full">

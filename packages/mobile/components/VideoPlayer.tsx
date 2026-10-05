@@ -148,7 +148,7 @@ function YouTubePlayer({ url }: { url: string }) {
           startInLoadingState
           renderLoading={() => (
             <View style={[StyleSheet.absoluteFill, s.center]}>
-              <ActivityIndicator color="#ef4444" size="large" />
+              <ActivityIndicator color="#d2432e" size="large" />
               <Text style={s.statusText}>Loading stream...</Text>
             </View>
           )}
@@ -183,12 +183,12 @@ export default function VideoPlayer({ streams, matchId }: Props) {
     <View style={s.wrapper}>
       {!rawUrl ? (
         <View style={s.center}>
-          <Ionicons name="videocam-off-outline" size={28} color="#334155" />
+          <Ionicons name="videocam-off-outline" size={28} color="#4c4239" />
           <Text style={s.statusText}>No stream available</Text>
         </View>
       ) : error ? (
         <View style={s.center}>
-          <Ionicons name="alert-circle-outline" size={32} color="#ef4444" />
+          <Ionicons name="alert-circle-outline" size={32} color="#d2432e" />
           <Text style={s.statusText}>Stream unavailable</Text>
           <TouchableOpacity style={s.retryBtn} onPress={() => setError(null)}>
             <Text style={s.retryText}>Retry</Text>
@@ -222,7 +222,7 @@ export default function VideoPlayer({ streams, matchId }: Props) {
                 onPress={() => { setActiveCam(stream.key); setError(null); }}
                 style={[s.camBtn, activeCam === stream.key && s.camBtnActive]}
               >
-                <Ionicons name="videocam" size={11} color={activeCam === stream.key ? '#fff' : '#64748b'} />
+                <Ionicons name="videocam" size={11} color={activeCam === stream.key ? '#fff' : '#8b8073'} />
                 <Text style={[s.camText, activeCam === stream.key && s.camTextActive]}>{stream.label}</Text>
                 {activeCam === stream.key && <View style={s.camDot} />}
               </TouchableOpacity>
@@ -242,17 +242,17 @@ const s = StyleSheet.create({
   ytShift: { position: 'absolute', top: -HEADER_H, left: -STRETCH, right: -STRETCH, bottom: -HEADER_H },
   overlayLayer: { ...StyleSheet.absoluteFillObject, zIndex: 20 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
-  statusText: { color: '#64748b', fontSize: 13 },
+  statusText: { color: '#8b8073', fontSize: 13 },
   retryBtn: { marginTop: 4, paddingHorizontal: 20, paddingVertical: 8, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 20 },
   retryText: { color: '#fff', fontSize: 13, fontWeight: '600' },
   badge: { position: 'absolute', top: 10, left: 10, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 20, zIndex: 25 },
-  badgeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#ef4444' },
-  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#ef4444' },
+  badgeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#d2432e' },
+  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 1, color: '#d2432e' },
   camBar: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'rgba(0,0,0,0.80)', zIndex: 25 },
   camScroll: { flexDirection: 'row', paddingHorizontal: 8, paddingVertical: 6, gap: 6 },
   camBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 20, backgroundColor: 'rgba(255,255,255,0.08)' },
   camBtnActive: { backgroundColor: 'rgba(255,255,255,0.20)' },
-  camText: { color: '#64748b', fontSize: 11, fontWeight: '700' },
+  camText: { color: '#8b8073', fontSize: 11, fontWeight: '700' },
   camTextActive: { color: '#fff' },
-  camDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#ef4444' },
+  camDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: '#d2432e' },
 });

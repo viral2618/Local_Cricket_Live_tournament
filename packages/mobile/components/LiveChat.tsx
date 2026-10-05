@@ -9,7 +9,7 @@ import { useAuthStore } from '@/store/authStore';
 
 interface ChatMsg { id: string; username: string; message: string; created_at?: string; }
 
-const COLORS = ['#22c55e', '#3b82f6', '#f59e0b', '#ec4899', '#8b5cf6', '#06b6d4', '#f97316'];
+const COLORS = ['#4f8a5b', '#5b7c99', '#d9a441', '#a85f82', '#7a4e8c', '#4f8c93', '#c2703c'];
 function userColor(name: string) {
   let h = 0;
   for (let i = 0; i < name.length; i++) h = name.charCodeAt(i) + ((h << 5) - h);
@@ -148,11 +148,11 @@ export default function LiveChat({ matchId }: { matchId: string }) {
       {/* Header */}
       <View style={s.header}>
         <View style={s.headerLeft}>
-          <Ionicons name="chatbubble" size={14} color="#22c55e" />
+          <Ionicons name="chatbubble" size={14} color="#4f8a5b" />
           <Text style={s.headerTitle}>Live Chat</Text>
         </View>
         <View style={s.statusRow}>
-          <View style={[s.statusDot, { backgroundColor: connected ? '#22c55e' : '#52525b' }]} />
+          <View style={[s.statusDot, { backgroundColor: connected ? '#4f8a5b' : '#6e6354' }]} />
           <Text style={s.statusText}>{connected ? 'Connected' : 'Connecting...'}</Text>
         </View>
       </View>
@@ -170,7 +170,7 @@ export default function LiveChat({ matchId }: { matchId: string }) {
         ListFooterComponent={
           loadingMore ? (
             <View style={s.loadingRow}>
-              <ActivityIndicator size="small" color="#52525b" />
+              <ActivityIndicator size="small" color="#6e6354" />
             </View>
           ) : hasMore ? (
             <TouchableOpacity style={s.loadMoreBtn} onPress={loadMore}>
@@ -183,10 +183,10 @@ export default function LiveChat({ matchId }: { matchId: string }) {
         ListEmptyComponent={
           <View style={s.empty}>
             <View style={s.emptyIcon}>
-              <Ionicons name="chatbubble-outline" size={22} color="#3f3f46" />
+              <Ionicons name="chatbubble-outline" size={22} color="#4c4239" />
             </View>
-            <Text style={s.emptyTitle}>Koi message nahi abhi</Text>
-            <Text style={s.emptySub}>Pehle message karo! 🏏</Text>
+            <Text style={s.emptyTitle}>No messages yet</Text>
+            <Text style={s.emptySub}>Say hello to the crowd</Text>
           </View>
         }
         style={s.list}
@@ -198,8 +198,8 @@ export default function LiveChat({ matchId }: { matchId: string }) {
           style={s.input}
           value={text}
           onChangeText={setText}
-          placeholder="Message likhoo..."
-          placeholderTextColor="#52525b"
+          placeholder="Write a message..."
+          placeholderTextColor="#6e6354"
           onSubmitEditing={send}
           returnKeyType="send"
           maxLength={200}
@@ -209,7 +209,7 @@ export default function LiveChat({ matchId }: { matchId: string }) {
           onPress={send}
           disabled={!text.trim()}
         >
-          <Ionicons name="send" size={15} color={text.trim() ? '#0f172a' : '#52525b'} />
+          <Ionicons name="send" size={15} color={text.trim() ? '#1f1b18' : '#6e6354'} />
         </TouchableOpacity>
       </View>
     </KeyboardAvoidingView>
@@ -217,7 +217,7 @@ export default function LiveChat({ matchId }: { matchId: string }) {
 }
 
 const s = StyleSheet.create({
-  container:      { flex: 1, backgroundColor: '#111118' },
+  container:      { flex: 1, backgroundColor: '#1f1b18' },
 
   // Header
   header:         { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.03)' },
@@ -225,7 +225,7 @@ const s = StyleSheet.create({
   headerTitle:    { color: '#fff', fontSize: 13, fontWeight: '600' },
   statusRow:      { flexDirection: 'row', alignItems: 'center', gap: 5 },
   statusDot:      { width: 6, height: 6, borderRadius: 3 },
-  statusText:     { color: '#71717a', fontSize: 11 },
+  statusText:     { color: '#8b8073', fontSize: 11 },
 
   // List
   list:           { flex: 1 },
@@ -235,14 +235,14 @@ const s = StyleSheet.create({
   // Empty
   empty:          { flex: 1, alignItems: 'center', justifyContent: 'center', paddingTop: 80, gap: 10 },
   emptyIcon:      { width: 48, height: 48, borderRadius: 24, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' },
-  emptyTitle:     { color: '#52525b', fontSize: 13, fontWeight: '600' },
-  emptySub:       { color: '#3f3f46', fontSize: 12 },
+  emptyTitle:     { color: '#6e6354', fontSize: 13, fontWeight: '600' },
+  emptySub:       { color: '#4c4239', fontSize: 12 },
 
   // Load more
   loadingRow:     { alignItems: 'center', paddingVertical: 12 },
   loadMoreBtn:    { alignItems: 'center', paddingVertical: 10 },
-  loadMoreText:   { color: '#52525b', fontSize: 11 },
-  startText:      { color: '#3f3f46', fontSize: 11, textAlign: 'center', paddingVertical: 10 },
+  loadMoreText:   { color: '#6e6354', fontSize: 11 },
+  startText:      { color: '#4c4239', fontSize: 11, textAlign: 'center', paddingVertical: 10 },
 
   // Message row
   row:            { flexDirection: 'row', alignItems: 'flex-end', gap: 8, marginVertical: 1 },
@@ -256,19 +256,19 @@ const s = StyleSheet.create({
   // Bubble
   bubbleGroup:    { maxWidth: '75%', gap: 2, alignItems: 'flex-start' },
   bubbleGroupMe:  { alignItems: 'flex-end' },
-  username:       { fontSize: 11, fontWeight: '600', paddingHorizontal: 4, color: '#71717a' },
+  username:       { fontSize: 11, fontWeight: '600', paddingHorizontal: 4, color: '#8b8073' },
   usernameMe:     { textAlign: 'right' },
   bubble:         { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 18 },
-  bubbleMe:       { backgroundColor: '#22c55e', borderBottomRightRadius: 4 },
+  bubbleMe:       { backgroundColor: '#4f8a5b', borderBottomRightRadius: 4 },
   bubbleThem:     { backgroundColor: 'rgba(255,255,255,0.08)', borderBottomLeftRadius: 4 },
   bubbleMeTop:    { borderTopRightRadius: 18 },
   bubbleThemTop:  { borderTopLeftRadius: 18 },
-  msgText:        { color: '#e4e4e7', fontSize: 13, lineHeight: 19 },
+  msgText:        { color: '#f3ece0', fontSize: 13, lineHeight: 19 },
   msgTextMe:      { color: '#fff' },
 
   // Input
   inputRow:       { flexDirection: 'row', paddingHorizontal: 12, paddingVertical: 10, gap: 8, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.02)', alignItems: 'center' },
   input:          { flex: 1, backgroundColor: 'rgba(255,255,255,0.06)', color: '#fff', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, fontSize: 13, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' },
-  sendBtn:        { width: 40, height: 40, borderRadius: 12, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center' },
+  sendBtn:        { width: 40, height: 40, borderRadius: 12, backgroundColor: '#4f8a5b', alignItems: 'center', justifyContent: 'center' },
   sendBtnOff:     { backgroundColor: 'rgba(255,255,255,0.06)' },
 });

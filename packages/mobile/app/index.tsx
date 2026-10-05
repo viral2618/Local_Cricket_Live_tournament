@@ -45,7 +45,7 @@ export default function OnboardingScreen() {
       <StatusBar barStyle="light-content" backgroundColor="#0a0a0a" translucent />
 
       {/* Background gradient */}
-      <LinearGradient colors={['#0a0a0a', '#1a0a0a', '#0a0a0a']} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={['#0a0a0a', '#1e1817', '#0a0a0a']} style={StyleSheet.absoluteFill} />
 
       {/* Cricket player silhouette area - dark overlay with gradient */}
       <View style={s.playerArea}>
@@ -130,7 +130,7 @@ const s = StyleSheet.create({
     width: 300,
     height: 300,
     borderRadius: 150,
-    backgroundColor: '#dc2626',
+    backgroundColor: '#b23a27',
     opacity: 0.08,
   },
   topContent: {
@@ -142,7 +142,7 @@ const s = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#dc2626',
+    backgroundColor: '#b23a27',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 20,
@@ -185,7 +185,7 @@ const s = StyleSheet.create({
   continueBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#e8f542',
+    backgroundColor: '#d9a441',
     borderRadius: 50,
     paddingVertical: 16,
     paddingHorizontal: 8,

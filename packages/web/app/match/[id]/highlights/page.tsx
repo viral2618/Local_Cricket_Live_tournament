@@ -71,7 +71,7 @@ export default function HighlightsPage() {
   const reelClips = highlights.filter(h => h.ytVideoId);
 
   return (
-    <div className="min-h-screen bg-[#08080f] text-white flex flex-col">
+    <div className="min-h-screen bg-[#151210] text-white flex flex-col">
 
       <HighlightsNavbar
         matchId={id}
@@ -105,13 +105,13 @@ export default function HighlightsPage() {
             <div className="px-4 py-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-xl bg-green-500/15 border border-green-500/20 flex items-center justify-center flex-shrink-0">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="2.5">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4f8a5b" strokeWidth="2.5">
                     <polyline points="20 6 9 17 4 12"/>
                   </svg>
                 </div>
                 <div>
                   <p className="text-white font-bold text-sm leading-tight">Match Khatam Hua</p>
-                  <p className="text-zinc-500 text-xs mt-0.5">Full scorecard aur summary dekho</p>
+                  <p className="text-zinc-500 text-xs mt-0.5">Full scorecard and summary</p>
                 </div>
               </div>
               <button
@@ -164,7 +164,7 @@ export default function HighlightsPage() {
           <button
             onClick={() => setShowReel(true)}
             className="w-full flex items-center justify-center gap-2.5 py-3.5 rounded-2xl font-bold text-sm transition-all hover:scale-[1.01] active:scale-[0.99]"
-            style={{ background: 'linear-gradient(135deg, #eab308 0%, #ca8a04 100%)', boxShadow: '0 4px 20px rgba(234,179,8,0.25)' }}
+            style={{ background: 'linear-gradient(135deg, #c9992f 0%, #a0742a 100%)', boxShadow: '0 4px 20px rgba(234,179,8,0.25)' }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             <span className="text-black font-black">Watch Highlight Reel ({reelClips.length} clips)</span>

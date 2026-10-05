@@ -59,7 +59,7 @@ router.post('/compile', async (req: Request, res: Response) => {
 
   const validClips = clips.filter((c) => c.ytVideoId?.trim());
   if (validClips.length === 0)
-    return res.status(400).json({ error: 'No clips with YouTube video IDs. Admin ne YouTube Video ID set nahi kiya.' });
+    return res.status(400).json({ error: 'No clips with YouTube video IDs. The organiser has not set a YouTube video ID yet.' });
 
   const clip = validClips[0];
   const cacheKey = makeCacheKey(validClips, clipDuration);

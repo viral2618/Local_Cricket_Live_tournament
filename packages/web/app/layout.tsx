@@ -1,9 +1,9 @@
-import { SpeedInsights } from "@vercel/speed-insights/next";
+﻿import { SpeedInsights } from "@vercel/speed-insights/next";
 import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
 import NotificationToast from '../components/NotificationToast';
 import type { Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Barlow_Condensed, DM_Sans, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 
@@ -11,13 +11,22 @@ const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+/* Headings and scoreboard numerals: sturdy condensed display face */
+const gcDisplay = Barlow_Condensed({
+  variable: "--font-gc-display",
   subsets: ["latin"],
+  weight: ["500", "600", "700"],
+});
+
+/* Body and UI text */
+const gcBody = DM_Sans({
+  variable: "--font-gc-body",
+  subsets: ["latin"],
+  weight: ["400", "500", "700"],
 });
 
 const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+  variable: "--font-gc-mono",
   subsets: ["latin"],
 });
 
@@ -38,13 +47,13 @@ export const metadata: Metadata = {
     type: 'website',
     url: BASE_URL,
     siteName: 'Gullycast',
-    title: 'Gullycast — Watch Cricket Live & Free',
+    title: 'Gullycast â€” Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
     images: [{ url: '/gullycast-logo.svg', width: 400, height: 120, alt: 'Gullycast' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Gullycast — Watch Cricket Live & Free',
+    title: 'Gullycast â€” Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
     images: ['/gullycast-logo.svg'],
   },
@@ -69,7 +78,7 @@ const jsonLd = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#0D1B2A',
+  themeColor: '#151210',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
@@ -84,7 +93,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} h-full antialiased`}
     >
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
