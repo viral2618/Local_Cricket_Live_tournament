@@ -49,12 +49,12 @@ export default function MatchScreen() {
 
   return (
     <View style={s.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#0f172a" />
+      <StatusBar barStyle="light-content" backgroundColor="#1f1b18" />
 
       {/* Custom header */}
       <View style={s.topBar}>
         <TouchableOpacity onPress={() => router.back()} style={s.backBtn}>
-          <Ionicons name="arrow-back" size={20} color="#f8fafc" />
+          <Ionicons name="arrow-back" size={20} color="#f3ece0" />
         </TouchableOpacity>
         <View style={s.topBarCenter}>
           <Text style={s.topBarTitle} numberOfLines={1}>
@@ -66,7 +66,7 @@ export default function MatchScreen() {
           </Text>
           {match?.venue ? (
             <View style={s.venueRow}>
-              <Ionicons name="location-outline" size={11} color="#64748b" />
+              <Ionicons name="location-outline" size={11} color="#8b8073" />
               <Text style={s.topBarSub} numberOfLines={1}>{match.venue}</Text>
             </View>
           ) : null}
@@ -82,7 +82,7 @@ export default function MatchScreen() {
       {/* Video player */}
       <View style={s.videoWrap}>
         {streamLoading
-          ? <View style={s.videoPlaceholder}><ActivityIndicator color="#22c55e" /></View>
+          ? <View style={s.videoPlaceholder}><ActivityIndicator color="#4f8a5b" /></View>
           : <VideoPlayer streams={streams} matchId={id} />
         }
       </View>
@@ -91,7 +91,7 @@ export default function MatchScreen() {
       <View style={s.viewerBar}>
         <View style={s.viewerLeft}>
           <View style={s.viewerDot} />
-          <Ionicons name="eye-outline" size={13} color="#94a3b8" />
+          <Ionicons name="eye-outline" size={13} color="#b8ac9c" />
           <Text style={s.viewerText}>{viewers} watching</Text>
         </View>
         {score && (
@@ -125,7 +125,7 @@ export default function MatchScreen() {
             ? <ScoreCard score={score} />
             : (
               <View style={s.noScore}>
-                <Ionicons name="time-outline" size={40} color="#334155" />
+                <Ionicons name="time-outline" size={40} color="#4c4239" />
                 <Text style={s.noScoreTitle}>Waiting for live score</Text>
                 <Text style={s.noScoreSub}>Score will appear once the match starts</Text>
               </View>
@@ -142,31 +142,31 @@ export default function MatchScreen() {
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0f172a' },
+  container: { flex: 1, backgroundColor: '#1f1b18' },
   topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
-  backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#1e293b', alignItems: 'center', justifyContent: 'center' },
+  backBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#3a332d', alignItems: 'center', justifyContent: 'center' },
   topBarCenter: { flex: 1 },
-  topBarTitle: { color: '#f8fafc', fontSize: 15, fontWeight: '700' },
+  topBarTitle: { color: '#f3ece0', fontSize: 15, fontWeight: '700' },
   venueRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 1 },
-  topBarSub: { color: '#64748b', fontSize: 11 },
-  liveTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#dc2626', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, gap: 4 },
+  topBarSub: { color: '#8b8073', fontSize: 11 },
+  liveTag: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#b23a27', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, gap: 4 },
   liveDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#fff' },
   liveTagText: { color: '#fff', fontSize: 10, fontWeight: '800', letterSpacing: 1 },
   videoWrap: { width: '100%' },
-  videoPlaceholder: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#0a0f1a', alignItems: 'center', justifyContent: 'center' },
+  videoPlaceholder: { width: '100%', aspectRatio: 16 / 9, backgroundColor: '#1a1613', alignItems: 'center', justifyContent: 'center' },
   viewerBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 8 },
   viewerLeft: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  viewerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#dc2626' },
-  viewerText: { color: '#94a3b8', fontSize: 12 },
-  miniScore: { color: '#22c55e', fontSize: 12, fontWeight: '700' },
-  tabRow: { flexDirection: 'row', marginHorizontal: 0, marginBottom: 4, backgroundColor: '#0f172a', borderBottomWidth: 1, borderBottomColor: '#1e293b', paddingHorizontal: 12 },
+  viewerDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#b23a27' },
+  viewerText: { color: '#b8ac9c', fontSize: 12 },
+  miniScore: { color: '#4f8a5b', fontSize: 12, fontWeight: '700' },
+  tabRow: { flexDirection: 'row', marginHorizontal: 0, marginBottom: 4, backgroundColor: '#1f1b18', borderBottomWidth: 1, borderBottomColor: '#3a332d', paddingHorizontal: 12 },
   tabBtn: { paddingVertical: 12, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center' },
-  tabBtnActive: { borderBottomWidth: 2, borderBottomColor: '#e8f542' },
-  tabText: { color: '#64748b', fontSize: 13, fontWeight: '600' },
-  tabTextActive: { color: '#f8fafc', fontWeight: '800' },
+  tabBtnActive: { borderBottomWidth: 2, borderBottomColor: '#d9a441' },
+  tabText: { color: '#8b8073', fontSize: 13, fontWeight: '600' },
+  tabTextActive: { color: '#f3ece0', fontWeight: '800' },
   scroll: { flex: 1 },
   chatWrap: { flex: 1 },
-  noScore: { margin: 16, backgroundColor: '#1e293b', borderRadius: 16, padding: 32, alignItems: 'center', gap: 8 },
-  noScoreTitle: { color: '#f8fafc', fontSize: 16, fontWeight: '700' },
-  noScoreSub: { color: '#64748b', fontSize: 13, textAlign: 'center' },
+  noScore: { margin: 16, backgroundColor: '#3a332d', borderRadius: 16, padding: 32, alignItems: 'center', gap: 8 },
+  noScoreTitle: { color: '#f3ece0', fontSize: 16, fontWeight: '700' },
+  noScoreSub: { color: '#8b8073', fontSize: 13, textAlign: 'center' },
 });

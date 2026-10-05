@@ -1,161 +1,179 @@
 'use client';
+
 import { useLiveScore } from '@/hooks/useLiveScore';
+import { Icon } from './Icon';
+import { BallChip } from './Ui';
 
-const BALL_COLORS: Record<string, string> = {
-  '0': 'bg-zinc-700 text-zinc-300',
-  '1': 'bg-zinc-600 text-white',
-  '2': 'bg-zinc-600 text-white',
-  '3': 'bg-zinc-600 text-white',
-  '4': 'bg-blue-500 text-white',
-  '6': 'bg-green-500 text-white',
-  'W': 'bg-red-500 text-white',
-  'WD': 'bg-yellow-500 text-black',
-  'NB': 'bg-orange-500 text-white',
-};
+/* The score strip that sits directly under the player. Three blocks:
+   where the score stands, who is at the crease, and what the bowler has
+   taken. Rates and the target line sit on the right. Nothing repeats. */
 
-interface Props { matchId: string; }
+function Divider() {
+  return <span className="w-px self-stretch bg-[var(--gc-border)] shrink-0" aria-hidden="true" />;
+}
 
-export default function ScoreBar({ matchId }: Props) {
+function Block({ label, children, className = '' }: {
+  label: string; children: React.ReactNode; className?: string;
+}) {
+  return (
+    <div className={`flex flex-col gap-0.5 min-w-0 ${className}`}>
+      <span className="gc-label text-[10px] uppercase tracking-[.1em] text-[var(--gc-text-3)]">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+export default function ScoreBar({ matchId }: { matchId: string }) {
   const score = useLiveScore(matchId);
   if (!score) return null;
 
   const oversLeft = score.totalOvers - score.overs;
-  const runsNeeded = score.target ? score.target - score.runs : null;
-  const chaseWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
+  const ballsLeft = Math.max(0, Math.round(oversLeft * 6));
+  const target = score.target ?? null;
+  const runsNeeded = target !== null ? target - score.runs : null;
+  const chaseWon = score.inning === 2 && target !== null && score.runs >= target;
+  const defendingWon = score.inning === 2 && target !== null
+    && (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < target;
+  /* economy is derived, the socket does not send it */
+  const economy = score.bowlerOvers > 0 ? score.bowlerRuns / score.bowlerOvers : 0;
+
+  /* required rate is colour-coded, but the label always says what it is */
+  const rrrTone = score.rrr > 12 ? 'var(--gc-live-ink)'
+    : score.rrr > 9 ? 'var(--gc-ochre-ink)' : 'var(--gc-green-ink)';
 
   return (
-    <div className="w-full bg-[#0d1117] border-t border-white/8 select-none overflow-hidden">
+    <div className="w-full bg-[var(--gc-surface)] border-y border-[var(--gc-border)] select-none">
 
-      {/* Main Score Row */}
-      <div className="flex items-center px-3 sm:px-4 py-2.5 gap-2 sm:gap-3 flex-wrap">
+      {/* ── row 1: the score, who is in, who is bowling ── */}
+      <div className="flex items-stretch gap-3 sm:gap-4 px-3 sm:px-5 py-3 overflow-x-auto no-scrollbar">
 
-        {/* Batting Team + Score */}
-        <div className="flex items-center gap-3 flex-shrink-0">
-          <div className="flex flex-col">
-            <span className="text-white font-bold text-base sm:text-lg leading-none tabular-nums">
-              <span className="hidden xs:inline">{score.battingTeam} </span>
-              <span className="text-zinc-400 font-normal text-sm sm:text-base">
-                {score.runs}/{score.wickets}
-              </span>
-            </span>
-            <span className="text-zinc-500 text-[10px] sm:text-xs">
-              ({score.overs}/{score.totalOvers} ov) · {score.matchType}
-            </span>
-          </div>
-        </div>
-
-        <div className="w-px h-8 bg-white/10 flex-shrink-0" />
-
-        {/* Target / Need */}
-        {score.target && runsNeeded !== null && !chaseWon && runsNeeded > 0 && (
-          <>
-            <div className="flex flex-col flex-shrink-0">
-              <span className="text-yellow-400 font-semibold text-sm leading-none">
-                Need {runsNeeded} off {Math.round(oversLeft * 6)} balls
-              </span>
-              <span className="text-zinc-500 text-xs">Target: {score.target}</span>
-            </div>
-            <div className="w-px h-8 bg-white/10 flex-shrink-0" />
-          </>
-        )}
-        {chaseWon && (
-          <>
-            <div className="flex flex-col flex-shrink-0">
-              <span className="text-green-400 font-bold text-sm leading-none">
-                🏆 {score.battingTeam} won!
-              </span>
-              <span className="text-zinc-500 text-xs">by {10 - score.wickets} wickets</span>
-            </div>
-            <div className="w-px h-8 bg-white/10 flex-shrink-0" />
-          </>
-        )}
-
-        {/* Batsmen */}
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
-          <div className="flex flex-col">
-            <span className="text-white text-xs sm:text-sm font-semibold leading-none">
-              🏏 {score.batter1Name}
-              <span className="text-green-400 ml-1">{score.batter1Runs}*</span>
-              <span className="text-zinc-500 text-[10px] sm:text-xs ml-1">({score.batter1Balls})</span>
-            </span>
-            <span className="text-zinc-600 text-[10px] sm:text-xs">
-              {score.batter1Fours}×4 · {score.batter1Sixes}×6
-            </span>
-          </div>
-          <div className="flex flex-col hidden xs:flex">
-            <span className="text-zinc-300 text-xs sm:text-sm leading-none">
-              {score.batter2Name}
-              <span className="text-zinc-400 ml-1">{score.batter2Runs}</span>
-              <span className="text-zinc-500 text-[10px] sm:text-xs ml-1">({score.batter2Balls})</span>
-            </span>
-            <span className="text-zinc-600 text-[10px] sm:text-xs">
-              {score.batter2Fours}×4 · {score.batter2Sixes}×6
-            </span>
-          </div>
-        </div>
-
-        <div className="w-px h-8 bg-white/10 flex-shrink-0 hidden md:block" />
-
-        {/* Bowler */}
-        <div className="flex-col hidden md:flex flex-shrink-0">
-          <span className="text-zinc-300 text-sm leading-none">
-            🎯 {score.bowlerName}
+        {/* score */}
+        <div className="flex items-baseline gap-2 shrink-0">
+          <span
+            className="text-[30px] leading-none text-[var(--gc-text)]"
+            style={{
+              fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
+              fontWeight: 700, fontVariantNumeric: 'tabular-nums', letterSpacing: '.01em',
+            }}
+          >
+            {score.runs}/{score.wickets}
           </span>
-          <span className="text-zinc-500 text-xs">
-            {score.bowlerOvers} ov · {score.bowlerRuns} runs · {score.bowlerWickets}W
-          </span>
+          <div className="flex flex-col gap-0.5">
+            <span className="text-[12px] text-[var(--gc-text-2)] truncate max-w-[140px]">{score.battingTeam}</span>
+            <span className="text-[11px] text-[var(--gc-text-3)] tabular-nums">
+              {score.overs} of {score.totalOvers} ov
+            </span>
+          </div>
         </div>
 
-        <div className="w-px h-8 bg-white/10 flex-shrink-0 hidden lg:block" />
+        <Divider />
 
-        {/* Last 6 balls */}
-        {score.lastBalls.length > 0 && (
-          <div className="flex items-center gap-1.5 flex-shrink-0 hidden lg:flex">
-            <span className="text-zinc-600 text-xs mr-1">Last:</span>
-            {score.lastBalls.slice(-6).map((ball, i) => (
-              <span
-                key={i}
-                className={`w-6 h-6 rounded-full text-[10px] font-bold flex items-center justify-center ${BALL_COLORS[ball] || 'bg-zinc-700 text-white'}`}
-              >
-                {ball}
-              </span>
-            ))}
-          </div>
-        )}
+        {/* target line, or the result */}
+        {chaseWon ? (
+          <Block label="Result" className="shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--gc-green-ink)]">
+              <Icon name="trophy" size={15} />
+              {score.battingTeam} won by {10 - score.wickets} wickets
+            </span>
+          </Block>
+        ) : defendingWon ? (
+          <Block label="Result" className="shrink-0">
+            <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[var(--gc-green-ink)]">
+              <Icon name="trophy" size={15} />
+              {score.bowlingTeam} won by {target - score.runs - 1} runs
+            </span>
+          </Block>
+        ) : runsNeeded !== null && runsNeeded > 0 ? (
+          <Block label={score.inning === 2 ? 'Chasing' : 'Target'} className="shrink-0">
+            <span className="text-[14px] font-semibold text-[var(--gc-ochre-ink)]">
+              Need {runsNeeded} off {ballsLeft}
+            </span>
+            <span className="text-[11px] text-[var(--gc-text-3)]">target {target}</span>
+          </Block>
+        ) : null}
 
-        {/* CRR / RRR */}
-        <div className="ml-auto flex items-center gap-2 sm:gap-3 flex-shrink-0">
-          <div className="flex flex-col items-end">
-            <span className="text-zinc-400 text-[10px] sm:text-xs">CRR</span>
-            <span className="text-white font-bold text-xs sm:text-sm tabular-nums">{score.crr.toFixed(2)}</span>
+        <Divider />
+
+        {/* batters */}
+        <Block label="At the crease" className="shrink-0">
+          <div className="flex items-center gap-3">
+            {[1, 2].map((n) => {
+              const name = n === 1 ? score.batter1Name : score.batter2Name;
+              if (!name) return null;
+              const runs = n === 1 ? score.batter1Runs : score.batter2Runs;
+              const balls = n === 1 ? score.batter1Balls : score.batter2Balls;
+              const fours = n === 1 ? score.batter1Fours : score.batter2Fours;
+              const sixes = n === 1 ? score.batter1Sixes : score.batter2Sixes;
+              const onStrike = n === 1;
+              return (
+                <span key={n} className="inline-flex items-baseline gap-1.5">
+                  <span className="text-[13.5px] font-semibold text-[var(--gc-text)]">
+                    {name}
+                    {onStrike && <span className="ml-1 inline-block w-[6px] h-[6px] rounded-full align-middle" style={{ background: 'var(--gc-ochre)' }} title="On strike" />}
+                  </span>
+                  <span className="text-[13px] text-[var(--gc-text)] tabular-nums">{runs}</span>
+                  <span className="text-[11px] text-[var(--gc-text-3)] tabular-nums">({balls})</span>
+                  <span className="text-[11px] text-[var(--gc-text-3)] tabular-nums whitespace-nowrap">
+                    {fours}x4 {sixes}x6
+                  </span>
+                </span>
+              );
+            })}
           </div>
-          {score.rrr > 0 && (
-            <div className="flex flex-col items-end">
-              <span className="text-zinc-400 text-[10px] sm:text-xs">RRR</span>
-              <span className={`font-bold text-xs sm:text-sm tabular-nums ${score.rrr > 12 ? 'text-red-400' : score.rrr > 9 ? 'text-yellow-400' : 'text-green-400'}`}>
-                {score.rrr.toFixed(2)}
-              </span>
+        </Block>
+
+        <Divider />
+
+        {/* bowler */}
+        {score.bowlerName && (
+          <Block label="Bowling" className="shrink-0">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[13.5px] font-semibold text-[var(--gc-text)]">{score.bowlerName}</span>
+              <span className="text-[13px] text-[var(--gc-text-2)] tabular-nums">{score.bowlerWickets}/{score.bowlerRuns}</span>
             </div>
-          )}
-        </div>
+            <span className="text-[11px] text-[var(--gc-text-3)] tabular-nums">
+              {score.bowlerOvers} overs &middot; economy {economy.toFixed(2)}
+            </span>
+          </Block>
+        )}
       </div>
 
-      {/* Stats Row */}
-      <div className="flex items-center gap-3 sm:gap-4 px-3 sm:px-4 py-1.5 border-t border-white/5 bg-white/2 flex-wrap">
-        <span className="text-zinc-600 text-xs">
-          Partnership: <span className="text-zinc-400">{score.partnership} ({score.partnershipBalls})</span>
+      {/* ── row 2: this over, partnership, rates ── */}
+      <div className="flex items-center gap-3 sm:gap-5 px-3 sm:px-5 py-2 border-t border-[var(--gc-border)] bg-[var(--gc-sunken)] overflow-x-auto no-scrollbar">
+
+        {score.lastBalls.length > 0 && (
+          <>
+            <span className="gc-label text-[10px] uppercase tracking-[.1em] text-[var(--gc-text-3)] shrink-0">
+              This over
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {score.lastBalls.slice(-6).map((b, i) => (
+                <BallChip key={i} code={b} size="sm" />
+              ))}
+            </div>
+            <Divider />
+          </>
+        )}
+
+        <span className="shrink-0 text-[12px] text-[var(--gc-text-3)]">
+          Partnership{' '}
+          <span className="text-[var(--gc-text-2)] tabular-nums">{score.partnership} ({score.partnershipBalls})</span>
         </span>
-        <span className="text-zinc-600 text-xs">
-          Last 5 ov: <span className="text-zinc-400">{score.last5OversRuns} runs</span>
-        </span>
-        {score.lastWicket && (
-          <span className="text-zinc-600 text-xs">
-            Last wkt: <span className="text-red-400">{score.lastWicket}</span>
+
+        <span className="ml-auto flex items-center gap-4 shrink-0">
+          <span className="inline-flex items-baseline gap-1.5">
+            <span className="gc-label text-[10px] uppercase tracking-[.1em] text-[var(--gc-text-3)]">CRR</span>
+            <span className="text-[14px] font-semibold text-[var(--gc-text)] tabular-nums">{score.crr.toFixed(2)}</span>
           </span>
-        )}
-        {score.tossInfo && (
-          <span className="text-zinc-600 text-xs ml-auto">{score.tossInfo}</span>
-        )}
+          {score.rrr > 0 && (
+            <span className="inline-flex items-baseline gap-1.5">
+              <span className="gc-label text-[10px] uppercase tracking-[.1em] text-[var(--gc-text-3)]">RRR</span>
+              <span className="text-[14px] font-semibold tabular-nums" style={{ color: rrrTone }}>
+                {score.rrr.toFixed(2)}
+              </span>
+            </span>
+          )}
+        </span>
       </div>
     </div>
   );

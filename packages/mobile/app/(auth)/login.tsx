@@ -24,7 +24,7 @@ export default function AuthScreen() {
 
   const passwordChecks = [password.length >= 8, /[A-Z]/.test(password), /[0-9]/.test(password)];
   const strengthCount = passwordChecks.filter(Boolean).length;
-  const strengthColor = ['#ef4444', '#eab308', '#22c55e'][Math.min(strengthCount - 1, 2)] || '#334155';
+  const strengthColor = ['#d2432e', '#c9992f', '#4f8a5b'][Math.min(strengthCount - 1, 2)] || '#4c4239';
 
   function switchTab(t: Tab) { setTab(t); setMode('login'); setError(''); setInfo(''); setEmail(''); setPassword(''); }
   function switchMode(m: Mode) { setMode(m); setError(''); setInfo(''); setEmail(''); setPassword(''); }
@@ -66,13 +66,13 @@ export default function AuthScreen() {
 
   return (
     <KeyboardAvoidingView style={s.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <StatusBar barStyle="light-content" backgroundColor="#0a0a0f" />
+      <StatusBar barStyle="light-content" backgroundColor="#151210" />
       <ScrollView contentContainerStyle={s.inner} keyboardShouldPersistTaps="handled">
 
         {/* Logo */}
         <View style={s.logoRow}>
           <View style={[s.logoBox, isAdmin && s.logoBoxAdmin]}>
-            <Text style={s.logoEmoji}>{isAdmin ? '🛡' : '🏏'}</Text>
+            <Text style={s.logoEmoji}>{isAdmin ? 'ADMIN' : 'GC'}</Text>
           </View>
           <Text style={s.logoText}>Gullycast</Text>
           {isAdmin && <View style={s.adminBadge}><Text style={s.adminBadgeText}>Admin</Text></View>}
@@ -89,7 +89,7 @@ export default function AuthScreen() {
               <Ionicons
                 name={t === 'user' ? 'person-outline' : 'shield-outline'}
                 size={14}
-                color={tab === t ? (t === 'admin' ? '#0a0a0f' : '#fff') : '#71717a'}
+                color={tab === t ? (t === 'admin' ? '#151210' : '#fff') : '#8b8073'}
               />
               <Text style={[s.tabText, tab === t && (t === 'admin' ? s.tabTextAdmin : s.tabTextUser)]}>
                 {t === 'user' ? 'User' : 'Admin'}
@@ -101,7 +101,7 @@ export default function AuthScreen() {
         {/* Header */}
         <View style={{ gap: 4 }}>
           <Text style={s.title}>
-            {isAdmin ? (mode === 'login' ? 'Admin Sign In' : 'Create Admin Account') : (mode === 'login' ? 'Welcome back 👋' : 'Create account 🚀')}
+            {isAdmin ? (mode === 'login' ? 'Organiser sign in' : 'Create organiser account') : (mode === 'login' ? 'Welcome back' : 'Create account 🚀')}
           </Text>
           <Text style={s.subtitle}>
             {isAdmin ? (mode === 'login' ? 'Access your admin dashboard' : 'Register a new admin account') : (mode === 'login' ? 'Sign in to watch live cricket' : 'Join thousands of cricket fans')}
@@ -126,7 +126,7 @@ export default function AuthScreen() {
         {/* Admin warning */}
         {isAdmin && (
           <View style={s.adminWarn}>
-            <Ionicons name="shield-outline" size={14} color="#eab308" />
+            <Ionicons name="shield-outline" size={14} color="#c9992f" />
             <Text style={s.adminWarnText}>Restricted area — admin credentials only</Text>
           </View>
         )}
@@ -134,13 +134,13 @@ export default function AuthScreen() {
         {/* Error / Info */}
         {!!error && (
           <View style={s.alertError}>
-            <Ionicons name="alert-circle-outline" size={16} color="#f87171" />
+            <Ionicons name="alert-circle-outline" size={16} color="#e07575" />
             <Text style={s.alertErrorText}>{error}</Text>
           </View>
         )}
         {!!info && (
           <View style={s.alertInfo}>
-            <Ionicons name="checkmark-circle-outline" size={16} color="#4ade80" />
+            <Ionicons name="checkmark-circle-outline" size={16} color="#7fbe8c" />
             <Text style={s.alertInfoText}>{info}</Text>
           </View>
         )}
@@ -149,11 +149,11 @@ export default function AuthScreen() {
         <View style={s.inputWrap}>
           <Text style={s.label}>Email address</Text>
           <View style={s.inputRow}>
-            <Ionicons name="mail-outline" size={16} color="#52525b" style={s.inputIcon} />
+            <Ionicons name="mail-outline" size={16} color="#6e6354" style={s.inputIcon} />
             <TextInput
               style={s.input}
               placeholder="you@example.com"
-              placeholderTextColor="#52525b"
+              placeholderTextColor="#6e6354"
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -166,17 +166,17 @@ export default function AuthScreen() {
         <View style={s.inputWrap}>
           <Text style={s.label}>Password</Text>
           <View style={s.inputRow}>
-            <Ionicons name="lock-closed-outline" size={16} color="#52525b" style={s.inputIcon} />
+            <Ionicons name="lock-closed-outline" size={16} color="#6e6354" style={s.inputIcon} />
             <TextInput
               style={s.input}
               placeholder={mode === 'signup' ? 'Min 8 chars, 1 uppercase, 1 number' : '••••••••'}
-              placeholderTextColor="#52525b"
+              placeholderTextColor="#6e6354"
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPass}
             />
             <TouchableOpacity onPress={() => setShowPass(!showPass)} style={s.eyeBtn}>
-              <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={18} color="#52525b" />
+              <Ionicons name={showPass ? 'eye-off-outline' : 'eye-outline'} size={18} color="#6e6354" />
             </TouchableOpacity>
           </View>
 
@@ -185,14 +185,14 @@ export default function AuthScreen() {
             <View style={{ gap: 6, marginTop: 8 }}>
               <View style={{ flexDirection: 'row', gap: 6 }}>
                 {passwordChecks.map((ok, i) => (
-                  <View key={i} style={[s.strengthBar, { backgroundColor: ok ? strengthColor : '#27272a' }]} />
+                  <View key={i} style={[s.strengthBar, { backgroundColor: ok ? strengthColor : '#3a332d' }]} />
                 ))}
               </View>
               <Text style={[s.strengthText, { color: strengthColor }]}>
                 {strengthCount === 0 && 'Too weak'}
                 {strengthCount === 1 && 'Weak — add uppercase & number'}
                 {strengthCount === 2 && 'Medium — almost there!'}
-                {strengthCount === 3 && 'Strong password ✓'}
+                {strengthCount === 3 && 'Strong password'}
               </Text>
             </View>
           )}
@@ -205,9 +205,9 @@ export default function AuthScreen() {
           disabled={loading}
         >
           {loading
-            ? <ActivityIndicator color={isAdmin ? '#0a0a0f' : '#fff'} />
+            ? <ActivityIndicator color={isAdmin ? '#151210' : '#fff'} />
             : <Text style={[s.btnText, isAdmin && s.btnTextAdmin]}>
-                {mode === 'login' ? (isAdmin ? 'Sign In to Admin' : 'Sign In') : (isAdmin ? 'Create Admin Account' : 'Create Account')}
+                {mode === 'login' ? (isAdmin ? 'Sign In to Admin' : 'Sign In') : (isAdmin ? 'Create organiser account' : 'Create Account')}
               </Text>
           }
         </TouchableOpacity>
@@ -239,54 +239,54 @@ export default function AuthScreen() {
 }
 
 const s = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#0a0a0f' },
+  container: { flex: 1, backgroundColor: '#151210' },
   inner: { padding: 24, gap: 16, flexGrow: 1, justifyContent: 'center' },
   logoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 4 },
-  logoBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#22c55e', alignItems: 'center', justifyContent: 'center' },
-  logoBoxAdmin: { backgroundColor: '#eab308' },
+  logoBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#4f8a5b', alignItems: 'center', justifyContent: 'center' },
+  logoBoxAdmin: { backgroundColor: '#c9992f' },
   logoEmoji: { fontSize: 18 },
   logoText: { color: '#fff', fontWeight: '800', fontSize: 20, letterSpacing: -0.5 },
   adminBadge: { backgroundColor: 'rgba(234,179,8,0.15)', borderWidth: 1, borderColor: 'rgba(234,179,8,0.3)', borderRadius: 20, paddingHorizontal: 8, paddingVertical: 2 },
-  adminBadgeText: { color: '#eab308', fontSize: 11, fontWeight: '600' },
-  tabRow: { flexDirection: 'row', backgroundColor: '#18181b', borderWidth: 1, borderColor: '#27272a', borderRadius: 16, padding: 6, gap: 6 },
+  adminBadgeText: { color: '#c9992f', fontSize: 11, fontWeight: '600' },
+  tabRow: { flexDirection: 'row', backgroundColor: '#28231f', borderWidth: 1, borderColor: '#3a332d', borderRadius: 16, padding: 6, gap: 6 },
   tabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 12 },
-  tabBtnUser: { backgroundColor: '#22c55e' },
-  tabBtnAdmin: { backgroundColor: '#eab308' },
-  tabText: { color: '#71717a', fontSize: 14, fontWeight: '600' },
+  tabBtnUser: { backgroundColor: '#4f8a5b' },
+  tabBtnAdmin: { backgroundColor: '#c9992f' },
+  tabText: { color: '#8b8073', fontSize: 14, fontWeight: '600' },
   tabTextUser: { color: '#fff' },
-  tabTextAdmin: { color: '#0a0a0f' },
+  tabTextAdmin: { color: '#151210' },
   title: { color: '#fff', fontSize: 22, fontWeight: '800' },
-  subtitle: { color: '#71717a', fontSize: 13 },
-  modeRow: { flexDirection: 'row', backgroundColor: '#18181b', borderWidth: 1, borderColor: '#27272a', borderRadius: 12, padding: 4, gap: 4 },
+  subtitle: { color: '#8b8073', fontSize: 13 },
+  modeRow: { flexDirection: 'row', backgroundColor: '#28231f', borderWidth: 1, borderColor: '#3a332d', borderRadius: 12, padding: 4, gap: 4 },
   modeBtn: { flex: 1, paddingVertical: 9, borderRadius: 10, alignItems: 'center' },
-  modeBtnUser: { backgroundColor: '#22c55e' },
-  modeBtnAdmin: { backgroundColor: '#eab308' },
-  modeBtnText: { color: '#71717a', fontSize: 13, fontWeight: '600' },
+  modeBtnUser: { backgroundColor: '#4f8a5b' },
+  modeBtnAdmin: { backgroundColor: '#c9992f' },
+  modeBtnText: { color: '#8b8073', fontSize: 13, fontWeight: '600' },
   modeBtnTextUser: { color: '#fff' },
-  modeBtnTextAdmin: { color: '#0a0a0f' },
+  modeBtnTextAdmin: { color: '#151210' },
   adminWarn: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(234,179,8,0.08)', borderWidth: 1, borderColor: 'rgba(234,179,8,0.2)', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
   adminWarnText: { color: 'rgba(234,179,8,0.9)', fontSize: 12 },
   alertError: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: 'rgba(239,68,68,0.1)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.2)', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  alertErrorText: { color: '#f87171', fontSize: 13, flex: 1 },
+  alertErrorText: { color: '#e07575', fontSize: 13, flex: 1 },
   alertInfo: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: 'rgba(34,197,94,0.1)', borderWidth: 1, borderColor: 'rgba(34,197,94,0.2)', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  alertInfoText: { color: '#4ade80', fontSize: 13, flex: 1 },
+  alertInfoText: { color: '#7fbe8c', fontSize: 13, flex: 1 },
   inputWrap: { gap: 6 },
-  label: { color: '#a1a1aa', fontSize: 12, fontWeight: '600' },
-  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#18181b', borderRadius: 12, borderWidth: 1, borderColor: '#27272a', paddingHorizontal: 12 },
+  label: { color: '#b8ac9c', fontSize: 12, fontWeight: '600' },
+  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#28231f', borderRadius: 12, borderWidth: 1, borderColor: '#3a332d', paddingHorizontal: 12 },
   inputIcon: { marginRight: 8 },
   input: { flex: 1, color: '#fff', paddingVertical: 13, fontSize: 14 },
   eyeBtn: { padding: 4 },
   strengthBar: { flex: 1, height: 3, borderRadius: 4 },
   strengthText: { fontSize: 11 },
   btn: { borderRadius: 12, padding: 15, alignItems: 'center', marginTop: 4 },
-  btnUser: { backgroundColor: '#22c55e' },
-  btnAdmin: { backgroundColor: '#eab308' },
+  btnUser: { backgroundColor: '#4f8a5b' },
+  btnAdmin: { backgroundColor: '#c9992f' },
   btnDisabled: { opacity: 0.5 },
   btnText: { color: '#fff', fontWeight: '800', fontSize: 15 },
-  btnTextAdmin: { color: '#0a0a0f' },
-  link: { color: '#71717a', fontSize: 13 },
-  linkBold: { color: '#22c55e', fontWeight: '700' },
-  linkBoldAdmin: { color: '#eab308' },
-  linkSub: { color: '#52525b', fontSize: 12 },
-  linkSubBold: { color: '#a1a1aa' },
+  btnTextAdmin: { color: '#151210' },
+  link: { color: '#8b8073', fontSize: 13 },
+  linkBold: { color: '#4f8a5b', fontWeight: '700' },
+  linkBoldAdmin: { color: '#c9992f' },
+  linkSub: { color: '#6e6354', fontSize: 12 },
+  linkSubBold: { color: '#b8ac9c' },
 });

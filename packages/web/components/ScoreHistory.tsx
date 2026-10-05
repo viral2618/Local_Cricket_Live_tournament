@@ -140,16 +140,16 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
     return (
       <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
         <div className="flex items-center gap-2 px-5 py-3.5 border-b border-zinc-800">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8b8073" strokeWidth="2">
             <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
           </svg>
           <span className="text-white font-bold text-sm">Score History</span>
         </div>
         <div className="flex flex-col items-center justify-center py-10 gap-3">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3f3f46" strokeWidth="1.5">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4c4239" strokeWidth="1.5">
             <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
           </svg>
-          <p className="text-zinc-600 text-xs">Match shuru hone ka wait karo</p>
+          <p className="text-zinc-600 text-xs">Waiting for the match to start</p>
         </div>
       </div>
     );
@@ -224,7 +224,7 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   return (
     <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
       <div className="flex items-center gap-2 px-5 py-3.5 border-b border-zinc-800">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#71717a" strokeWidth="2">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#8b8073" strokeWidth="2">
           <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
         </svg>
         <span className="text-white font-bold text-sm">Score History</span>

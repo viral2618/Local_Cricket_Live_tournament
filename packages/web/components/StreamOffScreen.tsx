@@ -3,15 +3,15 @@ import { useEffect, useRef, useState } from 'react';
 import { useLiveScore } from '@/hooks/useLiveScore';
 
 const EVENTS: Record<string, { label: string; sub: string; color: string; bg: string }> = {
-  '0':  { label: '0',  sub: 'DOT BALL',     color: '#a1a1aa', bg: 'rgba(30,30,40,0.97)' },
+  '0':  { label: '0',  sub: 'DOT BALL',     color: '#b8ac9c', bg: 'rgba(30,30,40,0.97)' },
   '1':  { label: '1',  sub: '1 RUN',        color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
   '2':  { label: '2',  sub: '2 RUNS',       color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
   '3':  { label: '3',  sub: '3 RUNS',       color: '#ffffff', bg: 'rgba(15,25,60,0.97)' },
-  '4':  { label: '4',  sub: 'FOUR!',        color: '#fbbf24', bg: 'rgba(30,15,5,0.97)'  },
-  '6':  { label: '6',  sub: 'SIX! MAXIMUM', color: '#4ade80', bg: 'rgba(5,25,10,0.97)'  },
-  'W':  { label: 'W',  sub: 'WICKET!',      color: '#f87171', bg: 'rgba(40,5,5,0.97)'   },
-  'WD': { label: 'WD', sub: 'WIDE BALL',    color: '#facc15', bg: 'rgba(35,28,5,0.97)'  },
-  'NB': { label: 'NB', sub: 'NO BALL',      color: '#fb923c', bg: 'rgba(40,18,5,0.97)'  },
+  '4':  { label: '4',  sub: 'FOUR!',        color: '#e8bc6a', bg: 'rgba(30,15,5,0.97)'  },
+  '6':  { label: '6',  sub: 'SIX! MAXIMUM', color: '#7fbe8c', bg: 'rgba(5,25,10,0.97)'  },
+  'W':  { label: 'W',  sub: 'WICKET!',      color: '#e07575', bg: 'rgba(40,5,5,0.97)'   },
+  'WD': { label: 'WD', sub: 'WIDE BALL',    color: '#e8bc6a', bg: 'rgba(35,28,5,0.97)'  },
+  'NB': { label: 'NB', sub: 'NO BALL',      color: '#d18a5a', bg: 'rgba(40,18,5,0.97)'  },
 };
 
 export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: string; matchId: string }) {
@@ -46,7 +46,7 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
   return (
     <div style={{
       width: '100%', aspectRatio: '16/9', position: 'relative',
-      background: '#08080f',
+      background: '#151210',
       borderRadius: 16, overflow: 'hidden',
       border: '1px solid rgba(255,255,255,0.06)',
       display: 'flex', flexDirection: 'column',
@@ -61,18 +61,18 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         borderBottom: '1px solid rgba(255,255,255,0.05)',
         background: 'rgba(255,255,255,0.02)',
       }}>
-        <span style={{ color: '#e4e4e7', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
+        <span style={{ color: '#f3ece0', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
           {teamA || '—'}
         </span>
         <span style={{
-          color: '#3f3f46', fontSize: 11, fontWeight: 600,
+          color: '#4c4239', fontSize: 11, fontWeight: 600,
           background: 'rgba(255,255,255,0.05)',
           padding: '2px 10px', borderRadius: 999,
           letterSpacing: 2,
         }}>
           VS
         </span>
-        <span style={{ color: '#e4e4e7', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
+        <span style={{ color: '#f3ece0', fontWeight: 700, fontSize: 'clamp(12px,2vw,15px)' }}>
           {teamB || '—'}
         </span>
 
@@ -83,10 +83,10 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         }}>
           <span style={{
             width: 7, height: 7, borderRadius: '50%',
-            background: '#f97316', display: 'inline-block',
+            background: '#c2703c', display: 'inline-block',
             animation: 'pulseDot 1.4s ease-in-out infinite',
           }} />
-          <span style={{ color: '#f97316', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
+          <span style={{ color: '#c2703c', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
             Stream Paused
           </span>
         </div>
@@ -158,7 +158,7 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         </div>
       ) : (
         /* ── Idle state ── */
-        <div style={{ color: '#27272a', fontSize: 13, letterSpacing: 2, textTransform: 'uppercase' }}>
+        <div style={{ color: '#3a332d', fontSize: 13, letterSpacing: 2, textTransform: 'uppercase' }}>
 
         </div>
       )}
@@ -170,7 +170,7 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         padding: '8px 16px',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ color: '#3f3f46', fontSize: 11 }}>
+        <span style={{ color: '#4c4239', fontSize: 11 }}>
           Admin stream shuru karenge tab live aayega
         </span>
       </div>
