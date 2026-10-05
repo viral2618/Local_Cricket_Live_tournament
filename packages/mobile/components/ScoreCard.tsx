@@ -2,11 +2,11 @@ import { View, Text, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { MatchScore } from '@/hooks/useLiveScore';
 
-const BALL_COLORS: Record<string, string> = { W: '#dc2626', '6': '#7c3aed', '4': '#2563eb', '0': '#475569' };
+const BALL_COLORS: Record<string, string> = { W: '#b23a27', '6': '#7a4e8c', '4': '#4a6a85', '0': '#6e6354' };
 
 function BallChip({ ball }: { ball: string }) {
   return (
-    <View style={[sc.ball, { backgroundColor: BALL_COLORS[ball] ?? '#166534' }]}>
+    <View style={[sc.ball, { backgroundColor: BALL_COLORS[ball] ?? '#2f5238' }]}>
       <Text style={sc.ballText}>{ball}</Text>
     </View>
   );
@@ -105,15 +105,15 @@ export default function ScoreCard({ score }: { score: MatchScore }) {
           <Text style={sc.rateValue}>{score.crr?.toFixed(2)}</Text>
         </View>
         {score.rrr > 0 && (
-          <View style={[sc.ratePill, { backgroundColor: '#450a0a' }]}>
+          <View style={[sc.ratePill, { backgroundColor: '#371a1a' }]}>
             <Text style={sc.rateLabel}>RRR</Text>
-            <Text style={[sc.rateValue, { color: '#f87171' }]}>{score.rrr?.toFixed(2)}</Text>
+            <Text style={[sc.rateValue, { color: '#e07575' }]}>{score.rrr?.toFixed(2)}</Text>
           </View>
         )}
         {score.target ? (
-          <View style={[sc.ratePill, { backgroundColor: '#1c1a08' }]}>
+          <View style={[sc.ratePill, { backgroundColor: '#26231a' }]}>
             <Text style={sc.rateLabel}>Target</Text>
-            <Text style={[sc.rateValue, { color: '#f59e0b' }]}>{score.target}</Text>
+            <Text style={[sc.rateValue, { color: '#d9a441' }]}>{score.target}</Text>
           </View>
         ) : null}
       </View>
@@ -127,26 +127,26 @@ const sc = StyleSheet.create({
   teamHeader: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
     paddingHorizontal: 16, paddingVertical: 10,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#1f1b18',
   },
-  teamName: { color: '#f8fafc', fontSize: 15, fontWeight: '800' },
-  colHead: { color: '#64748b', fontSize: 12, fontWeight: '700', width: 28, textAlign: 'center' },
+  teamName: { color: '#f3ece0', fontSize: 15, fontWeight: '800' },
+  colHead: { color: '#8b8073', fontSize: 12, fontWeight: '700', width: 28, textAlign: 'center' },
   playerRow: {
     flexDirection: 'row', alignItems: 'center',
     paddingHorizontal: 16, paddingVertical: 14,
-    borderBottomWidth: 1, borderBottomColor: '#1e293b',
-    backgroundColor: '#0f172a',
+    borderBottomWidth: 1, borderBottomColor: '#3a332d',
+    backgroundColor: '#1f1b18',
   },
-  playerName: { color: '#e2e8f0', fontSize: 14, fontWeight: '600' },
-  statBold: { color: '#f8fafc', fontSize: 14, fontWeight: '800', width: 28, textAlign: 'center' },
-  statNorm: { color: '#94a3b8', fontSize: 13, width: 28, textAlign: 'center' },
-  overSection: { backgroundColor: '#1e293b', borderRadius: 12, padding: 14, marginTop: 12, gap: 8 },
-  overLabel: { color: '#64748b', fontSize: 11, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
+  playerName: { color: '#f3ece0', fontSize: 14, fontWeight: '600' },
+  statBold: { color: '#f3ece0', fontSize: 14, fontWeight: '800', width: 28, textAlign: 'center' },
+  statNorm: { color: '#b8ac9c', fontSize: 13, width: 28, textAlign: 'center' },
+  overSection: { backgroundColor: '#3a332d', borderRadius: 12, padding: 14, marginTop: 12, gap: 8 },
+  overLabel: { color: '#8b8073', fontSize: 11, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase' },
   ballsRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   ball: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   ballText: { color: '#fff', fontSize: 12, fontWeight: '800' },
   rateRow: { flexDirection: 'row', gap: 8, marginTop: 12, paddingHorizontal: 4 },
-  ratePill: { backgroundColor: '#052e16', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, alignItems: 'center', gap: 2 },
-  rateLabel: { color: '#4ade80', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
-  rateValue: { color: '#22c55e', fontSize: 16, fontWeight: '800' },
+  ratePill: { backgroundColor: '#1c2a1f', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 8, alignItems: 'center', gap: 2 },
+  rateLabel: { color: '#7fbe8c', fontSize: 10, fontWeight: '700', letterSpacing: 0.5 },
+  rateValue: { color: '#4f8a5b', fontSize: 16, fontWeight: '800' },
 });

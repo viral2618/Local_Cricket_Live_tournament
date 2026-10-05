@@ -142,7 +142,7 @@ export default function NotificationBell({ matchId }: Props) {
 
       {/* Dropdown panel */}
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl border border-white/[0.08] bg-[#0e0f1a] shadow-2xl z-50 flex flex-col overflow-hidden"
+        <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl border border-white/[0.08] bg-[#1f1b18] shadow-2xl z-50 flex flex-col overflow-hidden"
           style={{ maxHeight: '420px' }}>
 
           {/* Header */}

@@ -514,7 +514,7 @@ test.describe('Streaming Type — Score Bar on Watch Page', () => {
     await page.waitForTimeout(3000); // socket connect hone do
 
     // Score bar — runs/wickets format
-    const scoreBar = page.locator('.w-full.bg-\\[\\#0d1117\\]').first();
+    const scoreBar = page.locator('.w-full.bg-\\[\\#1f1b18\\]').first();
     if (await scoreBar.isVisible({ timeout: 5000 }).catch(() => false)) {
       await expect(scoreBar).toBeVisible();
     }

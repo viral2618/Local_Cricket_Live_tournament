@@ -1,44 +1,48 @@
 'use client';
+
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { useEffect, useRef, useState } from 'react';
 
 interface Props { matchId: string; teamA?: string; teamB?: string; }
 type EventType = 'SIX' | 'WICKET' | 'WIDE' | 'WIN' | null;
 
-const DURATION = 2600; // ms total animation duration
+const DURATION = 2000; /* flat broadcast graphics: short, about two seconds */
 
-// ── Confetti for SIX ──
-function Confetti() {
-  const pieces = Array.from({ length: 28 }, (_, i) => {
-    const colors = ['#22c55e','#facc15','#f97316','#3b82f6','#ec4899','#fff','#a78bfa','#34d399'];
-    return {
-      color: colors[i % colors.length],
-      fallY: `${120 + Math.random() * 160}px`,
-      fallX: `${(Math.random() - 0.5) * 260}px`,
-      fallR: `${(Math.random() - 0.5) * 720}deg`,
-      left: `${10 + Math.random() * 80}%`,
-      top: `${5 + Math.random() * 30}%`,
-      size: `${6 + Math.random() * 8}px`,
-      delay: `${Math.random() * 0.4}s`,
-      shape: i % 3 === 0 ? 'circle' : i % 3 === 1 ? 'rect' : 'diamond',
-    };
-  });
+const DISPLAY = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
+
+/* ── muted confetti for SIX and WIN: flat blocks, no glow ── */
+function Confetti({ tone }: { tone: 'plum' | 'gold' }) {
+  const colors = tone === 'plum'
+    ? ['#7a4e8c', '#9a6cb4', '#b98fd0', '#5e3670']
+    : ['#d9a441', '#e8bc6a', '#f0d194', '#b07f2a'];
+
+  const pieces = Array.from({ length: 24 }, (_, i) => ({
+    color: colors[i % colors.length],
+    fallY: `${110 + Math.random() * 150}px`,
+    fallX: `${(Math.random() - 0.5) * 220}px`,
+    fallR: `${(Math.random() - 0.5) * 600}deg`,
+    left: `${12 + Math.random() * 76}%`,
+    delay: `${Math.random() * 0.35}s`,
+    size: `${6 + Math.random() * 6}px`,
+    square: i % 3 === 0,
+  }));
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none">
       {pieces.map((p, i) => (
         <span
           key={i}
+          aria-hidden="true"
           style={{
             position: 'absolute',
             left: p.left,
-            top: p.top,
+            top: '-12px',
             width: p.size,
             height: p.size,
-            backgroundColor: p.color,
-            borderRadius: p.shape === 'circle' ? '50%' : p.shape === 'diamond' ? '2px' : '1px',
-            transform: p.shape === 'diamond' ? 'rotate(45deg)' : undefined,
-            animation: `confetti-fall 1.1s ease-in ${p.delay} forwards`,
+            background: p.color,
+            borderRadius: p.square ? '1px' : '50%',
+            opacity: 0.7,
+            animation: `confetti-fall 1.6s linear ${p.delay} forwards`,
             '--fall-y': p.fallY,
             '--fall-x': p.fallX,
             '--fall-r': p.fallR,
@@ -49,85 +53,96 @@ function Confetti() {
   );
 }
 
-// ── Flying stumps for WICKET ──
+/* ── flying stumps for WICKET ── */
 function FlyingStumps() {
   const stumps = [
-    { sx: '-60px', sy: '-80px', sr: '-135deg', left: '44%', delay: '0s' },
-    { sx: '10px',  sy: '-100px', sr: '20deg',  left: '49%', delay: '0.05s' },
-    { sx: '65px',  sy: '-75px', sr: '150deg',  left: '54%', delay: '0.1s' },
+    { sx: '-58px', sy: '22px', sr: '-140deg', left: '44%' },
+    { sx: '0px', sy: '-70px', sr: '10deg', left: '48.5%' },
+    { sx: '58px', sy: '18px', sr: '145deg', left: '53%' },
   ];
   return (
     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
       {stumps.map((s, i) => (
         <span
           key={i}
+          aria-hidden="true"
           style={{
             position: 'absolute',
-            bottom: '38%',
             left: s.left,
-            width: '4px',
-            height: '28px',
-            backgroundColor: '#d4a96a',
-            borderRadius: '2px',
-            animation: `stump-fly 0.7s cubic-bezier(0.25,0.46,0.45,0.94) ${s.delay} forwards`,
-            '--sy': s.sy,
-            '--sx': s.sx,
-            '--sr': s.sr,
+            display: 'flex',
+            gap: '3px',
+            animation: `stump-fly 1.4s cubic-bezier(.25,.46,.45,.94) ${i * 0.05}s forwards`,
+            '--sx': s.sx, '--sy': s.sy, '--sr': s.sr,
           } as React.CSSProperties}
-        />
+        >
+          {[0, 1, 2].map((j) => (
+            <span key={j} style={{ width: 7, height: 42, borderRadius: 2, background: '#d9c39b' }} />
+          ))}
+        </span>
       ))}
     </div>
   );
 }
 
-// ── Pulsing rings for SIX ──
-function Rings() {
+/* ── the flat broadcast band: one solid colour block, condensed type ── */
+function Band({
+  word, sub, bg, edge, ink, children,
+}: {
+  word: string; sub: string; bg: string; edge: string; ink: string;
+  children?: React.ReactNode;
+}) {
   return (
-    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-      {[0, 0.15, 0.3].map((delay, i) => (
+    <div className="absolute inset-0 pointer-events-none overflow-hidden">
+      <div
+        className="absolute left-0 right-0"
+        style={{
+          top: '34%', height: '32%',
+          background: bg,
+          borderTop: `2px solid ${edge}`,
+          borderBottom: `2px solid ${edge}`,
+          display: 'grid',
+          placeItems: 'center',
+        }}
+      >
         <span
-          key={i}
-          style={{
-            position: 'absolute',
-            width: '120px',
-            height: '120px',
-            borderRadius: '50%',
-            border: '3px solid rgba(34,197,94,0.7)',
-            animation: `six-ring-pulse 1s ease-out ${delay}s forwards`,
-          }}
+          className="gc-live-dot"
+          aria-hidden="true"
+          style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', background: edge }}
         />
-      ))}
-    </div>
-  );
-}
+        <span
+          style={{
+            fontFamily: DISPLAY,
+            fontWeight: 700,
+            fontSize: 'clamp(56px, 13vw, 108px)',
+            lineHeight: 0.9,
+            letterSpacing: '.01em',
+            color: ink,
+            animation: `six-text-slam ${DURATION}ms cubic-bezier(.22,1,.36,1) forwards`,
+          }}
+        >
+          {word}
+        </span>
+      </div>
 
-// ── Gold fireworks for WIN ──
-function WinFireworks() {
-  const pieces = Array.from({ length: 50 }, (_, i) => {
-    const colors = ['#facc15','#fbbf24','#f59e0b','#ffffff','#fde68a','#fcd34d','#a78bfa','#34d399'];
-    const angle = (i / 50) * 360;
-    const dist = 80 + Math.random() * 160;
-    return {
-      color: colors[i % colors.length],
-      tx: `${Math.cos((angle * Math.PI) / 180) * dist}px`,
-      ty: `${Math.sin((angle * Math.PI) / 180) * dist}px`,
-      size: `${4 + Math.random() * 7}px`,
-      delay: `${Math.random() * 0.6}s`,
-      shape: i % 3 === 0 ? '50%' : i % 3 === 1 ? '2px' : '0',
-    };
-  });
-  return (
-    <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
-      {pieces.map((p, i) => (
-        <span key={i} style={{
+      <div
+        style={{
           position: 'absolute',
-          width: p.size, height: p.size,
-          backgroundColor: p.color,
-          borderRadius: p.shape,
-          animation: `win-spark 1.4s cubic-bezier(0.25,0.46,0.45,0.94) ${p.delay} forwards`,
-          '--tx': p.tx, '--ty': p.ty,
-        } as React.CSSProperties} />
-      ))}
+          left: 0, right: 0,
+          bottom: '19%',
+          textAlign: 'center',
+          fontFamily: DISPLAY,
+          fontWeight: 600,
+          fontSize: 14,
+          letterSpacing: '.16em',
+          textTransform: 'uppercase',
+          color: '#f3ece0',
+          animation: `six-sub-rise ${DURATION}ms ease forwards`,
+        }}
+      >
+        {sub}
+      </div>
+
+      {children}
     </div>
   );
 }
@@ -141,7 +156,7 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [key, setKey] = useState(0);
 
-  // Ball events — SIX, WICKET, WIDE
+  /* ball events: SIX, WICKET, WIDE */
   useEffect(() => {
     if (!score) return;
     const seq = score.seq ?? 0;
@@ -151,283 +166,127 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
     const curr = score.lastBalls;
     const latest = curr[curr.length - 1];
     const detected: EventType =
-      latest === '6' ? 'SIX' :
-      latest === 'W' ? 'WICKET' :
-      latest === 'WD' ? 'WIDE' : null;
+      latest === '6' ? 'SIX' : latest === 'W' ? 'WICKET' : latest === 'WD' ? 'WIDE' : null;
 
     if (detected) {
       if (timerRef.current) clearTimeout(timerRef.current);
       setEvent(detected);
-      setKey(k => k + 1);
+      setKey((k) => k + 1);
       timerRef.current = setTimeout(() => setEvent(null), DURATION);
     }
   }, [score?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Win detection — stays on screen permanently (no timeout)
+  /* win detection: the result card stays until dismissed */
   useEffect(() => {
     if (!score || score.inning !== 2 || !score.target) return;
     const chaseWon = score.runs >= score.target;
     const defenceWon = (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < score.target;
+
     if (chaseWon) {
       const margin = 10 - score.wickets;
       setWinnerName(score.battingTeam);
-      setWinnerResult(`won by ${margin} wicket${margin !== 1 ? 's' : ''}!`);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setEvent('WIN');
-      setKey(k => k + 1);
+      setWinnerResult(`won by ${margin} wicket${margin !== 1 ? 's' : ''}`);
     } else if (defenceWon) {
       const margin = score.target - score.runs - 1;
       setWinnerName(score.bowlingTeam);
-      setWinnerResult(`won by ${margin} run${margin !== 1 ? 's' : ''}!`);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setEvent('WIN');
-      setKey(k => k + 1);
+      setWinnerResult(`won by ${margin} run${margin !== 1 ? 's' : ''}`);
+    } else {
+      return;
     }
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setEvent('WIN');
+    setKey((k) => k + 1);
   }, [score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!score) return null;
 
   return (
-    <>
-      {/* ── Score pill — top left corner, hidden on mobile ── */}
-      <div className="absolute top-3 left-3 hidden sm:flex items-center gap-3 bg-black/70 backdrop-blur-md px-3 py-2 rounded-xl border border-white/10 animate-score-pill">
+    <div className="absolute inset-0 pointer-events-none">
+      {/* ── broadcast score pill, top left. Solid plate, 1px border ── */}
+      <div className="absolute top-3 left-3 hidden sm:flex items-center gap-3 px-3 py-2 rounded-[10px] bg-[rgba(21,18,16,.86)] border border-[rgba(243,236,224,.18)] animate-score-pill">
         <div className="flex flex-col gap-0.5">
-          <span className="text-white text-xs font-semibold leading-none">{teamA}</span>
-          <span className="text-zinc-500 text-[10px]">vs {teamB}</span>
+          <span className="text-[#f3ece0] text-xs font-semibold leading-none">{teamA}</span>
+          <span className="text-[#8b8073] text-[10px]">vs {teamB}</span>
         </div>
-        <div className="w-px h-6 bg-white/10" />
+        <div className="w-px h-6 bg-[rgba(243,236,224,.14)]" />
         <div className="flex items-baseline gap-1">
-          <span className="text-white font-bold text-lg tabular-nums leading-none">{score.runs}</span>
-          <span className="text-zinc-400 text-sm">/{score.wickets}</span>
+          <span className="text-[#f3ece0] gc-score text-lg leading-none">{score.runs}</span>
+          <span className="text-[#b8ac9c] text-sm">/{score.wickets}</span>
         </div>
-        <div className="w-px h-6 bg-white/10" />
+        <div className="w-px h-6 bg-[rgba(243,236,224,.14)]" />
         <div className="flex flex-col gap-0.5">
-          <span className="text-zinc-400 text-[10px] uppercase tracking-wider">Overs</span>
-          <span className="text-white text-xs font-semibold tabular-nums">{score.overs}</span>
+          <span className="text-[#b8ac9c] text-[10px] uppercase tracking-wider">Overs</span>
+          <span className="text-[#f3ece0] text-xs font-semibold tabular-nums">{score.overs}</span>
         </div>
       </div>
 
-      {/* ── SIX ── */}
+      {/* ── SIX: plum band, muted confetti ── */}
       {event === 'SIX' && (
-        <div key={`six-${key}`} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 30 }}>
-          {/* Full screen green flash */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'radial-gradient(ellipse at center, rgba(34,197,94,0.55) 0%, rgba(0,0,0,0.75) 70%)',
-            animation: `six-bg-flash ${DURATION}ms ease forwards`,
-          }} />
-
-          <Confetti />
-          <Rings />
-
-          {/* Center content */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-            {/* SIX text */}
-            <div style={{
-              fontFamily: 'Arial Black, Arial, sans-serif',
-              fontSize: 'clamp(72px, 14vw, 120px)',
-              fontWeight: 900,
-              lineHeight: 1,
-              letterSpacing: '-2px',
-              background: 'linear-gradient(180deg, #ffffff 0%, #86efac 40%, #22c55e 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              filter: 'drop-shadow(0 0 30px rgba(34,197,94,0.9)) drop-shadow(0 4px 16px rgba(0,0,0,0.8))',
-              animation: `six-text-slam ${DURATION}ms cubic-bezier(0.22,1,0.36,1) forwards`,
-            }}>
-              SIX!
-            </div>
-            {/* Maximum subtitle */}
-            <div style={{
-              color: '#fff',
-              fontSize: '18px',
-              fontWeight: 700,
-              letterSpacing: '6px',
-              textTransform: 'uppercase',
-              textShadow: '0 2px 12px rgba(0,0,0,0.8)',
-              animation: `six-sub-rise ${DURATION}ms ease forwards`,
-            }}>
-              ✦ MAXIMUM ✦
-            </div>
-          </div>
+        <div key={`six-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
+          <Confetti tone="plum" />
+          <Band word="SIX" sub="Maximum" bg="rgba(122,78,140,.92)" edge="#c9a3dd" ink="#fff8f2" />
         </div>
       )}
 
-      {/* ── WICKET ── */}
+      {/* ── WICKET: maroon band, flying stumps ── */}
       {event === 'WICKET' && (
-        <div key={`wkt-${key}`} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 30 }}>
-          {/* Full screen red flash */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'radial-gradient(ellipse at center, rgba(220,38,38,0.6) 0%, rgba(0,0,0,0.85) 70%)',
-            animation: `wicket-bg-flash ${DURATION}ms ease forwards`,
-          }} />
-
+        <div key={`wicket-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
           <FlyingStumps />
-
-          {/* Vignette lines */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(220,38,38,0.04) 3px, rgba(220,38,38,0.04) 4px)',
-            animation: `wicket-bg-flash ${DURATION}ms ease forwards`,
-          }} />
-
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2">
-            <div style={{
-              fontFamily: 'Arial Black, Arial, sans-serif',
-              fontSize: 'clamp(68px, 13vw, 112px)',
-              fontWeight: 900,
-              lineHeight: 1,
-              letterSpacing: '-1px',
-              background: 'linear-gradient(180deg, #ffffff 0%, #fca5a5 40%, #ef4444 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              filter: 'drop-shadow(0 0 28px rgba(239,68,68,0.95)) drop-shadow(0 4px 16px rgba(0,0,0,0.9))',
-              animation: `wicket-text-drop ${DURATION}ms cubic-bezier(0.22,1,0.36,1) forwards`,
-            }}>
-              OUT!
-            </div>
-            <div style={{
-              color: '#fca5a5',
-              fontSize: '17px',
-              fontWeight: 700,
-              letterSpacing: '5px',
-              textTransform: 'uppercase',
-              textShadow: '0 2px 12px rgba(0,0,0,0.9)',
-              animation: `wicket-sub-rise ${DURATION}ms ease forwards`,
-            }}>
-              ✦ WICKET ✦
-            </div>
-          </div>
+          <Band word="OUT" sub="Wicket" bg="rgba(142,42,42,.92)" edge="#e07575" ink="#fff8f2" />
         </div>
       )}
 
-      {/* ── WIN ── */}
-      {event === 'WIN' && (
-        <div key={`win-${key}`} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 40 }}>
-          {/* Gold radial bg */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'radial-gradient(ellipse at center, rgba(251,191,36,0.5) 0%, rgba(0,0,0,0.9) 70%)',
-            animation: 'win-bg-flash 6s ease forwards',
-          }} />
-          {/* Scanlines */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'repeating-linear-gradient(0deg, transparent, transparent 3px, rgba(251,191,36,0.03) 3px, rgba(251,191,36,0.03) 4px)',
-          }} />
-          <WinFireworks />
-          {/* Pulsing gold rings */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-            {[0, 0.25, 0.5, 0.75].map((delay, i) => (
-              <span key={i} style={{
-                position: 'absolute',
-                width: '160px', height: '160px',
-                borderRadius: '50%',
-                border: '3px solid rgba(251,191,36,0.65)',
-                animation: `win-ring-pulse 1.6s ease-out ${delay}s forwards`,
-              }} />
-            ))}
-          </div>
-          {/* Center content */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-            {/* Trophy */}
-            <div style={{
-              fontSize: 'clamp(52px, 10vw, 90px)',
-              lineHeight: 1,
-              filter: 'drop-shadow(0 0 36px rgba(251,191,36,1)) drop-shadow(0 0 12px rgba(251,191,36,0.8))',
-              animation: 'win-trophy-bounce 6s cubic-bezier(0.22,1,0.36,1) forwards',
-            }}>
-              🏆
-            </div>
-            {/* Winner name */}
-            <div style={{
-              fontFamily: 'Arial Black, Arial, sans-serif',
-              fontSize: 'clamp(32px, 7vw, 70px)',
-              fontWeight: 900,
-              lineHeight: 1.1,
-              letterSpacing: '-1px',
-              background: 'linear-gradient(180deg, #ffffff 0%, #fde68a 35%, #f59e0b 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              filter: 'drop-shadow(0 0 28px rgba(251,191,36,0.95)) drop-shadow(0 4px 16px rgba(0,0,0,0.9))',
-              animation: 'win-name-rise 6s cubic-bezier(0.22,1,0.36,1) forwards',
-              textAlign: 'center',
-              maxWidth: '90%',
-            }}>
-              {winnerName}
-            </div>
-            {/* Result */}
-            <div style={{
-              color: '#fde68a',
-              fontSize: 'clamp(13px, 2.5vw, 22px)',
-              fontWeight: 700,
-              letterSpacing: '4px',
-              textTransform: 'uppercase',
-              textShadow: '0 2px 12px rgba(0,0,0,0.9)',
-              animation: 'win-result-rise 6s ease forwards',
-              textAlign: 'center',
-            }}>
-              {winnerResult}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── WIDE ── */}
+      {/* ── WIDE: ochre strip ── */}
       {event === 'WIDE' && (
-        <div key={`wd-${key}`} className="absolute inset-0 pointer-events-none overflow-hidden" style={{ zIndex: 30 }}>
-          {/* Amber flash */}
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'radial-gradient(ellipse at center, rgba(245,158,11,0.45) 0%, rgba(0,0,0,0.75) 70%)',
-            animation: `wide-bg-flash ${DURATION}ms ease forwards`,
-          }} />
+        <div key={`wide-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
+          <Band word="WIDE" sub="One extra run" bg="rgba(217,164,65,.94)" edge="#f0d194" ink="#2e2410" />
+        </div>
+      )}
 
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-            {/* Arrow */}
-            <div style={{
-              fontSize: 'clamp(32px, 6vw, 52px)',
-              lineHeight: 1,
-              filter: 'drop-shadow(0 2px 8px rgba(0,0,0,0.7))',
-              animation: `wide-arrow-ping ${DURATION}ms ease forwards`,
-            }}>
-              ◀━━━━━━━━━━▶
+      {/* ── WIN: ochre-gold card that stays until dismissed ── */}
+      {event === 'WIN' && (
+        <div
+          key={`win-${key}`}
+          className="absolute inset-0 grid place-items-center p-6"
+          style={{ zIndex: 32, background: 'rgba(21,18,16,.9)', pointerEvents: 'auto' }}
+        >
+          <div
+            className="w-full max-w-[300px] text-center rounded-[12px] px-5 py-6"
+            style={{ background: 'var(--gc-ochre)', color: '#241a08', border: '1px solid #f0d194' }}
+          >
+            <svg
+              width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"
+              className="mx-auto mb-3" aria-hidden="true"
+            >
+              <path d="M7 4h10v5a5 5 0 0 1-10 0V4Z" />
+              <path d="M7 6H4.5a1 1 0 0 0-1 1A3.5 3.5 0 0 0 7 10.5" />
+              <path d="M17 6h2.5a1 1 0 0 1 1 1A3.5 3.5 0 0 1 17 10.5" />
+              <path d="M12 14v3M8.5 20h7" />
+            </svg>
+            <div
+              style={{
+                fontFamily: DISPLAY, fontWeight: 600, fontSize: 12,
+                letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.75,
+              }}
+            >
+              Match result
             </div>
+            <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 28, lineHeight: 1.1, margin: '6px 0' }}>
+              {winnerName} win
+            </div>
+            <div style={{ fontSize: 14, opacity: 0.82 }}>{winnerResult}</div>
 
-            <div style={{
-              fontFamily: 'Arial Black, Arial, sans-serif',
-              fontSize: 'clamp(60px, 12vw, 100px)',
-              fontWeight: 900,
-              lineHeight: 1,
-              letterSpacing: '4px',
-              background: 'linear-gradient(180deg, #ffffff 0%, #fde68a 40%, #f59e0b 100%)',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              filter: 'drop-shadow(0 0 24px rgba(245,158,11,0.9)) drop-shadow(0 4px 14px rgba(0,0,0,0.8))',
-              animation: `wide-text-slide ${DURATION}ms cubic-bezier(0.22,1,0.36,1) forwards`,
-            }}>
-              WIDE
-            </div>
-
-            <div style={{
-              color: '#fde68a',
-              fontSize: '16px',
-              fontWeight: 700,
-              letterSpacing: '5px',
-              textTransform: 'uppercase',
-              textShadow: '0 2px 10px rgba(0,0,0,0.8)',
-              animation: `wide-sub-rise ${DURATION}ms ease forwards`,
-            }}>
-              ✦ +1 EXTRA ✦
-            </div>
+            <button
+              onClick={() => { setEvent(null); setKey((k) => k + 1); }}
+              className="mt-5 w-full min-h-[44px] rounded-[10px] px-4 text-[14px] font-bold transition-colors"
+              style={{ background: 'rgba(36,26,8,.14)', color: '#241a08', border: '1px solid rgba(36,26,8,.3)' }}
+            >
+              Dismiss
+            </button>
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }

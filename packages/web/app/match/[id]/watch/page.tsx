@@ -7,7 +7,6 @@ import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { appSocket } from '@/lib/appSocket';
-import WatchNavbar from '@/components/WatchNavbar';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
@@ -103,22 +102,10 @@ export default function WatchPage() {
   );
 
   return (
-    <div
-      className="min-h-screen text-white flex flex-col"
-      style={{ background: 'linear-gradient(180deg, #08080f 0%, #0a0a14 100%)' }}
-    >
-      <WatchNavbar
-        matchId={id}
-        matchTitle={match?.title ?? null}
-        hasRealStream={hasRealStream}
-        viewerCount={viewerCount}
-        showChat={activeTab === 'chat'}
-        isAdmin={!!(_hasHydrated && user?.role === 'admin')}
-        onToggleChat={() => setActiveTab(t => t === 'chat' ? 'score' : 'chat')}
-      />
-
-      {/* ── Main layout ── */}
-      <div className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden" style={{ height: 'calc(100vh - 54px)' }}>
+    <div className="h-screen flex flex-col" style={{ background: 'var(--gc-bg)' }}>
+      {/* One header only: WatchVideoSection draws the match header, so the
+          old WatchNavbar is not rendered here. */}
+      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
 
         {/* Left — video + content */}
         <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto">
@@ -150,11 +137,8 @@ export default function WatchPage() {
 
         <CommentaryOverlay matchId={id} />
 
-      {/* Right — chat sidebar desktop only */}
-        <div
-          className="hidden lg:flex flex-col w-[320px] xl:w-[360px] flex-shrink-0 border-l border-white/[0.06]"
-          style={{ background: 'rgba(10,10,20,1)' }}
-        >
+      {/* right rail chat, desktop only */}
+        <div className="hidden lg:flex flex-col w-[320px] xl:w-[340px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-bg)] min-h-0">
           <WatchChatSection
             chatMessages={chatMessages}
             chatConnected={chatConnected}

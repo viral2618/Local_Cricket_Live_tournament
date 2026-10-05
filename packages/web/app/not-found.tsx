@@ -1,114 +1,85 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
 
 export default function NotFound() {
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); }, []);
-
   return (
-    <div className="min-h-screen bg-[#07070e] text-white flex flex-col items-center justify-center px-4 overflow-hidden relative">
+    <div className="min-h-screen bg-[#151210] text-[#f3ece0] flex flex-col items-center justify-center px-5 py-12 overflow-hidden">
 
-      {/* ── Ambient blobs ── */}
-      <div className="fixed inset-0 pointer-events-none">
-        <div className="absolute -top-40 -left-40 w-[600px] h-[600px] rounded-full bg-green-600/[0.07] blur-[140px]" />
-        <div className="absolute -bottom-40 -right-40 w-[500px] h-[500px] rounded-full bg-emerald-500/[0.05] blur-[120px]" />
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[400px] rounded-full bg-green-900/[0.12] blur-[100px]" />
-      </div>
-
-      {/* ── Grid pattern ── */}
+      {/* grid texture, 2.5% */}
       <div
         className="fixed inset-0 opacity-[0.025] pointer-events-none"
-        style={{ backgroundImage: 'linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px)', backgroundSize: '40px 40px' }}
+        style={{
+          backgroundImage:
+            'linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px)',
+          backgroundSize: '40px 40px',
+        }}
       />
 
-      <div
-        className={`relative z-10 flex flex-col items-center gap-8 text-center transition-all duration-700 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'}`}
-      >
-        {/* ── Cricket Ball ── */}
-        <div className="relative flex items-center justify-center">
-          {/* Outer glow ring */}
-          <div className="absolute w-40 h-40 rounded-full bg-green-500/10 animate-ping" style={{ animationDuration: '2.5s' }} />
-          <div className="absolute w-32 h-32 rounded-full bg-green-500/10 blur-xl" />
+      <div className="relative z-10 flex flex-col items-center gap-7 text-center max-w-md">
 
-          {/* Ball */}
-          <div className="relative w-28 h-28 rounded-full bg-gradient-to-br from-red-600 via-red-700 to-red-900 shadow-2xl shadow-red-900/60 flex items-center justify-center animate-[float_3s_ease-in-out_infinite]">
-            {/* Seam lines */}
-            <svg className="absolute inset-0 w-full h-full" viewBox="0 0 100 100" fill="none">
-              <path d="M 20 50 Q 35 20 50 50 Q 65 80 80 50" stroke="white" strokeWidth="2.5" strokeOpacity="0.35" fill="none" />
-              <path d="M 20 50 Q 35 80 50 50 Q 65 20 80 50" stroke="white" strokeWidth="2.5" strokeOpacity="0.35" fill="none" />
-              {/* Stitch dots */}
-              {[28,34,40,60,66,72].map((x, i) => (
-                <circle key={i} cx={x} cy={i < 3 ? 50 - (i === 1 ? 12 : 6) : 50 + (i === 4 ? 12 : 6)} r="1.5" fill="white" fillOpacity="0.4" />
-              ))}
-            </svg>
-            {/* Shine */}
-            <div className="absolute top-3 left-4 w-6 h-3 rounded-full bg-white/20 blur-sm rotate-[-30deg]" />
-          </div>
+        {/* cricket ball, flat Leather Red with a stitched seam */}
+        <svg width="112" height="112" viewBox="0 0 100 100" fill="none" role="img"
+          aria-label="A cricket ball resting beside the stumps">
+          <ellipse cx="50" cy="92" rx="34" ry="5" fill="#3a332d" opacity=".5" />
+          <circle cx="50" cy="48" r="26" fill="#c2462f" stroke="#8e2a22" strokeWidth="2" />
+          <path d="M40 26c5 6 5 38 0 44" stroke="#f8f4ec" strokeWidth="2" strokeLinecap="round" opacity=".85" />
+          <path d="M60 26c-5 6-5 38 0 44" stroke="#f8f4ec" strokeWidth="2" strokeLinecap="round" opacity=".85" />
+          <path d="M41.5 32l-3-2.5M38.5 40H35M41.5 48l-3 2.5M58.5 32l3-2.5M61.5 40H65M58.5 48l3 2.5"
+            stroke="#f8f4ec" strokeWidth="1.8" strokeLinecap="round" opacity=".7" />
+          {/* stumps behind */}
+          <g stroke="#8b8073" strokeWidth="4" strokeLinecap="round">
+            <path d="M78 90V62" />
+            <path d="M88 90V62" />
+            <path d="M98 90V62" />
+            <path d="M74 59h28" strokeWidth="3" />
+          </g>
+          <path d="M6 90h62" stroke="#3a332d" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+
+        {/* 404 numeral — condensed display, cream, chalk underline */}
+        <div className="gc-chalk">
+          <span className="font-black leading-none tracking-tight text-[#f3ece0] select-none"
+            style={{ fontSize: 'clamp(88px, 18vw, 140px)', fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif' }}>
+            404
+          </span>
         </div>
 
-        {/* ── 404 Number ── */}
-        <div className="flex flex-col items-center gap-1">
-          <div className="relative">
-            <span className="text-[120px] sm:text-[160px] font-black leading-none tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-white/90 via-white/40 to-white/5 select-none">
-              404
-            </span>
-            {/* Green underline glow */}
-            <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3/4 h-1 bg-gradient-to-r from-transparent via-green-500 to-transparent rounded-full blur-sm" />
-          </div>
-        </div>
-
-        {/* ── Message ── */}
-        <div className="flex flex-col gap-2 -mt-4">
-          <h1 className="text-2xl sm:text-3xl font-black text-white">Yeh page toh out ho gaya! 🏏</h1>
-          <p className="text-zinc-500 text-sm sm:text-base max-w-sm leading-relaxed">
-            Jis page ko dhundh rahe ho woh exist nahi karta.<br />
-            Shayad link galat hai ya page delete ho gaya.
+        <div className="flex flex-col gap-2 -mt-3">
+          <h1 className="text-2xl sm:text-3xl font-bold text-[#f3ece0]">This page is out of the ground</h1>
+          <p className="text-[#8b8073] text-sm sm:text-base max-w-sm leading-relaxed">
+            The page you were looking for is not here.
+            The link may be wrong, or the page may have been moved.
           </p>
         </div>
 
-        {/* ── Quick Links ── */}
+        <div className="gc-stitch" style={{ maxWidth: 180 }} />
+
         <div className="flex flex-col sm:flex-row items-center gap-3 w-full max-w-sm">
           <Link
             href="/"
-            className="group w-full sm:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 text-white font-bold px-6 py-3 rounded-2xl shadow-xl shadow-green-500/25 hover:shadow-green-500/40 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98] text-sm"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#a93a26] hover:bg-[#8e2a22] text-[#fff8f2] font-bold px-6 min-h-[44px] rounded-[10px] transition-colors duration-200 text-sm"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-              <polyline points="9 22 9 12 15 12 15 22" />
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 10.5 12 3l9 7.5" />
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
             </svg>
-            Home
-            <svg className="group-hover:translate-x-0.5 transition-transform" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-              <path d="m9 18 6-6-6-6" />
-            </svg>
+            Go to home
           </Link>
 
           <Link
             href="/login"
-            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.15] text-zinc-300 font-semibold px-6 py-3 rounded-2xl transition-all duration-200 text-sm"
+            className="w-full sm:w-auto flex items-center justify-center gap-2 bg-[#1f1b18] hover:bg-[#28231f] border border-[#4c4239] text-[#b8ac9c] font-semibold px-6 min-h-[44px] rounded-[10px] transition-colors duration-200 text-sm"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-              <polyline points="10 17 15 12 10 7" />
-              <line x1="15" y1="12" x2="3" y2="12" />
-            </svg>
-            Login
+            Browse matches
           </Link>
         </div>
 
-        {/* ── Fun cricket stat ── */}
-        <div className="flex items-center gap-2 text-zinc-700 text-xs border border-white/[0.05] rounded-full px-4 py-2 bg-white/[0.02]">
-          <span className="text-green-600">●</span>
-          Error 404 — Umpire ne out diya, koi review nahi milega 😄
+        <div className="flex items-center gap-2 text-[#8b8073] text-xs border border-[#3a332d] rounded-full px-4 py-2 bg-[#191512]">
+          <span className="text-[#4f8a5b]">&#9679;</span>
+          The umpire has given him out and there is no review.
         </div>
       </div>
-
-      <style jsx global>{`
-        @keyframes float {
-          0%, 100% { transform: translateY(0px) rotate(-5deg); }
-          50% { transform: translateY(-14px) rotate(5deg); }
-        }
-      `}</style>
     </div>
   );
 }

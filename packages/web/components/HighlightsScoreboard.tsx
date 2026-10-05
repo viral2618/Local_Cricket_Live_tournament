@@ -26,7 +26,7 @@ export default function HighlightsScoreboard({ score, foursCount, sixesCount, wi
 
       {/* ── Main scoreboard card ── */}
       <div className="relative overflow-hidden rounded-2xl border border-white/[0.07]"
-        style={{ background: 'linear-gradient(135deg, #0f1923 0%, #0a0f1a 60%, #0d1520 100%)' }}>
+        style={{ background: 'linear-gradient(135deg, #221d18 0%, #1a1613 60%, #241e19 100%)' }}>
 
         {/* Top accent */}
         <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-green-500/50 to-transparent" />
