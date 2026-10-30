@@ -23,7 +23,15 @@ router.post('/webrtc-invite', authMiddleware, async (req, res) => {
       process.env.JWT_SECRET!,
       { issuer: 'cricket-live', audience: 'cricket-live-client', algorithm: 'HS256', expiresIn: '24h' },
     );
-    const base = process.env.WEB_URL || 'http://localhost:3000';
+    // Invite base URL: env first, else the admin site's own origin, else dev localhost.
+    // Prod case: co-streamer ko share hone wala link hamesha deploy kiya hua
+    // frontend host hona chahiye (localhost production mein dead link hota hai).
+    const stripSlash = (u: string) => u.replace(/\/+$/, '');
+    let base = process.env.WEB_URL ? stripSlash(process.env.WEB_URL) : '';
+    if (!base) {
+      const origin = req.headers.origin;
+      base = typeof origin === 'string' && origin.startsWith('http') ? stripSlash(origin) : 'http://localhost:3000';
+    }
     const url = `${base}/publish/${encodeURIComponent(matchId)}/${encodeURIComponent(String(cameraKey))}?token=${token}`;
     res.json({ token, cameraKey: String(cameraKey), expiresInHours: 24, url });
   } catch (e: any) {
