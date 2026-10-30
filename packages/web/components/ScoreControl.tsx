@@ -3,6 +3,10 @@ import { useState, useEffect, useRef } from 'react';
 import { useLiveScore, useScoreSocket, MatchScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import {
+  applyBall, isBoxCricketType, isNoBallBall, ballChipText,
+  NO_BALL_VARIANTS, FREE_HIT_CODES,
+} from '@/lib/scoring';
 
 const BALLS: Record<string, string> = {
   '0': 'bg-[var(--gc-sunken)] text-[var(--gc-text-3)] border border-[var(--gc-border)]',
@@ -230,7 +234,16 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }).catch(() => {});
   }, [matchId]);
 
-  const isBoxCricket = score?.matchType === 'Box Cricket';
+  const isBoxCricket = isBoxCricketType(score?.matchType ?? '');
+
+  // Free hit state score se sync rakho — reload / matchType switch / kisi aur
+  // device ke push pe bhi sahi raho. Aakhri ball NB thi to free hit, warna nahi.
+  // (addBall apni jagah turant setFreeHit karta hai, ye convergence ka net hai)
+  useEffect(() => {
+    if (!score) return;
+    const last = score.lastBalls[score.lastBalls.length - 1];
+    setFreeHit(!!last && isBoxCricketType(score.matchType) && isNoBallBall(last));
+  }, [score]);
 
   // Is this a fresh match (no balls bowled yet)?
   const isFresh = !!score && score.runs === 0 && score.wickets === 0 && score.overs === 0 && score.inning === 1 && !score.battingTeam;
@@ -359,153 +372,42 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   function addBall(ball: string) {
   if (!score || matchOver) return;
 
-  // Box Cricket: no wicket on a free hit, plus a one-run bonus
-  const isFreeHitBall = ball.startsWith('FH-');
-  const actualBall = isFreeHitBall ? ball.replace('FH-', '') : ball;
+  // Scoring by the pure engine in lib/scoring.ts — single source of truth.
+  // Box Cricket: NB variants (foot/line/direct/net) → free hit; free hit → +1 bonus, no wicket.
+  const outcome = applyBall(score, ball, { box: isBoxCricket, freeHit });
 
-  const isWide = actualBall === 'WD';
-  const isNoBall = actualBall === 'NB';
-  const isExtra = isWide || isNoBall;
-  const isWicket = actualBall === 'W' && !freeHit; // no wicket on a free hit
-  const baseRuns = ['1','2','3','4','6'].includes(actualBall) ? +actualBall : 0;
-  // Box Cricket free hit bonus: +1 run
-  const runs = (isFreeHitBall || freeHit) && baseRuns > 0 ? baseRuns + 1 : baseRuns;
+  push(outcome.updated);
 
-  // Ball counts — WD, NB and Free Hit don't count as legal deliveries
-  const prevLegalBalls = Math.floor(score.overs) * 6 + Math.round((score.overs % 1) * 10);
-  const newLegalBalls = prevLegalBalls + (isExtra || isFreeHitBall ? 0 : 1);
-  const newOvers = parseFloat((Math.floor(newLegalBalls / 6) + (newLegalBalls % 6) / 10).toFixed(1));
-  const overComplete = !isExtra && !isFreeHitBall && newLegalBalls % 6 === 0;
+  // A no ball makes the next ball a free hit (Box Cricket); engine bata deta hai
+  setFreeHit(outcome.freeHitNext);
 
-  // Bowler balls — WD, NB and Free Hit don't count against bowler
-  const prevBowlerBalls = Math.floor(score.bowlerOvers) * 6 + Math.round((score.bowlerOvers % 1) * 10);
-  const newBowlerBalls = prevBowlerBalls + (isExtra || isFreeHitBall ? 0 : 1);
-  const newBowlerOvers = parseFloat((Math.floor(newBowlerBalls / 6) + (newBowlerBalls % 6) / 10).toFixed(1));
-
-  const newLastBalls = [...score.lastBalls.slice(-5), ball];
-
-  // Batter stats — WD: batter gets no ball, no runs. NB: batter gets ball credit but it's a free hit
-  const b1Runs = score.batter1Runs + runs;
-  const b1Balls = (isWide || isNoBall) ? score.batter1Balls : score.batter1Balls + 1; // WD & NB = no ball faced
-  const b1Fours = (actualBall === '4') ? score.batter1Fours + 1 : score.batter1Fours;
-  const b1Sixes = (actualBall === '6') ? score.batter1Sixes + 1 : score.batter1Sixes;
-
-  // Strike rotates on odd runs (not on extras with 0 batter runs, not on wicket)
-  const strikeRotate = !isWide && !isWicket && runs % 2 !== 0;
-
-  // Total runs this ball: batter runs + extras
-  const totalRunsThisBall = runs + (isExtra ? 1 : 0);
-
-  let updated: MatchScore = {
-  ...score,
-  runs: score.runs + totalRunsThisBall,
-  wickets: isWicket ? Math.min(score.wickets + 1, 10) : score.wickets,
-  overs: newOvers,
-  lastBalls: newLastBalls,
-  batter1Runs: b1Runs,
-  batter1Balls: b1Balls,
-  batter1Fours: b1Fours,
-  batter1Sixes: b1Sixes,
-  // Partnership resets on wicket, else accumulates batter runs only
-  partnership: isWicket ? 0 : score.partnership + runs,
-  partnershipBalls: isWicket ? 0 : (isWide ? score.partnershipBalls : score.partnershipBalls + 1),
-  bowlerOvers: newBowlerOvers,
-  bowlerRuns: score.bowlerRuns + totalRunsThisBall,
-  bowlerWickets: isWicket ? score.bowlerWickets + 1 : score.bowlerWickets,
-  };
-
-  // Auto-populate lastWicket when wicket falls — capture name BEFORE any strike swap
-  if (isWicket && score.batter1Name) {
-  updated.lastWicket = `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls}b)`;
-  const dismissedName = score.batter1Name;
-  setDismissedBatters(prev => prev.includes(dismissedName) ? prev : [...prev, dismissedName]);
+  // Track dismissed batters for the new-batter dropdown
+  const dismissedPlayer = outcome.dismissedName;
+  if (dismissedPlayer) {
+  setDismissedBatters(prev => prev.includes(dismissedPlayer) ? prev : [...prev, dismissedPlayer]);
   }
 
-  // Strike swap on odd runs
-  if (strikeRotate) {
-  updated = {
-  ...updated,
-  batter1Name: score.batter2Name, batter1Runs: score.batter2Runs,
-  batter1Balls: score.batter2Balls, batter1Fours: score.batter2Fours, batter1Sixes: score.batter2Sixes,
-  batter2Name: score.batter1Name, batter2Runs: b1Runs,
-  batter2Balls: b1Balls, batter2Fours: b1Fours, batter2Sixes: b1Sixes,
-  };
-  }
-
-  // Over complete — non-striker comes on strike + prompt bowler change
-  if (overComplete) {
-  const s1Name = strikeRotate ? updated.batter1Name : score.batter2Name;
-  const s1Runs = strikeRotate ? updated.batter1Runs : score.batter2Runs;
-  const s1Balls = strikeRotate ? updated.batter1Balls : score.batter2Balls;
-  const s1Fours = strikeRotate ? updated.batter1Fours : score.batter2Fours;
-  const s1Sixes = strikeRotate ? updated.batter1Sixes : score.batter2Sixes;
-  const s2Name = strikeRotate ? updated.batter2Name : score.batter1Name;
-  const s2Runs = strikeRotate ? updated.batter2Runs : b1Runs;
-  const s2Balls = strikeRotate ? updated.batter2Balls : b1Balls;
-  const s2Fours = strikeRotate ? updated.batter2Fours : b1Fours;
-  const s2Sixes = strikeRotate ? updated.batter2Sixes : b1Sixes;
-  updated = {
-  ...updated,
-  batter1Name: s1Name, batter1Runs: s1Runs, batter1Balls: s1Balls, batter1Fours: s1Fours, batter1Sixes: s1Sixes,
-  batter2Name: s2Name, batter2Runs: s2Runs, batter2Balls: s2Balls, batter2Fours: s2Fours, batter2Sixes: s2Sixes,
-  bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
-  };
-  }
-
-  if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
-  if (updated.target && updated.overs < updated.totalOvers) {
-  const ballsLeft = (updated.totalOvers - updated.overs) * 6;
-  updated.rrr = ballsLeft > 0 ? parseFloat(((updated.target - updated.runs) / ballsLeft * 6).toFixed(2)) : 0;
-  }
-
-  // Win condition in 2nd inning — batting team crosses target
-  const chaseWon = score.inning === 2 && updated.target !== null && updated.runs >= updated.target;
-  const isInningOver = updated.wickets >= 10 || updated.overs >= updated.totalOvers || chaseWon;
-  const isMatchOver = isInningOver && score.inning === 2;
-
-  if (isInningOver && score.inning === 1) {
-  const firstInningRuns = updated.runs;
-  updated = {
-  ...updated,
-  inning: 2,
-  battingTeam: score.bowlingTeam,
-  bowlingTeam: score.battingTeam,
-  runs: 0, wickets: 0, overs: 0,
-  lastBalls: [],
-  target: firstInningRuns + 1,
-  batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
-  batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
-  bowlerName: '', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
-  partnership: 0, partnershipBalls: 0,
-  crr: 0, rrr: 0, lastWicket: '',
-  };
+  if (outcome.inningSwitched) {
   setDismissedBatters([]);
   // Show 2nd inning opener selection instead of bowlerPrompt
   setInning2OpenerStep('select');
   setInning2Opener1(''); setInning2Opener2(''); setInning2Bowler('');
   setBatterPrompt(false);
-  } else if (isMatchOver) {
+  } else if (outcome.matchOver) {
   setMatchOver(true);
-  } else if (overComplete) {
+  } else if (outcome.overComplete) {
   // Only prompt bowler if inning is NOT over
   setBowlerPrompt(true);
   }
 
-  push(updated);
-
-  // Box Cricket: a no ball makes the next ball a free hit
-  if (isBoxCricket) {
-  setFreeHit(isNoBall);
-  }
-
   // Batter prompt only if wicket fell and match/inning is not over
-  if (isWicket && !isMatchOver && !(isInningOver && score.inning === 1)) {
+  if (outcome.wicketFell && !outcome.matchOver && !outcome.inningSwitched) {
   setBatterPrompt(true);
   }
 
   // Emit highlight for 4, 6, W
-  if (ball === '4' || ball === '6' || ball === 'W') {
-  emitHighlight(ball as '4' | '6' | 'W', score.batter1Name || 'Batter');
+  if (outcome.highlight) {
+  emitHighlight(outcome.highlight, score.batter1Name || 'Batter');
   }
   }
 
@@ -1101,9 +1003,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <div className="flex items-center gap-1.5 flex-wrap">
   {score.lastBalls.slice(-6).map((b, i) => (
   <span key={i} className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center ${
-  (isBoxCricket ? BOX_BALLS : BALLS)[b] || 'bg-[var(--gc-raised)] text-[var(--gc-text)]'
+  (isBoxCricket ? BOX_BALLS : BALLS)[b] || (isBoxCricket && isNoBallBall(b) ? BOX_BALLS['NB'] : 'bg-[var(--gc-raised)] text-[var(--gc-text)]')
   }`}>
-  {b.startsWith('FH-') ? b.replace('FH-','')+'✦' : b}
+  {ballChipText(b)}
   </span>
   ))}
   </div>
@@ -1138,6 +1040,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
 
   {/* Box Cricket balls */}
   {isBoxCricket && !freeHit && (
+  <div className="flex flex-col gap-2">
   <div className="grid grid-cols-5 sm:grid-cols-8 gap-2">
   {Object.entries(BOX_BALLS).filter(([b]) => !b.startsWith('FH-')).map(([ball, cls]) => (
   <button key={ball} onClick={() => addBall(ball)}
@@ -1147,13 +1050,24 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </button>
   ))}
   </div>
+  {/* No ball ke variants — sab free hit dete hain (engine: har NB → free hit) */}
+  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+  {NO_BALL_VARIANTS.map(v => (
+  <button key={v.code} onClick={() => addBall(v.code)} title={v.desc}
+  disabled={matchOver}
+  className={`h-10 rounded-xl font-bold text-xs transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${BOX_BALLS['NB']}`}>
+  {v.label}
+  </button>
+  ))}
+  </div>
+  </div>
   )}
 
   {/* Box Cricket FREE HIT balls */}
   {isBoxCricket && freeHit && (
   <div className="flex flex-col gap-2">
   <div className="grid grid-cols-5 gap-2">
-  {(['FH-0','FH-1','FH-2','FH-4','FH-6'] as const).map((ball) => (
+  {FREE_HIT_CODES.map((ball) => (
   <button key={ball} onClick={() => addBall(ball)}
   disabled={matchOver}
   className={`h-12 rounded-xl font-bold text-sm transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${BOX_BALLS[ball]}`}>
