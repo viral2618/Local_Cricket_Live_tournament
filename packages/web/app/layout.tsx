@@ -113,7 +113,8 @@ export default function RootLayout({
             __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}}catch(e){}",
           }}
         />
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+        {/* <head>'s viewport meta comes from the typed `viewport` export below
+            — a manual duplicate here breaks mobile zoom consistency */}
         <link rel="manifest" href="/manifest.json" />
         {/* warm the TLS handshake for the map tiles while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />

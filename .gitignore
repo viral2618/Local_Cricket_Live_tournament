@@ -8,6 +8,9 @@ dist/
 .env.test
 *.env
 
+# Secrets checklist — real API keys ke saath, KABHI commit na karo
+DEPLOY-ENV-CHECKLIST.md
+
 # Logs
 *.log
 test-results/
