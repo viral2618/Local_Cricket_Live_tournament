@@ -3,6 +3,7 @@ import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
 import NotificationToast from '../components/NotificationToast';
 import PageLoader from '../components/PageLoader';
+import PinchGuard from '../components/PinchGuard';
 import type { Viewport } from "next";
 import { Anton, Barlow_Condensed, DM_Sans, Geist_Mono } from "next/font/google";
 import Script from "next/script";
@@ -126,6 +127,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col">
         <PageLoader />
+        <PinchGuard />
         {children}
         <NotificationToast />
         <SpeedInsights />

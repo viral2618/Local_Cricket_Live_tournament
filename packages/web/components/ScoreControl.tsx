@@ -575,7 +575,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <span className="gc-h3 text-[var(--gc-text)]">Toss — Kaun jeeta?</span>
   <span className="text-[var(--gc-text-3)] text-xs">Choose the toss winner first</span>
   </div>
-  <div className="grid grid-cols-2 gap-3">
+  <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
   {[t1, t2].map(t => (
   <button key={t} onClick={() => setTossWinner(t)}
   className={`py-4 rounded-2xl font-bold text-sm border transition-all ${
@@ -592,7 +592,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <div className="flex flex-col gap-1">
   <span className="text-[var(--gc-text-2)] text-sm">{tossWinner} ne choose kiya:</span>
   </div>
-  <div className="grid grid-cols-2 gap-3">
+  <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
   {['Batting', 'Bowling'].map(choice => (
   <button key={choice} onClick={() => setTossBatFirst(choice === 'Batting' ? tossWinner : (tossWinner === t1 ? t2 : t1))}
   className={`py-4 rounded-2xl font-bold text-sm border transition-all ${

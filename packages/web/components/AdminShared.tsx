@@ -117,14 +117,14 @@ export function AdminAlerts({ msg, err, onClearMsg, onClearErr }: AlertsProps) {
 }
 
 // Shared input style
-export const inputCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-4 py-2.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] transition-all";
-export const selectCls = "bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] transition-all";
+export const inputCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 sm:px-4 py-2.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] transition-all min-w-0";
+export const selectCls = "w-full sm:w-auto bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] transition-all min-w-0";
 
 // Section card wrapper
 export function AdminCard({ title, action, delay, children }: { title?: string; action?: React.ReactNode; delay?: number; children: React.ReactNode }) {
   return (
   <div
-  className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4 transition-colors"
+  className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-4 transition-colors max-w-full"
   style={{ animationDelay: `${delay ?? 0}ms`, animationFillMode: 'forwards' }}
   >
   {(title || action) && (
