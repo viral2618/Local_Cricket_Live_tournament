@@ -204,6 +204,16 @@ export default function AdminPage() {
   } catch (e: any) { setErr(e.message); }
   }
 
+  async function addWebrtcCam(matchId: string, camName: string): Promise<boolean> {
+  if (!matchId || !camName.trim()) return false;
+  try {
+  await apiFetch('/api/streams', { method: 'POST', body: JSON.stringify({ match_id: matchId, camera_name: camName.trim(), hls_url: 'webrtc' }) }, token || undefined);
+  setMsg('WebRTC camera add ho gaya — ab niche camera slot choose karke Go Live daba');
+  loadAll();
+  return true;
+  } catch (e: any) { setErr(e.message); return false; }
+  }
+
   function forceReloadStream(matchId: string) {
   if (!socketRef.current) return;
   socketRef.current.emit('join:match', matchId);
@@ -354,6 +364,7 @@ export default function AdminPage() {
   <AdminSetupTab
   matches={matches}
   webrtcCams={streams.filter(s => (s.hls_url || '').trim().toLowerCase() === 'webrtc').map(s => ({ matchId: s.match_id, cameraKey: s.rtmp_key, name: s.camera_name }))}
+  onAddWebrtcCam={addWebrtcCam}
   onGoToStreams={() => setTab('streams')}
   />
   )}
