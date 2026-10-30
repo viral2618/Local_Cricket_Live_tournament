@@ -199,7 +199,8 @@ export default function AdminPage() {
   const res = await apiFetch('/api/streams/webrtc-invite', { method: 'POST', body: JSON.stringify({ matchId: s.match_id, cameraKey: s.rtmp_key }) }, token || undefined);
   let copied = false;
   try { await navigator.clipboard.writeText(res.url); copied = true; } catch {}
-  setMsg(`${copied ? 'Invite link copy ho gaya' : 'Invite link bana'} — 24h valid, apne dost ko bhejo: ${res.url}`);
+  // Pura URL msg mein mat jodo — 700-char JWT string mobile UI faad deti hai
+  setMsg((copied ? 'Invite link copy ho gaya' : `Invite link bana (khud select karke copy karo): ${res.url}`) + ' — 24h valid, apne dost (co-streamer) ko bhejo');
   } catch (e: any) { setErr(e.message); }
   }
 
