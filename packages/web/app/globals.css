@@ -407,6 +407,14 @@
    BASE
    ========================================================================= */
 
+html {
+  /* mobile zoom stability — iOS Safari text rescale off, page never sideways */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* clip (not hidden) — sticky elements keep working, no horizontal pinch-scale */
+  overflow-x: clip;
+}
+
 body {
   background: var(--gc-bg);
   color: var(--gc-text);
@@ -415,6 +423,8 @@ body {
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 /* condensed display face for headings and scoreboard numerals */

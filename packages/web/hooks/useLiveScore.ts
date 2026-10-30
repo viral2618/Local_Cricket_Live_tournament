@@ -2,19 +2,9 @@
 import { useEffect, useState, useRef } from 'react';
 import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
+import type { MatchScore } from '../lib/scoring';
 
-export interface MatchScore {
-  battingTeam: string; bowlingTeam: string;
-  runs: number; wickets: number; overs: number; totalOvers: number;
-  matchType: string; inning: number; target: number | null;
-  batter1Name: string; batter1Runs: number; batter1Balls: number; batter1Fours: number; batter1Sixes: number;
-  batter2Name: string; batter2Runs: number; batter2Balls: number; batter2Fours: number; batter2Sixes: number;
-  bowlerName: string; bowlerOvers: number; bowlerRuns: number; bowlerWickets: number;
-  lastBalls: string[]; crr: number; rrr: number;
-  partnership: number; partnershipBalls: number; last5OversRuns: number;
-  lastWicket: string; tossInfo: string;
-  seq: number;
-}
+export type { MatchScore };
 
 // Shared socket per matchId — ref counted, safe disconnect
 const sockets = new Map<string, { socket: Socket; refs: number }>();

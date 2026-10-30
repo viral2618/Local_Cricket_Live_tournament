@@ -1120,6 +1120,23 @@ async function cleanTempFolders() {
 const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
 setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 
+// ── Global error handler (P0) — must be last middleware, AFTER all routes ──
+// Any unhandled route error → JSON response instead of raw HTML crash page
+app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} — ${err?.stack || err}`);
+  if (res.headersSent) return res.end();
+  res.status(err?.status || err?.statusCode || 500).json({ error: err?.message || 'Internal server error' });
+});
+
+// unhandledRejection — log instead of crash (live match ke beech process mat maro)
+process.on('unhandledRejection', (reason) => {
+  console.error('[unhandledRejection]', reason);
+});
+// uncaughtException — yahi day ka surface hai: keep-alive for event-testing day
+process.on('uncaughtException', (err) => {
+  console.error('[uncaughtException]', err?.stack || err);
+});
+
 server.listen(PORT, () => {
   console.log(`API server running on http://localhost:${PORT}`);
   seedLiveScoresFromDb();

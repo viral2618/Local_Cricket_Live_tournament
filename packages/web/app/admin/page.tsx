@@ -199,8 +199,19 @@ export default function AdminPage() {
   const res = await apiFetch('/api/streams/webrtc-invite', { method: 'POST', body: JSON.stringify({ matchId: s.match_id, cameraKey: s.rtmp_key }) }, token || undefined);
   let copied = false;
   try { await navigator.clipboard.writeText(res.url); copied = true; } catch {}
-  setMsg(`${copied ? 'Invite link copy ho gaya' : 'Invite link bana'} — 24h valid, apne dost ko bhejo: ${res.url}`);
+  // Pura URL msg mein mat jodo — 700-char JWT string mobile UI faad deti hai
+  setMsg((copied ? 'Invite link copy ho gaya' : `Invite link bana (khud select karke copy karo): ${res.url}`) + ' — 24h valid, apne dost (co-streamer) ko bhejo');
   } catch (e: any) { setErr(e.message); }
+  }
+
+  async function addWebrtcCam(matchId: string, camName: string): Promise<boolean> {
+  if (!matchId || !camName.trim()) return false;
+  try {
+  await apiFetch('/api/streams', { method: 'POST', body: JSON.stringify({ match_id: matchId, camera_name: camName.trim(), hls_url: 'webrtc' }) }, token || undefined);
+  setMsg('WebRTC camera add ho gaya — ab niche camera slot choose karke Go Live daba');
+  loadAll();
+  return true;
+  } catch (e: any) { setErr(e.message); return false; }
   }
 
   function forceReloadStream(matchId: string) {
@@ -353,6 +364,7 @@ export default function AdminPage() {
   <AdminSetupTab
   matches={matches}
   webrtcCams={streams.filter(s => (s.hls_url || '').trim().toLowerCase() === 'webrtc').map(s => ({ matchId: s.match_id, cameraKey: s.rtmp_key, name: s.camera_name }))}
+  onAddWebrtcCam={addWebrtcCam}
   onGoToStreams={() => setTab('streams')}
   />
   )}

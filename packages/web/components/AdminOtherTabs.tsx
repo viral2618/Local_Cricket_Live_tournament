@@ -1,6 +1,6 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
-import { AdminCard, selectCls } from './AdminShared';
+import { AdminCard, inputCls, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
 import WebRTCPublisher from '@/components/WebRTCPublisher';
@@ -151,10 +151,12 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
 }
 
 // ── Setup Tab ────────────────────────────────────────────────
-interface SetupProps { onGoToStreams: () => void; matches?: { id: string; title: string }[]; webrtcCams?: { matchId: string; cameraKey: string; name: string }[]; }
-export function AdminSetupTab({ onGoToStreams, matches = [], webrtcCams = [] }: SetupProps) {
+interface SetupProps { onGoToStreams: () => void; matches?: { id: string; title: string }[]; webrtcCams?: { matchId: string; cameraKey: string; name: string }[]; onAddWebrtcCam?: (matchId: string, camName: string) => Promise<boolean>; }
+export function AdminSetupTab({ onGoToStreams, matches = [], webrtcCams = [], onAddWebrtcCam }: SetupProps) {
   const [webrtcMatchId, setWebrtcMatchId] = useState('');
   const [webrtcCamKey, setWebrtcCamKey] = useState('');
+  const [camName, setCamName] = useState('');
+  const [addingCam, setAddingCam] = useState(false);
   const webrtcMatch = matches.find((m) => m.id === webrtcMatchId);
   const camOptions = webrtcCams.filter((c) => c.matchId === webrtcMatchId);
   // camera slot reset when match changes
@@ -180,7 +182,21 @@ export function AdminSetupTab({ onGoToStreams, matches = [], webrtcCams = [] }: 
   </>
   )}
   {webrtcMatchId && camOptions.length === 0 && (
-  <p className="text-[var(--gc-text-3)] text-[10px]">Is match ke liye koi WebRTC camera row nahi — Streams tab mein camera add karo aur HLS URL ki jagah <span className="font-mono select-all">webrtc</span> likh do</p>
+  <div className="flex flex-col gap-2">
+  <p className="text-[var(--gc-text-3)] text-[11px]">Is match ke liye abhi koi WebRTC camera nahi — camera ka naam likho, adbhi add ho jayega 👇</p>
+  <div className="flex gap-2">
+  <input className={inputCls} placeholder="Camera name — e.g. Main Camera"
+  value={camName} onChange={(e) => setCamName(e.target.value)}
+  onKeyDown={(e) => { if (e.key === 'Enter' && camName.trim() && !addingCam) { e.preventDefault(); setAddingCam(true); onAddWebrtcCam?.(webrtcMatchId, camName).then((ok) => { setAddingCam(false); if (ok) setCamName(''); }); } }} />
+  <button
+  className="px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-50 flex-shrink-0"
+  disabled={addingCam || !camName.trim() || !onAddWebrtcCam}
+  onClick={async () => { if (!onAddWebrtcCam) return; setAddingCam(true); const ok = await onAddWebrtcCam(webrtcMatchId, camName); setAddingCam(false); if (ok) setCamName(''); }}>
+  {addingCam ? 'Adding…' : '+ Add Camera'}
+  </button>
+  </div>
+  <p className="text-[var(--gc-text-3)] text-[10px]">Row Streams tab mein <span className="font-mono select-all">webrtc</span> URL ke saath ban jayegi — uske baad camera slot choose karke Go Live. Zyada angles ke liye Streams tab use karo.</p>
+  </div>
   )}
   </div>
   {webrtcMatchId && webrtcCamKey && (

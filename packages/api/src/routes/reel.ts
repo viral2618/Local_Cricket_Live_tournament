@@ -24,6 +24,31 @@ function makeCacheKey(clips: ClipInput[], clipDuration: number): string {
   return crypto.createHash('md5').update(raw).digest('hex');
 }
 
+// In-memory dedupe + TTL cache — one yt-dlp spawn per videoId under load.
+// P0 guard: parallel compile/stream requests share the same promise instead of
+// spawning N yt-dlp processes that spike CPU during a live match.
+const directUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const directUrlInFlight = new Map<string, Promise<string>>();
+const DIRECT_URL_TTL = 10 * 60 * 1000;
+
+function getDirectUrlCached(ytVideoId: string): Promise<string> {
+  const hit = directUrlCache.get(ytVideoId);
+  if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.url);
+  directUrlCache.delete(ytVideoId);
+
+  let pending = directUrlInFlight.get(ytVideoId);
+  if (!pending) {
+    pending = getDirectUrl(ytVideoId)
+      .then((url) => {
+        directUrlCache.set(ytVideoId, { url, expiresAt: Date.now() + DIRECT_URL_TTL });
+        return url;
+      })
+      .finally(() => { directUrlInFlight.delete(ytVideoId); });
+    directUrlInFlight.set(ytVideoId, pending);
+  }
+  return pending;
+}
+
 // Use yt-dlp to get the direct video URL (no download, just metadata)
 function getDirectUrl(ytVideoId: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -75,7 +100,7 @@ router.post('/compile', async (req: Request, res: Response) => {
     return res.json({ url: cached.cloudinary_url, cached: true });
 
   try {
-    const directUrl = await getDirectUrl(clip.ytVideoId);
+    const directUrl = await getDirectUrlCached(clip.ytVideoId);
 
     // Cache the direct URL
     try {
@@ -105,7 +130,7 @@ router.get('/stream/:ytVideoId', (req: Request, res: Response) => {
   const label = (req.query.label as string) || 'highlight';
   const filename = `${label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
 
-  getDirectUrl(ytVideoId)
+  getDirectUrlCached(ytVideoId)
     .then((directUrl) => {
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('Content-Type', 'video/mp4');
