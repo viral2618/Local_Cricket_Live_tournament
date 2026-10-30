@@ -7,9 +7,11 @@ import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { appSocket } from '@/lib/appSocket';
+import { trialExpired } from '@/lib/trial';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
+import { TrialGateOverlay } from '@/components/TrialBanner';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
 interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
@@ -54,6 +56,7 @@ export default function WatchPage() {
           key: `${s.rtmp_key || s.id}-${idx}`,
           label: s.camera_name,
           hls_url: s.hls_url,
+          cameraKey: s.rtmp_key || '',
         }));
         setStreams(uniqueStreams);
         setHasRealStream(true);
@@ -100,6 +103,12 @@ export default function WatchPage() {
   const matchEnded = score?.inning === 2 && score?.target !== null && (
     score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
   );
+
+  /* soft trial gate: free pass over and not signed in -> wall instead of the player */
+  if (_hasHydrated) {
+    const { isAuthenticated } = useAuthStore.getState();
+    if (!isAuthenticated() && trialExpired()) return <TrialGateOverlay />;
+  }
 
   return (
     <div className="h-screen flex flex-col" style={{ background: 'var(--gc-bg)' }}>

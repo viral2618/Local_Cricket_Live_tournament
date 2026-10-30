@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useCommentary } from '@/hooks/useCommentary';
+import Commentator from '@/components/Commentator';
 
 interface Props { matchId: string; }
 
@@ -11,6 +12,7 @@ export default function CommentaryOverlay({ matchId }: Props) {
   const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId);
   const [visible, setVisible] = useState(false);
   const [text, setText] = useState('');
+  const [audioSrc, setAudioSrc] = useState('');
   const [unlocked, setUnlocked] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,6 +55,7 @@ export default function CommentaryOverlay({ matchId }: Props) {
   console.log('[CMT overlay] playing audio from:', fullUrl.replace(/[\r\n]/g, ''));
   audio.pause();
   audio.src = fullUrl;
+  setAudioSrc(fullUrl);
   audio.load();
   audio.play().catch(err => console.warn('[CMT overlay] play() failed:', String(err.message).replace(/[\r\n]/g, '')));
   }, [latest]);
@@ -68,6 +71,7 @@ export default function CommentaryOverlay({ matchId }: Props) {
   const fullUrl = `${API}${base}?t=${Date.now()}&voice=${encodeURIComponent(voice)}`;
   audio.pause();
   audio.src = fullUrl;
+  setAudioSrc(fullUrl);
   audio.load();
   audio.play().catch(() => {});
   }, [voice]);
@@ -78,12 +82,16 @@ export default function CommentaryOverlay({ matchId }: Props) {
   <>
   <audio ref={audioRef} style={{ display: 'none' }} playsInline />
 
+  {/* Mascot — lip-syncs to the commentary audio */}
+  <Commentator visible={visible} text={text} audioRef={audioRef} audioSrc={audioSrc} />
+
   {/* Unlock nudge — shown until user taps */}
   {!unlocked && (
   <div className="fixed top-[60px] left-0 right-0 flex justify-center z-50 px-4 pointer-events-auto">
   <button
   onClick={unlockAudio}
-  className="flex items-center gap-2 bg-green-500 hover:bg-green-400 active:scale-95 text-black font-bold text-xs px-4 py-2 rounded-full  transition-all animate-bounce"
+  className="flex items-center gap-2 bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] active:scale-95 text-[var(--gc-text)] text-xs px-4 py-2 rounded-full border border-black/20 transition-all animate-bounce"
+  style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600, letterSpacing: '.04em' }}
   >
   Tap to enable AI commentary
   </button>
@@ -101,26 +109,33 @@ export default function CommentaryOverlay({ matchId }: Props) {
   {/* Gradient fade above bar */}
   <div className="h-6 bg-gradient-to-t from-black/60 to-transparent" />
 
-  <div className="bg-gradient-to-r from-[#191512] via-[#191512] to-[#191512] border-t border-white/[0.08]">
+  <div className="bg-[var(--gc-sunken)] border-t border-[var(--gc-glass-line)]">
   <div className="flex items-center gap-0 max-w-full overflow-hidden">
 
-  {/* Left badge */}
-  <div className="flex-shrink-0 flex items-center gap-2 bg-green-500 px-3 sm:px-4 py-3 sm:py-3.5 self-stretch">
-  
-  <div className="hidden sm:flex flex-col leading-none">
-  <span className="text-black font-black text-[9px] uppercase tracking-widest">AI</span>
-  <span className="text-black font-black text-[9px] uppercase tracking-widest">Live</span>
-  </div>
+  {/* Left badge — broadcast bug */}
+  <div className="flex-shrink-0 flex items-center gap-2 bg-[var(--gc-brand)] px-3 sm:px-4 py-3 sm:py-3.5 self-stretch">
+  <span
+  className="text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em] leading-none"
+  style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
+  >
+  AI
+  </span>
+  <span
+  className="hidden sm:block text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em] leading-none"
+  style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
+  >
+  Live
+  </span>
   </div>
 
   {/* Label pill */}
-  <div className="flex-shrink-0 bg-green-500/15 border-r border-white/[0.06] px-2 sm:px-3 py-3 sm:py-3.5 self-stretch flex items-center">
-  <span className="text-green-400 font-bold text-[9px] sm:text-[10px] uppercase tracking-widest whitespace-nowrap">Commentary</span>
+  <div className="flex-shrink-0 bg-[var(--gc-brand-tint)] border-r border-[var(--gc-glass-line)] px-2 sm:px-3 py-3 sm:py-3.5 self-stretch flex items-center">
+  <span className="text-[var(--gc-live-ink)] font-bold text-[9px] sm:text-[10px] uppercase tracking-widest whitespace-nowrap">Commentary</span>
   </div>
 
   {/* Scrolling text */}
   <div className="flex-1 overflow-hidden px-3 sm:px-4 py-3 sm:py-3.5 flex items-center min-w-0">
-  <p className="text-white text-xs sm:text-sm font-medium leading-snug line-clamp-2 sm:line-clamp-1">
+  <p className="text-[var(--gc-text)] text-xs sm:text-sm font-medium leading-snug line-clamp-2 sm:line-clamp-1">
   {text}
   </p>
   </div>
@@ -131,14 +146,14 @@ export default function CommentaryOverlay({ matchId }: Props) {
   <select
   value={voice}
   onChange={e => setVoice(e.target.value)}
-  className="bg-black/60 border border-green-500/30 text-green-400 text-[9px] font-bold rounded-md px-1.5 py-1 outline-none cursor-pointer max-w-[90px] sm:max-w-[120px]"
+  className="bg-[var(--gc-raised)] border border-[var(--gc-border-strong)] text-[var(--gc-text-2)] text-[9px] font-bold rounded-md px-1.5 py-1 outline-none cursor-pointer max-w-[90px] sm:max-w-[120px]"
   >
   {Object.entries(voices).map(([key, v]) => (
   <option key={key} value={key}>{v.label}</option>
   ))}
   </select>
   )}
-  <span className="w-2 h-2 rounded-full bg-green-400 animate-pulse flex-shrink-0" />
+  <span className="gc-live-dot flex-shrink-0" />
   </div>
 
   </div>

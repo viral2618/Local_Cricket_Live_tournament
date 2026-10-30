@@ -14,7 +14,7 @@ const API  = 'http://localhost:4000';
 async function adminLogin(page: Page) {
   await page.goto(`${BASE}/login`);
   await page.waitForLoadState('networkidle');
-  await page.click('button:has-text("Admin")');
+  await page.click('button[role="tab"]:has-text("Organiser")');
   await page.fill('input[type="email"]', ADMIN_EMAIL);
   await page.fill('input[type="password"]', ADMIN_PASS);
   await page.click('button[type="submit"]');
@@ -26,61 +26,61 @@ async function adminLogin(page: Page) {
 // ─────────────────────────────────────────
 test.describe('Login Page UI', () => {
 
-  test('login page loads with User + Admin tabs', async ({ page }) => {
+  test('login page loads with Player/Fan + Organiser tabs', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await expect(page.locator('button:has-text("User")')).toBeVisible();
-    await expect(page.locator('button:has-text("Admin")')).toBeVisible();
+    await expect(page.locator('button[role="tab"]:has-text("Player / Fan")')).toBeVisible();
+    await expect(page.locator('button[role="tab"]:has-text("Organiser")')).toBeVisible();
   });
 
-  test('User tab — green theme on submit button', async ({ page }) => {
+  test('User tab — primary theme on submit button', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await page.click('button:has-text("User")');
-    await expect(page.locator('button[type="submit"]')).toHaveClass(/green/);
+    await page.click('button[role="tab"]:has-text("Player / Fan")');
+    await expect(page.locator('button[type="submit"]')).toHaveClass(/gc-btn--primary/);
   });
 
-  test('Admin tab — yellow theme + restricted warning', async ({ page }) => {
+  test('Admin tab — ochre theme + restricted warning', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await page.click('button:has-text("Admin")');
-    // warning div — viewport size badhao taaki left panel na chhupaaye
-    await expect(page.locator('text=admin credentials only')).toBeVisible({ timeout: 5000 });
-    await expect(page.locator('button[type="submit"]')).toHaveClass(/yellow/);
+    await page.click('button[role="tab"]:has-text("Organiser")');
+    // warning notice — viewport size badhao taaki left panel na chhupaaye
+    await expect(page.locator('text=organiser credentials only')).toBeVisible({ timeout: 5000 });
+    await expect(page.locator('button[type="submit"]')).toHaveClass(/gc-btn--ochre/);
   });
 
-  test('Sign Up tab switch works', async ({ page }) => {
+  test('Sign Up mode switch works', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    // pehle User tab pe rehna chahiye, phir Sign Up click
-    await page.click('button:has-text("User")');
-    await page.click('button:has-text("Sign Up")');
-    // h1 text: "Create account 🚀"
-    await expect(page.locator('h1')).toContainText('Create account', { timeout: 5000 });
+    // pehle Player/Fan tab pe rehna chahiye, phir "Create an account" click
+    await page.click('button[role="tab"]:has-text("Player / Fan")');
+    await page.click('button:has-text("Create an account")');
+    // h1 text: "Create your account"
+    await expect(page.locator('h1')).toContainText('Create your account', { timeout: 5000 });
   });
 
   test('password strength meter — weak password', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await page.click('button:has-text("User")');
-    await page.click('button:has-text("Sign Up")');
+    await page.click('button[role="tab"]:has-text("Player / Fan")');
+    await page.click('button:has-text("Create an account")');
     await page.fill('input[type="password"]', 'weak');
-    // p.text-xs ke andar text node: "Too weak" (strengthCount===0)
-    await expect(page.locator('p.text-xs').getByText('Too weak')).toBeVisible({ timeout: 3000 });
+    // PasswordStrength label ke andar text: "Weak — add uppercase & number"
+    await expect(page.getByText('Weak — add uppercase & number')).toBeVisible({ timeout: 3000 });
   });
 
   test('password strength meter — strong password', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await page.click('button:has-text("User")');
-    await page.click('button:has-text("Sign Up")');
+    await page.click('button[role="tab"]:has-text("Player / Fan")');
+    await page.click('button:has-text("Create an account")');
     await page.fill('input[type="password"]', 'StrongPass1');
-    // strengthCount===3 → span text: "Strong password ✓"
-    await expect(page.locator('p.text-xs').getByText(/Strong password/)).toBeVisible({ timeout: 3000 });
+    // pwCount===3 → label: "Strong password"
+    await expect(page.getByText('Strong password')).toBeVisible({ timeout: 3000 });
   });
 
   test('wrong admin credentials shows error message', async ({ page }) => {
     await page.goto(`${BASE}/login`);
-    await page.click('button:has-text("Admin")');
+    await page.click('button[role="tab"]:has-text("Organiser")');
     await page.fill('input[type="email"]', 'wrong@test.com');
     await page.fill('input[type="password"]', 'WrongPass@123');
     await page.click('button[type="submit"]');
-    // p.text-red-400.text-sm inside error div
-    await expect(page.locator('p.text-red-400.text-sm')).toBeVisible({ timeout: 8000 });
+    // error Notice: role=alert, red tone
+    await expect(page.locator('div[role="alert"]')).toBeVisible({ timeout: 8000 });
   });
 
   test('unauthenticated user → redirects to /login', async ({ page }) => {

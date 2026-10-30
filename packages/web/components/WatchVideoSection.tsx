@@ -136,6 +136,7 @@ export default function WatchVideoSection(props: Props) {
             <VideoPlayer
               streams={streams}
               reloadKey={streamReloadKey}
+              matchId={matchId}
               scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} />}
             />
             {adBreak && adList.length > 0 && <AdBanner ads={adList} />}

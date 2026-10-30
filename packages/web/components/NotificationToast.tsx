@@ -14,40 +14,40 @@ interface ToastData {
 
 const TEMPLATES: Record<EventType, { bg: string; border: string; icon: string; accent: string }> = {
   six: {
-  bg: 'from-yellow-950/95 to-orange-950/95',
-  border: 'border-yellow-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-ochre)]/50',
   icon: '💥',
-  accent: 'text-yellow-400',
+  accent: 'text-[var(--gc-ochre-ink)]',
   },
   four: {
-  bg: 'from-blue-950/95 to-cyan-950/95',
-  border: 'border-blue-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-slate)]/50',
   icon: '🔥',
-  accent: 'text-blue-400',
+  accent: 'text-[var(--gc-slate-ink)]',
   },
   wicket: {
-  bg: 'from-red-950/95 to-rose-950/95',
-  border: 'border-red-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-live)]/50',
   icon: '🎯',
-  accent: 'text-red-400',
+  accent: 'text-[var(--gc-live-ink)]',
   },
   match_started: {
-  bg: 'from-green-950/95 to-emerald-950/95',
-  border: 'border-green-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-green)]/50',
   icon: '🏏',
-  accent: 'text-green-400',
+  accent: 'text-[var(--gc-green-ink)]',
   },
   match_ended: {
-  bg: 'from-purple-950/95 to-violet-950/95',
-  border: 'border-purple-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-plum)]/50',
   icon: '🏆',
-  accent: 'text-purple-400',
+  accent: 'text-[var(--gc-plum-ink)]',
   },
   upcoming_reminder: {
-  bg: 'from-sky-950/95 to-indigo-950/95',
-  border: 'border-sky-400/60',
+  bg: 'bg-[var(--gc-raised)]',
+  border: 'border-[var(--gc-ochre)]/50',
   icon: '⏰',
-  accent: 'text-sky-400',
+  accent: 'text-[var(--gc-ochre-ink)]',
   },
 };
 
@@ -90,14 +90,14 @@ export default function NotificationToast() {
 
   {/* Text */}
   <div className="flex-1 min-w-0">
-  <p className={`text-sm font-bold truncate ${tpl.accent}`}>{toast.title}</p>
-  {toast.body && (
-  <p className="text-xs text-white/70 mt-0.5 line-clamp-2">{toast.body}</p>
-  )}
-  </div>
+   <p className={`text-sm font-bold truncate ${tpl.accent}`}>{toast.title}</p>
+   {toast.body && (
+   <p className="text-xs text-[var(--gc-text-2)] mt-0.5 line-clamp-2">{toast.body}</p>
+   )}
+   </div>
 
-  {/* Gullycast badge */}
-  <span className="text-[10px] text-white/30 shrink-0 self-start mt-0.5">GullyCast</span>
+   {/* Gullycast badge */}
+   <span className="text-[10px] text-[var(--gc-text-3)] shrink-0 self-start mt-0.5">GullyCast</span>
   </a>
   );
   })}

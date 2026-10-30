@@ -7,15 +7,15 @@
 import type { SVGProps } from 'react';
 
 const P = {
-  /* nav */
-  home: 'M3 10.5 12 3l9 7.5M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5',
-  trophy: 'M7 4h10v5a5 5 0 0 1-10 0V4ZM7 6H4.5a1 1 0 0 0-1 1A3.5 3.5 0 0 0 7 10.5M17 6h2.5a1 1 0 0 1 1 1A3.5 3.5 0 0 1 17 10.5M12 14v3M8.5 20h7',
-  pin: 'M12 21s7-5.7 7-11a7 7 0 1 0-14 0c0 5.3 7 11 7 11ZM12 10a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2',
-  bell: 'M18 9a6 6 0 1 0-12 0c0 5-2 6-2 6h16s-2-1-2-6M10.3 20a2 2 0 0 0 3.4 0',
-  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4.5 20.5a7.7 7.7 0 0 1 15 0',
+  /* nav — the five primary destinations, refined geometry */
+  home: 'M3.8 9.8 12 3.1l8.2 6.7M5.4 8.5V19a2 2 0 0 0 2 2h9.2a2 2 0 0 0 2-2V8.5M9.5 21v-5a2.5 2.5 0 0 1 5 0v5',
+  trophy: 'M7.5 4.5h9V10a4.5 4.5 0 0 1-9 0V4.5ZM7.5 6H4.8A2.8 2.8 0 0 0 7.6 10.3M16.5 6h2.7a2.8 2.8 0 0 1-2.8 4.3M12 14.5V18M8.2 21h7.6M12 18v3',
+  pin: 'M12 21.3s7.2-5.9 7.2-11.4a7.2 7.2 0 1 0-14.4 0C4.8 15.4 12 21.3 12 21.3ZM14.7 10a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0Z',
+  bell: 'M18.4 9.2a6.4 6.4 0 1 0-12.8 0c0 5.3-2.1 6.2-2.1 6.2h17s-2.1-.9-2.1-6.2M10.2 19.8a2.1 2.1 0 0 0 3.6 0',
+  user: 'M12 12.4a4.3 4.3 0 1 0 0-8.6 4.3 4.3 0 0 0 0 8.6ZM4.3 20.7a7.7 7.7 0 0 1 15.4 0',
 
   /* controls */
-  search: 'M11 11a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM20 20l-3.6-3.6',
+  search: 'M11 3.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM20.5 20.5l-4-4',
   chevR: 'm9 5 7 7-7 7',
   chevL: 'm15 5-7 7 7 7',
   chevD: 'm6 9 6 6 6-6',
@@ -134,7 +134,7 @@ export function Icon({ name, size = 20, label, className = '', strokeWidth, ...r
 
 /* Wordmark: "Gully" in cream + "cast" in Leather Red */
 export function Wordmark({ size = 'md', className = '' }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
-  const px = { sm: 17, md: 21, lg: 32 }[size];
+  const px = { sm: 23, md: 28, lg: 42 }[size];
   return (
     <span
       className={`gc-wordmark ${className}`}

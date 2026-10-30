@@ -34,23 +34,28 @@ export default function AdSliderPreview({ ads }: { ads: Ad[] }) {
 
       {/* Top badge */}
       <div className="absolute top-2 left-3 flex items-center gap-1.5 bg-black/60 px-2 py-1 rounded-full">
-        <span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" />
-        <span className="text-yellow-400 text-[10px] font-bold uppercase tracking-widest">Ad Break</span>
+        <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)] animate-pulse" />
+        <span
+          className="text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em]"
+          style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600 }}
+        >
+          Ad Break
+        </span>
         {ads.length > 1 && (
-          <span className="text-zinc-400 text-[10px] ml-1">{idx + 1}/{ads.length}</span>
+          <span className="text-[var(--gc-text-3)] text-[10px] ml-1">{idx + 1}/{ads.length}</span>
         )}
       </div>
 
       {/* Bottom overlay */}
       <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-3 py-3">
-        <p className="text-white text-xs font-semibold truncate">{ad.title}</p>
+        <p className="text-[var(--gc-text)] text-xs font-semibold truncate">{ad.title}</p>
         {ads.length > 1 && (
           <div className="flex gap-1.5 mt-1.5">
             {ads.map((_, i) => (
               <button
                 key={i}
                 onClick={() => setIdx(i)}
-                className={`h-1 rounded-full transition-all duration-300 ${i === idx ? 'bg-yellow-400 w-6' : 'bg-white/30 w-1.5'}`}
+                className={`h-1 rounded-full transition-all duration-300 ${i === idx ? 'bg-[var(--gc-ochre)] w-6' : 'bg-white/30 w-1.5'}`}
               />
             ))}
           </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import AppShell from '@/components/AppShell';
+import Watermark from '@/components/Watermark';
 import { Icon } from '@/components/Icon';
 import {
   Button, Chip, EmptyState, MatchCard, SectionHead, SkeletonCard, type MatchCardData, type Status,
@@ -93,28 +94,44 @@ export default function MatchesPage() {
 
   return (
     <AppShell liveCount={counts.live} onSearch={setQ}>
-      <main className="mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-6">
+      <div className="relative min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
+        <Watermark />
+        <main className="relative mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-6">
 
-        <header>
-          <h1 className="gc-h1">Matches</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-1">
-            Every ground streaming through Gullycast.
-          </p>
+        <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--gc-border)] pb-4">
+          <div className="min-w-0">
+            <h1 className="font-anton text-[clamp(30px,4.5vw,44px)] leading-none tracking-[0.01em]">Matches</h1>
+            <p className="text-[13.5px] text-[var(--gc-text-2)] mt-2">
+              Every ground streaming through Gullycast.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gc-live)] bg-[var(--gc-live-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--gc-live-ink)] tabular-nums">
+              <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" aria-hidden="true" />
+              {counts.live} live
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gc-border)] bg-[var(--gc-sunken)] px-2.5 py-1 text-[12px] text-[var(--gc-text-2)] tabular-nums">
+              {counts.upcoming} upcoming
+            </span>
+          </div>
         </header>
 
-        {/* chips carry a colour dot and a count, never colour alone */}
-        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-          {FILTERS.map((f) => (
-            <Chip
-              key={f.key}
-              on={filter === f.key}
-              count={counts[f.key]}
-              dot={f.key === 'live' ? 'var(--gc-live)' : f.key === 'upcoming' ? 'var(--gc-ochre)' : f.key === 'done' ? 'var(--gc-green)' : undefined}
-              onClick={() => setFilter(f.key)}
-            >
-              {f.label}
-            </Chip>
-          ))}
+        {/* the filter strip rides under the navbar in glass, chips colour-coded */}
+        <div className="sticky top-[52px] z-30 -mx-4 sm:-mx-5 px-4 sm:px-5 py-2.5 gc-glass border-y border-[var(--gc-border)]">
+          <div className="flex gap-2 overflow-x-auto no-scrollbar">
+            {FILTERS.map((f) => (
+              <Chip
+                key={f.key}
+                on={filter === f.key}
+                variant={f.key === 'all' ? undefined : f.key}
+                count={counts[f.key]}
+                dot={f.key === 'live' ? 'var(--gc-live)' : f.key === 'upcoming' ? 'var(--gc-ochre)' : f.key === 'done' ? 'var(--gc-green)' : undefined}
+                onClick={() => setFilter(f.key)}
+              >
+                {f.label}
+              </Chip>
+            ))}
+          </div>
         </div>
 
         {loading && (
@@ -141,10 +158,13 @@ export default function MatchesPage() {
           <>
             {filter === 'all' && counts.live > 0 && (
               <section>
-                <SectionHead title="Live now" />
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {visible.filter((m) => m.status === 'live').map((m) => (
-                    <MatchCard key={m.id} match={toCard(m)} href={`/match/${m.id}/watch`} />
+                <SectionHead title="Live now" pulse />
+                {/* key on the filter so a switch replays the stagger */}
+                <div key={`live-${filter}`} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {visible.filter((m) => m.status === 'live').map((m, i) => (
+                    <div key={m.id} className="opacity-0 animate-float-up" style={{ animationDelay: `${i * 55}ms`, animationFillMode: 'forwards' }}>
+                      <MatchCard match={toCard(m)} href={`/match/${m.id}/watch`} />
+                    </div>
                   ))}
                 </div>
               </section>
@@ -153,25 +173,29 @@ export default function MatchesPage() {
             <section>
               {filter !== 'all' && <SectionHead title={FILTERS.find((f) => f.key === filter)!.label} />}
               {filter === 'all' && counts.upcoming > 0 && <SectionHead title="Starting soon" />}
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div key={`rest-${filter}`} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {visible
                   .filter((m) => (filter === 'all' ? m.status !== 'live' : true))
-                  .map((m) => (
-                    <MatchCard
-                      key={m.id}
-                      match={toCard(m)}
-                      href={m.status === 'completed' ? `/match/${m.id}/summary` : `/match/${m.id}/watch`}
-                    />
+                  .map((m, i) => (
+                    <div key={m.id} className="opacity-0 animate-float-up" style={{ animationDelay: `${i * 55}ms`, animationFillMode: 'forwards' }}>
+                      <MatchCard
+                        match={toCard(m)}
+                        href={m.status === 'completed' ? `/match/${m.id}/summary` : `/match/${m.id}/watch`}
+                      />
+                    </div>
                   ))}
               </div>
             </section>
 
-            <p className="text-center text-[12px] text-[var(--gc-text-3)]">
-              Showing {visible.length} of {matches.length} matches
-            </p>
+            <div className="flex items-center gap-4 text-[12px] text-[var(--gc-text-3)]">
+              <span className="h-px flex-1 bg-[var(--gc-border)]" aria-hidden="true" />
+              <span className="tabular-nums whitespace-nowrap">Showing {visible.length} of {matches.length} matches</span>
+              <span className="h-px flex-1 bg-[var(--gc-border)]" aria-hidden="true" />
+            </div>
           </>
         )}
-      </main>
+        </main>
+      </div>
     </AppShell>
   );
 }

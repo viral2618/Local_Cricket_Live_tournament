@@ -120,16 +120,21 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
   }
 
   return (
-    <div className="w-full bg-zinc-950 border border-zinc-800 rounded-2xl overflow-hidden">
+    <div className="w-full bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--gc-border)]">
         <div className="flex items-center gap-2">
-          
-          <span className="text-white font-bold text-sm">Match Report</span>
+
+          <span
+            className="text-[var(--gc-text)] text-[16px] leading-none"
+            style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600, letterSpacing: '.01em' }}
+          >
+            Match Report
+          </span>
         </div>
         <button
           onClick={downloadReport}
-          className="flex items-center gap-1.5 bg-yellow-500 hover:bg-yellow-400 text-black font-bold text-xs px-4 py-2 rounded-xl transition-colors"
+          className="flex items-center gap-1.5 bg-[var(--gc-ochre)] hover:brightness-110 text-[#2e2410] font-bold text-xs px-4 py-2 rounded-xl transition-all"
         >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
@@ -143,41 +148,61 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
 
         {/* Match title */}
         <div>
-          <h1 className="text-yellow-400 font-black text-xl leading-none">{matchTitle}</h1>
-          <p className="text-zinc-500 text-xs mt-1">
+          <h1
+            className="text-[var(--gc-ochre-ink)] leading-none"
+            style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700, fontSize: 26, letterSpacing: '.01em' }}
+          >
+            {matchTitle}
+          </h1>
+          <p className="text-[var(--gc-text-3)] text-xs mt-1">
             {matchVenue && `${matchVenue} · `}{score.matchType} · {score.tossInfo || 'Toss info not available'}
           </p>
         </div>
 
         {/* Result banner */}
         {winner && (
-          <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl px-4 py-3 flex flex-col gap-0.5">
-            <span className="text-yellow-400 font-black text-2xl leading-none">🏆 {winner}</span>
-            <span className="text-zinc-400 text-sm">{resultText}</span>
+          <div className="bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)] rounded-xl px-4 py-3 flex flex-col gap-0.5">
+            <span
+              className="text-[var(--gc-ochre-ink)] leading-none"
+              style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700, fontSize: 26 }}
+            >
+              🏆 {winner}
+            </span>
+            <span className="text-[var(--gc-text-2)] text-sm">{resultText}</span>
           </div>
         )}
 
         {/* Scorecard summary */}
         <div className="grid grid-cols-2 gap-3">
           {/* Team 1 — batted first */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-            <p className="text-zinc-500 text-xs mb-1">1st Innings</p>
-            <p className="text-white font-bold text-sm">{team1}</p>
-            <p className="text-white font-black text-3xl tabular-nums">{team1Score}</p>
-            <p className="text-zinc-600 text-xs mt-1">{score.totalOvers} overs</p>
+          <div className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl p-4">
+            <p className="text-[var(--gc-text-3)] text-xs mb-1">1st Innings</p>
+            <p className="text-[var(--gc-text-2)] font-bold text-sm">{team1}</p>
+            <p
+              className="text-[var(--gc-text)] tabular-nums"
+              style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700, fontSize: 30 }}
+            >
+              {team1Score}
+            </p>
+            <p className="text-[var(--gc-text-3)] text-xs mt-1">{score.totalOvers} overs</p>
           </div>
           {/* Team 2 — chasing */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-            <p className="text-zinc-500 text-xs mb-1">2nd Innings</p>
-            <p className="text-white font-bold text-sm">{team2}</p>
-            <p className="text-white font-black text-3xl tabular-nums">{team2Score}</p>
-            <p className="text-zinc-600 text-xs mt-1">{team2Overs}/{score.totalOvers} overs</p>
+          <div className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl p-4">
+            <p className="text-[var(--gc-text-3)] text-xs mb-1">2nd Innings</p>
+            <p className="text-[var(--gc-text-2)] font-bold text-sm">{team2}</p>
+            <p
+              className="text-[var(--gc-text)] tabular-nums"
+              style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700, fontSize: 30 }}
+            >
+              {team2Score}
+            </p>
+            <p className="text-[var(--gc-text-3)] text-xs mt-1">{team2Overs}/{score.totalOvers} overs</p>
           </div>
         </div>
 
         {/* Key stats */}
         <div>
-          <p className="text-zinc-600 text-[10px] uppercase tracking-widest mb-2">Key Stats</p>
+          <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest mb-2">Key Stats</p>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
               { val: score.crr.toFixed(2), lbl: 'CRR' },
@@ -185,9 +210,14 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
               { val: `${score.partnership}(${score.partnershipBalls})`, lbl: 'Last Partnership' },
               { val: score.lastWicket || '—', lbl: 'Last Wicket', small: true },
             ].map((s) => (
-              <div key={s.lbl} className="bg-zinc-900 border border-zinc-800 rounded-xl p-3 text-center">
-                <p className={`font-black text-white leading-none ${s.small ? 'text-xs' : 'text-xl'}`}>{s.val}</p>
-                <p className="text-zinc-600 text-[10px] uppercase tracking-wider mt-1">{s.lbl}</p>
+              <div key={s.lbl} className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl p-3 text-center">
+                <p
+                  className={`font-black text-[var(--gc-text)] leading-tight ${s.small ? 'text-xs pt-1' : 'text-xl'}`}
+                  style={s.small ? undefined : { fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
+                >
+                  {s.val}
+                </p>
+                <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider mt-1">{s.lbl}</p>
               </div>
             ))}
           </div>
@@ -195,13 +225,13 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
 
         {/* Batters */}
         <div>
-          <p className="text-zinc-600 text-[10px] uppercase tracking-widest mb-2">Batters (2nd Innings)</p>
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
+          <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest mb-2">Batters (2nd Innings)</p>
+          <div className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl overflow-hidden">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-zinc-800">
+                <tr className="border-b border-[var(--gc-border)]">
                   {['Batter', 'R', 'B', '4s', '6s', 'SR'].map((h) => (
-                    <th key={h} className="text-left text-[10px] text-zinc-600 uppercase tracking-wider px-3 py-2">{h}</th>
+                    <th key={h} className="text-left text-[10px] text-[var(--gc-text-3)] uppercase tracking-wider px-3 py-2">{h}</th>
                   ))}
                 </tr>
               </thead>
@@ -210,15 +240,15 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
                   { name: score.batter1Name, runs: score.batter1Runs, balls: score.batter1Balls, fours: score.batter1Fours, sixes: score.batter1Sixes, onStrike: true },
                   { name: score.batter2Name, runs: score.batter2Runs, balls: score.batter2Balls, fours: score.batter2Fours, sixes: score.batter2Sixes, onStrike: false },
                 ].filter(b => b.name).map((b) => (
-                  <tr key={b.name} className="border-b border-zinc-800/50 last:border-0">
-                    <td className="px-3 py-2.5 text-sm text-white font-semibold">
-                      {b.name}{b.onStrike && <span className="text-green-400 ml-1 text-xs">*</span>}
+                  <tr key={b.name} className="border-b border-[var(--gc-border)]/40 last:border-0">
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text)] font-semibold">
+                      {b.name}{b.onStrike && <span className="text-[var(--gc-green-ink)] ml-1 text-xs">*</span>}
                     </td>
-                    <td className="px-3 py-2.5 text-sm text-white font-bold">{b.runs}</td>
-                    <td className="px-3 py-2.5 text-sm text-zinc-400">{b.balls}</td>
-                    <td className="px-3 py-2.5 text-sm text-blue-400">{b.fours}</td>
-                    <td className="px-3 py-2.5 text-sm text-green-400">{b.sixes}</td>
-                    <td className="px-3 py-2.5 text-sm text-yellow-400 font-bold">{sr(b.runs, b.balls)}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text)] font-bold">{b.runs}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text-2)]">{b.balls}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-green-ink)]">{b.fours}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-plum-ink)]">{b.sixes}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-ochre-ink)] font-bold">{sr(b.runs, b.balls)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -228,27 +258,27 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
 
         {/* Bowler */}
         <div>
-          <p className="text-zinc-600 text-[10px] uppercase tracking-widest mb-2">Current Bowler</p>
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl overflow-hidden">
+          <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest mb-2">Current Bowler</p>
+          <div className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl overflow-hidden">
             <table className="w-full">
               <thead>
-                <tr className="border-b border-zinc-800">
+                <tr className="border-b border-[var(--gc-border)]">
                   {['Bowler', 'O', 'R', 'W', 'Econ'].map((h) => (
-                    <th key={h} className="text-left text-[10px] text-zinc-600 uppercase tracking-wider px-3 py-2">{h}</th>
+                    <th key={h} className="text-left text-[10px] text-[var(--gc-text-3)] uppercase tracking-wider px-3 py-2">{h}</th>
                   ))}
                 </tr>
               </thead>
               <tbody>
                 {score.bowlerName ? (
                   <tr>
-                    <td className="px-3 py-2.5 text-sm text-white font-semibold">{score.bowlerName}</td>
-                    <td className="px-3 py-2.5 text-sm text-zinc-400">{score.bowlerOvers}</td>
-                    <td className="px-3 py-2.5 text-sm text-zinc-400">{score.bowlerRuns}</td>
-                    <td className="px-3 py-2.5 text-sm text-red-400 font-bold">{score.bowlerWickets}</td>
-                    <td className="px-3 py-2.5 text-sm text-yellow-400 font-bold">{economy(score.bowlerRuns, score.bowlerOvers)}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text)] font-semibold">{score.bowlerName}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text-2)]">{score.bowlerOvers}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-text-2)]">{score.bowlerRuns}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-maroon-ink)] font-bold">{score.bowlerWickets}</td>
+                    <td className="px-3 py-2.5 text-sm text-[var(--gc-ochre-ink)] font-bold">{economy(score.bowlerRuns, score.bowlerOvers)}</td>
                   </tr>
                 ) : (
-                  <tr><td colSpan={5} className="px-3 py-3 text-zinc-600 text-xs text-center">No bowler data</td></tr>
+                  <tr><td colSpan={5} className="px-3 py-3 text-[var(--gc-text-3)] text-xs text-center">No bowler data</td></tr>
                 )}
               </tbody>
             </table>
@@ -258,16 +288,16 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
         {/* Last 6 balls */}
         {score.lastBalls.length > 0 && (
           <div>
-            <p className="text-zinc-600 text-[10px] uppercase tracking-widest mb-2">Last Balls</p>
+            <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest mb-2">Last Balls</p>
             <div className="flex gap-2 flex-wrap">
               {score.lastBalls.slice(-6).map((b, i) => {
                 const color =
-                  b === '6' ? 'bg-green-500 text-white' :
-                  b === '4' ? 'bg-blue-500 text-white' :
-                  b === 'W' ? 'bg-red-500 text-white' :
-                  b === 'WD' ? 'bg-yellow-500 text-black' :
-                  b === 'NB' ? 'bg-orange-500 text-white' :
-                  'bg-zinc-700 text-zinc-300';
+                  b === '6' ? 'gc-ball--6' :
+                  b === '4' ? 'gc-ball--4' :
+                  b === 'W' ? 'gc-ball--W' :
+                  b === 'WD' ? 'gc-ball--WD' :
+                  b === 'NB' ? 'bg-[var(--gc-rust)] text-[var(--gc-text)]' :
+                  'gc-ball--0';
                 return (
                   <span key={i} className={`w-9 h-9 rounded-full text-xs font-black flex items-center justify-center ${color}`}>{b}</span>
                 );
@@ -277,17 +307,17 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
         )}
 
         {/* Match summary text */}
-        <div className="bg-zinc-900 border border-zinc-800 rounded-xl px-4 py-3">
-          <p className="text-zinc-500 text-[10px] uppercase tracking-widest mb-1">Match Summary</p>
-          <p className="text-zinc-300 text-sm leading-relaxed">
-            {team1} scored <span className="text-white font-bold">{team1Score}</span> in {score.totalOvers} overs.{' '}
+        <div className="bg-[var(--gc-sunken)] border border-[var(--gc-border)] rounded-xl px-4 py-3">
+          <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest mb-1">Match Summary</p>
+          <p className="text-[var(--gc-text-2)] text-sm leading-relaxed">
+            {team1} scored <span className="text-[var(--gc-text)] font-bold">{team1Score}</span> in {score.totalOvers} overs.{' '}
             {team2} {chaseWon
-              ? <>chased down the target of <span className="text-white font-bold">{score.target}</span> with <span className="text-green-400 font-bold">{10 - score.wickets} wickets</span> and <span className="text-green-400 font-bold">{Math.round((score.totalOvers - score.overs) * 6)} balls</span> to spare.</>
+              ? <>chased down the target of <span className="text-[var(--gc-text)] font-bold">{score.target}</span> with <span className="text-[var(--gc-green-ink)] font-bold">{10 - score.wickets} wickets</span> and <span className="text-[var(--gc-green-ink)] font-bold">{Math.round((score.totalOvers - score.overs) * 6)} balls</span> to spare.</>
               : defenceWon
-              ? <>were bowled out for <span className="text-white font-bold">{score.runs}</span>, falling <span className="text-red-400 font-bold">{(score.target ?? 0) - score.runs - 1} runs</span> short of the target.</>
+              ? <>were bowled out for <span className="text-[var(--gc-text)] font-bold">{score.runs}</span>, falling <span className="text-[var(--gc-live-ink)] font-bold">{(score.target ?? 0) - score.runs - 1} runs</span> short of the target.</>
               : <>are currently batting.</>
             }
-            {score.lastWicket && <> Last wicket: <span className="text-red-400 font-semibold">{score.lastWicket}</span>.</>}
+            {score.lastWicket && <> Last wicket: <span className="text-[var(--gc-live-ink)] font-semibold">{score.lastWicket}</span>.</>}
           </p>
         </div>
 

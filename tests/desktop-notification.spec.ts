@@ -150,9 +150,9 @@ test.describe('Desktop Background Notification', () => {
 
     // Wicket notification bhi bhejo via socket
     await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
-    await page.evaluate(async (mId) => {
+    await page.evaluate(async ({ mId, token }) => {
       return new Promise<void>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
         socket.on('connect', () => {
           socket.emit('join:match', mId);
           socket.emit('score:update', {
@@ -174,7 +174,7 @@ test.describe('Desktop Background Notification', () => {
           setTimeout(() => { socket.disconnect(); resolve(); }, 500);
         });
       });
-    }, matchId);
+    }, { mId: matchId, token: adminToken });
 
     await page.waitForTimeout(8000);
     console.log('[Test] ✅ Wicket notification bhi bheja — check desktop!');

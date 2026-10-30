@@ -17,12 +17,12 @@ interface NotifItem {
 }
 
 const TYPE_META: Record<string, { icon: string; color: string }> = {
-  six:               { icon: '💥', color: 'text-yellow-400' },
-  four:              { icon: '🔥', color: 'text-blue-400' },
-  wicket:            { icon: '🎯', color: 'text-red-400' },
-  match_started:     { icon: '🏏', color: 'text-green-400' },
-  match_ended:       { icon: '🏆', color: 'text-purple-400' },
-  upcoming_reminder: { icon: '⏰', color: 'text-sky-400' },
+  six:               { icon: '💥', color: 'text-[var(--gc-ochre-ink)]' },
+  four:              { icon: '🔥', color: 'text-[var(--gc-slate-ink)]' },
+  wicket:            { icon: '🎯', color: 'text-[var(--gc-live-ink)]' },
+  match_started:     { icon: '🏏', color: 'text-[var(--gc-green-ink)]' },
+  match_ended:       { icon: '🏆', color: 'text-[var(--gc-plum-ink)]' },
+  upcoming_reminder: { icon: '⏰', color: 'text-[var(--gc-ochre-ink)]' },
 };
 
 const STORAGE_KEY = 'gc_notifications';
@@ -127,14 +127,14 @@ export default function NotificationBell({ matchId }: Props) {
       {/* Bell button */}
       <button
         onClick={handleBellClick}
-        className="relative p-2 rounded-full hover:bg-white/10 transition-colors"
+        className="relative p-2 rounded-full hover:bg-[var(--gc-glass-lens)] transition-colors"
         title="Notifications"
       >
-        <svg className="w-5 h-5 text-gray-400" fill="currentColor" viewBox="0 0 24 24">
+        <svg className="w-5 h-5 text-[var(--gc-text-2)]" fill="currentColor" viewBox="0 0 24 24">
           <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6V11c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
         </svg>
         {unread > 0 && (
-          <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-0.5 bg-red-500 rounded-full text-[9px] font-black text-white flex items-center justify-center leading-none">
+          <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-0.5 bg-[var(--gc-live)] rounded-full text-[9px] font-black text-[var(--gc-bg)] flex items-center justify-center leading-none">
             {unread > 99 ? '99+' : unread}
           </span>
         )}
@@ -142,20 +142,20 @@ export default function NotificationBell({ matchId }: Props) {
 
       {/* Dropdown panel */}
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl border border-white/[0.08] bg-[#1f1b18] shadow-2xl z-50 flex flex-col overflow-hidden"
+        <div className="absolute right-0 top-full mt-2 w-80 rounded-2xl border border-[var(--gc-glass-line)] bg-[var(--gc-surface)] shadow-2xl z-50 flex flex-col overflow-hidden"
           style={{ maxHeight: '420px' }}>
 
           {/* Header */}
-          <div className="flex items-center justify-between px-4 py-3 border-b border-white/[0.06]">
-            <span className="text-white text-sm font-bold">Notifications</span>
+          <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--gc-border)]">
+            <span className="text-[var(--gc-text)] text-sm font-bold">Notifications</span>
             <div className="flex items-center gap-2">
               {unread > 0 && (
-                <button onClick={markAllRead} className="text-[11px] text-green-400 hover:text-green-300 transition-colors">
+                <button onClick={markAllRead} className="text-[11px] text-[var(--gc-green-ink)] hover:opacity-80 transition-colors">
                   Mark all read
                 </button>
               )}
               {items.length > 0 && (
-                <button onClick={clearAll} className="text-[11px] text-zinc-600 hover:text-zinc-400 transition-colors">
+                <button onClick={clearAll} className="text-[11px] text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)] transition-colors">
                   Clear all
                 </button>
               )}
@@ -166,10 +166,10 @@ export default function NotificationBell({ matchId }: Props) {
           <div className="overflow-y-auto flex-1" style={{ scrollbarWidth: 'none' }}>
             {items.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 gap-2">
-                <svg className="w-8 h-8 text-zinc-700" fill="currentColor" viewBox="0 0 24 24">
+                <svg className="w-8 h-8 text-[var(--gc-text-3)]" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6V11c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/>
                 </svg>
-                <p className="text-zinc-600 text-xs">No notifications yet</p>
+                <p className="text-[var(--gc-text-3)] text-xs">No notifications yet</p>
               </div>
             ) : (
               items.map((n) => {
@@ -177,18 +177,18 @@ export default function NotificationBell({ matchId }: Props) {
                 return (
                   <div
                     key={n.id}
-                    className={`flex items-start gap-3 px-4 py-3 border-b border-white/[0.04] transition-colors ${n.read ? 'opacity-50' : 'bg-white/[0.02]'}`}
+                    className={`flex items-start gap-3 px-4 py-3 border-b border-[var(--gc-border)] transition-colors ${n.read ? 'opacity-50' : 'bg-[var(--gc-sunken)]'}`}
                   >
                     <span className="text-xl leading-none mt-0.5 shrink-0">{meta.icon}</span>
                     <a href={n.url} className="flex-1 min-w-0" onClick={() => { markRead(n.id); setOpen(false); }}>
                       <p className={`text-xs font-semibold truncate ${meta.color}`}>{n.title}</p>
-                      {n.body && <p className="text-[11px] text-zinc-400 mt-0.5 line-clamp-2">{n.body}</p>}
-                      <p className="text-[10px] text-zinc-700 mt-1">{timeAgo(n.ts)}</p>
+                      {n.body && <p className="text-[11px] text-[var(--gc-text-2)] mt-0.5 line-clamp-2">{n.body}</p>}
+                      <p className="text-[10px] text-[var(--gc-text-3)] mt-1">{timeAgo(n.ts)}</p>
                     </a>
                     {!n.read && (
                       <button
                         onClick={() => markRead(n.id)}
-                        className="shrink-0 mt-1 w-2 h-2 rounded-full bg-green-500 hover:bg-green-300 transition-colors"
+                        className="shrink-0 mt-1 w-2 h-2 rounded-full bg-[var(--gc-green)] hover:opacity-80 transition-colors"
                         title="Mark as read"
                       />
                     )}

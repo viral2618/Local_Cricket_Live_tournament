@@ -27,27 +27,37 @@ const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-interface NavProps { email: string; }
-export function AdminNavbar({ email }: NavProps) {
+interface NavProps { email: string; onHelp?: () => void; }
+export function AdminNavbar({ email, onHelp }: NavProps) {
   const router = useRouter();
   return (
-  <nav className="sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-b border-white/[0.06] bg-[#151210]/95  flex-shrink-0">
+  <nav className="gc-glass sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-b border-[var(--gc-glass-line)] flex-shrink-0">
   <div className="flex items-center gap-3 min-w-0">
-  <button onClick={() => router.push('/')}
-  className="w-8 h-8 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] flex items-center justify-center transition-all text-zinc-500 hover:text-white flex-shrink-0">
+  <button onClick={() => router.push('/home')}
+  className="w-8 h-8 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] flex items-center justify-center transition-all text-[var(--gc-text-3)] hover:text-[var(--gc-text)] flex-shrink-0">
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m15 18-6-6 6-6"/></svg>
   </button>
   <div className="flex items-center gap-2.5">
   <Image src="/gullycast-logo-admin.svg" alt="Gullycast" width={110} height={33} priority className="flex-shrink-0" />
-  <span className="text-[10px] font-black bg-yellow-500/15 text-yellow-400 border border-yellow-500/25 px-2 py-0.5 rounded-full tracking-wider">ADMIN</span>
+  <span className="text-[10px] font-black bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border border-[var(--gc-ochre)]/30 px-2 py-0.5 rounded-full tracking-wider">ADMIN</span>
   </div>
   </div>
   <div className="flex items-center gap-2">
-  <div className="hidden sm:flex items-center gap-2 bg-white/[0.04] border border-white/[0.06] rounded-xl px-2.5 py-1.5">
-  <div className="w-5 h-5 rounded-md from-yellow-500 to-amber-600 flex items-center justify-center text-[10px] font-black text-black flex-shrink-0">
+  {onHelp && (
+  <button
+  onClick={onHelp}
+  title="Admin Guide — match kaise broadcast karein"
+  aria-label="Open admin guide"
+  className="w-8 h-8 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] flex items-center justify-center transition-all text-[var(--gc-text-3)] hover:text-[var(--gc-ochre-ink)] flex-shrink-0 font-black text-sm"
+  >
+  ?
+  </button>
+  )}
+  <div className="hidden sm:flex items-center gap-2 bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] rounded-xl px-2.5 py-1.5">
+  <div className="w-5 h-5 rounded-md bg-[var(--gc-ochre)] flex items-center justify-center text-[10px] font-black text-[var(--gc-bg)] flex-shrink-0">
   {email[0]?.toUpperCase()}
   </div>
-  <span className="text-zinc-400 text-xs truncate max-w-[120px]">{email.split('@')[0]}</span>
+  <span className="text-[var(--gc-text-2)] text-xs truncate max-w-[120px]">{email.split('@')[0]}</span>
   </div>
   </div>
   </nav>
@@ -57,18 +67,20 @@ export function AdminNavbar({ email }: NavProps) {
 interface TabsProps { active: Tab; onChange: (t: Tab) => void; }
 export function AdminTabs({ active, onChange }: TabsProps) {
   return (
-  <div className="flex bg-white/[0.03] border border-white/[0.06] rounded-2xl p-1.5 gap-1">
+  <div className="sticky top-14 z-30 -mx-4 sm:-mx-5 px-4 sm:px-5 py-2.5 gc-glass border-b border-[var(--gc-border)]">
+  <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
   {TABS.map(({ key, label, icon }) => (
   <button key={key} onClick={() => onChange(key)}
-  className={`flex-1 flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 py-2.5 sm:py-2 px-1 rounded-xl text-[10px] sm:text-xs font-bold transition-all duration-200 ${
+  className={`flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap flex-shrink-0 transition-all duration-200 border ${
   active === key
-  ? 'from-yellow-500 to-amber-500 text-black '
-  : 'text-zinc-600 hover:text-zinc-300 hover:bg-white/[0.04]'
+  ? 'bg-[var(--gc-ochre)] border-transparent text-[var(--gc-bg)]'
+  : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)]/50'
   }`}>
   {icon}
   <span>{label}</span>
   </button>
   ))}
+  </div>
   </div>
   );
 }
@@ -78,23 +90,23 @@ export function AdminAlerts({ msg, err, onClearMsg, onClearErr }: AlertsProps) {
   return (
   <>
   {msg && (
-  <div className="flex items-center justify-between bg-green-500/[0.08] border border-green-500/20 rounded-xl px-4 py-3 animate-scale-in">
+  <div className="flex items-center justify-between bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 rounded-xl px-4 py-3 animate-scale-in">
   <div className="flex items-center gap-2.5">
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4f8a5b" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-  <span className="text-green-400 text-sm">{msg}</span>
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-green-ink)" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
+  <span className="text-[var(--gc-green-ink)] text-sm">{msg}</span>
   </div>
-  <button onClick={onClearMsg} className="text-green-700 hover:text-green-400 transition-colors ml-3">
+  <button onClick={onClearMsg} className="text-[var(--gc-text-3)] hover:text-[var(--gc-green-ink)] transition-colors ml-3">
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
   </button>
   </div>
   )}
   {err && (
-  <div className="flex items-center justify-between bg-red-500/[0.08] border border-red-500/20 rounded-xl px-4 py-3 animate-scale-in">
+  <div className="flex items-center justify-between bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/25 rounded-xl px-4 py-3 animate-scale-in">
   <div className="flex items-center gap-2.5">
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e07575" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-  <span className="text-red-400 text-sm">{err}</span>
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-maroon-ink)" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <span className="text-[var(--gc-maroon-ink)] text-sm">{err}</span>
   </div>
-  <button onClick={onClearErr} className="text-red-700 hover:text-red-400 transition-colors ml-3">
+  <button onClick={onClearErr} className="text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] transition-colors ml-3">
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
   </button>
   </div>
@@ -104,14 +116,22 @@ export function AdminAlerts({ msg, err, onClearMsg, onClearErr }: AlertsProps) {
 }
 
 // Shared input style
-export const inputCls = "w-full bg-white/[0.04] border border-white/[0.08] rounded-xl px-4 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-yellow-500/40 focus:ring-1 focus:ring-yellow-500/10 transition-all";
-export const selectCls = "bg-white/[0.04] border border-white/[0.08] rounded-xl px-3 py-2.5 text-sm text-white outline-none focus:border-yellow-500/40 transition-all";
+export const inputCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-4 py-2.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] transition-all";
+export const selectCls = "bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] transition-all";
 
 // Section card wrapper
-export function AdminCard({ title, children }: { title?: string; children: React.ReactNode }) {
+export function AdminCard({ title, action, delay, children }: { title?: string; action?: React.ReactNode; delay?: number; children: React.ReactNode }) {
   return (
-  <div className="bg-white/[0.02] border border-white/[0.06] rounded-2xl p-5 flex flex-col gap-4">
-  {title && <h2 className="text-white font-bold text-sm">{title}</h2>}
+  <div
+  className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4 transition-colors"
+  style={{ animationDelay: `${delay ?? 0}ms`, animationFillMode: 'forwards' }}
+  >
+  {(title || action) && (
+  <div className="flex items-center justify-between gap-3">
+  {title && <h2 className="text-[var(--gc-text)] gc-h3">{title}</h2>}
+  {action}
+  </div>
+  )}
   {children}
   </div>
   );

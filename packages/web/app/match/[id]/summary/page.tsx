@@ -4,6 +4,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { appSocket } from '@/lib/appSocket';
 import { SummaryNavbar, SummaryHeroCard } from '@/components/SummaryHeroCard';
 import SummaryHighlightsFeed from '@/components/SummaryHighlightsFeed';
+import Watermark from '@/components/Watermark';
 
 interface Highlight {
   id: string; type: '4' | '6' | 'W'; label: string;
@@ -82,31 +83,31 @@ export default function SummaryPage() {
 
   // Loading state
   if (loading || !summary) return (
-  <div className="min-h-screen bg-[#151210] text-white flex flex-col">
+  <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
   <SummaryNavbar matchId={id} />
-  <div className="flex-1 flex flex-col items-center justify-center gap-5">
+  <div className="flex-1 flex flex-col items-center justify-center gap-5 px-4">
   {loading ? (
   <>
   <div className="relative w-12 h-12">
-  <div className="absolute inset-0 border-2 border-white/[0.06] border-t-green-500 rounded-full animate-spin" />
-  <div className="absolute inset-2 border-2 border-white/[0.04] border-b-emerald-400 rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.7s' }} />
+  <div className="absolute inset-0 border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] rounded-full animate-spin" />
+  <div className="absolute inset-2 border-2 border-transparent border-b-[var(--gc-green)] rounded-full animate-spin" style={{ animationDirection: 'reverse', animationDuration: '0.7s' }} />
   </div>
-  <p className="text-zinc-500 text-sm">Loading the summary...</p>
+  <p className="text-[var(--gc-text-3)] text-sm">Loading the summary...</p>
   </>
   ) : (
   <>
-  <div className="w-16 h-16 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-center">
-  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#6e6354" strokeWidth="1.5">
+  <div className="w-16 h-16 rounded-2xl bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] flex items-center justify-center">
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="1.5">
   <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
   </svg>
   </div>
   <div className="flex flex-col items-center gap-1.5 text-center">
-  <p className="text-zinc-400 text-sm font-medium">No summary found</p>
-  <p className="text-zinc-700 text-xs">The summary appears here once the match is reset</p>
+  <p className="text-[var(--gc-text-2)] text-sm font-medium">No summary found</p>
+  <p className="text-[var(--gc-text-3)] text-xs">The summary appears here once the match is reset</p>
   </div>
   <button onClick={() => router.push(`/match/${id}/highlights`)}
-  className="text-xs text-green-400 border border-green-500/20 px-4 py-2 rounded-xl hover:bg-green-500/10 transition-colors">
-  Highlights Dekho
+  className="text-[var(--gc-green-ink)] bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/40 px-4 py-2 rounded-xl hover:bg-[var(--gc-green-tint)]/70 transition-colors">
+  <span className="text-xs font-semibold">Highlights Dekho</span>
   </button>
   </>
   )}
@@ -119,13 +120,16 @@ export default function SummaryPage() {
   const wickets = summary.highlights.filter(h => h.type === 'W');
 
   return (
-  <div className="min-h-screen bg-[#151210] text-white flex flex-col">
+  <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
 
   {/* Ambient blobs */}
   <div className="fixed inset-0 pointer-events-none overflow-hidden">
   <div />
   <div />
   </div>
+
+  <div className="relative flex-1 flex flex-col">
+  <Watermark />
 
   <SummaryNavbar matchId={id} />
 
@@ -147,6 +151,7 @@ export default function SummaryPage() {
   sixesCount={sixes.length}
   wicketsCount={wickets.length}
   />
+  </div>
   </div>
   </div>
   );

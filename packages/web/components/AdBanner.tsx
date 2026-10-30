@@ -29,14 +29,19 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
         {/* Top bar */}
         <div className="absolute top-0 left-0 right-0 z-10 flex items-center justify-between px-3 py-2 bg-gradient-to-b from-black/80 to-transparent">
           <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse" />
-            <span className="text-yellow-400 text-[10px] font-bold uppercase tracking-widest">Ad Break</span>
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)] animate-pulse" />
+            <span
+              className="text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em]"
+              style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600 }}
+            >
+              Ad Break
+            </span>
           </div>
           <div className="flex items-center gap-2">
-            {ads.length > 1 && <span className="text-zinc-400 text-[10px]">{idx + 1}/{ads.length}</span>}
+            {ads.length > 1 && <span className="text-[var(--gc-text-3)] text-[10px]">{idx + 1}/{ads.length}</span>}
             <div className="flex items-center gap-1 bg-black/50 px-2 py-0.5 rounded-full">
-              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="#b8ac9c" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-              <span className="text-zinc-300 text-[10px] font-mono w-3 text-center">{timer}s</span>
+              <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--gc-text-3)]"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span className="text-[var(--gc-text-2)] text-[10px] font-mono w-3 text-center">{timer}s</span>
             </div>
           </div>
         </div>
@@ -61,8 +66,8 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
               {/* Shimmer sweep */}
               <div className="absolute inset-0 z-[1]" style={{ background: 'linear-gradient(110deg, transparent 30%, rgba(255,255,255,0.06) 50%, transparent 70%)', backgroundSize: '200% 100%', animation: 'adShimmer 3s linear infinite' }} />
               {/* Corner glow blobs */}
-              <div className="absolute -top-8 -left-8 w-40 h-40 rounded-full z-[1]" style={{ background: 'radial-gradient(circle, rgba(250,204,21,0.18) 0%, transparent 70%)', animation: 'adPulseBlob 4s ease-in-out infinite' }} />
-              <div className="absolute -bottom-8 -right-8 w-40 h-40 rounded-full z-[1]" style={{ background: 'radial-gradient(circle, rgba(250,204,21,0.14) 0%, transparent 70%)', animation: 'adPulseBlob 4s ease-in-out infinite 2s' }} />
+              <div className="absolute -top-8 -left-8 w-40 h-40 rounded-full z-[1]" style={{ background: 'radial-gradient(circle, rgba(217,164,65,0.16) 0%, transparent 70%)', animation: 'adPulseBlob 4s ease-in-out infinite' }} />
+              <div className="absolute -bottom-8 -right-8 w-40 h-40 rounded-full z-[1]" style={{ background: 'radial-gradient(circle, rgba(194,70,47,0.14) 0%, transparent 70%)', animation: 'adPulseBlob 4s ease-in-out infinite 2s' }} />
               {/* Dark overlay */}
               <div className="absolute inset-0 bg-black/30 z-[2]" />
               {/* Actual image */}
@@ -110,13 +115,13 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
                 <button
                   key={i}
                   onClick={() => setIdx(i)}
-                  className={`h-1 rounded-full transition-all duration-300 ${i === idx ? 'bg-yellow-400 w-6' : 'bg-white/30 w-1.5'}`}
+                  className={`h-1 rounded-full transition-all duration-300 ${i === idx ? 'bg-[var(--gc-ochre)] w-6' : 'bg-white/30 w-1.5'}`}
                 />
               ))}
             </div>
           )}
-          <p className="text-white text-xs font-semibold">{ad.title}</p>
-          <p className="text-zinc-400 text-[10px]">Match will resume shortly...</p>
+          <p className="text-[var(--gc-text)] text-xs font-semibold">{ad.title}</p>
+          <p className="text-[var(--gc-text-3)] text-[10px]">Match will resume shortly...</p>
         </div>
 
       </div>

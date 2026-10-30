@@ -11,44 +11,48 @@
 'use client';
 import { useState } from 'react';
 
-/* Pexels photo ids, grouped by what they actually show. */
+/* Pexels photo ids. Every id below was opened on pexels.com and confirmed to
+   be cricket — no football, no baseball. One warm grade is applied to all of
+   them in CSS so mixed sources read as one brand.
+
+   To use your own photos later, replace the ids with full URLs and they will
+   be used as-is (see `url()`). */
 const C = {
   /* batting action */
-  batStreet:  28758998,  /* batter running on a dusty ground */
-  batDust:    17628651,  /* batter playing a shot, tape-ball feel */
-  batReach:   37080042,  /* batter celebrating on a local ground */
-  batDive:    39423346,  /* fielder diving on a dusty ground, kids watching */
-  batCrowd:   38297526,  /* bowler and batter in frame, crowd behind */
-  batDeliver: 30497263,  /* bowler in delivery stride */
-  batHelmet:  12732254,  /* batter close-up, helmet and bat */
-  batGloves:  12732864,  /* batter mid-shot, green gloves */
-  batNets:    13067379,  /* batter in front of practice nets */
-  batShot:    13509631,  /* batter playing a shot, container ground */
-  batLoft:    27594252,  /* batter swinging hard */
-  batBands:   37145652,  /* batter with batting gloves */
-  batDust2:   4747325,   /* batter hitting, dust in the air */
-  batCrease:  13509965,  /* batter playing a shot */
-  batStumps:  15347613,  /* batter at the crease */
-  batTrees:   30387494,  /* batter hitting with trees behind, village feel */
-  batDrive:   3657154,   /* batter lofted drive */
-  batPull:    35330493,  /* batter pulling, crowd behind */
-  batRun:     13509805,  /* batter running between the wickets */
-  batKick:    3602833,   /* batter at the crease with stumps */
+  batDust:    17628651,  /* batter mid-swing in a lush park */
+  batLoft:    27594252,  /* batter in green kit, mid-swing */
+  batShot:    13509631,  /* young batter in action, Gahunje */
+  batDeliver: 30497263,  /* batter in yellow, sets up to face */
+  batDive:    29047136,  /* fielder leaping for a catch under lights */
+  batDrive:   3657154,   /* young batter, sweep shot */
+  batPull:    28697945,  /* batter hitting through the line */
+  batCrowd:   30671897,  /* batter facing the bowler, keeper behind */
+  batRun:     35887613,  /* runner turning for the second run */
+  batGloves:  33503569,  /* batter in pads playing a shot */
+  batHelmet:  33851049,  /* young batter in a sunny match */
+  batCrease:  13509965,  /* batter on a grass field, Gahunje */
+  batKick:    3602833,   /* full-gear batter, sweep shot */
+  batNets:    13067379,  /* young batter in Pune, helmet on, ready */
+  batGully:   30719566,  /* young batter mid-shot on a dusty gully field */
+  batWide:    35887612,  /* amateur match in full swing, sunny ground */
+  batReady:   13470171,  /* batter in full gear, ready to face */
+  batStrike:  35887624,  /* batter in yellow middling one */
+  batKeeper:  30671899,  /* batter with the keeper crouched behind */
+  batDuo:     30671910,  /* two batters, intense afternoon match */
+  batImpact:  30229973,  /* two young cricketers, batting drill */
+  batStroke:  29099295,  /* forward stroke, daytime match */
+  batFocus:   3628912,   /* young cricketers, sunny outfield */
+  batPair:    3718433,   /* batting and keeping, sunny day */
+  batGreen:   10469894,  /* whites on a lush green square */
+  batSweep:   3601184,   /* classic sweep, full gear */
 
   /* bowling */
-  bowlLine:   32157745,  /* bowler standing over the ball */
-  bowlFeet:   9559761,   /* bowler's feet at the crease */
-  bowlKid:    17628708,  /* young bowler in blue, street match */
+  bowlLine:   28697897,  /* fast bowler at dusk under stadium lights */
 
-  /* the ball */
-  ballClose:  30401064,  /* red leather ball in hand */
-
-  /* night and floodlights */
-  nightFull:  36230651,  /* floodlit stadium, full house */
-  nightFlag:  15862398,  /* flag in a floodlit stadium */
-
-  /* people */
-  celebrate:  17628624,  /* team celebrating, backs to camera */
+  /* results and mood */
+  batVictory: 11204757,  /* batter raises the bat to the sky */
+  batKiss:    11204756,  /* batter kisses the bat, sunny day */
+  batSunset:  31096662,  /* batter practising at sunset */
 } as const;
 
 export type PhotoKey = string;
@@ -79,11 +83,13 @@ const url = (key: PhotoKey, w: number, h?: number) => {
    ground or a crowd. Pools are wide enough that neighbours rarely collide. */
 const BY_STATUS: Record<string, string[]> = {
   live: [
-    'batDust', 'batLoft', 'batShot', 'bowlDeliver', 'batDive', 'batDrive',
-    'batPull', 'batCrowd', 'batRun', 'batGloves', 'nightFull', 'batHelmet',
+    'batDust', 'batLoft', 'batShot', 'batDeliver', 'batDive', 'batDrive',
+    'batPull', 'batCrowd', 'batRun', 'batGloves', 'bowlLine', 'batHelmet',
+    'batGully', 'batWide', 'batReady', 'batStrike', 'batKeeper', 'batDuo',
+    'batImpact', 'batStroke', 'batFocus', 'batPair', 'batGreen', 'batSweep',
   ],
-  upcoming: ['batNets', 'batTrees', 'batStumps', 'bowlFeet', 'batKick', 'batBands'],
-  done: ['celebrate', 'nightFlag', 'nightFull', 'batStreet', 'batCrease', 'batDust2'],
+  upcoming: ['batNets', 'batStroke', 'batSweep', 'batKeeper', 'batKick', 'batReady', 'batFocus', 'batGreen'],
+  done: ['batVictory', 'batKiss', 'batSunset', 'batWide', 'batCrease', 'batImpact', 'batGreen'],
 };
 
 export function photoFor(seed: string, status: string): string {
@@ -191,9 +197,10 @@ export function teamInitials(name: string): string {
 }
 
 export function TeamAvatar({
-  team, size = 'md', ring = false, overlap = false, className = '',
+  team, name, size = 'md', ring = false, overlap = false, className = '',
 }: {
   team: string;
+  name?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg';
   ring?: boolean;
   overlap?: boolean;
@@ -201,7 +208,7 @@ export function TeamAvatar({
 }) {
   const isUrl = /^https?:\/\//i.test(team || '');
   const [failed, setFailed] = useState(false);
-  const c = teamColor(isUrl ? '' : team);
+  const c = teamColor(isUrl ? (name || '') : team);
   const px = { xs: 26, sm: 32, md: 40, lg: 56 }[size];
 
   const inner = isUrl && !failed ? (
@@ -210,7 +217,8 @@ export function TeamAvatar({
       src={team}
       alt=""
       onError={() => setFailed(true)}
-      className="absolute inset-0 h-full w-full object-cover"
+      className="absolute inset-0 h-full w-full object-contain p-1.5"
+      style={{ background: '#f3ece0' }}
     />
   ) : (
     <span
@@ -228,7 +236,7 @@ export function TeamAvatar({
 
   const avatar = (
     <span
-      className={`gc-avatar gc-avatar--${size} ${overlap ? 'gc-avatar--overlap' : ''} ${className}`}
+      className={`gc-avatar gc-avatar--${size} ${overlap && !ring ? 'gc-avatar--overlap' : ''} ${className}`}
       style={{ width: px, height: px }}
       title={isUrl ? undefined : team}
     >
@@ -239,7 +247,7 @@ export function TeamAvatar({
   if (!ring) return avatar;
 
   return (
-    <span className="gc-avatar-ring" style={{ borderColor: c }}>
+    <span className={`gc-avatar-ring ${overlap ? 'gc-avatar-ring--overlap' : ''}`} style={{ borderColor: c }}>
       {avatar}
     </span>
   );

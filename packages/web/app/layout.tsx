@@ -2,8 +2,9 @@
 import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
 import NotificationToast from '../components/NotificationToast';
+import PageLoader from '../components/PageLoader';
 import type { Viewport } from "next";
-import { Barlow_Condensed, DM_Sans, Geist_Mono } from "next/font/google";
+import { Anton, Barlow_Condensed, DM_Sans, Geist_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
 
@@ -28,6 +29,13 @@ const gcBody = DM_Sans({
 const geistMono = Geist_Mono({
   variable: "--font-gc-mono",
   subsets: ["latin"],
+});
+
+/* Poster voice: the giant VS, hero team names, big moments */
+const gcAnton = Anton({
+  variable: "--font-gc-anton",
+  subsets: ["latin"],
+  weight: "400",
 });
 
 export const metadata: Metadata = {
@@ -93,18 +101,30 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} h-full antialiased`}
+      /* the before-paint script sets data-theme on this element; without
+         suppression React hydration wipes the attribute back to default */
+      suppressHydrationWarning
+      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} h-full antialiased`}
     >
       <head>
+        {/* apply the saved theme before first paint — every page, no flash */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}}catch(e){}",
+          }}
+        />
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
         <link rel="manifest" href="/manifest.json" />
-        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+        {/* warm the TLS handshake for the map tiles while other assets load */}
+        <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
+        <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
       <body className="min-h-full flex flex-col">
+        <PageLoader />
         {children}
         <NotificationToast />
         <SpeedInsights />

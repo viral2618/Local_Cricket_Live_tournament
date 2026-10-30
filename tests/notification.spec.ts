@@ -285,8 +285,11 @@ test.describe('Notification Queue Health', () => {
 // ─────────────────────────────────────────
 test.describe('Socket Score Events → Notification Queue', () => {
 
+  // Socket admin events need a verified admin JWT since socket auth was added
+  // (see ROOT-ADMIN-FLOW fixes). score:ball is a deleted dead path — parity
+  // tests use score:update with a new ball in lastBalls.
   test('score:update with wicket increment enqueues wicket notification', async ({ page }) => {
-    if (!testMatchId) return;
+    if (!testMatchId || !adminToken) return;
 
     // Subscribe a token for this match
     const ctx = await request.newContext();
@@ -298,9 +301,9 @@ test.describe('Socket Score Events → Notification Queue', () => {
     await page.goto('about:blank');
     await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
 
-    const result = await page.evaluate(async (matchId) => {
+    const result = await page.evaluate(async ({ matchId, token }) => {
       return new Promise<string>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
         socket.on('connect', () => {
           socket.emit('join:match', matchId);
           socket.emit('score:update', {
@@ -324,96 +327,125 @@ test.describe('Socket Score Events → Notification Queue', () => {
         });
         socket.on('connect_error', () => resolve('connect_error'));
       });
-    }, testMatchId);
+    }, { matchId: testMatchId, token: adminToken });
 
     expect(result).toBe('sent');
   });
 
-  test('score:ball with "6" enqueues six notification', async ({ page }) => {
-    if (!testMatchId) return;
+  test('score:update with new "W" ball enqueues wicket notification', async ({ page }) => {
+    if (!testMatchId || !adminToken) return;
 
     await page.goto('about:blank');
     await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
 
-    const result = await page.evaluate(async (matchId) => {
+    const result = await page.evaluate(async ({ matchId, token }) => {
       return new Promise<string>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
         socket.on('connect', () => {
           socket.emit('join:match', matchId);
+          socket.emit('score:update', {
+            matchId,
+            score: { runs: 3, wickets: 1, overs: 1.1, lastBalls: ['W'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 2 },
+          });
+          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
+        });
+        socket.on('connect_error', () => resolve('connect_error'));
+      });
+    }, { matchId: testMatchId, token: adminToken });
+
+    expect(result).toBe('sent');
+  });
+
+  test('score:update with new "6" ball enqueues six notification', async ({ page }) => {
+    if (!testMatchId || !adminToken) return;
+
+    await page.goto('about:blank');
+    await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
+
+    const result = await page.evaluate(async ({ matchId, token }) => {
+      return new Promise<string>((resolve) => {
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
+        socket.on('connect', () => {
+          socket.emit('join:match', matchId);
+          socket.emit('score:update', {
+            matchId,
+            score: { runs: 6, overs: 0.2, lastBalls: ['6'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 3 },
+          });
+          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
+        });
+        socket.on('connect_error', () => resolve('connect_error'));
+      });
+    }, { matchId: testMatchId, token: adminToken });
+
+    expect(result).toBe('sent');
+  });
+
+  test('score:update with new "4" ball enqueues four notification', async ({ page }) => {
+    if (!testMatchId || !adminToken) return;
+
+    await page.goto('about:blank');
+    await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
+
+    const result = await page.evaluate(async ({ matchId, token }) => {
+      return new Promise<string>((resolve) => {
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
+        socket.on('connect', () => {
+          socket.emit('join:match', matchId);
+          socket.emit('score:update', {
+            matchId,
+            score: { runs: 4, overs: 0.1, lastBalls: ['4'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 4 },
+          });
+          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
+        });
+        socket.on('connect_error', () => resolve('connect_error'));
+      });
+    }, { matchId: testMatchId, token: adminToken });
+
+    expect(result).toBe('sent');
+  });
+
+  test("score:ball is a deleted dead path (no side effects)", async ({ page }) => {
+    if (!testMatchId || !adminToken) return;
+
+    await page.goto('about:blank');
+    await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
+
+    const result = await page.evaluate(async ({ matchId, token }) => {
+      return new Promise<string>((resolve) => {
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
+        socket.on('connect', () => {
+          socket.emit('join:match', matchId);
+          // Dead handler was removed — emitting it must be a silent no-op
           socket.emit('score:ball', { matchId, ball: '6' });
-          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
+          setTimeout(() => { socket.disconnect(); resolve('no-op'); }, 1000);
         });
         socket.on('connect_error', () => resolve('connect_error'));
       });
-    }, testMatchId);
+    }, { matchId: testMatchId, token: adminToken });
 
-    expect(result).toBe('sent');
+    expect(result).toBe('no-op');
   });
 
-  test('score:ball with "4" enqueues four notification', async ({ page }) => {
-    if (!testMatchId) return;
+  test('multiple rapid score:update boundary balls are deduplicated by queue (5s window)', async ({ page }) => {
+    if (!testMatchId || !adminToken) return;
 
     await page.goto('about:blank');
     await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
 
-    const result = await page.evaluate(async (matchId) => {
+    const result = await page.evaluate(async ({ matchId, token }) => {
       return new Promise<string>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
-        socket.on('connect', () => {
-          socket.emit('join:match', matchId);
-          socket.emit('score:ball', { matchId, ball: '4' });
-          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
-        });
-        socket.on('connect_error', () => resolve('connect_error'));
-      });
-    }, testMatchId);
-
-    expect(result).toBe('sent');
-  });
-
-  test('score:ball with "W" does NOT enqueue six/four (only wicket via score:update)', async ({ page }) => {
-    if (!testMatchId) return;
-
-    await page.goto('about:blank');
-    await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
-
-    const result = await page.evaluate(async (matchId) => {
-      return new Promise<string>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
-        socket.on('connect', () => {
-          socket.emit('join:match', matchId);
-          // W ball — should not trigger six/four notification
-          socket.emit('score:ball', { matchId, ball: 'W' });
-          setTimeout(() => { socket.disconnect(); resolve('sent'); }, 1000);
-        });
-        socket.on('connect_error', () => resolve('connect_error'));
-      });
-    }, testMatchId);
-
-    // Just verify the socket event was sent without error
-    expect(result).toBe('sent');
-  });
-
-  test('multiple rapid score:ball events are deduplicated by queue (5s window)', async ({ page }) => {
-    if (!testMatchId) return;
-
-    await page.goto('about:blank');
-    await page.addScriptTag({ url: 'https://cdn.socket.io/4.7.5/socket.io.min.js' });
-
-    const result = await page.evaluate(async (matchId) => {
-      return new Promise<string>((resolve) => {
-        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'] });
+        const socket = (window as any).io('http://localhost:4000', { transports: ['websocket'], auth: { token } });
         socket.on('connect', () => {
           socket.emit('join:match', matchId);
           // Send 3 sixes rapidly — BullMQ jobId deduplication should collapse them
-          socket.emit('score:ball', { matchId, ball: '6' });
-          socket.emit('score:ball', { matchId, ball: '6' });
-          socket.emit('score:ball', { matchId, ball: '6' });
+          socket.emit('score:update', { matchId, score: { runs: 6, overs: 0.2, lastBalls: ['6'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 5 } });
+          socket.emit('score:update', { matchId, score: { runs: 12, overs: 0.4, lastBalls: ['6', '6'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 6 } });
+          socket.emit('score:update', { matchId, score: { runs: 18, overs: 0.6, lastBalls: ['6', '6', '6'], totalOvers: 20, matchType: 'T20', inning: 1, target: null, seq: 7 } });
           setTimeout(() => { socket.disconnect(); resolve('deduplicated'); }, 1500);
         });
         socket.on('connect_error', () => resolve('connect_error'));
       });
-    }, testMatchId);
+    }, { matchId: testMatchId, token: adminToken });
 
     expect(result).toBe('deduplicated');
   });

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
 import { Button } from './Ui';
 
-const SESSION_KEY = 'app_manual_seen';
+const SESSION_KEY = 'app_manual_seen_v1';
 
 type Feature = {
   icon: IconName;
@@ -32,21 +32,51 @@ export default function AppManual() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    if (!sessionStorage.getItem(SESSION_KEY)) setShow(true);
+    // one-time guide — once per device/browser, not per session
+    if (!localStorage.getItem(SESSION_KEY)) setShow(true);
   }, []);
 
   function close() {
-    sessionStorage.setItem(SESSION_KEY, '1');
+    localStorage.setItem(SESSION_KEY, '1');
     setShow(false);
   }
 
-  if (!show) return null;
+  return (
+    <>
+      {show && (
+        <ManualModal onClose={close} />
+      )}
+      {!show && <ManualHelpButton onClick={() => setShow(true)} />}
+    </>
+  );
+}
 
+/* floating "?" chip — lets users re-open the guide any time they want */
+function ManualHelpButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title="How Gullycast works"
+      aria-label="App guide kholo"
+      className="fixed bottom-4 right-4 z-[80] w-9 h-9 rounded-full bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)]
+                 border border-[var(--gc-border-strong)] flex items-center justify-center
+                 text-[var(--gc-text-3)] hover:text-[var(--gc-ochre-ink)] transition-colors shadow-lg"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M9.6 9.6a2.6 2.6 0 1 1 3.7 2.35c-.8.34-1.3.9-1.3 1.75v.3" strokeLinecap="round" />
+        <circle cx="12" cy="17.2" r="0.4" fill="currentColor" />
+      </svg>
+    </button>
+  );
+}
+
+function ManualModal({ onClose }: { onClose: () => void }) {
   return (
     <div
       className="fixed inset-0 z-[9999] flex items-end sm:items-center justify-center"
       style={{ backgroundColor: 'rgba(12,10,9,0.82)' }}
-      onClick={close}
+      onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label="How Gullycast works"
@@ -71,7 +101,7 @@ export default function AppManual() {
             <p className="text-[13px] text-[var(--gc-text-2)]">How Gullycast works</p>
           </div>
           <button
-            onClick={close}
+            onClick={onClose}
             aria-label="Close"
             className="w-9 h-9 rounded-[8px] bg-[var(--gc-raised)] hover:bg-[var(--gc-sunken)] border border-[var(--gc-border)] flex items-center justify-center text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors flex-shrink-0"
           >
@@ -109,7 +139,7 @@ export default function AppManual() {
         </div>
 
         <div className="px-4 pb-5 pt-3 border-t border-[var(--gc-border)] flex-shrink-0">
-          <Button size="lg" block onClick={close}>
+          <Button size="lg" block onClick={onClose}>
             Got it
           </Button>
         </div>

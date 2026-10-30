@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import http from 'http';
 import https from 'https';
+import jwt from 'jsonwebtoken';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import ytdl from '@distube/ytdl-core';
@@ -8,6 +9,45 @@ import ytdl from '@distube/ytdl-core';
 const router = Router();
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
+
+// POST /api/streams/webrtc-invite — admin: bind a co-streamer JWT to a match
+// + camera slot. Token-ke saath friend apne phone se Publish page pe live
+// ho sakta hai — admin login nahi chahiye. 24h TTL.
+router.post('/webrtc-invite', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { matchId, cameraKey } = req.body || {};
+  if (!matchId || !cameraKey) return res.status(400).json({ error: 'matchId and cameraKey required' });
+  try {
+    const token = jwt.sign(
+      { role: 'co-streamer', matchId, cameraKey: String(cameraKey) },
+      process.env.JWT_SECRET!,
+      { issuer: 'cricket-live', audience: 'cricket-live-client', algorithm: 'HS256', expiresIn: '24h' },
+    );
+    const base = process.env.WEB_URL || 'http://localhost:3000';
+    const url = `${base}/publish/${encodeURIComponent(matchId)}/${encodeURIComponent(String(cameraKey))}?token=${token}`;
+    res.json({ token, cameraKey: String(cameraKey), expiresInHours: 24, url });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// GET /api/streams/webrtc-invite/verify?token=... — invite page ka probe
+// (public — sirf signature + binding check, koi DB chherta nahi)
+router.get('/webrtc-invite/verify', (req, res) => {
+  const { token } = req.query;
+  if (!token || typeof token !== 'string') return res.status(400).json({ ok: false, reason: 'token required' });
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET!, {
+      algorithms: ['HS256'], issuer: 'cricket-live', audience: 'cricket-live-client',
+    }) as { role?: string; matchId?: string; cameraKey?: string };
+    if (payload.role !== 'co-streamer' || !payload.matchId || !payload.cameraKey) {
+      return res.json({ ok: false, reason: 'not a co-streamer token' });
+    }
+    res.json({ ok: true, matchId: payload.matchId, cameraKey: payload.cameraKey });
+  } catch (e: any) {
+    res.json({ ok: false, reason: e.name === 'TokenExpiredError' ? 'expired' : 'invalid' });
+  }
+});
 
 // GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL
 router.get('/yt-proxy', async (req, res) => {
@@ -91,7 +131,7 @@ router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
   const { data, error } = await supabase
     .from('streams')
-    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
     .eq('match_id', matchId)
     .eq('is_active', true)
     .not('hls_url', 'is', null)

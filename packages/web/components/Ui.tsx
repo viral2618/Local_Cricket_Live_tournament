@@ -8,8 +8,8 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
-import { Photo, TeamAvatar, type PhotoKey } from './Photo';
-import { CricketArt, CricketCover, TeamDisc } from './CricketCover';
+import { teamColor, teamInitials, type PhotoKey } from './Photo';
+import { CricketArt, TeamDisc } from './CricketCover';
 
 /* ------------------------------------------------------------------ STATUS */
 
@@ -139,8 +139,12 @@ export function Segmented<T extends string>({ items, value, onChange, label }: {
   onChange: (v: T) => void;
   label: string;
 }) {
+  /* thumb under the active tab; buttons sit above it */
+  const idx = Math.max(0, items.findIndex((it) => it.value === value));
+  const vars = { '--gc-seg-n': items.length || 1, '--gc-seg-i': idx } as React.CSSProperties;
   return (
-    <div className="gc-seg" role="tablist" aria-label={label}>
+    <div className="gc-seg" role="tablist" aria-label={label} style={vars}>
+      <span className="gc-seg__thumb" aria-hidden="true" />
       {items.map((it) => (
         <button
           key={it.value}
@@ -213,7 +217,7 @@ export function PasswordStrength({ level, label }: { level: 0 | 1 | 2 | 3; label
         <i /><i /><i />
       </div>
       <div className="flex justify-between text-[12px] text-[var(--gc-text-3)]">
-        <span>{label}</span>
+        <span key={label} className="animate-fade-in">{label}</span>
         <span>{level}/3</span>
       </div>
     </div>
@@ -227,7 +231,7 @@ export function Notice({ tone = 'neutral', icon = 'info', title, children }: {
   icon?: IconName; title?: string; children: ReactNode;
 }) {
   return (
-    <div className={`gc-notice gc-notice--${tone}`} role={tone === 'red' ? 'alert' : 'note'}>
+    <div className={`gc-notice gc-notice--${tone} animate-slide-down`} role={tone === 'red' ? 'alert' : 'note'}>
       <Icon name={icon} size={18} />
       <div>
         {title && <strong>{title}</strong>}
@@ -300,45 +304,63 @@ export type MatchCardData = {
   result?: string;
 };
 
-const ACCENT = { live: '#d2432e', upcoming: '#d9a441', done: '#4f8a5b' };
-
 export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: string }) {
-  const accent = ACCENT[match.status];
+  const live = match.status === 'live';
+  const hc = teamColor(match.home);
+  const ac = teamColor(match.away);
 
   return (
     <Link
       href={href}
       className="gc-mcard group"
-      style={{ ['--gc-accent' as string]: accent }}
     >
-      {/* Cover is generated from the match itself, so it is always the right
-          sport, always on-brand, and costs no network. */}
+      {/* the teams ARE the cover: each half wears its own colour and carries
+          its crest — the logo image edge to edge when the team has one, giant
+          first letters when it does not — cut on a diagonal, VS at the seam */}
       <div className="gc-mcard__thumb">
-        <CricketCover
-          seed={match.id}
-          home={match.home}
-          away={match.away}
-          status={match.status}
-        />
+        <div className="absolute inset-0 overflow-hidden" style={{ background: `linear-gradient(135deg, ${hc}2b, transparent 76%)`, clipPath: 'polygon(0 0, 56% 0, 44% 100%, 0 100%)' }}>
+          <span className="absolute inset-y-0 left-0 w-[58%]">
+            {match.homeLogo ? (
+              <img src={match.homeLogo} alt="" className="h-full w-full object-contain" />
+            ) : (
+              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 font-anton" style={{ fontSize: 72, lineHeight: 1, color: hc, opacity: 0.92 }}>
+                {teamInitials(match.home)}
+              </span>
+            )}
+          </span>
+        </div>
+        <div className="absolute inset-0 overflow-hidden" style={{ background: `linear-gradient(225deg, ${ac}2b, transparent 76%)`, clipPath: 'polygon(56% 0, 100% 0, 100% 100%, 44% 100%)' }}>
+          <span className="absolute inset-y-0 right-0 w-[58%]">
+            {match.awayLogo ? (
+              <img src={match.awayLogo} alt="" className="h-full w-full object-contain" />
+            ) : (
+              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 font-anton" style={{ fontSize: 72, lineHeight: 1, color: ac, opacity: 0.92 }}>
+                {teamInitials(match.away)}
+              </span>
+            )}
+          </span>
+        </div>
+
+        <span className="gc-mcard__vs font-anton" aria-hidden="true">V<span style={{ color: 'var(--gc-brand)' }}>S</span></span>
 
         <span className="gc-mcard__badge"><StatusBadge status={match.status} /></span>
         <span className="gc-mcard__format">{match.format}</span>
 
-        <span className="gc-mcard__teams">
-          <TeamDisc name={match.home} logo={match.homeLogo} size={40} />
-          <TeamDisc name={match.away} logo={match.awayLogo} size={40} overlap />
-        </span>
+        {live && match.score && (
+          <span className="gc-mcard__score">
+            <span className="gc-score">{match.score}</span>
+            {match.overs && <span className="gc-mcard__overs">{match.overs}</span>}
+          </span>
+        )}
       </div>
 
       <div className="gc-mcard__body">
         <div className="gc-mcard__teams-text">{match.home} <span className="gc-dim">vs</span> {match.away}</div>
 
-        {match.status === 'live' && (
-          <div className="gc-mcard__line gc-mcard__line--score">
-            <span className="gc-score">{match.score}</span>
-            {match.overs && <span className="gc-mcard__meta"><Icon name="clock" size={13} />{match.overs}</span>}
+        {live && (
+          <div className="gc-mcard__line">
             {match.viewers != null && (
-              <span className="gc-mcard__meta"><Icon name="eye" size={13} />{match.viewers.toLocaleString()}</span>
+              <span className="gc-mcard__meta"><Icon name="eye" size={13} />{match.viewers.toLocaleString()} watching</span>
             )}
           </div>
         )}
@@ -346,7 +368,6 @@ export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: 
         {match.status === 'upcoming' && (
           <div className="gc-mcard__line">
             <span className="gc-mcard__meta"><Icon name="clock" size={13} />{match.starts}</span>
-            <span className="gc-mcard__meta">{match.format} &middot; {match.overs}</span>
           </div>
         )}
 
@@ -368,10 +389,16 @@ export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: 
 
 /* --------------------------------------------------------------- SECTION HEAD */
 
-export function SectionHead({ title, action, href = '#' }: { title: string; action?: string; href?: string }) {
+export function SectionHead({ title, action, href = '#', pulse = false }: { title: string; action?: string; href?: string; pulse?: boolean }) {
   return (
     <div className="flex items-baseline justify-between gap-3 mb-6">
-      <h2 className="gc-chalk gc-h2">{title}</h2>
+      <h2 className="gc-chalk gc-h2 flex items-center gap-2.5">
+        {pulse && <span className="relative inline-flex w-2 h-2 shrink-0" aria-hidden="true">
+          <span className="absolute inset-0 rounded-full bg-[var(--gc-live)] animate-ping opacity-60" />
+          <span className="relative w-2 h-2 rounded-full bg-[var(--gc-live)]" />
+        </span>}
+        {title}
+      </h2>
       {action && (
         <Link href={href} className="gc-section-action">
           {action}<Icon name="chevR" size={15} />

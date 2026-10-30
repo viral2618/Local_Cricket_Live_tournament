@@ -149,8 +149,8 @@ export function CricketCover({
 }
 
 /* Initials disc used inside covers when a team has no logo */
-export function TeamDisc({ name, size = 44, logo, overlap }: {
-  name: string; size?: number; logo?: string | null; overlap?: boolean;
+export function TeamDisc({ name, size = 44, logo, overlap, className = '' }: {
+  name: string; size?: number; logo?: string | null; overlap?: boolean; className?: string;
 }) {
   const c = teamColor(name);
   const dim = { width: size, height: size, border: `2px solid ${c}` };
@@ -161,7 +161,7 @@ export function TeamDisc({ name, size = 44, logo, overlap }: {
       <img
         src={logo}
         alt=""
-        className={`rounded-full object-cover shrink-0 ${overlap ? '-ml-3' : ''}`}
+        className={`rounded-full object-cover shrink-0 ${overlap ? '-ml-3' : ''} ${className}`}
         style={dim}
         onError={(e) => { e.currentTarget.style.display = 'none'; }}
       />
@@ -170,7 +170,7 @@ export function TeamDisc({ name, size = 44, logo, overlap }: {
 
   return (
     <span
-      className={`grid place-items-center rounded-full font-bold shrink-0 ${overlap ? '-ml-3' : ''}`}
+      className={`grid place-items-center rounded-full font-bold shrink-0 ${overlap ? '-ml-3' : ''} ${className}`}
       style={{
         ...dim,
         background: `${c}33`,

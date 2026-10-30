@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { saveToken, removeToken, getTokensForMatch, getAllTokens } from '../notifications/redis';
+import { saveToken, removeToken, getTokensForMatch, getAllTokens, removeStaleTokens } from '../notifications/redis';
 import { sendPushToTokens } from '../notifications/fcm';
 
 const router = Router();
@@ -70,12 +70,13 @@ router.post('/test', async (req, res) => {
   if (allTokens.length === 0) {
     return res.status(400).json({ error: 'No tokens saved. User must click the bell icon first.' });
   }
-  await sendPushToTokens(allTokens, '🏏 Test Notification', 'GullyCast notifications are working!', {
+  const stale = await sendPushToTokens(allTokens, '🏏 Test Notification', 'GullyCast notifications are working!', {
     type: 'match_started',
     matchId: '',
     url: '/',
   });
-  res.json({ success: true, sentTo: allTokens.length });
+  await removeStaleTokens(stale);
+  res.json({ success: true, sentTo: allTokens.length, rejected: stale.length });
 });
 
 export default router;

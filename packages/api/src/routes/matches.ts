@@ -108,7 +108,7 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!title) return res.status(400).json({ error: 'title required' });
   const { data, error } = await supabase
     .from('matches')
-    .insert({ title, venue: venue || null, match_date: match_date || null, status: status || 'live', created_by: (req as any).user.id })
+    .insert({ title, venue: venue || null, match_date: match_date || null, status: status || 'upcoming', created_by: (req as any).user.id })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
@@ -118,8 +118,9 @@ router.post('/', authMiddleware, async (req, res) => {
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   };
-  // Notify all subscribers that a new match has started
-  if ((status || 'live') === 'live') {
+  // Only notify "match started" when the admin explicitly goes live at
+  // creation — default (upcoming) creates stay quiet
+  if ((status || 'upcoming') === 'live') {
     enqueueNotification({ type: 'match_started', matchId: data.id, matchTitle: title });
   }
   res.status(201).json(responseData);

@@ -180,22 +180,22 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
 
   if (!setupDone) {
   return (
-  <div className="flex flex-col h-full bg-[#151210] overflow-y-auto">
+  <div className="flex flex-col h-full bg-[var(--gc-bg)] overflow-y-auto">
   <div className="flex-1 flex items-center justify-center p-4 sm:p-8">
   <div className="w-full max-w-md">
   <div className="text-center mb-8">
-  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl from-orange-500/20 to-red-500/10 border border-orange-500/20 mb-4">
+  <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[var(--gc-brand-tint)] border border-[var(--gc-brand)]/25 mb-4 text-[var(--gc-live-ink)]">
   <IconSword size={28} />
   </div>
-  <h1 className="text-white text-2xl font-bold mb-1">Challenge Arena</h1>
-  <p className="text-zinc-500 text-sm">Set up your team and challenge teams playing near you</p>
+  <h1 className="text-[var(--gc-text)] text-2xl font-bold mb-1">Challenge Arena</h1>
+  <p className="text-[var(--gc-text-3)] text-sm">Set up your team and challenge teams playing near you</p>
   </div>
 
-  <div className="bg-white/[0.03] border border-white/[0.08] rounded-2xl p-6 flex flex-col gap-5">
+  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-6 flex flex-col gap-5">
   {/* Team name */}
   <div className="flex flex-col gap-2">
-  <label className="flex items-center gap-2 text-zinc-300 text-sm font-medium">
-  <span className="text-green-400"><IconShield size={14} /></span>
+  <label className="flex items-center gap-2 text-[var(--gc-text-2)] text-sm font-medium">
+  <span className="text-[var(--gc-green-ink)]"><IconShield size={14} /></span>
   Team Name
   </label>
   <input
@@ -203,24 +203,24 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   onChange={e => setTeamName(e.target.value)}
   onKeyDown={e => e.key === 'Enter' && teamName.trim() && !coords && detectLocation()}
   placeholder="e.g. Mumbai Tigers"
-  className="bg-white/[0.05] border border-[#3a332d] rounded-xl px-4 py-3 text-white text-sm placeholder-zinc-600 outline-none focus:border-green-500/50 focus:bg-white/[0.07] transition-all"
+  className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-4 py-3 text-[var(--gc-text)] text-sm placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] focus:bg-[var(--gc-glass-lens)] transition-all"
   />
   </div>
 
   {/* Location detect */}
   <div className="flex flex-col gap-2">
-  <label className="flex items-center gap-2 text-zinc-300 text-sm font-medium">
-  <span className="text-blue-400"><IconPin size={14} /></span>
+  <label className="flex items-center gap-2 text-[var(--gc-text-2)] text-sm font-medium">
+  <span className="text-[var(--gc-slate-ink)]"><IconPin size={14} /></span>
   Your Location
   </label>
   {coords ? (
-  <div className="flex items-center gap-3 bg-green-500/[0.08] border border-green-500/[0.2] rounded-xl px-4 py-3">
-  <span className="text-green-400"><IconPin size={16} /></span>
+  <div className="flex items-center gap-3 bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 rounded-xl px-4 py-3">
+  <span className="text-[var(--gc-green-ink)]"><IconPin size={16} /></span>
   <div className="flex-1">
-  <p className="text-green-300 text-sm font-semibold">{coords.city}</p>
-  <p className="text-green-600 text-xs">{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</p>
+  <p className="text-[var(--gc-green-ink)] text-sm font-semibold">{coords.city}</p>
+  <p className="text-[var(--gc-green-ink)] text-xs">{coords.lat.toFixed(4)}, {coords.lng.toFixed(4)}</p>
   </div>
-  <button onClick={() => { setCoords(null); localStorage.removeItem('challenge_coords'); }} className="text-zinc-600 hover:text-zinc-300 transition-colors">
+  <button onClick={() => { setCoords(null); localStorage.removeItem('challenge_coords'); }} className="text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)] transition-colors">
   <IconEdit size={13} />
   </button>
   </div>
@@ -228,7 +228,7 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   <button
   onClick={detectLocation}
   disabled={locating}
-  className="flex items-center justify-center gap-2 bg-blue-500/[0.1] hover:bg-blue-500/[0.15] border border-blue-500/[0.2] rounded-xl px-4 py-3 text-blue-400 text-sm font-medium transition-all disabled:opacity-50"
+  className="flex items-center justify-center gap-2 bg-[var(--gc-slate-tint)] hover:opacity-80 border border-[var(--gc-slate)]/25 rounded-xl px-4 py-3 text-[var(--gc-slate-ink)] text-sm font-medium transition-all disabled:opacity-50"
   >
   {locating ? (
   <svg className="animate-spin" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
@@ -238,12 +238,12 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   {locating ? 'Detecting...' : 'Detect My Location'}
   </button>
   )}
-  {locError && <p className="text-red-400 text-xs px-1">{locError}</p>}
+  {locError && <p className="text-[var(--gc-maroon-ink)] text-xs px-1">{locError}</p>}
   </div>
 
-  <div className="flex gap-3 bg-orange-500/[0.07] border border-orange-500/[0.15] rounded-xl px-4 py-3">
-  <span className="text-orange-400 flex-shrink-0 mt-0.5"><IconSword size={14} /></span>
-  <p className="text-orange-300/80 text-xs leading-relaxed">
+   <div className="flex gap-3 bg-[var(--gc-brand-tint)] border border-[var(--gc-brand)]/20 rounded-xl px-4 py-3">
+  <span className="text-[var(--gc-live-ink)] flex-shrink-0 mt-0.5"><IconSword size={14} /></span>
+  <p className="text-[var(--gc-live-ink)]/80 text-xs leading-relaxed">
   You will see messages from teams within {NEARBY_KM} km. Fix a match in your own area.
   </p>
   </div>
@@ -251,7 +251,7 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   <button
   onClick={saveAndJoin}
   disabled={!teamName.trim()}
-  className="w-full py-3 rounded-xl bg-[#4f8a5b] hover:bg-[#3f7049] disabled:opacity-30 disabled:cursor-not-allowed text-white text-sm font-bold transition-all flex items-center justify-center gap-2 "
+  className="w-full py-3 rounded-xl bg-[var(--gc-green)] hover:opacity-85 disabled:opacity-30 disabled:cursor-not-allowed text-[var(--gc-bg)] text-sm font-bold transition-all flex items-center justify-center gap-2 "
   >
   <IconUsers size={16} />
   Join Challenge Arena
@@ -265,10 +265,10 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
 
   // ── Main Chat ─────────────────────────────────────────────────
   return (
-  <div className="flex flex-col h-full bg-[#151210] overflow-hidden">
+  <div className="flex flex-col h-full bg-[var(--gc-bg)] overflow-hidden">
 
   {/* Team bar */}
-  <div className="flex-shrink-0 px-4 py-2.5 border-b border-white/[0.06] bg-white/[0.02] flex items-center gap-3">
+  <div className="flex-shrink-0 px-4 py-2.5 border-b border-[var(--gc-glass-line)] bg-[var(--gc-glass-field)] flex items-center gap-3">
   <div
   className="w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black flex-shrink-0"
   style={{ background: userColor(myUsername) + '30', color: userColor(myUsername) }}
@@ -276,22 +276,22 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   {initials(myUsername)}
   </div>
   <div className="flex-1 min-w-0">
-  <p className="text-white text-sm font-semibold leading-none truncate">{teamName}</p>
-  <p className="flex items-center gap-1 text-zinc-500 text-xs mt-0.5">
+  <p className="text-[var(--gc-text)] text-sm font-semibold leading-none truncate">{teamName}</p>
+  <p className="flex items-center gap-1 text-[var(--gc-text-3)] text-xs mt-0.5">
   <IconPin size={10} />
   {coords?.city || 'Location not set'}
   </p>
   </div>
   <div className="flex items-center gap-2">
-  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${connected ? 'bg-green-500 animate-pulse' : 'bg-zinc-600'}`} />
+  <span className={`w-2 h-2 rounded-full flex-shrink-0 ${connected ? 'bg-[var(--gc-green)] animate-pulse' : 'bg-[var(--gc-border)]'}`} />
 
   {/* Nearby / All toggle */}
   <button
   onClick={() => setNearbyOnly(o => !o)}
   className={`flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg border transition-all font-medium ${
   nearbyOnly
-  ? 'bg-green-500/15 text-green-400 border-green-500/30'
-  : 'bg-white/[0.04] text-zinc-400 border-white/[0.08]'
+  ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/30'
+  : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'
   }`}
   >
   {nearbyOnly ? <IconPin size={11} /> : <IconGlobe size={11} />}
@@ -300,7 +300,7 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
 
   <button
   onClick={resetSetup}
-  className="flex items-center gap-1 text-zinc-600 hover:text-zinc-300 text-xs transition-colors p-1.5 rounded-lg hover:bg-white/[0.06]"
+  className="flex items-center gap-1 text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)] text-xs transition-colors p-1.5 rounded-lg hover:bg-[var(--gc-glass-lens)]"
   >
   <IconEdit size={12} />
   </button>
@@ -311,14 +311,14 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   <div className="flex-1 overflow-y-auto px-3 sm:px-4 py-4 flex flex-col gap-3 min-h-0">
   {visibleMessages.length === 0 && (
   <div className="flex flex-col items-center justify-center h-full gap-4 text-center px-4">
-  <div className="w-16 h-16 rounded-2xl bg-white/[0.04] border border-white/[0.06] flex items-center justify-center text-zinc-700">
+   <div className="w-16 h-16 rounded-2xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] flex items-center justify-center text-[var(--gc-text-3)]">
   <IconChat size={28} />
   </div>
   <div>
-  <p className="text-zinc-400 text-base font-semibold">
+  <p className="text-[var(--gc-text-2)] text-base font-semibold">
   {nearbyOnly ? `No teams within ${NEARBY_KM} km` : 'No messages yet'}
   </p>
-  <p className="text-zinc-600 text-sm mt-1">
+  <p className="text-[var(--gc-text-3)] text-sm mt-1">
   {nearbyOnly ? 'Turn on All, or send the first challenge' : 'Send the first challenge'}
   </p>
   </div>
@@ -347,14 +347,14 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   {showMeta && (
   <div className={`flex items-center gap-2 flex-wrap ${isMe ? 'flex-row-reverse' : ''}`}>
   <span className="text-xs font-semibold" style={{ color }}>{isMe ? 'You' : msg.username}</span>
-  <span className="flex items-center gap-1 text-zinc-600 text-[11px]">
+  <span className="flex items-center gap-1 text-[var(--gc-text-3)] text-[11px]">
   <IconShield size={10} />{msg.teamName}
   </span>
-  <span className="flex items-center gap-1 text-zinc-600 text-[11px]">
+  <span className="flex items-center gap-1 text-[var(--gc-text-3)] text-[11px]">
   <IconPin size={10} />{msg.location}
   </span>
   {dist && !isMe && (
-  <span className="text-[10px] bg-blue-500/10 text-blue-400 border border-blue-500/20 px-1.5 py-0.5 rounded-full">{dist}</span>
+  <span className="text-[10px] bg-[var(--gc-slate-tint)] text-[var(--gc-slate-ink)] border border-[var(--gc-slate)]/25 px-1.5 py-0.5 rounded-full">{dist}</span>
   )}
   </div>
   )}
@@ -362,22 +362,22 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   <div className={`px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed ${
   isChallenge
   ? isMe
-  ? 'from-orange-500/25 to-red-500/15 border border-orange-500/30 text-orange-100 rounded-tr-sm'
-  : 'from-orange-500/15 to-red-500/10 border border-orange-500/20 text-orange-200 rounded-tl-sm'
+  ? 'bg-[var(--gc-brand-tint)] border border-[var(--gc-brand)]/35 text-[var(--gc-text)] rounded-tr-sm'
+  : 'bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/20 text-[var(--gc-text)] rounded-tl-sm'
   : isMe
-  ? 'bg-[#4f8a5b] text-white rounded-tr-sm '
-  : 'bg-white/[0.08] border border-white/[0.06] text-zinc-200 rounded-tl-sm'
+  ? 'bg-[var(--gc-green)] text-[var(--gc-bg)] rounded-tr-sm '
+  : 'bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] text-[var(--gc-text)] rounded-tl-sm'
   }`}>
   {isChallenge && (
   <div className="flex items-center gap-1.5 mb-1.5 opacity-80">
-  <span className={isMe ? 'text-orange-300' : 'text-orange-400'}><IconSword size={11} /></span>
-  <span className="text-[10px] font-black tracking-wider uppercase text-orange-400">Challenge</span>
+  <span className={isMe ? 'text-[var(--gc-live-ink)]' : 'text-[var(--gc-live-ink)]'}><IconSword size={11} /></span>
+  <span className="text-[10px] font-black tracking-wider uppercase text-[var(--gc-live-ink)]">Challenge</span>
   </div>
   )}
   {msg.message}
   </div>
 
-  <span className="text-zinc-700 text-[10px] px-1">
+  <span className="text-[var(--gc-text-3)] text-[10px] px-1">
   {new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
   </span>
   </div>
@@ -388,14 +388,14 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   </div>
 
   {/* Bottom bar */}
-  <div className="flex-shrink-0 border-t border-white/[0.06] bg-[#151210]">
+  <div className="flex-shrink-0 border-t border-[var(--gc-glass-line)] bg-[var(--gc-sunken)]">
   <div className="px-3 sm:px-4 pt-3 flex gap-2">
   <button
   onClick={() => setMsgType('chat')}
   className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
   msgType === 'chat'
-  ? 'bg-green-500/[0.15] text-green-400 border border-green-500/[0.3]'
-  : 'bg-white/[0.03] text-zinc-500 border border-white/[0.06] hover:text-zinc-300'
+  ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border border-[var(--gc-green)]/30'
+  : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-3)] border border-[var(--gc-border)] hover:text-[var(--gc-text)]'
   }`}
   >
   <IconChat size={13} />Chat
@@ -404,8 +404,8 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   onClick={() => setMsgType('challenge')}
   className={`flex-1 py-2 rounded-xl text-xs font-semibold transition-all flex items-center justify-center gap-2 ${
   msgType === 'challenge'
-  ? 'bg-orange-500/[0.15] text-orange-400 border border-orange-500/[0.3]'
-  : 'bg-white/[0.03] text-zinc-500 border border-white/[0.06] hover:text-zinc-300'
+  ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] border border-[var(--gc-brand)]/30'
+  : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-3)] border border-[var(--gc-border)] hover:text-[var(--gc-text)]'
   }`}
   >
   <IconSword size={13} />Challenge
@@ -418,15 +418,15 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   onChange={e => setInput(e.target.value)}
   placeholder={msgType === 'challenge' ? 'Send a challenge. For example: Sunday 6am at the ground?' : 'Write a message...'}
   maxLength={200}
-  className="flex-1 bg-white/[0.05] border border-[#3a332d] rounded-2xl px-4 py-3 text-white text-sm placeholder-zinc-600 outline-none focus:border-green-500/40 focus:bg-white/[0.07] transition-all"
+  className="flex-1 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-2xl px-4 py-3 text-[var(--gc-text)] text-sm placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] focus:bg-[var(--gc-glass-lens)] transition-all"
   />
   <button
   type="submit"
   disabled={!input.trim()}
   className={`w-11 h-11 rounded-2xl flex items-center justify-center transition-all flex-shrink-0 disabled:opacity-30 disabled:cursor-not-allowed shadow-lg ${
   msgType === 'challenge'
-  ? 'from-orange-500 to-red-500 hover:from-orange-400 hover:to-red-400 shadow-orange-500/25'
-  : 'from-green-500 to-emerald-500 hover:from-green-400 hover:to-emerald-400 '
+  ? 'bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-text)] shadow-[0_4px_14px_rgba(194,70,47,0.25)]'
+  : 'bg-[var(--gc-green)] hover:opacity-85 text-[var(--gc-bg)]'
   }`}
   >
   <IconSend size={16} />

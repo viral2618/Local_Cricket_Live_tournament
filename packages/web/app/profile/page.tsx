@@ -1,11 +1,15 @@
 ﻿'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
-import { Photo, TeamAvatar } from '@/components/Photo';
+import Watermark from '@/components/Watermark';
+import { TeamAvatar } from '@/components/Photo';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, Segmented, Select, SectionHead, Toggle } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
+import { apiFetch } from '@/lib/api';
+import pkg from '../../package.json';
 
 const VOICES = [
   'Indian English, male',
@@ -17,11 +21,11 @@ const VOICES = [
 ];
 const QUALITIES = ['Auto', '1080p', '720p', '480p', '360p'];
 
-function Row({ icon, title, sub, end, danger, onClick }: {
-  icon: IconName; title: string; sub?: string; end?: React.ReactNode; danger?: boolean; onClick?: () => void;
+function Row({ icon, title, sub, end, danger, onClick, href }: {
+  icon: IconName; title: string; sub?: string; end?: React.ReactNode; danger?: boolean; onClick?: () => void; href?: string;
 }) {
-  return (
-    <a href="#" onClick={onClick} className="flex items-center gap-3 min-h-[52px] px-4 hover:bg-[var(--gc-raised)] transition-colors cursor-pointer">
+  const inner = (
+    <>
       <span
         className="w-[30px] h-[30px] rounded-[8px] grid place-items-center shrink-0"
         style={danger
@@ -30,13 +34,16 @@ function Row({ icon, title, sub, end, danger, onClick }: {
       >
         <Icon name={icon} size={17} />
       </span>
-      <span className="flex-1 min-w-0">
+      <span className="flex-1 min-w-0 text-left">
         <span className="block text-[14.5px] font-semibold" style={danger ? { color: 'var(--gc-maroon-ink)' } : undefined}>{title}</span>
         {sub && <span className="block text-[12.5px] text-[var(--gc-text-3)]">{sub}</span>}
       </span>
       {end ?? <Icon name="chevR" size={17} className="text-[var(--gc-text-3)]" />}
-    </a>
+    </>
   );
+  const cls = 'flex items-center gap-3 min-h-[52px] px-4 hover:bg-[var(--gc-raised)] transition-colors cursor-pointer w-full';
+  if (href) return <a href={href} className={cls}>{inner}</a>;
+  return <button type="button" onClick={onClick} className={cls}>{inner}</button>;
 }
 
 const PREFS: { key: string; title: string; sub: string; on: boolean }[] = [
@@ -48,168 +55,260 @@ const PREFS: { key: string; title: string; sub: string; on: boolean }[] = [
   { key: 'remind', title: 'Starting soon reminders',  sub: 'Fifteen minutes before a match',          on: false },
 ];
 
+/* the account has no name field — the display name is derived from the real
+   email, title-cased: ravi.patil@… becomes Ravi Patil */
+function nameFromEmail(email: string): string {
+  const local = (email || '').split('@')[0];
+  const parts = local.split(/[._\-+]+/).filter(Boolean);
+  if (parts.length === 0) return 'Member';
+  return parts.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+}
+
 export default function ProfilePage() {
-  const { user, isAdmin } = useAuthStore();
+  const { user, isAdmin, logout } = useAuthStore();
+  const router = useRouter();
   const [theme, setTheme] = useState<'dark' | 'daylight'>('dark');
-  const [prefs, setPrefs] = useState<Record<string, boolean>>(
-    Object.fromEntries(PREFS.map((p) => [p.key, p.on])),
-  );
-  const [cover, setCover] = useState<'crowd' | 'dusk' | 'ground'>('crowd');
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [matches, setMatches] = useState<{ status: string }[]>([]);
+  const [turfs, setTurfs] = useState<unknown[]>([]);
+  const [installEvt, setInstallEvt] = useState<Event | null>(null);
+
+  /* preferences persist on this device — the switch state is the truth */
+  const [prefs, setPrefs] = useState<Record<string, boolean>>(() => {
+    if (typeof window === 'undefined') return Object.fromEntries(PREFS.map((p) => [p.key, p.on]));
+    try { const s = localStorage.getItem('gc-prefs'); if (s) return JSON.parse(s); } catch { /* private mode */ }
+    return Object.fromEntries(PREFS.map((p) => [p.key, p.on]));
+  });
+  useEffect(() => {
+    try { localStorage.setItem('gc-prefs', JSON.stringify(prefs)); } catch { /* private mode */ }
+  }, [prefs]);
+
+  const [voice, setVoice] = useState<string>(() => {
+    if (typeof window === 'undefined') return VOICES[0];
+    try { return localStorage.getItem('gc-voice') || VOICES[0]; } catch { return VOICES[0]; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('gc-voice', voice); } catch { /* private mode */ }
+  }, [voice]);
+
+  const [quality, setQuality] = useState<string>(() => {
+    if (typeof window === 'undefined') return QUALITIES[0];
+    try { return localStorage.getItem('gc-quality') || QUALITIES[0]; } catch { return QUALITIES[0]; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('gc-quality', quality); } catch { /* private mode */ }
+  }, [quality]);
+
+  useEffect(() => {
+    apiFetch('/api/matches').then((r) => setMatches(Array.isArray(r) ? r : [])).catch(() => setMatches([]));
+    apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
+  }, []);
+
+  /* the theme switch actually drives the app's data-theme — but never on the
+     first pass, or the mount would overwrite the saved choice with 'dark'
+     before it has even been read */
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    if (!mounted) return;
+    document.documentElement.dataset.theme = theme;
+    try { localStorage.setItem('gc-theme', theme); } catch { /* private mode */ }
+  }, [theme, mounted]);
+  useEffect(() => {
+    try {
+      const t = localStorage.getItem('gc-theme');
+      if (t === 'daylight' || t === 'dark') setTheme(t);
+    } catch { /* private mode */ }
+  }, []);
+
+  /* the real PWA install prompt, when the browser offers one */
+  useEffect(() => {
+    const h = (e: Event) => { e.preventDefault(); setInstallEvt(e); };
+    window.addEventListener('beforeinstallprompt', h);
+    return () => window.removeEventListener('beforeinstallprompt', h);
+  }, []);
+
+  const email = user?.email || '';
+  const name = nameFromEmail(email);
+  const initials = name.split(/[\s-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase()).join('') || 'GC';
+  const verified = (user as { email_verified?: boolean } | null)?.email_verified;
+
+  const stats = useMemo(() => ([
+    { n: matches.length, label: 'Matches streamed' },
+    { n: matches.filter((m) => m.status === 'live').length, label: 'Live now' },
+    { n: matches.filter((m) => m.status === 'completed').length, label: 'Results in' },
+    { n: turfs.length, label: 'Turfs listed' },
+  ]), [matches, turfs]);
 
   return (
-    <AppShell liveCount={2} unreadCount={0}>
-      <main className="mx-auto w-full max-w-[760px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-5">
+    <AppShell liveCount={stats[1].n} unreadCount={0}>
+      <div className="relative min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
+        <Watermark />
+        <main className="relative mx-auto w-full max-w-[820px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-5">
 
-        {/* cover photo behind the avatar */}
-        <section className="gc-card overflow-hidden">
-          <div className="relative">
-            
-            <span className="absolute right-3 top-3 flex gap-2">
-              {(['crowd', 'dusk', 'ground'] as const).map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setCover(c)}
-                  aria-label={`Use the ${c} cover photo`}
-                  aria-pressed={cover === c}
-                  className="w-7 h-7 rounded-[8px] border overflow-hidden"
-                  style={{ borderColor: cover === c ? 'var(--gc-brand)' : 'rgba(243,236,224,.35)' }}
-                >
-                  <span className="block w-full h-full" style={{ background: c === 'crowd' ? '#3a332d' : c === 'dusk' ? '#5e3670' : '#4f8a5b' }} />
-                </button>
-              ))}
-              <button aria-label="Upload a cover photo" className="w-7 h-7 rounded-[8px] grid place-items-center bg-[rgba(21,18,16,.7)] border border-[rgba(243,236,224,.3)] text-[#f3ece0]">
-                <Icon name="camera" size={14} />
-              </button>
-            </span>
-          </div>
-
-          <div className="px-5 pt-14 pb-5 relative">
-            <span className="absolute left-5 -top-10">
-              <TeamAvatar team={user?.email || 'Ravi Patil'} size="lg" ring className="!w-[76px] !h-[76px] !text-[28px]" />
-            </span>
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="min-w-0">
-                <h1 className="gc-h2">Ravi Patil</h1>
-                <p className="text-[13.5px] text-[var(--gc-text-2)]">{user?.email}</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="gc-badge gc-badge--ghost">{isAdmin() ? 'Organiser' : 'Fan'}</span>
-                <Button size="sm" variant="secondary" icon="pencil">Edit profile</Button>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div className="grid gap-5 lg:grid-cols-2">
-
-          <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
-            <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Account</p>
-            <Row icon="shield" title="Organiser Mode" sub="Create matches, run the score console" />
-            <Row icon="users" title="Teams you follow" sub="Colony XI, Gully Kings, Chawl Boys"
-              end={<span className="flex items-center gap-2 text-[13px] text-[var(--gc-text-3)]">3<Icon name="chevR" size={17} /></span>} />
-            <Row icon="help" title="Help and support" sub="Guides, reporting, contact us" />
-            <Row icon="info" title="How Gullycast works" sub="Ten features in one minute" />
-          </section>
-
+          {/* identity masthead: warm wash, the member's initials looming, name
+              derived from the signed-in email */}
           <section className="gc-card overflow-hidden">
-            <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Playback and look</p>
-
-            <div className="px-4 py-3 border-t border-[var(--gc-border)]">
-              <p className="gc-label text-[var(--gc-text-3)] mb-2">Default commentary voice</p>
-              <Select defaultValue={VOICES[0]} aria-label="Default commentary voice">
-                {VOICES.map((v) => <option key={v}>{v}</option>)}
-              </Select>
+            <div className="relative h-[110px]" style={{ background: 'linear-gradient(120deg, rgba(217,164,65,.20), transparent 46%, rgba(194,70,47,.18))' }}>
+              <span
+                className="absolute right-4 -top-3 font-anton leading-none select-none"
+                style={{ fontSize: 120, color: '#f3ece0', opacity: 0.09 }}
+                aria-hidden="true"
+              >
+                {initials}
+              </span>
             </div>
 
-            <div className="px-4 py-3 border-t border-[var(--gc-border)]">
-              <p className="gc-label text-[var(--gc-text-3)] mb-2">Default video quality</p>
-              <Select defaultValue="Auto" aria-label="Default video quality">
-                {QUALITIES.map((v) => <option key={v}>{v}</option>)}
-              </Select>
-              <p className="gc-hint mt-1.5">Auto picks the highest quality your connection can hold.</p>
-            </div>
-
-            <div className="px-4 py-3 border-t border-[var(--gc-border)]">
-              <p className="gc-label text-[var(--gc-text-3)] mb-2">Theme</p>
-              <div className="max-w-[220px]">
-                <Segmented
-                  label="Theme"
-                  value={theme}
-                  onChange={setTheme}
-                  items={[{ value: 'dark', label: 'Dark', icon: 'moon' }, { value: 'daylight', label: 'Daylight', icon: 'sun' }]}
-                />
+            <div className="px-5 pb-5 relative">
+              <span className="absolute left-5 -top-10">
+                <TeamAvatar team={email || 'Member'} size="lg" ring className="!w-[76px] !h-[76px] !text-[28px]" />
+              </span>
+              <div className="pt-12 flex flex-wrap items-end justify-between gap-3">
+                <div className="min-w-0">
+                  <h1 className="font-anton text-[30px] leading-none tracking-[0.01em]">{name}</h1>
+                  <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">{email}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="gc-badge gc-badge--ghost">{isAdmin() ? 'Organiser' : 'Fan'}</span>
+                  {verified === true && (
+                    <span className="gc-badge" style={{ color: 'var(--gc-green-ink)', background: 'var(--gc-green-tint)', border: '1px solid var(--gc-green)' }}>
+                      Email verified
+                    </span>
+                  )}
+                </div>
               </div>
-              <p className="gc-hint mt-1.5">Daylight is easier to read in bright outdoor sun.</p>
             </div>
           </section>
-        </div>
 
-        <section>
-          <SectionHead title="Notification preferences" />
-          <div className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
-            {PREFS.map((p) => (
-              <div key={p.key} className="flex items-center gap-3 px-4 min-h-[58px]">
-                <div className="flex-1 min-w-0">
-                  <p className="text-[14.5px] font-semibold">{p.title}</p>
-                  <p className="text-[12.5px] text-[var(--gc-text-3)]">{p.sub}</p>
-                </div>
-                <Toggle
-                  on={!!prefs[p.key]}
-                  label={p.title}
-                  onChange={(v) => setPrefs((s) => ({ ...s, [p.key]: v }))}
-                />
+          {/* the account's scorecard — every number comes from the live feed */}
+          <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {stats.map((s) => (
+              <div key={s.label} className="gc-card p-3.5">
+                <div className="font-anton text-[26px] leading-none tabular-nums">{s.n}</div>
+                <div className="text-[10.5px] uppercase tracking-[0.1em] text-[var(--gc-text-3)] mt-1.5">{s.label}</div>
               </div>
             ))}
+          </section>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+
+            <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
+              <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Account</p>
+              {isAdmin() && (
+                <Row icon="shield" title="Organiser Mode" sub="Create matches, run the score console" onClick={() => router.push('/admin')} />
+              )}
+              {verified === false && (
+                <Row icon="alert" title="Email not verified" sub="Check your inbox for the verification link" danger end={null} />
+              )}
+              <Row icon="help" title="Help and support" sub="Write to us, we read everything" href="mailto:support@gullycast.app?subject=Gullycast%20support" />
+              <Row icon="info" title="How Gullycast works" sub="Back to the front page" onClick={() => router.push('/')} />
+            </section>
+
+            <section className="gc-card overflow-hidden">
+              <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Playback and look</p>
+
+              <div className="px-4 py-3 border-t border-[var(--gc-border)]">
+                <p className="gc-label text-[var(--gc-text-3)] mb-2">Default commentary voice</p>
+                <Select value={voice} onChange={(e) => setVoice(e.target.value)} aria-label="Default commentary voice">
+                  {VOICES.map((v) => <option key={v}>{v}</option>)}
+                </Select>
+                <p className="gc-hint mt-1.5">Saved on this device.</p>
+              </div>
+
+              <div className="px-4 py-3 border-t border-[var(--gc-border)]">
+                <p className="gc-label text-[var(--gc-text-3)] mb-2">Default video quality</p>
+                <Select value={quality} onChange={(e) => setQuality(e.target.value)} aria-label="Default video quality">
+                  {QUALITIES.map((v) => <option key={v}>{v}</option>)}
+                </Select>
+                <p className="gc-hint mt-1.5">Auto picks the highest quality your connection can hold.</p>
+              </div>
+
+              <div className="px-4 py-3 border-t border-[var(--gc-border)]">
+                <p className="gc-label text-[var(--gc-text-3)] mb-2">Theme</p>
+                <div className="max-w-[220px]">
+                  <Segmented
+                    label="Theme"
+                    value={theme}
+                    onChange={setTheme}
+                    items={[{ value: 'dark', label: 'Dark', icon: 'moon' }, { value: 'daylight', label: 'Daylight', icon: 'sun' }]}
+                  />
+                </div>
+                <p className="gc-hint mt-1.5">Daylight is easier to read in bright outdoor sun.</p>
+              </div>
+            </section>
           </div>
-        </section>
 
-        <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
-          <Row icon="install" title="Install app" sub="Add Gullycast to your home screen" />
-          <Row icon="alert" title="Report a problem" sub="Stream, score or chat" />
-          <Row icon="logout" title="Log out" danger onClick={() => setLogoutOpen(true)} end={null} />
-        </section>
+          <section>
+            <SectionHead title="Notification preferences" />
+            <div className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
+              {PREFS.map((p) => (
+                <div key={p.key} className="flex items-center gap-3 px-4 min-h-[58px]">
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[14.5px] font-semibold">{p.title}</p>
+                    <p className="text-[12.5px] text-[var(--gc-text-3)]">{p.sub}</p>
+                  </div>
+                  <Toggle
+                    on={!!prefs[p.key]}
+                    label={p.title}
+                    onChange={(v) => setPrefs((s) => ({ ...s, [p.key]: v }))}
+                  />
+                </div>
+              ))}
+            </div>
+          </section>
 
-        <div className="flex items-center justify-between text-[12px] text-[var(--gc-text-3)] pb-2">
-          <span>Gullycast 1.0.0</span>
-          <span>Made for the ground</span>
-        </div>
-      </main>
+          <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
+            {installEvt && (
+              <Row icon="install" title="Install app" sub="Add Gullycast to your home screen" onClick={() => {
+                (installEvt as { prompt?: () => void }).prompt?.();
+                setInstallEvt(null);
+              }} />
+            )}
+            <Row icon="alert" title="Report a problem" sub="Stream, score or chat" href="mailto:support@gullycast.app?subject=Problem%20with%20Gullycast&body=What%20happened%3F" />
+            <Row icon="logout" title="Log out" danger onClick={() => setLogoutOpen(true)} end={null} />
+          </section>
 
-      {/* log out confirmation */}
-      {logoutOpen && (
-        <div
-          className="fixed inset-0 z-[9999] grid place-items-center p-5"
-          style={{ background: 'rgba(12,10,9,.78)' }}
-          onClick={() => setLogoutOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Log out"
-        >
+          <div className="flex items-center justify-between text-[12px] text-[var(--gc-text-3)] pb-2">
+            <span>Gullycast v{pkg.version}</span>
+            <span>Made for the ground</span>
+          </div>
+        </main>
+
+        {/* log out confirmation — the destructive path runs the real logout */}
+        {logoutOpen && (
           <div
-            className="w-full max-w-[380px] bg-[var(--gc-surface)] border border-[var(--gc-border-strong)] rounded-[16px]"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[9999] grid place-items-center p-5"
+            style={{ background: 'rgba(12,10,9,.78)' }}
+            onClick={() => setLogoutOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Log out"
           >
-            <div className="p-5 text-center">
-              <span
-                className="w-16 h-16 mx-auto mb-4 rounded-full grid place-items-center"
-                style={{ background: 'var(--gc-maroon-tint)', color: 'var(--gc-maroon-ink)', border: '1px solid var(--gc-maroon)' }}
-              >
-                <Icon name="logout" size={28} />
-              </span>
-              <h2 className="gc-h2">Log out of Gullycast?</h2>
-              <p className="text-[14px] text-[var(--gc-text-2)] mt-2">
-                Your followed teams and notification settings stay saved. You will need to sign in
-                again to watch or chat.
-              </p>
-            </div>
-            <div className="px-5 pb-5 flex gap-3">
-              <Button variant="secondary" block onClick={() => setLogoutOpen(false)}>Stay signed in</Button>
-              <Button variant="destructive" block onClick={() => setLogoutOpen(false)}>Log out</Button>
+            <div
+              className="w-full max-w-[380px] bg-[var(--gc-surface)] border border-[var(--gc-border-strong)] rounded-[16px]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="p-5 text-center">
+                <span
+                  className="w-16 h-16 mx-auto mb-4 rounded-full grid place-items-center"
+                  style={{ background: 'var(--gc-maroon-tint)', color: 'var(--gc-maroon-ink)', border: '1px solid var(--gc-maroon)' }}
+                >
+                  <Icon name="logout" size={28} />
+                </span>
+                <h2 className="gc-h2">Log out of Gullycast?</h2>
+                <p className="text-[14px] text-[var(--gc-text-2)] mt-2">
+                  Your preferences stay saved on this device. You will need to sign in
+                  again to watch or chat.
+                </p>
+              </div>
+              <div className="px-5 pb-5 flex gap-3">
+                <Button variant="secondary" block onClick={() => setLogoutOpen(false)}>Stay signed in</Button>
+                <Button variant="destructive" block onClick={() => { setLogoutOpen(false); logout(); router.push('/login'); }}>Log out</Button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </AppShell>
   );
 }

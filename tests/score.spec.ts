@@ -34,7 +34,7 @@ const ADMIN_PASS  = process.env.TEST_ADMIN_PASSWORD || '';
 async function adminLogin(page: Page) {
   await page.goto(`${BASE}/login`);
   await page.waitForLoadState('networkidle');
-  await page.click('button:has-text("Admin")');
+  await page.click('button[role="tab"]:has-text("Organiser")');
   await page.fill('input[type="email"]', ADMIN_EMAIL);
   await page.fill('input[type="password"]', ADMIN_PASS);
   await page.click('button[type="submit"]');

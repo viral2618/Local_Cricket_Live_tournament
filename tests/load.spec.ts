@@ -27,11 +27,13 @@ let matchId = '';
 // ─────────────────────────────────────────
 // HELPERS
 // ─────────────────────────────────────────
-function makeSocket(): Socket {
+function makeSocket(token?: string): Socket {
   return io(API, {
     transports: ['websocket'],
     reconnection: false,
     timeout: 5000,
+    // admin socket events (score:update etc.) need a verified admin JWT
+    auth: { token: token || adminToken || undefined },
   });
 }
 

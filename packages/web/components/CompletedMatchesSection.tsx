@@ -23,9 +23,9 @@ function TeamAbbr({ name }: { name: string }) {
 }
 
 const TYPE_CFG: Record<string, { bg: string; text: string; border: string; label: string }> = {
-  '6': { bg: 'bg-green-500/15', text: 'text-green-400', border: 'border-green-500/25', label: 'SIX' },
-  '4': { bg: 'bg-blue-500/15',  text: 'text-blue-400',  border: 'border-blue-500/25',  label: 'FOUR' },
-  'W': { bg: 'bg-red-500/15',  text: 'text-red-400',  border: 'border-red-500/25',  label: 'OUT' },
+  '6': { bg: 'bg-[var(--gc-green-tint)]', text: 'text-[var(--gc-green-ink)]', border: 'border-[var(--gc-green)]/30', label: 'SIX' },
+  '4': { bg: 'bg-[var(--gc-slate-tint)]', text: 'text-[var(--gc-slate-ink)]', border: 'border-[var(--gc-slate)]/30', label: 'FOUR' },
+  'W': { bg: 'bg-[var(--gc-live-tint)]', text: 'text-[var(--gc-live-ink)]', border: 'border-[var(--gc-live)]/30', label: 'OUT' },
 };
 
 function ReelButton({ match }: { match: Match }) {
@@ -53,9 +53,9 @@ function ReelButton({ match }: { match: Match }) {
   }
   }
 
-  const cfg = state === 'done' ? 'bg-green-500/15 border-green-500/30 text-green-400'
-  : state === 'error' ? 'bg-red-500/10 border-red-500/20 text-red-400'
-  : 'bg-white/[0.05] border-white/[0.08] text-zinc-400 hover:bg-purple-500/10 hover:border-purple-500/20 hover:text-purple-400';
+  const cfg = state === 'done' ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]'
+  : state === 'error' ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)]/25 text-[var(--gc-maroon-ink)]'
+  : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:bg-[var(--gc-plum-tint)] hover:border-[var(--gc-plum)]/30 hover:text-[var(--gc-plum-ink)]';
 
   return (
   <button onClick={compile} disabled={state === 'loading'}
@@ -81,29 +81,29 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
 
   return (
   <div
-  className="group relative overflow-hidden rounded-2xl border border-white/[0.06] hover:border-[#3a332d] transition-all duration-300 opacity-0 animate-float-up"
-  style={{ animationDelay: `${index * 60}ms`, animationFillMode: 'forwards', background: 'linear-gradient(135deg, #1f1b18 0%, #181512 100%)' }}
+  className="group relative overflow-hidden rounded-2xl border border-[var(--gc-border)] hover:border-[var(--gc-border-strong)] transition-all duration-300 opacity-0 animate-float-up"
+  style={{ animationDelay: `${index * 60}ms`, animationFillMode: 'forwards', background: 'linear-gradient(135deg, var(--gc-surface) 0%, var(--gc-sunken) 100%)' }}
   >
   {/* Left accent — green for completed */}
-  <div className="absolute left-0 top-0 bottom-0 w-[3px] from-green-500/50 via-green-500/20 to-transparent rounded-l-2xl" />
+  <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-[var(--gc-green)] rounded-l-2xl" />
 
   {/* Clickable header */}
   <div
   onClick={() => handleCardClick()}
-  className="cursor-pointer pl-4 pr-4 pt-4 pb-3 flex items-center gap-3 hover:bg-white/[0.02] transition-colors"
+  className="cursor-pointer pl-4 pr-4 pt-4 pb-3 flex items-center gap-3 hover:bg-[var(--gc-glass-field)] transition-colors"
   >
   {/* Team logos stacked */}
   <div className="relative w-10 h-10 flex-shrink-0">
-  <div className="absolute top-0 left-0 w-7 h-7 rounded-lg from-blue-500/20 to-blue-900/10 border border-blue-500/15 flex items-center justify-center overflow-hidden">
+  <div className="absolute top-0 left-0 w-7 h-7 rounded-lg bg-[var(--gc-slate-tint)] border border-[var(--gc-slate)]/20 flex items-center justify-center overflow-hidden">
   {match.team_logo_home
   ? <img src={match.team_logo_home} alt="" className="w-full h-full object-contain p-0.5" />
-  : <span className="text-blue-300 font-black text-[8px]">{teams ? <TeamAbbr name={teams.t1} /> : '?'}</span>
+  : <span className="text-[var(--gc-slate-ink)] font-black text-[8px]">{teams ? <TeamAbbr name={teams.t1} /> : '?'}</span>
   }
   </div>
-  <div className="absolute bottom-0 right-0 w-7 h-7 rounded-lg from-orange-500/20 to-orange-900/10 border border-orange-500/15 flex items-center justify-center overflow-hidden">
+  <div className="absolute bottom-0 right-0 w-7 h-7 rounded-lg bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/25 flex items-center justify-center overflow-hidden">
   {match.team_logo_away
   ? <img src={match.team_logo_away} alt="" className="w-full h-full object-contain p-0.5" />
-  : <span className="text-orange-300 font-black text-[8px]">{teams ? <TeamAbbr name={teams.t2} /> : '?'}</span>
+  : <span className="text-[var(--gc-ochre-ink)] font-black text-[8px]">{teams ? <TeamAbbr name={teams.t2} /> : '?'}</span>
   }
   </div>
   </div>
@@ -112,32 +112,32 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   <div className="flex-1 min-w-0">
   {teams ? (
   <div className="flex items-center gap-1.5">
-  <span className="text-zinc-200 font-bold text-sm truncate">{teams.t1}</span>
-  <span className="text-zinc-600 text-xs">vs</span>
-  <span className="text-zinc-200 font-bold text-sm truncate">{teams.t2}</span>
+  <span className="text-[var(--gc-text)] font-bold text-sm truncate">{teams.t1}</span>
+  <span className="text-[var(--gc-text-3)] text-xs">vs</span>
+  <span className="text-[var(--gc-text)] font-bold text-sm truncate">{teams.t2}</span>
   </div>
   ) : (
-  <p className="text-zinc-200 font-semibold text-sm truncate">{match.title}</p>
+  <p className="text-[var(--gc-text)] font-semibold text-sm truncate">{match.title}</p>
   )}
   <div className="flex items-center gap-1.5 mt-0.5">
-  <span className="text-[10px] font-bold text-green-400 bg-green-500/10 border border-green-500/20 px-1.5 py-0.5 rounded-full">DONE</span>
-  <span className="text-zinc-700 text-[10px] truncate">{match.venue}</span>
+  <span className="text-[10px] font-bold text-[var(--gc-green-ink)] bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 px-1.5 py-0.5 rounded-full">DONE</span>
+  <span className="text-[var(--gc-text-3)] text-[10px] truncate">{match.venue}</span>
   </div>
   </div>
 
   {/* Right — clips count + reel btn */}
   <div className="flex items-center gap-2 flex-shrink-0">
   {clips.length > 0 && (
-  <span className="text-[10px] font-bold text-zinc-500 bg-white/[0.04] border border-white/[0.06] px-2 py-0.5 rounded-full">
+  <span className="text-[10px] font-bold text-[var(--gc-text-3)] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2 py-0.5 rounded-full">
   {clips.length} clips
   </span>
   )}
   <ReelButton match={match} />
   <button
   onClick={(e) => { e.stopPropagation(); setExpanded(v => !v); }}
-  className="w-7 h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.06] flex items-center justify-center transition-all"
+  className="w-7 h-7 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-border)] flex items-center justify-center transition-all"
   >
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#8b8073" strokeWidth="2"
+  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="2"
   className={`transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`}>
   <path d="m6 9 6 6 6-6" />
   </svg>
@@ -147,8 +147,8 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
 
   {/* Expandable clips section */}
   {expanded && clips.length > 0 && (
-  <div className="px-4 pb-4 border-t border-white/[0.04] pt-3">
-  <p className="text-zinc-600 text-[10px] uppercase tracking-wider mb-2.5">Highlights</p>
+  <div className="px-4 pb-4 border-t border-[var(--gc-border)] pt-3">
+  <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider mb-2.5">Highlights</p>
   <div className="flex gap-2.5 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
   {clips.map((clip, i) => {
   const cfg = TYPE_CFG[clip.type] ?? TYPE_CFG['4'];
@@ -161,7 +161,7 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   onClick={e => e.stopPropagation()}
   >
   {/* Thumbnail */}
-  <div className="relative w-28 h-16 rounded-xl overflow-hidden border border-white/[0.06] group-hover/clip:border-white/20 transition-all">
+  <div className="relative w-28 h-16 rounded-xl overflow-hidden border border-[var(--gc-border)] group-hover/clip:border-[var(--gc-border-strong)] transition-all">
   <img
   src={`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`}
   alt={clip.label} className="w-full h-full object-cover"
@@ -169,7 +169,7 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   />
   {/* Play overlay */}
   <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover/clip:opacity-100 transition-opacity">
-  <div className="w-8 h-8 rounded-full bg-white/20  flex items-center justify-center">
+  <div className="w-8 h-8 rounded-full bg-[var(--gc-glass-pill)] flex items-center justify-center">
   <svg width="12" height="12" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
   </div>
   </div>
@@ -178,7 +178,7 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   {cfg.label}
   </div>
   </div>
-  <span className="text-[10px] text-zinc-600 truncate w-28 text-center group-hover/clip:text-zinc-400 transition-colors">
+  <span className="text-[10px] text-[var(--gc-text-3)] truncate w-28 text-center group-hover/clip:text-[var(--gc-text-2)] transition-colors">
   {clip.batter || clip.label}
   </span>
   </a>
@@ -190,8 +190,8 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
 
   {/* Empty clips expanded */}
   {expanded && clips.length === 0 && (
-  <div className="px-4 pb-4 pt-3 border-t border-white/[0.04]">
-  <p className="text-zinc-700 text-xs text-center py-3">No highlight clips in this match yet</p>
+  <div className="px-4 pb-4 pt-3 border-t border-[var(--gc-border)]">
+  <p className="text-[var(--gc-text-3)] text-xs text-center py-3">No highlight clips in this match yet</p>
   </div>
   )}
   </div>
@@ -206,17 +206,17 @@ export default function CompletedMatchesSection({ matches, onNavigate }: { match
   {/* Header */}
   <div className="flex items-center justify-between">
   <div className="flex items-center gap-3">
-  <div className="w-8 h-8 rounded-xl bg-zinc-800/80 border border-zinc-700/50 flex items-center justify-center">
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#4f8a5b" strokeWidth="2.5">
+  <div className="w-8 h-8 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] flex items-center justify-center">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-green-ink)" strokeWidth="2.5">
   <polyline points="20 6 9 17 4 12"/>
   </svg>
   </div>
   <div>
-  <h2 className="text-zinc-300 font-bold text-base leading-none">Completed</h2>
-  <p className="text-zinc-700 text-[11px] mt-0.5">Pichle {matches.length} match{matches.length > 1 ? 'es' : ''}</p>
+  <h2 className="text-[var(--gc-text)] font-bold text-base leading-none">Completed</h2>
+  <p className="text-[var(--gc-text-3)] text-[11px] mt-0.5">Pichle {matches.length} match{matches.length > 1 ? 'es' : ''}</p>
   </div>
   </div>
-  <span className="text-[10px] font-bold text-zinc-500 bg-white/[0.04] border border-white/[0.06] px-2.5 py-1 rounded-full">
+  <span className="text-[10px] font-bold text-[var(--gc-text-3)] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1 rounded-full">
   {matches.length} Played
   </span>
   </div>

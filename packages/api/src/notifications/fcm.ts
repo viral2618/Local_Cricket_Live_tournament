@@ -43,11 +43,23 @@ async function sendChunk(
     });
 
     const stale: string[] = [];
+    const errorCounts: Record<string, number> = {};
     response.responses.forEach((r, i) => {
       if (!r.success) {
-        if (r.error?.code === 'messaging/registration-token-not-registered') stale.push(chunk[i]);
+        const code = r.error?.code || 'unknown';
+        errorCounts[code] = (errorCounts[code] || 0) + 1;
+        // Purge: device tokens revoked by FCM, or malformed/junk tokens
+        // (invalid-argument with a token-level message — NOT payload-level errors)
+        const msg = (r.error?.message || '').toLowerCase();
+        const isStale =
+          code === 'messaging/registration-token-not-registered' ||
+          (code === 'messaging/invalid-argument' && msg.includes('registration token'));
+        if (isStale) stale.push(chunk[i]);
       }
     });
+    if (Object.keys(errorCounts).length > 0) {
+      console.warn('[FCM] token failures:', JSON.stringify(errorCounts));
+    }
     const sent = response.responses.filter((r) => r.success).length;
     console.log(`[FCM] ${sent}/${chunk.length} delivered`);
     return stale;

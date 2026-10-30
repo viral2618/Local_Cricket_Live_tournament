@@ -35,8 +35,9 @@ export default defineConfig({
     {
       // Frontend E2E tests — browser chahiye
       name: 'e2e',
-      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts', '**/oauth-e2e.spec.ts'],
+      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts', '**/oauth-e2e.spec.ts', '**/admin-flow.spec.ts'],
       use: { browserName: 'chromium' },
+      timeout: 60000,
     },
     {
       // Desktop background notification test — headed browser, real FCM token
@@ -52,13 +53,13 @@ export default defineConfig({
       command: 'npm run dev --workspace=packages/api',
       url: 'http://localhost:4000/health',
       reuseExistingServer: true,
-      timeout: 20000,
+      timeout: 60000,
     },
     {
       command: 'npm run dev --workspace=packages/web',
       url: 'http://localhost:3000',
       reuseExistingServer: true,
-      timeout: 30000,
+      timeout: 90000,
     },
   ],
 });

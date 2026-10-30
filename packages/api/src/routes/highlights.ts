@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { supabase } from '../services/supabase';
+import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
 
@@ -23,8 +24,9 @@ router.get('/:matchId', async (req, res) => {
   })));
 });
 
-// POST /api/highlights/:matchId
-router.post('/:matchId', async (req, res) => {
+// POST /api/highlights/:matchId — admin only
+router.post('/:matchId', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { type, label, ytVideoId, ytSeconds, batter } = req.body;
   if (!type || !label) return res.status(400).json({ error: 'type and label required' });
   const { data, error } = await supabase

@@ -1,19 +1,28 @@
 ﻿'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
-import NotificationBell from './NotificationBell';
 import { TeamAvatar } from './Photo';
-import { Button } from './Ui';
+import TrialBanner from './TrialBanner';
 import { useAuthStore } from '@/store/authStore';
+import { apiFetch } from '@/lib/api';
 
 type NavItem = { key: string; label: string; href: string; icon: IconName; badge?: 'live' | 'count' };
+
+/* One row of the spotlight dropdown under the search field */
+type SearchHit = {
+  kind: 'match' | 'turf';
+  id: string;
+  title: string;
+  sub: string;
+  live?: boolean;
+};
 
 /* The same five destinations as the mobile tab bar, plus the organiser
    workspace, which only appears for admins. */
 const NAV: NavItem[] = [
-  { key: 'home',    label: 'Home',    href: '/',      icon: 'home' },
+  { key: 'home',    label: 'Home',    href: '/home',   icon: 'home' },
   { key: 'matches', label: 'Matches', href: '/matches', icon: 'trophy', badge: 'live' },
   { key: 'nearby',  label: 'Nearby',  href: '/turfs',  icon: 'pin' },
   { key: 'alerts',  label: 'Alerts',  href: '/alerts',  icon: 'bell', badge: 'count' },
@@ -23,6 +32,16 @@ const NAV: NavItem[] = [
 const ADMIN_NAV: NavItem[] = [
   { key: 'admin', label: 'Organiser', href: '/admin', icon: 'shield' },
 ];
+
+/* A tiny local index for the spotlight search: teams, venue, turf names.
+   Kept here so the dropdown works on every page, not just /home. */
+const pairOf = (m: Record<string, unknown>): [string, string] => {
+  const home = m.team_home as string | undefined;
+  const away = m.team_away as string | undefined;
+  if (home && away) return [home, away];
+  const parts = String(m.title || '').split(/\s+vs\.?\s+/i);
+  return [parts[0] || 'Team A', parts[1] || 'Team B'];
+};
 
 export default function AppShell({
   liveCount = 0,
@@ -39,149 +58,270 @@ export default function AppShell({
   const router = useRouter();
   const { user, isAdmin } = useAuthStore();
   const [q, setQ] = useState('');
+  const searchRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const indexRef = useRef<{ matches: Record<string, unknown>[]; turfs: Record<string, unknown>[] } | null>(null);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [dropOpen, setDropOpen] = useState(false);
+  const [cursor, setCursor] = useState(-1);
+  /* the admin link depends on localStorage, so it can only join the nav
+     after mount — otherwise server and client disagree on hydration */
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => { setMounted(true); }, []);
+
+  /* ⌘K / Ctrl+K jumps straight into the search field, spotlight-style */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /* load the search index once per session, then filter locally — no network
+     on keystrokes, so the dropdown feels instant */
+  useEffect(() => {
+    const query = q.trim().toLowerCase();
+    if (query.length < 2) { setHits([]); setDropOpen(false); setCursor(-1); return; }
+    const t = setTimeout(async () => {
+      try {
+        if (!indexRef.current) {
+          const safe = (j: unknown, key: string) =>
+            Array.isArray(j) ? j : (j as Record<string, unknown>)?.[key] || [];
+          const [m, tf] = await Promise.all([
+            apiFetch('/api/matches').catch(() => null),
+            apiFetch('/api/turfs').catch(() => null),
+          ]);
+          indexRef.current = {
+            matches: safe(m, 'matches') as Record<string, unknown>[],
+            turfs: safe(tf, 'turfs') as Record<string, unknown>[],
+          };
+        }
+        const { matches, turfs } = indexRef.current;
+        const found: SearchHit[] = [];
+        for (const m of matches) {
+          const [home, away] = pairOf(m);
+          const hay = `${String(m.title || '')} ${home} ${away} ${String(m.venue || '')}`.toLowerCase();
+          if (hay.includes(query)) {
+            found.push({
+              kind: 'match', id: String(m.id),
+              title: `${home} vs ${away}`,
+              sub: String(m.venue || 'Gully match'),
+              live: m.status === 'live',
+            });
+          }
+          if (found.length >= 5) break;
+        }
+        for (const tf of turfs) {
+          const hay = `${String(tf.name || '')} ${String(tf.address || '')}`.toLowerCase();
+          if (hay.includes(query)) {
+            found.push({ kind: 'turf', id: String(tf.id), title: String(tf.name), sub: String(tf.address || 'Turf') });
+          }
+          if (found.length >= 8) break;
+        }
+        setHits(found);
+        setCursor(found.length ? 0 : -1);
+        setDropOpen(true);
+      } catch { setHits([]); setDropOpen(true); }
+    }, 140);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  /* click anywhere outside closes the dropdown */
+  useEffect(() => {
+    if (!dropOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (!searchBoxRef.current?.contains(e.target as Node)) setDropOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [dropOpen]);
+
+  const go = (h: SearchHit) => {
+    setDropOpen(false);
+    setQ('');
+    searchRef.current?.blur();
+    router.push(
+      h.kind === 'match'
+        ? (h.live ? `/match/${h.id}/watch` : `/match/${h.id}`)
+        : '/turfs'
+    );
+  };
 
   useEffect(() => { onSearch?.(q); }, [q, onSearch]);
 
   const activeKey = useMemo(() => {
     if (pathname.startsWith('/admin')) return 'admin';
     if (pathname.startsWith('/match')) return 'matches';
-    const hit = NAV.find((n) => n.href !== '/' && pathname.startsWith(n.href));
+    const hit = NAV.find((n) => n.href !== '/home' && pathname.startsWith(n.href));
     return hit?.key ?? 'home';
   }, [pathname]);
 
-  const nav = isAdmin() ? [...NAV, ...ADMIN_NAV] : NAV;
+  const nav = mounted && isAdmin() ? [...NAV, ...ADMIN_NAV] : NAV;
+  /* the desktop bar keeps the four destinations; the avatar stands in for
+     Profile so nothing in the bar says the same thing twice */
+  const desktopNav = nav.filter((n) => n.key !== 'profile');
 
   return (
-    <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] lg:grid lg:grid-cols-[200px_1fr]">
+    <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
 
-      {/* â”€â”€ sidebar: 200px, solid surface, 1px border â”€â”€ */}
-      <aside className="hidden lg:flex flex-col sticky top-0 h-screen border-r border-[var(--gc-border)] bg-[var(--gc-surface)] px-3 py-4">
+      {/* ── one frosted glass bar for every screen, apple-style ── */}
+      <header className="gc-glass sticky top-0 z-40 border-b border-[var(--gc-glass-line)]">
 
-        <a href="/" className="flex items-center px-2 pb-4 mb-3 border-b border-[var(--gc-border)]">
-          <Wordmark size="md" />
-        </a>
+        {/* desktop: wordmark left, links centre, actions right */}
+        <div className="hidden lg:grid grid-cols-[1fr_auto_1fr] items-center h-[52px] px-6 max-w-[1280px] mx-auto">
+          <div className="flex items-center">
+            <a href="/home" aria-label="GullyCast home"><Wordmark size="sm" /></a>
+          </div>
 
-        <nav aria-label="Main" className="flex flex-col gap-0.5">
-          {nav.map((item) => {
+          <nav aria-label="Main" className="flex items-center gap-1">
+            {desktopNav.map((item) => {
+              const on = item.key === activeKey;
+              return (
+                <a
+                  key={item.key}
+                  href={item.href}
+                  aria-current={on ? 'page' : undefined}
+                  className={`relative inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-[13.5px] font-semibold transition-colors ${
+                    on
+                      ? 'bg-[var(--gc-glass-pill)] text-[var(--gc-text)]'
+                      : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-glass-pill)]'
+                  }`}
+                >
+                  <Icon name={item.icon} size={16} strokeWidth={2} />
+                  {item.label}
+                  {item.badge === 'live' && liveCount > 0 && (
+                    <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full" style={{ background: 'var(--gc-live)' }} />
+                  )}
+                  {item.badge === 'count' && unreadCount > 0 && (
+                    <span
+                      className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#fff8f2]"
+                      style={{ background: 'var(--gc-live)' }}
+                    >
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </a>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center justify-end gap-2">
+            <div ref={searchBoxRef} className="relative flex items-center">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] pointer-events-none">
+                <Icon name="search" size={16} />
+              </span>
+              <input
+                ref={searchRef}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (!dropOpen || hits.length === 0) return;
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => (c + 1) % hits.length); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => (c - 1 + hits.length) % hits.length); }
+                  else if (e.key === 'Enter' && cursor >= 0) { e.preventDefault(); go(hits[cursor]); }
+                  else if (e.key === 'Escape') { setDropOpen(false); searchRef.current?.blur(); }
+                }}
+                onFocus={() => { if (q.trim().length >= 2) setDropOpen(true); }}
+                placeholder="Search matches"
+                aria-label="Search matches, teams and venues"
+                className="peer w-[170px] xl:w-[220px] h-[36px] pl-9 pr-10 rounded-full bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] text-[13.5px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] focus:outline-none focus:border-[var(--gc-border-strong)] focus:bg-[var(--gc-glass-pill)] focus:w-[250px] xl:focus:w-[300px] transition-all duration-200"
+              />
+              <kbd className="absolute right-2.5 pointer-events-none peer-focus:opacity-0 transition-opacity h-[20px] px-1.5 grid place-items-center rounded-[6px] border border-[var(--gc-glass-line)] bg-[var(--gc-glass-pill)] text-[10px] font-semibold tracking-wide text-[var(--gc-text-3)]">
+                Ctrl K
+              </kbd>
+
+              {/* spotlight dropdown: live results under the field */}
+              {dropOpen && (
+                <div className="gc-glass absolute left-0 right-0 top-[calc(100%+8px)] z-50 overflow-hidden rounded-[16px] border border-[var(--gc-glass-line)] shadow-[0_18px_50px_rgba(0,0,0,0.35)] opacity-0 animate-fade-in">
+                  {hits.length > 0 ? (
+                    <div className="max-h-[320px] overflow-y-auto p-1.5">
+                      {hits.map((h, i) => (
+                        <button
+                          key={`${h.kind}-${h.id}`}
+                          onMouseDown={() => go(h)}
+                          onMouseEnter={() => setCursor(i)}
+                          className={`w-full flex items-center gap-2.5 px-3 min-h-[44px] rounded-[10px] text-left transition-colors ${i === cursor ? 'bg-[var(--gc-glass-pill)]' : ''}`}
+                        >
+                          <span className={`grid place-items-center w-7 h-7 rounded-[8px] shrink-0 ${h.kind === 'match' ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)]' : 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)]'}`}>
+                            <Icon name={h.kind === 'match' ? 'trophy' : 'pin'} size={14} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-[13px] font-semibold text-[var(--gc-text)] gc-truncate">{h.title}</span>
+                            <span className="block text-[11px] text-[var(--gc-text-3)] gc-truncate">{h.sub}</span>
+                          </span>
+                          {h.live && (
+                            <span className="gc-badge gc-badge--live shrink-0"><i className="gc-live-dot" />Live</span>
+                          )}
+                          <Icon name="chevR" size={13} className="text-[var(--gc-text-3)] shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="px-4 py-3.5 text-[12.5px] text-[var(--gc-text-3)]">
+                      No matches for &ldquo;{q.trim()}&rdquo;
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => router.push('/profile')}
+              aria-label="Your profile"
+              className="shrink-0 transition-transform active:scale-95"
+            >
+              <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
+            </button>
+          </div>
+        </div>
+
+        {/* small screens: just the wordmark — navigation lives in the tab bar */}
+        <div className="lg:hidden flex items-center h-[52px] px-4">
+          <a href="/home" aria-label="GullyCast home"><Wordmark size="sm" /></a>
+        </div>
+      </header>
+
+      <TrialBanner />
+
+      {/* room for the floating glass tab bar on phones */}
+      <div className="min-w-0 pb-[calc(92px+env(safe-area-inset-bottom))] lg:pb-0">
+        {children}
+      </div>
+
+      {/* ── mobile tab bar: iOS liquid glass, floating above the content ── */}
+      <nav aria-label="Main" className="gc-tabbar lg:hidden">
+        <div className="flex items-stretch h-[56px] px-1.5">
+          {NAV.map((item) => {
             const on = item.key === activeKey;
             return (
               <a
                 key={item.key}
                 href={item.href}
                 aria-current={on ? 'page' : undefined}
-                className={`relative flex items-center gap-3 min-h-[42px] px-2.5 rounded-[10px] text-[14px] font-semibold transition-colors ${
-                  on
-                    ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-text)]'
-                    : 'text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)]'
+                className={`relative flex-1 flex flex-col items-center justify-center gap-[3px] rounded-[20px] transition-colors ${
+                  on ? 'text-[var(--gc-brand)]' : 'text-[var(--gc-text-3)]'
                 }`}
               >
-                {on && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-[2px]" style={{ background: 'var(--gc-brand)' }} />}
-                <Icon name={item.icon} size={19} />
-                <span className="flex-1">{item.label}</span>
-                {item.badge === 'live' && liveCount > 0 && (
-                  <span className="gc-badge gc-badge--live">
-                    <i className="gc-live-dot" />{liveCount}
-                  </span>
-                )}
-                {item.badge === 'count' && unreadCount > 0 && (
-                  <span className="gc-badge gc-badge--ghost">{unreadCount > 99 ? '99+' : unreadCount}</span>
-                )}
+                <span className={`relative grid place-items-center h-[30px] px-[18px] rounded-[15px] transition-all duration-200 ${on ? 'bg-[var(--gc-glass-lens)] scale-105' : ''}`}>
+                  <Icon name={item.icon} size={21} strokeWidth={2} />
+                  {item.badge === 'live' && liveCount > 0 && (
+                    <span className="absolute -top-0.5 -right-1 gc-badge gc-badge--live" style={{ height: 16, fontSize: 9 }}>{liveCount}</span>
+                  )}
+                  {item.badge === 'count' && unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-1 gc-badge gc-badge--solid" style={{ height: 16, fontSize: 9 }}>
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </span>
+                <span className="text-[10px] font-semibold leading-none tracking-[0.02em]">{item.label}</span>
               </a>
             );
           })}
-        </nav>
-
-        <div className="mt-auto pt-4 border-t border-[var(--gc-border)] px-2">
-          <p className="text-[12px] leading-[1.45] text-[var(--gc-text-3)]">
-            Your local cricket,<br />your own broadcast.
-          </p>
         </div>
-      </aside>
-
-      {/* â”€â”€ main column â”€â”€ */}
-      <div className="flex flex-col min-w-0">
-
-        <header className="sticky top-0 z-30 h-14 flex items-center gap-3 px-4 sm:px-5 border-b border-[var(--gc-border)] bg-[var(--gc-bg)]">
-          {/* wordmark on small screens, where the sidebar is gone */}
-          <a href="/" className="lg:hidden mr-1"><Wordmark size="sm" /></a>
-
-          <div className="relative hidden sm:block flex-1 max-w-[320px]">
-            <span className="absolute left-3 top-0 h-full grid place-items-center text-[var(--gc-text-3)] pointer-events-none">
-              <Icon name="search" size={17} />
-            </span>
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search matches, teams, venues"
-              aria-label="Search matches, teams and venues"
-              className="w-full min-h-[38px] pl-9 pr-3 rounded-[10px] bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[14px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] focus:outline-none focus:border-[var(--gc-brand)]"
-            />
-          </div>
-
-          {/* small screens: wordmark, search icon, bell, avatar — no input */}
-          <button
-            onClick={() => router.push('/matches')}
-            aria-label="Search matches"
-            className="sm:hidden shrink-0 w-11 h-11 grid place-items-center rounded-[10px] text-[var(--gc-text)]"
-          >
-            <Icon name="search" size={20} />
-          </button>
-
-          <span className="grow" />
-
-          <button
-            onClick={() => router.push('/nearby')}
-            className="hidden sm:inline-flex items-center gap-1.5 h-[34px] px-3 rounded-[999px] border border-[var(--gc-border-strong)] text-[13px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors"
-          >
-            <Icon name="pin" size={14} />Gulmohar Park
-          </button>
-
-          <NotificationBell />
-
-          <button
-            onClick={() => router.push('/profile')}
-            aria-label="Your profile"
-            className="shrink-0"
-          >
-            <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
-          </button>
-        </header>
-
-        {children}
-      </div>
-
-      {/* â”€â”€ mobile tab bar: same five destinations, solid surface, no blur â”€â”€ */}
-      <nav
-        aria-label="Main"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 flex border-t border-[var(--gc-border)] bg-[var(--gc-surface)] pb-[env(safe-area-inset-bottom)]"
-      >
-        {NAV.map((item) => {
-          const on = item.key === activeKey;
-          return (
-            <a
-              key={item.key}
-              href={item.href}
-              aria-current={on ? 'page' : undefined}
-              className={`relative flex-1 min-h-[58px] flex flex-col items-center justify-center gap-1 transition-colors ${
-                on ? 'text-[var(--gc-brand)]' : 'text-[var(--gc-text-3)]'
-              }`}
-            >
-              {on && <span className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2px] rounded-b-[2px]" style={{ background: 'var(--gc-brand)' }} />}
-              <span className="relative">
-                <Icon name={item.icon} size={21} />
-                {item.badge === 'live' && liveCount > 0 && (
-                  <span className="absolute -top-1 -right-2 gc-badge gc-badge--live" style={{ height: 16, fontSize: 9 }}>{liveCount}</span>
-                )}
-                {item.badge === 'count' && unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-2 gc-badge gc-badge--solid" style={{ height: 16, fontSize: 9 }}>
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </span>
-              <span className="gc-label" style={{ fontSize: 10.5, letterSpacing: '.05em' }}>{item.label}</span>
-            </a>
-          );
-        })}
       </nav>
     </div>
   );

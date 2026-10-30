@@ -9,12 +9,22 @@ import { AdminNavbar, AdminTabs, AdminAlerts } from '@/components/AdminShared';
 import AdminMatchesTab from '@/components/AdminMatchesTab';
 import AdminStreamsTab from '@/components/AdminStreamsTab';
 import { AdminScoreTab, AdminSetupTab, AdminAdsTab } from '@/components/AdminOtherTabs';
+import AdminGuide from '@/components/AdminGuide';
+import Watermark from '@/components/Watermark';
 
 interface Match { id: string; title: string; venue: string; status: string; match_date: string; streaming_enabled: boolean; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Stream { id: string; match_id: string; camera_name: string; rtmp_key: string; hls_url: string; stream_key: string; is_active: boolean; }
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; display_order: number; is_active: boolean; cloudinary_public_id: string; }
 
 type Tab = 'matches' | 'streams' | 'score' | 'setup' | 'advertise';
+
+const TAB_META: Record<Tab, { title: string; sub: string }> = {
+  matches:   { title: 'Matches',  sub: 'Create matches, manage teams aur status' },
+  streams:   { title: 'Streams',  sub: 'Camera URLs — viewers inhe live dekhte hain' },
+  score:     { title: 'Score',    sub: 'Ball-by-ball scorer console + AI commentary' },
+  setup:     { title: 'Setup',    sub: 'WebRTC (apna mobile) ya YouTube URL — 2 tareeka' },
+  advertise: { title: 'Ads',      sub: 'Ad slider uploads aur break control' },
+};
 
 export default function AdminPage() {
   const { user, token, isAuthenticated, _hasHydrated } = useAuthStore();
@@ -39,7 +49,7 @@ export default function AdminPage() {
   const [mTitle, setMTitle] = useState('');
   const [mVenue, setMVenue] = useState('');
   const [mDate, setMDate] = useState('');
-  const [mStatus, setMStatus] = useState('live');
+  const [mStatus, setMStatus] = useState('upcoming');
   const [mLoading, setMLoading] = useState(false);
   const [mTeamHome, setMTeamHome] = useState('');
   const [mTeamAway, setMTeamAway] = useState('');
@@ -65,7 +75,7 @@ export default function AdminPage() {
   useEffect(() => {
   if (!_hasHydrated) return;
   if (!isAuthenticated()) { router.replace('/login'); return; }
-  if (user?.role !== 'admin') { router.replace('/'); return; }
+  if (user?.role !== 'admin') { router.replace('/home'); return; }
   loadAll(); loadAds();
   }, [_hasHydrated, user]);
 
@@ -114,7 +124,7 @@ export default function AdminPage() {
   await apiFetch(`/api/matches/${created.id}`, { method: 'PATCH', body: JSON.stringify({ ...(homeTemp ? { team_logo_home_temp: homeTemp } : {}), ...(awayTemp ? { team_logo_away_temp: awayTemp } : {}) }) }, token || undefined);
   }
   setMsg('Match created!');
-  setMTitle(''); setMVenue(''); setMDate(''); setMStatus('live');
+  setMTitle(''); setMVenue(''); setMDate(''); setMStatus('upcoming');
   setMTeamHome(''); setMTeamAway('');
   setMLogoHomeFile(null); setMLogoAwayFile(null);
   setMLogoHomePreview(''); setMLogoAwayPreview('');
@@ -183,6 +193,16 @@ export default function AdminPage() {
   catch (e: any) { setErr(e.message); }
   }
 
+  async function inviteWebrtc(s: Stream) {
+  if (!s.rtmp_key) { setErr('Is stream row mein camera key nahi hai — edit karo'); return; }
+  try {
+  const res = await apiFetch('/api/streams/webrtc-invite', { method: 'POST', body: JSON.stringify({ matchId: s.match_id, cameraKey: s.rtmp_key }) }, token || undefined);
+  let copied = false;
+  try { await navigator.clipboard.writeText(res.url); copied = true; } catch {}
+  setMsg(`${copied ? 'Invite link copy ho gaya' : 'Invite link bana'} — 24h valid, apne dost ko bhejo: ${res.url}`);
+  } catch (e: any) { setErr(e.message); }
+  }
+
   function forceReloadStream(matchId: string) {
   if (!socketRef.current) return;
   socketRef.current.emit('join:match', matchId);
@@ -248,7 +268,9 @@ export default function AdminPage() {
   if (!isAuthenticated() || user?.role !== 'admin') return null;
 
   return (
-  <div className="min-h-screen bg-[#151210] text-white font-sans">
+    <> 
+    <AdminGuide />
+    <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] font-sans">
 
   {/* Ambient */}
   <div className="fixed inset-0 pointer-events-none overflow-hidden">
@@ -256,14 +278,32 @@ export default function AdminPage() {
   <div />
   </div>
 
-  <AdminNavbar email={user.email} />
+  <div className="relative flex flex-col min-h-screen">
+  <Watermark />
 
-  <main className="relative max-w-4xl mx-auto px-4 sm:px-5 py-6 flex flex-col gap-5">
+  <AdminNavbar email={user.email} onHelp={() => window.dispatchEvent(new Event('gc-admin-guide-open'))} />
 
-  <AdminAlerts msg={msg} err={err} onClearMsg={() => setMsg('')} onClearErr={() => setErr('')} />
+  <main className="relative max-w-4xl w-full mx-auto px-4 sm:px-5 py-6 flex flex-col gap-5">
+
+  {/* Anton masthead — follows the active tab */}
+  <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--gc-border)] pb-4">
+  <div className="min-w-0">
+  <h1 className="font-anton text-[clamp(30px,4.5vw,44px)] leading-none tracking-[0.01em]">
+  {TAB_META[tab].title}
+  </h1>
+  <p className="text-[13.5px] text-[var(--gc-text-2)] mt-2">{TAB_META[tab].sub}</p>
+  </div>
+  <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gc-ochre)]/30 bg-[var(--gc-ochre-tint)] px-2.5 py-1 text-[12px] font-medium text-[var(--gc-ochre-ink)] shrink-0">
+  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)]" aria-hidden="true" />
+  Organiser desk
+  </span>
+  </header>
 
   <AdminTabs active={tab} onChange={t => setTab(t as Tab)} />
 
+  <AdminAlerts msg={msg} err={err} onClearMsg={() => setMsg('')} onClearErr={() => setErr('')} />
+
+  <div key={tab} className="opacity-0 animate-fade-in flex flex-col gap-5" style={{ animationFillMode: 'forwards' }}>
   {tab === 'matches' && (
   <AdminMatchesTab
   matches={matches} loading={loading}
@@ -301,6 +341,7 @@ export default function AdminPage() {
   onDelete={deleteStream}
   onUpdateUrl={updateStreamUrl}
   onForceReload={forceReloadStream}
+  onInvite={inviteWebrtc}
   />
   )}
 
@@ -309,7 +350,11 @@ export default function AdminPage() {
   )}
 
   {tab === 'setup' && (
-  <AdminSetupTab onGoToStreams={() => setTab('streams')} />
+  <AdminSetupTab
+  matches={matches}
+  webrtcCams={streams.filter(s => (s.hls_url || '').trim().toLowerCase() === 'webrtc').map(s => ({ matchId: s.match_id, cameraKey: s.rtmp_key, name: s.camera_name }))}
+  onGoToStreams={() => setTab('streams')}
+  />
   )}
 
   {tab === 'advertise' && (
@@ -326,7 +371,10 @@ export default function AdminPage() {
   setAdSlots={setAdSlots}
   />
   )}
+  </div>
   </main>
   </div>
+  </div>
+  </>
   );
 }

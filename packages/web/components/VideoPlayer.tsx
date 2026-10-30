@@ -1,17 +1,20 @@
 'use client';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
+import WebRTCPlayer from './WebRTCPlayer';
 
 export interface Stream {
   key: string;
   label: string;
   hls_url: string;
+  cameraKey?: string;
 }
 
 interface Props {
   streams: Stream[];
   scoreOverlay?: React.ReactNode;
   reloadKey?: number;
+  matchId?: string;
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -23,8 +26,9 @@ function resolveUrl(url: string): string {
   return url;
 }
 
-function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' {
+function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' | 'webrtc' {
   if (!url) return 'hls';
+  if (url === 'webrtc' || url.startsWith('webrtc:')) return 'webrtc';
   if (url.includes('youtube.com') || url.includes('youtu.be')) return 'youtube';
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.m3u8') || clean.endsWith('.ts')) return 'hls';
@@ -49,7 +53,7 @@ function getYouTubeEmbedUrl(url: string): string {
   } catch { return ''; }
 }
 
-export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props) {
+export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -84,9 +88,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
 
   const isMjpeg = streamType === 'mjpeg';
   const isYT = streamType === 'youtube';
+  const isWebRTC = streamType === 'webrtc';
 
   const load = useCallback(() => {
-  if (!activeStream || !videoRef.current || isMjpeg || isYT) return;
+  if (!activeStream || !videoRef.current || isMjpeg || isYT || isWebRTC) return;
   setStatus('loading');
   setStreamEnded(false);
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -137,7 +142,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   }, [resolvedUrl]);
 
   useEffect(() => {
-  if (isMjpeg || isYT) { setStatus('playing'); setStreamEnded(false); return; }
+  if (isMjpeg || isYT || isWebRTC) { setStatus('playing'); setStreamEnded(false); return; }
   load();
   return () => {
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -252,9 +257,9 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   </div>
   {/* Cover YT title + show match info */}
   <div className="absolute top-0 left-0 right-0 h-9 flex items-center justify-center gap-2 bg-black" style={{ zIndex: 3 }}>
-  <div className="flex items-center gap-1 bg-red-600 px-2 py-0.5 rounded">
-  <span className="w-1 h-1 rounded-full bg-white animate-pulse" />
-  <span className="text-white text-[10px] font-bold tracking-widest">LIVE</span>
+  <div className="flex items-center gap-1 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px]">
+  <span className="w-1 h-1 rounded-full bg-[var(--gc-text)] animate-pulse" />
+  <span className="text-[var(--gc-text)] text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
   </div>
   <span className="text-white text-[11px] font-medium truncate max-w-[60%]">{activeStream?.label}</span>
   </div>
@@ -300,6 +305,19 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   </>
   )}
 
+  {/* WebRTC — gully mode (P2P mesh, signaling via server) */}
+  {isWebRTC && (
+    <>
+      {matchId ? (
+        <WebRTCPlayer matchId={matchId} cameraKey={activeStream?.cameraKey} label={activeStream?.label} />
+      ) : (
+        <div className="absolute inset-0 grid place-items-center bg-black/70">
+          <p className="text-white/60 text-sm">WebRTC feed needs a match id</p>
+        </div>
+      )}
+    </>
+  )}
+
   {/* MJPEG */}
   {isMjpeg && (
   <img ref={imgRef} src={resolvedUrl} className="w-full h-full object-cover"
@@ -310,12 +328,12 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   )}
 
   {/* HLS video */}
-  {!isMjpeg && (
+  {!isMjpeg && !isWebRTC && (
   <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted={muted} playsInline />
   )}
 
   {/* HLS unmute button */}
-  {!isYT && !isMjpeg && muted && showUnmute && status === 'playing' && (
+  {!isYT && !isMjpeg && !isWebRTC && muted && showUnmute && status === 'playing' && (
   <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
   <button
   style={{ pointerEvents: 'auto' }}
@@ -328,16 +346,16 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   </div>
   )}
 
-  {/* Gradient overlays — sirf non-YT */}
-  {!isYT && <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 pointer-events-none" style={{ zIndex: 2 }} />}
+  {/* Gradient overlays — sirf non-YT/webrtc */}
+  {!isYT && !isWebRTC && <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 pointer-events-none" style={{ zIndex: 2 }} />}
 
-  {/* Loading state — sirf non-YT */}
-  {status === 'loading' && !streamEnded && !isYT && (
+  {/* Loading state — sirf non-YT/webrtc */}
+  {status === 'loading' && !streamEnded && !isYT && !isWebRTC && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 ">
   <div className="relative w-16 h-16">
-  <div className="absolute inset-0 rounded-full border-4 border-[#3a332d]" />
-  <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-blue-500 animate-spin" />
-  <div className="absolute inset-2 rounded-full border-4 border-transparent border-t-purple-400 animate-spin" style={{ animationDuration: '0.7s', animationDirection: 'reverse' }} />
+  <div className="absolute inset-0 rounded-full border-4 border-[var(--gc-border)]" />
+  <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[var(--gc-brand)] animate-spin" />
+  <div className="absolute inset-2 rounded-full border-4 border-transparent border-t-[var(--gc-ochre)] animate-spin" style={{ animationDuration: '0.7s', animationDirection: 'reverse' }} />
   </div>
   <div className="flex flex-col items-center gap-1">
   <p className="text-white font-semibold text-sm">Loading Stream...</p>
@@ -346,33 +364,33 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   </div>
   )}
 
-  {/* Error state — sirf non-YT */}
-  {status === 'error' && !streamEnded && !isYT && (
+  {/* Error state — sirf non-YT/webrtc */}
+  {status === 'error' && !streamEnded && !isYT && !isWebRTC && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/80">
-  <div className="w-16 h-16 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#e07575" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+  <div className="w-16 h-16 rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-border)] flex items-center justify-center">
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-live-ink)' }}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
   </div>
   <div className="text-center flex flex-col gap-1">
   <p className="text-white font-semibold">Stream Unavailable</p>
   <p className="text-white/40 text-xs">{retryCount > 0 ? `Reconnecting... (${retryCount})` : 'Trying to connect'}</p>
   </div>
-  <button onClick={load} className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-medium border border-[#3a332d] transition-colors">
+  <button onClick={load} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
   Retry
   </button>
   </div>
   )}
 
-  {/* ── Stream ended ── */}
-  {streamEnded && (
+  {/* Stream ended */}
+  {streamEnded && !isWebRTC && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/90">
-  <div className="w-16 h-16 rounded-full bg-zinc-800 border border-zinc-700 flex items-center justify-center">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#8b8073" strokeWidth="1.5"><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
+  <div className="w-16 h-16 rounded-full bg-[var(--gc-raised)] border border-[var(--gc-border)] flex items-center justify-center">
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-text-3)' }}><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
   </div>
   <div className="text-center flex flex-col gap-1">
   <p className="text-white font-semibold">Stream Ended</p>
   <p className="text-white/40 text-xs">The broadcaster stopped the stream</p>
   </div>
-  <button onClick={retryMjpeg} className="px-5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-sm font-medium border border-[#3a332d] transition-colors">
+  <button onClick={retryMjpeg} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
   Retry
   </button>
   </div>
@@ -384,7 +402,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   )}
 
   {/* Controls overlay — HLS/MJPEG */}
-  {!isYT && (
+  {!isYT && !isWebRTC && (
   <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
 
   {/* Bottom controls bar */}
@@ -393,7 +411,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   {/* Progress bar — fake live indicator */}
   <div className="flex items-center gap-2">
   <div className="flex-1 h-1 bg-white/20 rounded-full overflow-hidden">
-  <div className="h-full from-blue-500 to-purple-500 rounded-full w-full" />
+  <div className="h-full rounded-full w-full" style={{ background: 'linear-gradient(90deg, var(--gc-brand), var(--gc-ochre))' }} />
   </div>
   <span className="text-white/60 text-xs font-medium flex-shrink-0">● LIVE</span>
   </div>
@@ -430,10 +448,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   {/* Go Live — force restart */}
   <button
   onClick={(e) => { e.stopPropagation(); if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; } setStatus('loading'); setStreamEnded(false); setTimeout(load, 500); }}
-  className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] sm:text-xs font-bold transition-colors "
+  className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-[10px] sm:text-xs font-bold transition-colors "
   title="Reload the stream"
   >
-  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse flex-shrink-0" />
+  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />
   <span className="hidden sm:inline">Go Live</span>
   </button>
 
@@ -447,10 +465,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   {quality}
   </button>
   {showQuality && (
-  <div className="absolute bottom-10 right-0 bg-zinc-900/95  border border-[#3a332d] rounded-xl overflow-hidden shadow-2xl w-28">
+  <div className="absolute bottom-10 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-xl overflow-hidden shadow-2xl w-28">
   {['AUTO', '1080p', '720p', '480p', '360p'].map((q) => (
   <button key={q} onClick={() => { setQuality(q); setShowQuality(false); }}
-  className={`w-full px-4 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-blue-600 text-white' : 'text-white/70 hover:bg-white/10'}`}>
+  className={`w-full px-4 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}>
   {q}
   </button>
   ))}
@@ -500,9 +518,9 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
   {/* Go Live — reload iframe */}
   <button
   onClick={(e) => { e.stopPropagation(); if (iframeRef.current) { const src = iframeRef.current.src; iframeRef.current.src = ''; setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 300); } }}
-  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-xs font-bold transition-colors "
+  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-xs font-bold transition-colors "
   >
-  <span className="w-1.5 h-1.5 rounded-full bg-red-400 animate-pulse" />
+  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" />
   Go Live
   </button>
   {/* Fullscreen */}
@@ -524,21 +542,21 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey }: Props)
 
   {/* ── Camera switcher ── */}
   {streams.length > 1 && (
-  <div className="flex bg-zinc-900 border-t border-white/5">
+  <div className="flex bg-[var(--gc-sunken)] border-t border-[var(--gc-border)]">
   {streams.map((s, i) => (
   <button
   key={`${s.key}-${s.label}-${i}`}
   onClick={() => setActiveCam(s.key)}
   className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 transition-all relative ${
-  activeCam === s.key ? 'text-white bg-white/5' : 'text-zinc-500 hover:text-zinc-300'
+  activeCam === s.key ? 'text-[var(--gc-text)] bg-[var(--gc-glass-field)]' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
   }`}
   >
   {activeCam === s.key && (
-  <span className="absolute top-0 left-0 right-0 h-[2px] from-blue-500 to-purple-500" />
+  <span className="absolute top-0 left-0 right-0 h-[2px]" style={{ background: 'linear-gradient(90deg, var(--gc-brand), var(--gc-ochre))' }} />
   )}
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0"><path d="M23 7 16 12 23 17V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
   <span className="text-[10px] font-semibold truncate max-w-[80px] sm:max-w-[120px]">{s.label}</span>
-  {activeCam === s.key && <span className="w-1 h-1 rounded-full bg-red-500 animate-pulse flex-shrink-0" />}
+  {activeCam === s.key && <span className="w-1 h-1 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />}
   </button>
   ))}
   </div>
