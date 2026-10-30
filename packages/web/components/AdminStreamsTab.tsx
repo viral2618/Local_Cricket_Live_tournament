@@ -59,11 +59,16 @@ function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete
   </div>
   </div>
   <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
+  {/* Invite sirf webrtc rows pe — parent sirf unko onInvite pass karta hai */}
+  {isWebrtc && onInvite && (
+  <>
   <span className="text-[var(--gc-ochre-ink)] text-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/25 px-2 py-0.5 rounded-full flex-shrink-0">📱 WebRTC cam</span>
   <button onClick={onInvite} title="Invite link banao — dost apne phone se live karega"
   className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] bg-[var(--gc-ochre-tint)] hover:opacity-85 transition-all">
   + Invite
   </button>
+  </>
+  )}
   <button onClick={onToggle}
   className={`text-xs px-2.5 py-1.5 rounded-lg border transition-all ${
   s.is_active
