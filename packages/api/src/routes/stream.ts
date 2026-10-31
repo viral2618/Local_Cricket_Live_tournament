@@ -190,9 +190,29 @@ router.post('/', authMiddleware, async (req, res) => {
     return res.status(400).json({ error: 'match_id, camera_name, hls_url required' });
   }
   const key = rtmp_key || camera_name.toLowerCase().replace(/\s+/g, '_');
+  // WebRTC cameras = live slots. Same naam wale cameras apne-apna distinct
+  // slot ke saath banenge ("Main Camera" → "Main Camera 2/3") — warna teeno
+  // invite links ek hi slot pe aake sirf aakhri broadcaster live dikhta hai.
+  const isWebrtcCam = String(hls_url).trim().toLowerCase() === 'webrtc';
+  let cameraLabel = camera_name;
+  let camKey = String(key);
+  if (isWebrtcCam) {
+    const { data: taken } = await supabase
+      .from('streams')
+      .select('rtmp_key')
+      .eq('match_id', match_id)
+      .like('rtmp_key', `${key}%`);
+    const used = new Set((taken ?? []).map((r: { rtmp_key: string | null }) => r.rtmp_key || ''));
+    let n = 1;
+    while (used.has(camKey)) {
+      n += 1;
+      camKey = `${key}-${n}`;
+    }
+    if (n > 1) cameraLabel = `${camera_name} ${n}`;
+  }
   const { data, error } = await supabase
     .from('streams')
-    .insert({ match_id, camera_name, rtmp_key: key, hls_url, stream_key: stream_key || key, is_active: true })
+    .insert({ match_id, camera_name: cameraLabel, rtmp_key: camKey, hls_url, stream_key: stream_key || camKey, is_active: true })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
@@ -200,7 +220,7 @@ router.post('/', authMiddleware, async (req, res) => {
   // WebRTC camera rows get their invite link in the same response — admin ko
   // camera add karte hi share-ready URL mil jaata hai.
   if (String(hls_url).trim().toLowerCase() === 'webrtc') {
-    const cam = String(data.rtmp_key || key);
+    const cam = String(data.rtmp_key || camKey);
     const invite = createInvite(req, match_id, cam);
     const details = await inviteDetails(match_id, cam);
     return res.status(201).json({ ...data, invite: { ...invite, cameraKey: cam, ...details } });

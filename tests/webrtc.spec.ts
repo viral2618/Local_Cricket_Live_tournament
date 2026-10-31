@@ -11,6 +11,8 @@
  *  - Co-streamer invite: POST /api/streams/webrtc-invite → token se publish,
  *    galat camera slot reject, verify endpoint binding check
  *  - Camera isolation: ek match ke 2 camera slots apne-apne scoped hain
+ *  - Slot collision: dusra publisher same slot pe 'slot_taken' reject,
+ *    publisher disconnect hone par slot vapis free (stale takeover)
  *  - Mesh cap: 8 viewer + publisher ok, 9th viewer room_full,
  *    slot disconnect par free ho jaata hai
  *  - Unpublish / viewer disconnect cleanup
@@ -131,6 +133,9 @@ test.describe.serial('WebRTC signaling', () => {
     test.skip(!ADMIN_PASS, 'admin password nahi mila');
     const publisher = connect(adminToken);
     const viewer = connect();
+    // unpublish/offline jaise ROOM-broadcast events receive karne ke liye
+    // viewer ka match room joinna zaroori hai — warna room fanout miss
+    viewer.on('connect', () => viewer.emit('join:match', matchId));
 
     // publish → server echo
     const pubEcho = waitEvent<{ online: boolean }>(publisher, 'webrtc:publisher');
@@ -236,6 +241,9 @@ test.describe.serial('WebRTC signaling', () => {
     const pubB = connect(adminToken);
     const viewerA = connect();
     const viewerB = connect();
+    // unpublish offline ROOM-broadcasts receive karne ke liye join karo
+    viewerA.on('connect', () => viewerA.emit('join:match', matchId));
+    viewerB.on('connect', () => viewerB.emit('join:match', matchId));
 
     const echoA = waitEvent<{ cameraKey: string }>(pubA, 'webrtc:publisher');
     const echoB = waitEvent<{ cameraKey: string }>(pubB, 'webrtc:publisher');
@@ -265,10 +273,16 @@ test.describe.serial('WebRTC signaling', () => {
     expect(offAData.online).toBe(false);
     expect(offAData.cameraKey).toBe('mid-cam');
 
-    // B ka viewer abhi chahiye — usko offline nahi milna chahiye
-    const sneakyOffline = waitEvent<{ online: boolean }>(viewerB, 'webrtc:publisher', 1500)
-      .then(() => 'offline-came' as const)
-      .catch(() => 'still-online' as const);
+    // B ka viewer abhi chahiye — usko A ke camera ka offline NAHI milna chahiye
+    // (match room broadcast mein doosre camera ke events aate hain, filter karo — jaise WebRTCPlayer karta hai)
+    const sneakyOffline = new Promise<string>((res) => {
+      const t = setTimeout(() => res('still-online'), 1500);
+      viewerB.once('webrtc:publisher', (d: { cameraKey?: string }) => {
+        if (d.cameraKey && d.cameraKey !== 'square-cam') return;
+        clearTimeout(t);
+        res('offline-came');
+      });
+    });
     expect(await sneakyOffline).toBe('still-online');
 
     closeAll(pubA, pubB, viewerA, viewerB);
@@ -304,6 +318,37 @@ test.describe.serial('WebRTC signaling', () => {
     expect(await attach(late, matchId, 'cap-cam')).toBe('ready');
 
     closeAll(publisher, late, ...viewers.slice(2));
+  });
+
+  test('🥊 slot collision — dusra publisher same slot pe slot_taken, disconnect par takeover', async () => {
+    test.skip(!ADMIN_PASS, 'admin password nahi mila');
+    const pubA = connect(adminToken);
+    const echoA = waitEvent<{ online: boolean }>(pubA, 'webrtc:publisher');
+    pubA.emit('webrtc:publish', { matchId, cameraKey: 'dupe-cam' });
+    expect((await echoA).online).toBe(true);
+
+    // pubB same slot pe publish karne ki koshish → slot_taken (A ko chhedta nahi)
+    const pubB = connect(adminToken);
+    const errB = waitEvent<{ code: string }>(pubB, 'webrtc:error');
+    pubB.emit('webrtc:publish', { matchId, cameraKey: 'dupe-cam' });
+    expect((await errB).code).toBe('slot_taken');
+
+    // A ka viewer abhi bhi A se juda hai — B ka publish viewers chura nahi sakta
+    const vA = connect();
+    const rA = waitEvent<{ publisher: string }>(vA, 'webrtc:ready');
+    vA.emit('webrtc:attach', { matchId, cameraKey: 'dupe-cam' });
+    expect((await rA).publisher).toBe(pubA.id);
+
+    // A disconnect → slot free → C naya publish kar sakta hai
+    pubA.disconnect();
+    await new Promise((r) => setTimeout(r, 500));
+    const pubC = connect(adminToken);
+    const echoC = waitEvent<{ online: boolean }>(pubC, 'webrtc:publisher');
+    pubC.emit('webrtc:publish', { matchId, cameraKey: 'dupe-cam' });
+    expect((await echoC).online).toBe(true);
+
+    pubC.emit('webrtc:unpublish', { matchId, cameraKey: 'dupe-cam' });
+    closeAll(pubB, vA, pubC);
   });
 
 });
