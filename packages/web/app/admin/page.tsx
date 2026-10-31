@@ -7,7 +7,8 @@ import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
 import { AdminNavbar, AdminTabs, AdminAlerts } from '@/components/AdminShared';
 import AdminMatchesTab from '@/components/AdminMatchesTab';
-import AdminStreamsTab from '@/components/AdminStreamsTab';
+import AdminStreamsTab, { type StreamSource } from '@/components/AdminStreamsTab';
+import type { InviteInfo } from '@/components/InviteLinkBox';
 import { AdminScoreTab, AdminSetupTab, AdminAdsTab } from '@/components/AdminOtherTabs';
 import AdminGuide from '@/components/AdminGuide';
 import Watermark from '@/components/Watermark';
@@ -36,6 +37,7 @@ export default function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [invites, setInvites] = useState<Record<string, InviteInfo>>({});
   const socketRef = useRef<Socket | null>(null);
 
   const [logoUploads, setLogoUploads] = useState<Record<string, { homeTemp?: string; awayTemp?: string; homePreview?: string; awayPreview?: string; uploading: boolean }>>({});
@@ -132,12 +134,60 @@ export default function AdminPage() {
   } catch (e: any) { setErr(e.message); } finally { setMLoading(false); }
   }
 
-  async function createStream(e: React.FormEvent) {
+  async function createStream(e: React.FormEvent, source: StreamSource) {
   e.preventDefault(); setSLoading(true); setErr(''); setMsg('');
+  const isWebrtc = source === 'webrtc';
   try {
-  await apiFetch('/api/streams', { method: 'POST', body: JSON.stringify({ match_id: sMatchId, camera_name: sCamName, rtmp_key: sRtmpKey || sCamName.toLowerCase().replace(/\s+/g, '_'), hls_url: sHlsUrl, stream_key: sRtmpKey || sCamName.toLowerCase().replace(/\s+/g, '_') }) }, token || undefined);
-  setMsg('Stream added!'); setSMatchId(''); setSCamName(''); setSRtmpKey(''); setSHlsUrl(''); loadAll();
-  } catch (e: any) { setErr(e.message); } finally { setSLoading(false); }
+  const camKey = sRtmpKey || sCamName.toLowerCase().replace(/\s+/g, '_');
+  const created = await apiFetch('/api/streams', {
+    method: 'POST',
+    body: JSON.stringify({
+      match_id: sMatchId,
+      camera_name: sCamName,
+      rtmp_key: camKey,
+      hls_url: isWebrtc ? 'webrtc' : sHlsUrl,
+      stream_key: camKey,
+    }),
+  }, token || undefined);
+  if (isWebrtc) {
+    const cameraKey = created?.rtmp_key || camKey;
+    const matchTitle = matches.find(m => m.id === sMatchId)?.title;
+    if (created?.invite) {
+      const invite: InviteInfo = {
+        ...created.invite,
+        matchId: sMatchId,
+        cameraKey,
+        cameraName: created.invite.cameraName || sCamName,
+        matchTitle: created.invite.matchTitle || matchTitle || '',
+      };
+      setInvites(prev => ({ ...prev, [`${sMatchId}:${cameraKey}`]: invite }));
+    } else {
+      await generateInvite(sMatchId, cameraKey, sCamName, matchTitle);
+    }
+    setMsg('WebRTC camera ready — invite link neeche camera card mein hai. Copy/WhatsApp karke dost ko bhejo.');
+  } else {
+    setMsg('Stream added!');
+  }
+  setSMatchId(''); setSCamName(''); setSRtmpKey(''); setSHlsUrl(''); loadAll();
+  } catch (err: any) { setErr(err.message); } finally { setSLoading(false); }
+  }
+
+  async function generateInvite(matchId: string, cameraKey: string, cameraName?: string, matchTitle?: string): Promise<InviteInfo | null> {
+  try {
+    const res = await apiFetch('/api/streams/webrtc-invite', {
+      method: 'POST',
+      body: JSON.stringify({ matchId, cameraKey }),
+    }, token || undefined);
+    const invite: InviteInfo = {
+      ...res,
+      matchId,
+      cameraKey,
+      cameraName: res.cameraName || cameraName || cameraKey,
+      matchTitle: res.matchTitle || matchTitle || matches.find(m => m.id === matchId)?.title || '',
+    };
+    setInvites(prev => ({ ...prev, [`${matchId}:${cameraKey}`]: invite }));
+    return invite;
+  } catch (err: any) { setErr(err.message); return null; }
   }
 
   async function toggleStream(id: string, current: boolean) {
@@ -193,25 +243,40 @@ export default function AdminPage() {
   catch (e: any) { setErr(e.message); }
   }
 
-  async function inviteWebrtc(s: Stream) {
-  if (!s.rtmp_key) { setErr('Is stream row mein camera key nahi hai — edit karo'); return; }
-  try {
-  const res = await apiFetch('/api/streams/webrtc-invite', { method: 'POST', body: JSON.stringify({ matchId: s.match_id, cameraKey: s.rtmp_key }) }, token || undefined);
-  let copied = false;
-  try { await navigator.clipboard.writeText(res.url); copied = true; } catch {}
-  // Pura URL msg mein mat jodo — 700-char JWT string mobile UI faad deti hai
-  setMsg((copied ? 'Invite link copy ho gaya' : `Invite link bana (khud select karke copy karo): ${res.url}`) + ' — 24h valid, apne dost (co-streamer) ko bhejo');
-  } catch (e: any) { setErr(e.message); }
+  async function inviteWebrtc(s: Stream): Promise<InviteInfo | null> {
+  if (!s.rtmp_key) { setErr('Is stream row mein camera key nahi hai — edit karo'); return null; }
+  const invite = await generateInvite(s.match_id, s.rtmp_key, s.camera_name);
+  if (invite) setMsg('Invite link ready — camera card mein Copy/WhatsApp button hai. 24h valid.');
+  return invite;
   }
 
-  async function addWebrtcCam(matchId: string, camName: string): Promise<boolean> {
-  if (!matchId || !camName.trim()) return false;
+  type AddedWebrtcCam = { matchId: string; cameraKey: string; name: string; invite: InviteInfo | null };
+
+  async function addWebrtcCam(matchId: string, camName: string): Promise<AddedWebrtcCam | null> {
+  if (!matchId || !camName.trim()) return null;
+  const name = camName.trim();
   try {
-  await apiFetch('/api/streams', { method: 'POST', body: JSON.stringify({ match_id: matchId, camera_name: camName.trim(), hls_url: 'webrtc' }) }, token || undefined);
-  setMsg('WebRTC camera add ho gaya — ab niche camera slot choose karke Go Live daba');
+  const created = await apiFetch('/api/streams', {
+    method: 'POST',
+    body: JSON.stringify({ match_id: matchId, camera_name: name, hls_url: 'webrtc' }),
+  }, token || undefined);
+  const cameraKey = created?.rtmp_key || name.toLowerCase().replace(/\s+/g, '_');
+  let invite: InviteInfo | null = null;
+  if (created?.invite) {
+    invite = {
+      ...created.invite,
+      matchId,
+      cameraKey,
+      cameraName: created.invite.cameraName || name,
+    };
+    setInvites(prev => ({ ...prev, [`${matchId}:${cameraKey}`]: invite as InviteInfo }));
+  } else {
+    invite = await generateInvite(matchId, cameraKey, name);
+  }
+  setMsg('WebRTC camera + invite link ready — link copy karke dost ko bhejo.');
   loadAll();
-  return true;
-  } catch (e: any) { setErr(e.message); return false; }
+  return { matchId, cameraKey, name, invite };
+  } catch (err: any) { setErr(err.message); return null; }
   }
 
   function forceReloadStream(matchId: string) {
@@ -353,6 +418,7 @@ export default function AdminPage() {
   onUpdateUrl={updateStreamUrl}
   onForceReload={forceReloadStream}
   onInvite={inviteWebrtc}
+  invites={invites}
   />
   )}
 
@@ -365,6 +431,8 @@ export default function AdminPage() {
   matches={matches}
   webrtcCams={streams.filter(s => (s.hls_url || '').trim().toLowerCase() === 'webrtc').map(s => ({ matchId: s.match_id, cameraKey: s.rtmp_key, name: s.camera_name }))}
   onAddWebrtcCam={addWebrtcCam}
+  invites={invites}
+  onGenerateInvite={generateInvite}
   onGoToStreams={() => setTab('streams')}
   />
   )}

@@ -89,9 +89,20 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   const isMjpeg = streamType === 'mjpeg';
   const isYT = streamType === 'youtube';
   const isWebRTC = streamType === 'webrtc';
+  const activeUrl = activeStream?.hls_url ?? '';
+
+  // Stream list can change live (admin adds/removes a camera). Keep the
+  // selected camera valid instead of leaving the player on a dead key.
+  useEffect(() => {
+    if (streams.length === 0) {
+      if (activeCam) setActiveCam('');
+      return;
+    }
+    if (!streams.some((s) => s.key === activeCam)) setActiveCam(streams[0].key);
+  }, [streams, activeCam]);
 
   const load = useCallback(() => {
-  if (!activeStream || !videoRef.current || isMjpeg || isYT || isWebRTC) return;
+  if (!activeUrl || !videoRef.current || isMjpeg || isYT || isWebRTC) return;
   setStatus('loading');
   setStreamEnded(false);
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -133,7 +144,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   } else {
   setStatus('error');
   }
-  }, [activeStream, resolvedUrl, isMjpeg]); // eslint-disable-line
+  }, [activeUrl, resolvedUrl, isMjpeg, isYT, isWebRTC]); // eslint-disable-line
 
   const retryMjpeg = useCallback(() => {
   if (!imgRef.current || !resolvedUrl) return;

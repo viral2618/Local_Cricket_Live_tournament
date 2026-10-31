@@ -22,7 +22,7 @@ export default defineConfig({
     {
       // Auth + API tests — no browser, sirf HTTP requests
       name: 'api',
-      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts', '**/oauth.spec.ts'],
+      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts', '**/oauth.spec.ts', '**/webrtc.spec.ts'],
       use: { browserName: 'chromium' },
     },
     {

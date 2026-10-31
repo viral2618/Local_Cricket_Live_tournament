@@ -35,10 +35,11 @@ interface Props {
   matchId: string;
   matchTitle?: string;
   cameraKey?: string;
+  cameraName?: string;
   inviteToken?: string;
 }
 
-export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, inviteToken }: Props) {
+export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, cameraName, inviteToken }: Props) {
   const previewRef = useRef<HTMLVideoElement>(null);
   const socketRef = useRef<Socket | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -69,8 +70,8 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, invite
           ? io(API, { transports: ['websocket'], auth: { token: inviteToken } })
           : appSocket(API);
       }
-      const socket = socketRef.current;
-      socket.emit('webrtc:publish', { matchId, cameraKey });
+      // Listeners attach in the publishing effect, then publish — so a fast
+      // viewer attach can never race past the `webrtc:viewer` handler.
       setPublishing(true);
     } catch (e: any) {
       setError(e?.name === 'NotAllowedError'
@@ -147,7 +148,20 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, invite
       } catch {}
     };
 
-    const onOffline = () => setError('Signaling reconnect hua — viewers ko re-attach hoga');
+    const publish = () => socket.emit('webrtc:publish', { matchId, cameraKey });
+
+    // Socket.io drops all rooms/signaling state on a blip — re-announce this
+    // camera so viewers re-attach without a page reload.
+    const onOnline = () => {
+      setError('');
+      publish();
+    };
+    const onOffline = () => {
+      setError('Connection gaya — reconnect hone par dobara live ho jayega');
+      pcsRef.current.forEach((pc) => { try { pc.close(); } catch {} });
+      pcsRef.current.clear();
+      setViewerCount(0);
+    };
     const onWebRTCError = (e: { code?: string }) => {
       if (e?.code === 'forbidden') setError('Publish allowed nahi — login/invite link check karo (ya link expire ho gaya)');
     };
@@ -155,15 +169,18 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, invite
     socket.on('webrtc:viewer', newViewer);
     socket.on('webrtc:signal', onSignal);
     socket.on('webrtc:error', onWebRTCError);
+    socket.on('connect', onOnline);
     socket.on('disconnect', onOffline);
+    if (socket.connected) publish();
 
     return () => {
       socket.off('webrtc:viewer', newViewer);
       socket.off('webrtc:signal', onSignal);
       socket.off('webrtc:error', onWebRTCError);
+      socket.off('connect', onOnline);
       socket.off('disconnect', onOffline);
     };
-  }, [publishing, matchId]);
+  }, [publishing, matchId, cameraKey]);
 
   // Cleanup on unmount (navigating away from admin panel)
   useEffect(() => () => {
@@ -181,7 +198,7 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, invite
         <div>
           <p className="text-[var(--gc-text)] font-semibold text-sm">Go Live — Camera (WebRTC)</p>
           <p className="text-[var(--gc-text-3)] text-xs mt-0.5">
-            Phone/PC camera seedha viewers tak. {matchTitle ? `Feed: ${matchTitle}` : ''}{cameraKey ? ` · Camera: ${cameraKey}` : ''}
+            Phone/PC camera seedha viewers tak. {matchTitle ? `Feed: ${matchTitle}` : ''}{cameraKey ? ` · Camera: ${cameraName || cameraKey}` : ''}
           </p>
         </div>
         {publishing && (
