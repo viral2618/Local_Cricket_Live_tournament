@@ -1,6 +1,7 @@
 import http from 'http';
 import https from 'https';
 import { supabase } from './supabase';
+import { emitStreamsChanged } from './socketHub';
 
 const CHECK_INTERVAL_MS = 60_000;
 const MAX_FAILS_BEFORE_OFFLINE = 3;
@@ -40,7 +41,7 @@ export async function checkLiveMatchStreams() {
 
   const { data: streams, error: sErr } = await supabase
     .from('streams')
-    .select('id, camera_name, hls_url, is_active, health_state, health_fails')
+    .select('id, match_id, camera_name, hls_url, is_active, health_state, health_fails')
     .in('match_id', liveIds)
     .not('hls_url', 'is', null)
     .neq('hls_url', '');
@@ -53,6 +54,9 @@ export async function checkLiveMatchStreams() {
 
   for (const s of streams) {
     if (!s.hls_url) continue;
+    // WebRTC rows use the literal "webrtc" placeholder, not a probeable URL.
+    // Probing it would mark the camera offline and deactivate it.
+    if (s.hls_url.trim().toLowerCase() === 'webrtc') continue;
     const { ok } = await probeStreamUrl(s.hls_url);
     const fails = ok ? 0 : (s.health_fails || 0) + 1;
     const state = ok ? 'ok' : fails >= MAX_FAILS_BEFORE_OFFLINE ? 'offline' : 'down';
@@ -64,11 +68,13 @@ export async function checkLiveMatchStreams() {
     // Stream healed on its own → bring it back
     if (ok && !s.is_active) updates.is_active = true;
 
+    const changed = state !== (s.health_state || 'ok') || updates.is_active !== undefined;
     const { error } = await supabase.from('streams').update(updates).eq('id', s.id);
     if (error) {
       console.warn(`stream health: update failed for ${s.id}:`, error.message);
       continue;
     }
+    if (changed && s.match_id) emitStreamsChanged(s.match_id, 'health');
     if (!ok) console.warn(`stream health: ${s.camera_name} ${state} (${fails}/${MAX_FAILS_BEFORE_OFFLINE})`);
   }
 }

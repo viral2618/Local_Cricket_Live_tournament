@@ -4,6 +4,7 @@ import { AdminCard, inputCls, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
 import WebRTCPublisher from '@/components/WebRTCPublisher';
+import InviteLinkBox, { type InviteInfo } from '@/components/InviteLinkBox';
 import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
 
@@ -151,56 +152,133 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
 }
 
 // ── Setup Tab ────────────────────────────────────────────────
-interface SetupProps { onGoToStreams: () => void; matches?: { id: string; title: string }[]; webrtcCams?: { matchId: string; cameraKey: string; name: string }[]; onAddWebrtcCam?: (matchId: string, camName: string) => Promise<boolean>; }
-export function AdminSetupTab({ onGoToStreams, matches = [], webrtcCams = [], onAddWebrtcCam }: SetupProps) {
+interface AddedWebrtcCam { matchId: string; cameraKey: string; name: string; invite: InviteInfo | null; }
+interface SetupProps {
+  onGoToStreams: () => void;
+  matches?: { id: string; title: string }[];
+  webrtcCams?: { matchId: string; cameraKey: string; name: string }[];
+  onAddWebrtcCam?: (matchId: string, camName: string) => Promise<AddedWebrtcCam | null>;
+  invites?: Record<string, InviteInfo>;
+  onGenerateInvite?: (matchId: string, cameraKey: string, cameraName?: string) => Promise<InviteInfo | null>;
+}
+export function AdminSetupTab({
+  onGoToStreams, matches = [], webrtcCams = [], onAddWebrtcCam, invites = {}, onGenerateInvite,
+}: SetupProps) {
   const [webrtcMatchId, setWebrtcMatchId] = useState('');
   const [webrtcCamKey, setWebrtcCamKey] = useState('');
   const [camName, setCamName] = useState('');
   const [addingCam, setAddingCam] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const requestedRef = useRef<Set<string>>(new Set());
   const webrtcMatch = matches.find((m) => m.id === webrtcMatchId);
   const camOptions = webrtcCams.filter((c) => c.matchId === webrtcMatchId);
+  const selectedCam = camOptions.find((c) => c.cameraKey === webrtcCamKey);
+  const camKey = `${webrtcMatchId}:${webrtcCamKey}`;
+  const invite = invites[camKey];
+
   // camera slot reset when match changes
   useEffect(() => { setWebrtcCamKey(''); }, [webrtcMatchId]);
+
+  // Selecting a camera auto-generates its invite link (once per camera).
+  useEffect(() => {
+    if (!webrtcMatchId || !webrtcCamKey || invite || !onGenerateInvite) return;
+    if (requestedRef.current.has(camKey)) return;
+    requestedRef.current.add(camKey);
+    setInviteBusy(true);
+    onGenerateInvite(webrtcMatchId, webrtcCamKey, selectedCam?.name).finally(() => setInviteBusy(false));
+  }, [camKey, webrtcMatchId, webrtcCamKey, invite, onGenerateInvite, selectedCam?.name]);
+
+  async function addCam() {
+    if (!onAddWebrtcCam || !camName.trim()) return;
+    setAddingCam(true);
+    const added = await onAddWebrtcCam(webrtcMatchId, camName);
+    setAddingCam(false);
+    if (!added) return;
+    setCamName('');
+    setWebrtcCamKey(added.cameraKey);
+    if (added.invite) requestedRef.current.add(`${added.matchId}:${added.cameraKey}`);
+  }
+
+  async function regenerateInvite() {
+    if (!onGenerateInvite || !webrtcMatchId || !webrtcCamKey) return;
+    setInviteBusy(true);
+    await onGenerateInvite(webrtcMatchId, webrtcCamKey, selectedCam?.name);
+    setInviteBusy(false);
+  }
+
   return (
   <div className="flex flex-col gap-4">
 
   {/* Go Live Camera (WebRTC) — gully mode */}
   <div className="flex flex-col gap-3">
-  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-2">
-  <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Option 1 — Apna Mobile Camera (WebRTC) — kis match ke liye?</p>
+  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
+  <div className="flex items-center gap-2.5">
+  <span className="w-6 h-6 rounded-full bg-[var(--gc-ochre)] text-black text-xs font-black flex items-center justify-center flex-shrink-0">1</span>
+  <p className="text-[var(--gc-text)] font-semibold text-sm">Apna ya dost ka Mobile Camera (WebRTC)</p>
+  </div>
+
+  <div className="pl-8 flex flex-col gap-2">
+  <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest">Step 1 — Match chuno</p>
   <select className={selectCls} value={webrtcMatchId} onChange={(e) => setWebrtcMatchId(e.target.value)}>
   <option value="">-- Choose a match --</option>
   {matches.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
   </select>
+  </div>
+
   {webrtcMatchId && camOptions.length > 0 && (
-  <>
+  <div className="pl-8 flex flex-col gap-2">
+  <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest">Step 2 — Camera slot chuno</p>
   <select className={selectCls} value={webrtcCamKey} onChange={(e) => setWebrtcCamKey(e.target.value)}>
   <option value="">-- Choose camera slot --</option>
   {camOptions.map((c) => <option key={c.cameraKey} value={c.cameraKey}>{c.name} ({c.cameraKey})</option>)}
   </select>
-  <p className="text-[var(--gc-text-3)] text-[10px]">Digital aur bhi angles ke liye Streams tab mein camera rows add karo (HLS URL = <span className="font-mono select-all">webrtc</span>) aur har row ka <b>+ Invite</b> button se dost ko link bhejo — distant phone se usi angle pe live ho jayega.</p>
-  </>
+  <p className="text-[var(--gc-text-3)] text-[10px]">Zyada angles chahiye? Streams tab se WebRTC camera add karo — har camera ka apna invite link banega.</p>
+  </div>
   )}
+
   {webrtcMatchId && camOptions.length === 0 && (
-  <div className="flex flex-col gap-2">
-  <p className="text-[var(--gc-text-3)] text-[11px]">Is match ke liye abhi koi WebRTC camera nahi — camera ka naam likho, adbhi add ho jayega 👇</p>
+  <div className="pl-8 flex flex-col gap-2">
+  <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest">Step 2 — Naya camera banao</p>
+  <p className="text-[var(--gc-text-3)] text-[11px]">Camera add hote hi uski row + invite link automatic ban jayegi.</p>
   <div className="flex gap-2">
   <input className={inputCls} placeholder="Camera name — e.g. Main Camera"
   value={camName} onChange={(e) => setCamName(e.target.value)}
-  onKeyDown={(e) => { if (e.key === 'Enter' && camName.trim() && !addingCam) { e.preventDefault(); setAddingCam(true); onAddWebrtcCam?.(webrtcMatchId, camName).then((ok) => { setAddingCam(false); if (ok) setCamName(''); }); } }} />
+  onKeyDown={(e) => { if (e.key === 'Enter' && camName.trim() && !addingCam) { e.preventDefault(); addCam(); } }} />
   <button
   className="px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-50 flex-shrink-0"
   disabled={addingCam || !camName.trim() || !onAddWebrtcCam}
-  onClick={async () => { if (!onAddWebrtcCam) return; setAddingCam(true); const ok = await onAddWebrtcCam(webrtcMatchId, camName); setAddingCam(false); if (ok) setCamName(''); }}>
-  {addingCam ? 'Adding…' : '+ Add Camera'}
+  onClick={addCam}>
+  {addingCam ? 'Adding…' : '+ Add Camera & Invite'}
   </button>
   </div>
-  <p className="text-[var(--gc-text-3)] text-[10px]">Row Streams tab mein <span className="font-mono select-all">webrtc</span> URL ke saath ban jayegi — uske baad camera slot choose karke Go Live. Zyada angles ke liye Streams tab use karo.</p>
+  </div>
+  )}
+
+  {webrtcMatchId && webrtcCamKey && (
+  <div className="pl-8 flex flex-col gap-2">
+  <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest">Step 3 — Invite link bhejo</p>
+  {invite ? (
+  <InviteLinkBox invite={invite} onRegenerate={regenerateInvite} regenerating={inviteBusy} />
+  ) : (
+  <div className="flex flex-wrap items-center gap-2 text-[var(--gc-text-3)] text-xs">
+  {inviteBusy && <span className="w-3.5 h-3.5 rounded-full border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] animate-spin" />}
+  <span>{inviteBusy ? 'Invite link generate ho raha hai…' : 'Invite link abhi nahi bana.'}</span>
+  {!inviteBusy && onGenerateInvite && (
+  <button type="button" onClick={regenerateInvite}
+  className="text-[10px] font-bold px-2 py-1 rounded-lg border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] hover:bg-[var(--gc-glass-field)] transition-colors">
+  Retry — naya invite banao
+  </button>
+  )}
+  </div>
+  )}
+  <p className="text-[var(--gc-text-3)] text-[10px]">
+  Dost link kholega → camera allow karega → "Start Broadcasting" dabayega. Uske baad wo camera is match ke viewers ko live dikhega.
+  </p>
   </div>
   )}
   </div>
   {webrtcMatchId && webrtcCamKey && (
-  <WebRTCPublisher matchId={webrtcMatchId} cameraKey={webrtcCamKey} matchTitle={webrtcMatch?.title} />
+  <WebRTCPublisher matchId={webrtcMatchId} cameraKey={webrtcCamKey} matchTitle={webrtcMatch?.title} cameraName={selectedCam?.name} />
   )}
   </div>
   {/* Option 2 — YouTube URL */}

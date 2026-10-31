@@ -1,6 +1,9 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
+import InviteLinkBox, { type InviteInfo } from './InviteLinkBox';
+
+export type StreamSource = 'youtube' | 'webrtc';
 
 interface Match { id: string; title: string; }
 interface Stream {
@@ -18,24 +21,32 @@ interface Props {
   sRtmpKey: string; setSRtmpKey: (v: string) => void;
   sHlsUrl: string;  setSHlsUrl:  (v: string) => void;
   sLoading: boolean;
-  onCreateStream: (e: React.FormEvent) => void;
+  onCreateStream: (e: React.FormEvent, source: StreamSource) => void;
   onToggle: (id: string, current: boolean) => void;
   onDelete: (id: string) => void;
   onUpdateUrl: (id: string, url: string) => void;
   onForceReload: (matchId: string) => void;
-  onInvite?: (s: Stream) => void;
+  onInvite?: (s: Stream) => Promise<InviteInfo | null>;
+  invites?: Record<string, InviteInfo>;
 }
 
-function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete, onUpdateUrl, onForceReload, onInvite }: {
-  stream: Stream; matchTitle: string; index: number; isWebrtc: boolean;
+function StreamCard({ stream: s, matchTitle, index, isWebrtc, invite, onToggle, onDelete, onUpdateUrl, onForceReload, onInvite }: {
+  stream: Stream; matchTitle: string; index: number; isWebrtc: boolean; invite?: InviteInfo;
   onToggle: () => void; onDelete: () => void;
   onUpdateUrl: (url: string) => void; onForceReload: () => void;
-  onInvite?: () => void;
+  onInvite?: () => Promise<InviteInfo | null>;
 }) {
   const [editUrl, setEditUrl] = useState(s.hls_url);
+  const [inviteBusy, setInviteBusy] = useState(false);
   useEffect(() => { setEditUrl(s.hls_url); }, [s.hls_url]);
   const dirty = editUrl.trim() !== s.hls_url;
   const isYT = editUrl.includes('youtube.com') || editUrl.includes('youtu.be');
+
+  async function generateInvite() {
+    if (!onInvite || inviteBusy) return;
+    setInviteBusy(true);
+    try { await onInvite(); } finally { setInviteBusy(false); }
+  }
 
   return (
   <div
@@ -59,15 +70,8 @@ function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete
   </div>
   </div>
   <div className="flex items-center gap-2 flex-shrink-0 flex-wrap">
-  {/* Invite sirf webrtc rows pe — parent sirf unko onInvite pass karta hai */}
-  {isWebrtc && onInvite && (
-  <>
+  {isWebrtc && (
   <span className="text-[var(--gc-ochre-ink)] text-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/25 px-2 py-0.5 rounded-full flex-shrink-0">📱 WebRTC cam</span>
-  <button onClick={onInvite} title="Invite link banao — dost apne phone se live karega"
-  className="text-xs px-2.5 py-1.5 rounded-lg border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] bg-[var(--gc-ochre-tint)] hover:opacity-85 transition-all">
-  + Invite
-  </button>
-  </>
   )}
   <button onClick={onToggle}
   className={`text-xs px-2.5 py-1.5 rounded-lg border transition-all ${
@@ -92,7 +96,21 @@ function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete
   </div>
   </div>
 
-  {/* URL editor */}
+  {isWebrtc ? (
+  <div className="flex flex-col gap-2.5 border-t border-[var(--gc-border)] pt-3">
+  <p className="text-[var(--gc-text-3)] text-[11px]">
+  WebRTC camera — koi stream URL nahi chahiye. Neeche invite link copy karke apne co-streamer ko bhejo; wo link kholke apne phone se live ho jayega.
+  </p>
+  {invite ? (
+  <InviteLinkBox invite={invite} compact onRegenerate={generateInvite} regenerating={inviteBusy} />
+  ) : (
+  <button type="button" onClick={generateInvite} disabled={inviteBusy || !onInvite}
+  className="self-start text-xs font-bold px-3 py-2 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] hover:opacity-85 disabled:opacity-50 transition-all">
+  {inviteBusy ? 'Invite bana raha…' : '+ Generate invite link'}
+  </button>
+  )}
+  </div>
+  ) : (
   <div className="flex flex-col gap-1.5">
   <div className="flex items-center gap-2">
   <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Stream URL</span>
@@ -109,6 +127,7 @@ function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete
   </button>
   </div>
   </div>
+  )}
   </div>
   );
 }
@@ -116,25 +135,64 @@ function StreamCard({ stream: s, matchTitle, index, isWebrtc, onToggle, onDelete
 export default function AdminStreamsTab({
   matches, streams, loading, sMatchId, setSMatchId, sCamName, setSCamName,
   sRtmpKey, setSRtmpKey, sHlsUrl, setSHlsUrl, sLoading,
-  onCreateStream, onToggle, onDelete, onUpdateUrl, onForceReload, onInvite,
+  onCreateStream, onToggle, onDelete, onUpdateUrl, onForceReload, onInvite, invites = {},
 }: Props) {
+  const [source, setSource] = useState<StreamSource>('youtube');
+
   return (
   <div className="flex flex-col gap-5">
 
   {/* Add stream form */}
   <AdminCard title="Add Stream to Match">
-  <form onSubmit={onCreateStream} className="flex flex-col gap-3">
+  <form
+  onSubmit={(e) => {
+    e.preventDefault();
+    if (source === 'webrtc' && (!sMatchId || !sCamName.trim())) return;
+    onCreateStream(e, source);
+  }}
+  className="flex flex-col gap-3">
+  <div className="grid grid-cols-2 gap-2">
+  <button type="button" onClick={() => setSource('youtube')}
+  className={`py-2.5 rounded-xl text-xs font-bold border transition-all ${
+    source === 'youtube'
+      ? 'bg-[var(--gc-ochre)] border-transparent text-[var(--gc-bg)]'
+      : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+  }`}>
+  ▶ YouTube / HLS
+  </button>
+  <button type="button" onClick={() => setSource('webrtc')}
+  className={`py-2.5 rounded-xl text-xs font-bold border transition-all ${
+    source === 'webrtc'
+      ? 'bg-[var(--gc-ochre)] border-transparent text-[var(--gc-bg)]'
+      : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+  }`}>
+  📱 WebRTC Camera
+  </button>
+  </div>
+
+  <p className="text-[var(--gc-text-3)] text-[11px] leading-relaxed">
+  {source === 'youtube'
+    ? 'YouTube live ya HLS URL paste karo — viewers isi feed ko dekhenge.'
+    : 'Camera add karte hi invite link auto-generate ho jayega. Wo link dost ko bhejo — uske phone pe publish page khulega aur wo seedha live ho jayega.'}
+  </p>
+
   <select className={`${selectCls} w-full`} value={sMatchId} onChange={e => setSMatchId(e.target.value)} required>
   <option value="">-- Select Match --</option>
   {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
   </select>
   <input className={inputCls} placeholder="Camera Name (e.g. Main Camera)"
   value={sCamName} onChange={e => setSCamName(e.target.value)} required />
+  {source === 'youtube' && (
   <input className={inputCls} placeholder="Stream URL — YouTube Live URL ya HLS URL"
   value={sHlsUrl} onChange={e => setSHlsUrl(e.target.value)} required />
-  <button type="submit" disabled={sLoading}
+  )}
+  <button type="submit" disabled={sLoading || (source === 'webrtc' && (!sMatchId || !sCamName.trim()))}
   className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-50 ">
-  {sLoading ? 'Adding...' : '+ Add Stream'}
+  {sLoading
+    ? 'Adding...'
+    : source === 'webrtc'
+      ? '+ Add Camera & Generate Invite'
+      : '+ Add Stream'}
   </button>
   </form>
   </AdminCard>
@@ -157,6 +215,7 @@ export default function AdminStreamsTab({
    const isWebrtc = (s.hls_url || '').trim().toLowerCase() === 'webrtc';
    return (
    <StreamCard key={s.id} stream={s} matchTitle={matchTitle} index={i} isWebrtc={isWebrtc}
+   invite={isWebrtc ? invites[`${s.match_id}:${s.rtmp_key}`] : undefined}
    onToggle={() => onToggle(s.id, s.is_active)}
   onDelete={() => onDelete(s.id)}
   onUpdateUrl={url => onUpdateUrl(s.id, url)}

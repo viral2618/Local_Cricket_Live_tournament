@@ -1,6 +1,5 @@
 ﻿'use client';
 
-import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import VideoPlayer, { type Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
@@ -51,24 +50,6 @@ const TABS: { key: WatchTab; label: string; icon: IconName }[] = [
   { key: 'report',  label: 'Report',    icon: 'trophy' },
 ];
 
-/* Curated broadcast names. The stored stream label is often a shouty test
-   string, so we name cameras ourselves and only fall back to the label if it
-   reads like a real name. */
-const CAM_NAMES = ['Main camera', 'Bowler end', 'Crowd', 'Side angle', 'Fourth camera'];
-
-function camName(stream: Stream, i: number): string {
-  const label = (stream.label || '').trim();
-  const looksReal = label && label.length <= 24 && !/^https?:/i.test(label) && /^[a-z]/i.test(label);
-  return looksReal ? label : CAM_NAMES[i] || `Camera ${i + 1}`;
-}
-
-const CAM_TINTS = [
-  'linear-gradient(135deg,#4f8a5b,#2f5238)',
-  'linear-gradient(135deg,#d9a441,#8a6212)',
-  'linear-gradient(135deg,#5b7c99,#2f4356)',
-  'linear-gradient(135deg,#7a4e8c,#452852)',
-];
-
 export default function WatchVideoSection(props: Props) {
   const {
     matchId, matchTitle, matchVenue, streams, loading, streamingEnabled,
@@ -77,7 +58,6 @@ export default function WatchVideoSection(props: Props) {
   } = props;
 
   const router = useRouter();
-  const [activeCam, setActiveCam] = useState(0);
 
   const hasStreams = streams.length > 0;
   const streamOff = !loading && (!streamingEnabled || !hasStreams);
@@ -152,33 +132,6 @@ export default function WatchVideoSection(props: Props) {
           </div>
         )}
       </div>
-
-      {/* camera switcher */}
-      {hasStreams && !adBreak && (
-        <div className="flex gap-2 px-4 sm:px-5 py-2.5 overflow-x-auto no-scrollbar border-b border-[var(--gc-border)]">
-          {streams.map((s, i) => (
-            <button
-              key={s.key}
-              onClick={() => setActiveCam(i)}
-              aria-pressed={i === activeCam}
-              aria-label={`Switch to ${camName(s, i)}`}
-              className={`shrink-0 inline-flex items-center gap-2 h-[34px] pl-[5px] pr-3 rounded-[999px] border transition-colors ${
-                i === activeCam
-                  ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
-                  : 'border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:border-[var(--gc-text-3)]'
-              }`}
-            >
-              <span className="w-[40px] h-[24px] rounded-[5px] overflow-hidden shrink-0">
-                <span className="block w-full h-full" style={{ background: CAM_TINTS[i % CAM_TINTS.length] }} />
-              </span>
-              <span className={`text-[12.5px] font-semibold ${i === activeCam ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-2)]'}`}>
-                {camName(s, i)}
-              </span>
-              {i === activeCam && <i className="gc-live-dot" />}
-            </button>
-          ))}
-        </div>
-      )}
 
       {/* the score bar sits directly under the video, so the score is one glance away */}
       {!adBreak && <ScoreBar matchId={matchId} />}

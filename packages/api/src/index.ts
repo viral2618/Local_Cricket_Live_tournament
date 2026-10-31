@@ -24,6 +24,7 @@ import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
 import { startStreamHealthChecker } from './services/streamHealth';
 import { setStreamEpoch, getStreamEpoch, clearStreamEpoch } from './services/streamEpoch';
+import { setSocketServer } from './services/socketHub';
 import { spawnSync } from 'child_process';
 
 initFirebase();
@@ -59,6 +60,7 @@ const io = new Server(server, {
   pingInterval: 10000,
   transports: ['websocket', 'polling'],
 });
+setSocketServer(io);
 
 // ── Socket auth (P0) ────────────────────────────────────────────────
 // Connections may carry a JWT in handshake.auth.token. Verified sockets

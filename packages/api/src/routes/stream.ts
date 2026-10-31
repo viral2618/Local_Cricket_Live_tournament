@@ -1,12 +1,57 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import http from 'http';
 import https from 'https';
 import jwt from 'jsonwebtoken';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { emitStreamsChanged } from '../services/socketHub';
 import ytdl from '@distube/ytdl-core';
 
 const router = Router();
+
+const INVITE_TTL_HOURS = 24;
+
+interface InvitePayload {
+  token: string;
+  expiresInHours: number;
+  expiresAt: string;
+  url: string;
+}
+
+function createInvite(req: Request, matchId: string, cameraKey: string): InvitePayload {
+  const token = jwt.sign(
+    { role: 'co-streamer', matchId, cameraKey: String(cameraKey) },
+    process.env.JWT_SECRET!,
+    { issuer: 'cricket-live', audience: 'cricket-live-client', algorithm: 'HS256', expiresIn: `${INVITE_TTL_HOURS}h` },
+  );
+  // Invite base URL: env first, else the admin site's own origin, else dev localhost.
+  // Prod case: co-streamer ko share hone wala link hamesha deploy kiya hua
+  // frontend host hona chahiye (localhost production mein dead link hota hai).
+  const stripSlash = (u: string) => u.replace(/\/+$/, '');
+  let base = process.env.WEB_URL ? stripSlash(process.env.WEB_URL) : '';
+  if (!base) {
+    const origin = req.headers.origin;
+    base = typeof origin === 'string' && origin.startsWith('http') ? stripSlash(origin) : 'http://localhost:3000';
+  }
+  const url = `${base}/publish/${encodeURIComponent(matchId)}/${encodeURIComponent(String(cameraKey))}?token=${token}`;
+  return {
+    token,
+    expiresInHours: INVITE_TTL_HOURS,
+    expiresAt: new Date(Date.now() + INVITE_TTL_HOURS * 3600 * 1000).toISOString(),
+    url,
+  };
+}
+
+async function inviteDetails(matchId: string, cameraKey: string) {
+  const [{ data: match }, { data: stream }] = await Promise.all([
+    supabase.from('matches').select('title').eq('id', matchId).maybeSingle(),
+    supabase.from('streams').select('camera_name').eq('match_id', matchId).eq('rtmp_key', cameraKey).maybeSingle(),
+  ]);
+  return {
+    matchTitle: match?.title || '',
+    cameraName: stream?.camera_name || cameraKey,
+  };
+}
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
 
@@ -18,30 +63,18 @@ router.post('/webrtc-invite', authMiddleware, async (req, res) => {
   const { matchId, cameraKey } = req.body || {};
   if (!matchId || !cameraKey) return res.status(400).json({ error: 'matchId and cameraKey required' });
   try {
-    const token = jwt.sign(
-      { role: 'co-streamer', matchId, cameraKey: String(cameraKey) },
-      process.env.JWT_SECRET!,
-      { issuer: 'cricket-live', audience: 'cricket-live-client', algorithm: 'HS256', expiresIn: '24h' },
-    );
-    // Invite base URL: env first, else the admin site's own origin, else dev localhost.
-    // Prod case: co-streamer ko share hone wala link hamesha deploy kiya hua
-    // frontend host hona chahiye (localhost production mein dead link hota hai).
-    const stripSlash = (u: string) => u.replace(/\/+$/, '');
-    let base = process.env.WEB_URL ? stripSlash(process.env.WEB_URL) : '';
-    if (!base) {
-      const origin = req.headers.origin;
-      base = typeof origin === 'string' && origin.startsWith('http') ? stripSlash(origin) : 'http://localhost:3000';
-    }
-    const url = `${base}/publish/${encodeURIComponent(matchId)}/${encodeURIComponent(String(cameraKey))}?token=${token}`;
-    res.json({ token, cameraKey: String(cameraKey), expiresInHours: 24, url });
+    const cam = String(cameraKey);
+    const invite = createInvite(req, matchId, cam);
+    const details = await inviteDetails(matchId, cam);
+    res.json({ ...invite, cameraKey: cam, ...details });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
 });
 
 // GET /api/streams/webrtc-invite/verify?token=... — invite page ka probe
-// (public — sirf signature + binding check, koi DB chherta nahi)
-router.get('/webrtc-invite/verify', (req, res) => {
+// (public — signature + binding check, plus display metadata for the invitee)
+router.get('/webrtc-invite/verify', async (req, res) => {
   const { token } = req.query;
   if (!token || typeof token !== 'string') return res.status(400).json({ ok: false, reason: 'token required' });
   try {
@@ -51,7 +84,8 @@ router.get('/webrtc-invite/verify', (req, res) => {
     if (payload.role !== 'co-streamer' || !payload.matchId || !payload.cameraKey) {
       return res.json({ ok: false, reason: 'not a co-streamer token' });
     }
-    res.json({ ok: true, matchId: payload.matchId, cameraKey: payload.cameraKey });
+    const details = await inviteDetails(payload.matchId, payload.cameraKey);
+    res.json({ ok: true, matchId: payload.matchId, cameraKey: payload.cameraKey, ...details });
   } catch (e: any) {
     res.json({ ok: false, reason: e.name === 'TokenExpiredError' ? 'expired' : 'invalid' });
   }
@@ -162,6 +196,15 @@ router.post('/', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  emitStreamsChanged(match_id, 'created');
+  // WebRTC camera rows get their invite link in the same response — admin ko
+  // camera add karte hi share-ready URL mil jaata hai.
+  if (String(hls_url).trim().toLowerCase() === 'webrtc') {
+    const cam = String(data.rtmp_key || key);
+    const invite = createInvite(req, match_id, cam);
+    const details = await inviteDetails(match_id, cam);
+    return res.status(201).json({ ...data, invite: { ...invite, cameraKey: cam, ...details } });
+  }
   res.status(201).json(data);
 });
 
@@ -181,14 +224,21 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  if (data?.match_id) emitStreamsChanged(data.match_id, 'updated');
   res.json(data);
 });
 
 // DELETE /api/streams/:id  — admin only
 router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { error } = await supabase.from('streams').delete().eq('id', req.params.id);
+  const { data, error } = await supabase
+    .from('streams')
+    .delete()
+    .eq('id', req.params.id)
+    .select('match_id')
+    .single();
   if (error) return res.status(400).json({ error: error.message });
+  if (data?.match_id) emitStreamsChanged(data.match_id, 'deleted');
   res.json({ success: true });
 });
 

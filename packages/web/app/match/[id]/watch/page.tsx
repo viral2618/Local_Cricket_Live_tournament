@@ -1,10 +1,10 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { Stream } from '@/components/VideoPlayer';
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, invalidateCache } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { appSocket } from '@/lib/appSocket';
 import { trialExpired } from '@/lib/trial';
@@ -21,6 +21,15 @@ const TEST_STREAMS: Stream[] = [
   { key: 'test2', label: 'Demo Stream 2', hls_url: 'https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8' },
 ];
 
+function mapStreams(data: any[]): Stream[] {
+  return data.map((s: any, idx: number) => ({
+    key: `${s.rtmp_key || s.id}-${idx}`,
+    label: s.camera_name,
+    hls_url: s.hls_url,
+    cameraKey: s.rtmp_key || '',
+  }));
+}
+
 export type WatchTab = 'score' | 'chat' | 'history' | 'report';
 
 export default function WatchPage() {
@@ -35,6 +44,8 @@ export default function WatchPage() {
   const [chatReady, setChatReady] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
   const [activeTab, setActiveTab] = useState<WatchTab>('score');
+  const streamReqRef = useRef(0);
+  const streamAppliedRef = useRef(0);
 
   const adKey = `ad_break_${id}`;
   const [adBreak, setAdBreak] = useState(() => {
@@ -46,39 +57,80 @@ export default function WatchPage() {
     try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
   });
 
+  const applyStreams = useCallback((streamData: unknown) => {
+    if (!Array.isArray(streamData)) return;
+    const mapped = mapStreams(streamData);
+    if (mapped.length > 0) {
+      setStreams(mapped);
+      setHasRealStream(true);
+    } else {
+      setStreams(TEST_STREAMS);
+      setHasRealStream(false);
+    }
+  }, []);
+
+  const applyLatestStreams = useCallback((streamData: unknown, req: number) => {
+    if (req < streamAppliedRef.current) return;
+    streamAppliedRef.current = req;
+    applyStreams(streamData);
+  }, [applyStreams]);
+
+  const refreshStreams = useCallback(async () => {
+    invalidateCache('/api/streams/');
+    const req = ++streamReqRef.current;
+    const data = await apiFetch(`/api/streams/${id}`, { cache: 'no-store' }).catch(() => null);
+    applyLatestStreams(data, req);
+  }, [id, applyLatestStreams]);
+
   useEffect(() => {
+    let cancelled = false;
+    const req = ++streamReqRef.current;
     Promise.all([
-      apiFetch(`/api/streams/${id}`).catch(() => []),
-      apiFetch(`/api/matches/${id}`).catch(() => null),
+      apiFetch(`/api/streams/${id}`, { cache: 'no-store' }).catch(() => null),
+      apiFetch(`/api/matches/${id}`, { cache: 'no-store' }).catch(() => null),
     ]).then(([streamData, matchData]) => {
-      if (Array.isArray(streamData) && streamData.length > 0) {
-        const uniqueStreams = streamData.map((s: any, idx: number) => ({
-          key: `${s.rtmp_key || s.id}-${idx}`,
-          label: s.camera_name,
-          hls_url: s.hls_url,
-          cameraKey: s.rtmp_key || '',
-        }));
-        setStreams(uniqueStreams);
-        setHasRealStream(true);
-      } else {
-        setStreams(TEST_STREAMS);
-        setHasRealStream(false);
-      }
+      if (cancelled) return;
+      applyLatestStreams(streamData, req);
       setMatch(matchData);
-    }).finally(() => { setLoading(false); setChatReady(true); });
+    }).finally(() => {
+      if (cancelled) return;
+      setLoading(false);
+      setChatReady(true);
+    });
 
     return () => {
+      cancelled = true;
       document.querySelectorAll('video, audio').forEach((el) => {
         const media = el as HTMLMediaElement;
         media.pause(); media.src = ''; media.load();
       });
     };
-  }, [id]);
+  }, [id, applyLatestStreams]);
 
   useEffect(() => {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
     const socket = appSocket(API);
-    socket.on('connect', () => socket.emit('join:match', id));
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    // Realtime stream/camera changes (add, activate, delete, WebRTC live) —
+    // debounce so a burst of events still means one fetch.
+    const queueRefresh = () => {
+      if (refreshTimer) return;
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        refreshStreams();
+      }, 250);
+    };
+    socket.on('connect', () => {
+      socket.emit('join:match', id);
+      // Recover anything missed while the socket was reconnecting.
+      queueRefresh();
+    });
+    socket.on('streams:update', ({ matchId }: { matchId?: string }) => {
+      if (!matchId || matchId === id) queueRefresh();
+    });
+    socket.on('webrtc:publisher', ({ matchId }: { matchId?: string }) => {
+      if (matchId === id) queueRefresh();
+    });
     socket.on('stream:reload', () => setStreamReloadKey(k => k + 1));
     socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
@@ -92,8 +144,11 @@ export default function WatchPage() {
         sessionStorage.removeItem(`${adKey}_list`);
       }
     });
-    return () => { socket.disconnect(); };
-  }, [id]);
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      socket.disconnect();
+    };
+  }, [id, adKey, refreshStreams]);
 
   const score = useLiveScore(id);
   const { messages: chatMessages, connected: chatConnected, sendMessage: sendChatMessage } = useChatMessages(id, setViewerCount);

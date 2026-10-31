@@ -26,8 +26,10 @@ export async function apiFetch(path: string, options: RequestInit = {}, token?: 
   const isGet = !options.method || options.method === 'GET';
   const ttl = isGet ? getTTL(path) : 0;
   const cacheKey = path;
+  // Realtime events need a fresh read even if the 8s in-memory cache is warm.
+  const bypassCache = options.cache === 'no-store';
 
-  if (ttl > 0 && !token) {
+  if (ttl > 0 && !token && !bypassCache) {
     const cached = cache.get(cacheKey);
     if (cached && Date.now() - cached.ts < ttl) return cached.data;
   }
@@ -43,6 +45,6 @@ export async function apiFetch(path: string, options: RequestInit = {}, token?: 
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || 'Request failed');
 
-  if (ttl > 0 && !token) cache.set(cacheKey, { data, ts: Date.now() });
+  if (ttl > 0 && !token && !bypassCache) cache.set(cacheKey, { data, ts: Date.now() });
   return data;
 }
