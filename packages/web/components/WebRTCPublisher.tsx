@@ -163,7 +163,17 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       setViewerCount(0);
     };
     const onWebRTCError = (e: { code?: string }) => {
-      if (e?.code === 'forbidden') setError('Publish allowed nahi — login/invite link check karo (ya link expire ho gaya)');
+      if (e?.code === 'forbidden') {
+        setError('Publish allowed nahi — login/invite link check karo (ya link expire ho gaya)');
+      } else if (e?.code === 'slot_taken') {
+        // Is slot pe already koi live hai — broadcast state hatao, phone free
+        // rakho tab tak jab tak naya (alag) invite link na mile.
+        setError('Is camera slot pe already koi live hai — har broadcaster ko APNA alag invite link chahiye (alag camera naam). Admin se naya link mango.');
+        setPublishing(false);
+        setViewerCount(0);
+        pcsRef.current.forEach((pc) => { try { pc.close(); } catch {} });
+        pcsRef.current.clear();
+      }
     };
 
     socket.on('webrtc:viewer', newViewer);

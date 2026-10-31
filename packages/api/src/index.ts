@@ -970,7 +970,16 @@ io.on('connection', (socket) => {
       socket.emit('webrtc:error', { code: 'forbidden' });
       return;
     }
-    // A camera slot has exactly one publisher; a second publish takes over
+    // A camera slot has exactly one publisher — ek doosre ke upar overwrite
+    // nahi hota, warna pehle broadcaster ka feed chupchap mar jaata hai.
+    // Alag socket ka live publisher slot pe hai → clear error bhejo.
+    // Stale entry (socket disconnect ho chuka, cleanup pending) → takeover ok.
+    const current = webrtcPublishers.get(pubKey);
+    if (current && current !== socket.id && io.sockets.sockets.has(current)) {
+      console.warn('webrtc:publish rejected — slot_taken:', slog(socket.id), slog(matchId), slog(cam));
+      socket.emit('webrtc:error', { code: 'slot_taken', message: 'Is camera slot pe already koi broadcaster live hai' });
+      return;
+    }
     webrtcPublishers.set(pubKey, socket.id);
     socket.join(`webrtc:${pubKey}`);
     addAttachedViewer(pubKey, socket.id); // publisher counts like a viewer for routing
