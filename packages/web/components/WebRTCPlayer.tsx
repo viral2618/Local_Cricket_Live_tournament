@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
+import { WEBRTC_QUALITIES, WEBRTC_QUALITY_LABELS, WEBRTC_STORAGE_KEY, isWebrtcQuality, type WebrtcQuality } from '@/lib/webrtcQuality';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -45,6 +46,35 @@ export default function WebRTCPlayer({ matchId, cameraKey, label }: { matchId: s
   const [isFullscreen, setIsFullscreen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // viewer-selected quality — pub ko signal, publisher per-viewer sender pe
+  // setParameters karta hai (mesh me SFU ke bina bhi chalta hai)
+  const [quality, setQualityState] = useState<WebrtcQuality>('auto');
+  const [showQuality, setShowQuality] = useState(false);
+  const qualityRef = useRef<WebrtcQuality>('auto');
+
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(WEBRTC_STORAGE_KEY);
+      if (isWebrtcQuality(v)) { qualityRef.current = v; setQualityState(v); }
+    } catch { /* private mode */ }
+  }, []);
+
+  function sendQuality() {
+    const pub = publisherRef.current;
+    const socket = socketRef.current;
+    if (pub && socket?.connected) {
+      socket.emit('webrtc:signal', { matchId, to: pub, kind: 'quality', payload: qualityRef.current });
+    }
+  }
+
+  function setQuality(q: WebrtcQuality) {
+    qualityRef.current = q;
+    setQualityState(q);
+    setShowQuality(false);
+    try { localStorage.setItem(WEBRTC_STORAGE_KEY, q); } catch { /* private mode */ }
+    sendQuality();
+  }
 
   // Normalise the camera slot exactly like the server does
   const cam = (cameraKey && cameraKey.trim()) || '__default__';
@@ -111,8 +141,15 @@ export default function WebRTCPlayer({ matchId, cameraKey, label }: { matchId: s
   async function toggleFullscreen() {
     if (!rootRef.current) return;
     try {
-      if (!document.fullscreenElement) await rootRef.current.requestFullscreen();
-      else await document.exitFullscreen();
+      if (!document.fullscreenElement) {
+        await rootRef.current.requestFullscreen();
+        // Android Chrome pe landscape lock — iOS/desktop me best-effort
+        const so = screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void }) | undefined;
+        try { await so?.lock?.('landscape'); } catch { /* unsupported */ }
+      } else {
+        try { (screen.orientation as ({ unlock?: () => void }) | undefined)?.unlock?.(); } catch { /* unsupported */ }
+        await document.exitFullscreen();
+      }
     } catch { /* denied — ignore */ }
   }
 
@@ -182,6 +219,8 @@ export default function WebRTCPlayer({ matchId, cameraKey, label }: { matchId: s
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
           socket.emit('webrtc:signal', { matchId, to: from, kind: 'answer', payload: pc.localDescription });
+          // naya peer = selected quality bhejo (publisher reconnect bhi cover)
+          sendQuality();
         } else if (kind === 'ice' && payload) {
           await pc.addIceCandidate(new RTCIceCandidate(payload)).catch(() => {});
         }
@@ -313,12 +352,27 @@ export default function WebRTCPlayer({ matchId, cameraKey, label }: { matchId: s
                 )}
               </div>
               <div className="flex items-center gap-1 sm:gap-2">
-                <span
-                  className="hidden sm:block px-2.5 py-1.5 rounded-lg bg-white/10 text-white text-xs font-bold flex-shrink-0"
-                  title="Adaptive quality — WebRTC network speed ke hisaab se apne aap adjust hoti hai"
-                >
-                  AUTO
-                </span>
+                {/* quality menu — viewer ki pasand publisher ke per-viewer sender pe */}
+                <div className="relative hidden sm:block flex-shrink-0">
+                  <button
+                    onClick={() => setShowQuality((v) => !v)}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors"
+                    title="Stream quality"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                    {WEBRTC_QUALITY_LABELS[quality]}
+                  </button>
+                  {showQuality && (
+                    <div className="absolute bottom-10 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-xl overflow-hidden shadow-2xl w-28">
+                      {WEBRTC_QUALITIES.map((q) => (
+                        <button key={q} onClick={() => setQuality(q)}
+                          className={`w-full px-4 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}>
+                          {WEBRTC_QUALITY_LABELS[q]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 {typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && (
                   <button
                     onClick={togglePiP}
@@ -330,7 +384,16 @@ export default function WebRTCPlayer({ matchId, cameraKey, label }: { matchId: s
                 )}
                 <button
                   onClick={toggleFullscreen}
-                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors flex-shrink-0"
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors flex-shrink-0 sm:hidden"
+                  title="Landscape mein dekho"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
+                    <path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                  </svg>
+                </button>
+                <button
+                  onClick={toggleFullscreen}
+                  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 hidden sm:flex items-center justify-center transition-colors flex-shrink-0"
                   title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                 >
                   {isFullscreen ? (
