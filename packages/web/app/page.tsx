@@ -1,19 +1,22 @@
 'use client';
+/* The landing page. The pitch: turn a gully match into a broadcast with
+   nothing but the phones already at the ground. The hero is the one
+   orchestrated moment on this page — everything below it stays quiet. */
 import Link from 'next/link';
 import { useState } from 'react';
 import { Wordmark, Icon, type IconName } from '@/components/Icon';
 import { Photo, type PhotoKey } from '@/components/Photo';
-import { Reveal, useInView } from '@/components/Reveal';
+import { Reveal } from '@/components/Reveal';
 import DemoScoreboard from '@/components/DemoScoreboard';
-import { anim, useCountUp } from '@/lib/motion';
+import { anim } from '@/lib/motion';
 
 /* ------------------------------------------------------------------ data */
 
-/* the demo viewfinder's cameras — real ground footage, three angles */
+/* the demo feed's cameras — real ground footage, cut between live */
 const CAMS = [
-  { photo: 'batGully', label: 'MAIN' },
-  { photo: 'batCrowd', label: 'STRIKER' },
-  { photo: 'batWide', label: 'BOUNDARY' },
+  { photo: 'batGully' as PhotoKey, label: 'MAIN' },
+  { photo: 'batCrowd' as PhotoKey, label: 'STRIKER' },
+  { photo: 'batWide' as PhotoKey, label: 'BOUNDARY' },
 ];
 
 const TICKER = [
@@ -21,16 +24,30 @@ const TICKER = [
   'Highlight reels', 'Turf booking', 'Free 24-hour pass',
 ];
 
-const FEATURES: { icon: IconName; title: string; text: string }[] = [
-  { icon: 'activity', title: 'Ball-by-ball scores', text: 'Every run, wicket and over from your local ground — updated live, no refresh, no waiting.' },
-  { icon: 'camera', title: 'Multi-camera streams', text: 'Two phones behind the boundary become a broadcast. Switch angles as the match turns.' },
-  { icon: 'users', title: 'Live chat with the gully', text: 'Sledge, celebrate and settle debates with everyone watching the same ball.' },
+/* the channel guide — one row per product surface, the right column plays
+   back the real UI artifact so the feature is shown, not claimed */
+const FEATURES: {
+  icon: IconName; title: string; text: string;
+  tag: 'balls' | 'cams' | 'gallery';
+}[] = [
+  {
+    icon: 'activity', title: 'Ball-by-ball scores', tag: 'balls',
+    text: 'Runs, wickets and overs land after every ball. No refresh, no waiting, no one texting the score to the group.',
+  },
+  {
+    icon: 'camera', title: 'Your phones become cameras', tag: 'cams',
+    text: 'A phone behind the boundary is a camera feed. Add as many as you hold, and cut between them as the match turns.',
+  },
+  {
+    icon: 'users', title: 'Live chat with the gully', tag: 'gallery',
+    text: 'Sledge, celebrate and settle the debate with everyone watching the same ball.',
+  },
 ];
 
 const STEPS = [
   { n: '01', title: 'The ground sets up', text: 'An organiser creates the match and points a phone at the pitch. No hardware, no crew.' },
-  { n: '02', title: 'The match goes live', text: 'Scores stream ball-by-ball and cameras switch like a real broadcast — 2 seconds behind reality.' },
-  { n: '03', title: 'You watch, free', text: 'Every match is free for your first 24 hours. One sign-in unlocks it all after that.' },
+  { n: '02', title: 'The match goes live', text: 'Scores, cameras and chat run like a real broadcast, roughly two seconds behind reality.' },
+  { n: '03', title: 'You watch, free', text: 'Every match is free for your first 24 hours. One sign-in unlocks everything after that.' },
 ];
 
 const HIGHLIGHTS: { photo: PhotoKey; type: string; over: string; label: string; dur: string }[] = [
@@ -40,43 +57,87 @@ const HIGHLIGHTS: { photo: PhotoKey; type: string; over: string; label: string; 
   { photo: 'batDrive', type: '6', over: '13.2 overs', label: 'Six, straight', dur: '0:04' },
 ];
 
+/* a match-day gallery, tiny and honest about being a demo */
+const GALLERY = [
+  { me: false, name: 'Sameer', text: 'who has the stream link' },
+  { me: false, name: 'Niraj', text: 'cover drive pe rockstar aaj' },
+  { me: true, name: 'You', text: 'wide hai wide, dekh' },
+  { me: false, name: 'Aftab', text: 'boundary camera chalu karo' },
+  { me: false, name: 'Piyush', text: 'reel save ki, uncle ko bheja' },
+];
+
 const FAQS = [
-  { q: 'What do I get free?', a: 'Everything, for your first 24 hours — live streams, ball-by-ball scores, chat and highlights. No card, no commitment.' },
-  { q: 'When do I need to sign in?', a: 'After your free day. One sign-in and the app is yours permanently — there is no payment wall.' },
+  { q: 'What do I get free?', a: 'Everything, for your first 24 hours. Live streams, ball-by-ball scores, chat and highlights. No card, no commitment.' },
+  { q: 'When do I need to sign in?', a: 'After your free day. One sign-in and the app is yours permanently. There is no payment wall.' },
   { q: 'How do streams reach me?', a: 'Organisers at the ground stream straight from phones over HLS. If the ground is offline, the score still ticks ball-by-ball.' },
-  { q: 'Can I book a turf here too?', a: 'Yes — nearby turfs with floodlights, parking and nets are listed with prices and directions.' },
+  { q: 'Can I book a turf here too?', a: 'Yes. Nearby turfs with floodlights, parking and nets are listed with prices and directions.' },
 ];
 
 /* ------------------------------------------------------------------ bits */
 
-function Stat({ val, label, delay }: { val: string; label: string; delay: number }) {
-  const { ref, inView } = useInView<HTMLDivElement>(0.4);
-  const shown = useCountUp(val, 1100, inView);
+/* the scorer's vocabulary as ball chips */
+function BallChips() {
   return (
-    <div ref={ref} className="text-center opacity-0 animate-fade-in" style={anim(delay)}>
-      <p className="gc-score text-[38px] sm:text-[46px]" style={{ color: 'var(--gc-text)' }}>{shown}</p>
-      <p className="text-[11.5px] uppercase tracking-[.12em] text-[var(--gc-text-3)] mt-1">{label}</p>
-    </div>
+    <span className="flex items-center gap-1" aria-hidden="true">
+      {[
+        { label: '1', cls: 'run' },
+        { label: '4', cls: '4' },
+        { label: '6', cls: '6' },
+      ].map((b) => (
+        <i key={b.cls} className={`gc-ball gc-ball--${b.cls} gc-ball--sm`}>{b.label}</i>
+      ))}
+    </span>
   );
 }
 
-function SectionHead({ id, kicker, title, sub }: {
-  id?: string; kicker?: string; title: string; sub?: string;
-}) {
+/* camera slots, the feed's channel strip */
+function CamPills() {
   return (
-    <Reveal className="flex flex-col gap-2 mb-8 scroll-mt-20" >
-      <div id={id} className="scroll-mt-20">
-        {kicker && (
-          <p className="text-[11px] font-bold uppercase tracking-[.18em] text-[var(--gc-text-3)] mb-2">{kicker}</p>
-        )}
-        <h2 className="gc-h1" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>{title}</h2>
-        {sub && <p className="text-[14.5px] text-[var(--gc-text-2)] max-w-[54ch] mt-2">{sub}</p>}
-      </div>
-    </Reveal>
+    <span className="flex items-center gap-1" aria-hidden="true">
+      {['C1', 'C2', 'C3'].map((l, i) => (
+        <i
+          key={i}
+          className="h-[22px] px-2 inline-flex items-center rounded-[6px] text-[9.5px] font-bold tracking-[.08em] border"
+          style={
+            i === 0
+              ? { background: 'var(--gc-text)', color: 'var(--gc-bg)', borderColor: 'transparent' }
+              : { background: 'var(--gc-raised)', color: 'var(--gc-text-2)', borderColor: 'var(--gc-border)' }
+          }
+        >
+          {l}
+        </i>
+      ))}
+    </span>
   );
 }
 
-/* ---------------------------------------------------------------- landing */
+/* two borrowed faces, the gallery's cohort */
+function FaceRings() {
+  return (
+    <span className="flex items-center" aria-hidden="true">
+      {[0, 1].map((i) => (
+        <span
+          key={i}
+          className={`${i === 1 ? '-ml-2.5' : ''} w-8 h-8 grid place-items-center rounded-full border-2 font-anton text-[11px] tracking-[.02em]`}
+          style={{
+            background: i === 0 ? 'var(--gc-green-tint)' : 'var(--gc-ochre-tint)',
+            color: i === 0 ? 'var(--gc-green-ink)' : 'var(--gc-ochre-ink)',
+            borderColor: i === 0 ? 'var(--gc-green)' : 'var(--gc-ochre)',
+            zIndex: 1 - i,
+          }}
+        >
+          {i === 0 ? 'S' : 'A'}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function FeatureTag({ tag }: { tag: 'balls' | 'cams' | 'gallery' }) {
+  if (tag === 'balls') return <BallChips />;
+  if (tag === 'cams') return <CamPills />;
+  return <FaceRings />;
+}
 
 export default function Landing() {
   const [cam, setCam] = useState(0);
@@ -94,7 +155,7 @@ export default function Landing() {
             <a href="#faq" className="hover:text-[var(--gc-text)] transition-colors">FAQ</a>
           </nav>
           <span className="grow" />
-          <Link href="/login" className="text-[13.5px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors">
+          <Link href="/login" className="text-[13.5px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors min-h-[44px] leading-[44px] hidden sm:block">
             Sign in
           </Link>
           <Link
@@ -107,9 +168,8 @@ export default function Landing() {
         </div>
       </header>
 
-      {/* ── hero ── */}
+      {/* ── hero: the one orchestrated entrance on the page ── */}
       <section className="relative mx-auto max-w-[1180px] px-4 sm:px-5 pt-12 pb-16 grid lg:grid-cols-[1.02fr_0.98fr] gap-12 lg:gap-6 items-center">
-        {/* giant outlined wordmark behind everything — flat, typographic */}
         <span
           aria-hidden="true"
           className="gc-outline gc-score pointer-events-none select-none absolute -top-2 left-1/2 -translate-x-1/2 whitespace-nowrap"
@@ -121,7 +181,7 @@ export default function Landing() {
         <div className="relative lg:z-10 flex flex-col gap-6">
           <span className="gc-badge gc-badge--live w-fit opacity-0 animate-float-up" style={anim(0)}>
             <i className="gc-live-dot" />
-            Free 24-hour pass &middot; no card needed
+            Free 24-hour pass, no card needed
           </span>
 
           <h1
@@ -136,30 +196,30 @@ export default function Landing() {
           </h1>
 
           <p className="text-[16px] leading-relaxed text-[var(--gc-text-2)] max-w-[46ch] opacity-0 animate-float-up" style={anim(140)}>
-            Local cricket, streamed like the big league — ball-by-ball scores,
-            multi-camera video and live chat, straight from the ground near you.
+            Local cricket, streamed like the big league. Ball-by-ball scores,
+            cameras from every phone at the ground, and live chat from the gully.
           </p>
 
           <div className="flex flex-wrap gap-3 opacity-0 animate-float-up" style={anim(210)}>
-            <Link href="/login" className="gc-btn gc-btn--primary group" style={{ minHeight: 52, padding: '0 24px', fontSize: 16.5 }}>
+            <Link href="/login" className="gc-btn gc-btn--primary group" style={{ minHeight: 52, padding: '0 22px', fontSize: 16.5 }}>
               <span>Start free pass</span>
               <span className="inline-flex transition-transform duration-200 ease-out group-hover:translate-x-1">
                 <Icon name="arrowR" size={18} strokeWidth={2.5} />
               </span>
             </Link>
-            <Link href="/home" className="gc-btn gc-btn--secondary" style={{ minHeight: 52, padding: '0 24px', fontSize: 16.5 }}>
+            <Link href="/home" className="gc-btn gc-btn--secondary" style={{ minHeight: 52, padding: '0 22px', fontSize: 16.5 }}>
               <Icon name="play" size={16} />
-              Explore the feed
+              Watch a match
             </Link>
           </div>
 
-          <p className="text-[12.5px] text-[var(--gc-text-3)] opacity-0 animate-fade-in" style={anim(280)}>
+          <p className="text-[12.5px] text-[var(--gc-text-3)] opacity-0 animate-fade-in" style={anim(270)}>
             No card. No spam. One sign-in after your free day.
           </p>
         </div>
 
-        {/* the product in motion — a live feed frame over real ground footage */}
-        <div className="relative opacity-0 animate-float-up" style={anim(160)}>
+        {/* the feed frame — lights up last, like a broadcast cutting to air */}
+        <div className="relative opacity-0 animate-float-up" style={anim(320)}>
           <div className="gc-card relative overflow-hidden">
 
             {/* viewfinder brackets — fixed to the frame, the feed cuts beneath */}
@@ -170,21 +230,19 @@ export default function Landing() {
               <i className="absolute right-0 bottom-0 w-4 h-4 border-r-2 border-b-2 border-[rgba(243,236,224,.5)]" />
             </span>
 
-            {/* one camera cut = one keyed remount, so the fade reads like a broadcast cut */}
+            {/* one camera switch = one keyed mount, so the fade reads as a cut */}
             <div key={cam} className="animate-fade-in relative">
               <Photo
                 photo={CAMS[cam].photo}
-                alt={`Gully cricket live — ${CAMS[cam].label.toLowerCase()} camera`}
+                alt={`Gully cricket from the ${CAMS[cam].label.toLowerCase()} camera`}
                 w={1280} h={880} ratio="16/11" scrim="soft" lazy={false}
               />
 
-              {/* REC — burned into the feed */}
-              <span className="absolute left-4 top-4 z-10 flex items-center gap-1.5 h-6 px-2 rounded-[6px] bg-[rgba(21,18,16,.72)] border border-[rgba(243,236,224,.25)]">
+              <span className="absolute left-4 top-4 z-10 flex items-center gap-1.5 h-6 px-2 rounded-[6px] bg-[rgba(21,18,16,.72)] border border-[rgba(243,236,224,.25)] animate-score-pill">
                 <i className="gc-live-dot" style={{ width: 6, height: 6 }} />
                 <span className="text-[10px] font-bold tracking-[.14em] text-[#f3ece0]">REC</span>
               </span>
 
-              {/* camera switcher — cuts between real angles */}
               <span className="absolute right-4 top-4 z-10 flex gap-1.5">
                 {CAMS.map((c, i) => (
                   <button
@@ -202,13 +260,14 @@ export default function Landing() {
                   </button>
                 ))}
               </span>
-
-              <DemoScoreboard />
             </div>
+
+            {/* the score bug lives outside the cut, so the over keeps ticking */}
+            <div className="animate-fade-in" style={anim(620)}><DemoScoreboard /></div>
           </div>
 
           <span className="absolute -bottom-3 left-5 gc-badge gc-badge--ghost bg-[var(--gc-surface)]">
-            <Icon name="eye" size={12} />Demo &middot; stream starts when the ground does
+            <Icon name="eye" size={12} />Demo, goes live when the ground does
           </span>
         </div>
       </section>
@@ -244,45 +303,54 @@ export default function Landing() {
         <Reveal delay={120}>
           <p className="text-[14.5px] text-[var(--gc-text-2)] max-w-[52ch] mx-auto mt-5">
             Gullycast gives your neighbourhood ground the same scoreboard, cameras
-            and commentary desk the big stadiums get — for the price of a phone you already own.
+            and commentary desk a big stadium gets, for the price of a phone you already own.
           </p>
         </Reveal>
       </section>
 
-      {/* ── features ── */}
-      <section className="mx-auto max-w-[1180px] px-4 sm:px-5 pb-16">
-        <SectionHead
-          id="features"
-          kicker="What you get"
-          title="Everything a match needs"
-          sub="Built for the way gully cricket actually happens — one phone, one ground, everyone watching."
-        />
-        <div className="grid gap-4 md:grid-cols-3">
+      {/* ── the channel guide: what the product actually hands you ── */}
+      <section id="features" className="mx-auto max-w-[1180px] px-4 sm:px-5 pb-16 scroll-mt-16">
+        <Reveal>
+          <div className="flex items-baseline justify-between gap-3 mb-8">
+            <h2 className="gc-h1" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>Everything a match needs</h2>
+            <Link href="/home" className="gc-section-action hidden sm:inline-flex">See it live<Icon name="chevR" size={15} /></Link>
+          </div>
+        </Reveal>
+        <div className="flex flex-col">
           {FEATURES.map((f, i) => (
-            <Reveal key={f.title} delay={i * 90}>
-              <article className="gc-card p-5 h-full flex flex-col gap-3 transition-colors hover:border-[var(--gc-border-strong)] group">
-                <span className="w-11 h-11 grid place-items-center rounded-[10px] bg-[var(--gc-brand-tint)] border border-[var(--gc-brand)] text-[var(--gc-live-ink)] transition-transform duration-200 group-hover:-translate-y-0.5">
+            <Reveal key={f.tag} delay={i * 90}>
+              <div className="grid grid-cols-[44px_1fr] sm:grid-cols-[44px_1fr_auto] items-center gap-x-5 border-b border-[var(--gc-border)] py-5">
+                <span
+                  className="w-11 h-11 grid place-items-center rounded-full border sm:justify-self-start justify-self-stretch bg-[var(--gc-live-tint)] border-[var(--gc-border-strong)] text-[var(--gc-live-ink)]"
+                >
                   <Icon name={f.icon} size={20} />
                 </span>
-                <h3 className="gc-h3">{f.title}</h3>
-                <p className="text-[13.5px] leading-relaxed text-[var(--gc-text-2)]">{f.text}</p>
-              </article>
+                <div className="flex flex-col gap-1 min-w-0">
+                  <h3 className="gc-h2">{f.title}</h3>
+                  <p className="text-[13.5px] leading-relaxed text-[var(--gc-text-2)] max-w-[62ch]">{f.text}</p>
+                </div>
+                <span className="hidden sm:grid place-items-center px-2">
+                  <FeatureTag tag={f.tag} />
+                </span>
+              </div>
             </Reveal>
           ))}
         </div>
       </section>
 
-      {/* ── how it works ── */}
-      <section className="border-y border-[var(--gc-border)] bg-[var(--gc-surface)]">
+      {/* ── rundown sheet: setup to broadcast in three real steps ── */}
+      <section id="how" className="border-y border-[var(--gc-border)] bg-[var(--gc-surface)] scroll-mt-14">
         <div className="mx-auto max-w-[1180px] px-4 sm:px-5 py-16">
-          <SectionHead id="how" kicker="How it works" title="From the pitch to your screen" />
-          <div className="grid gap-10 md:grid-cols-3">
+          <Reveal>
+            <h2 className="gc-h1 mb-10" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>From the pitch to your screen</h2>
+          </Reveal>
+          <div className="flex flex-col">
             {STEPS.map((s, i) => (
               <Reveal key={s.n} delay={i * 110}>
-                <div className="flex flex-col gap-3 relative">
-                  <span className="gc-score text-[52px] leading-none text-[var(--gc-ochre-ink)]">{s.n}</span>
-                  <h3 className="gc-h3">{s.title}</h3>
-                  <p className="text-[13.5px] leading-relaxed text-[var(--gc-text-2)]">{s.text}</p>
+                <div className="grid sm:grid-cols-[86px_240px_1fr] items-start gap-x-8 gap-y-1 border-b border-[var(--gc-border)] py-7 last:border-b-0">
+                  <span className="gc-score text-[44px] leading-none text-[var(--gc-ochre-ink)]">{s.n}</span>
+                  <h3 className="gc-h3 pt-2">{s.title}</h3>
+                  <p className="text-[13.5px] leading-relaxed text-[var(--gc-text-2)] max-w-[58ch] pt-2.5">{s.text}</p>
                 </div>
               </Reveal>
             ))}
@@ -290,21 +358,22 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* ── highlights preview ── */}
+      {/* ── reels: the product cuts every match, watch them here ── */}
       <section className="mx-auto max-w-[1180px] px-4 sm:px-5 py-16">
-        <SectionHead
-          kicker="Reels"
-          title="Highlights worth replaying"
-          sub="Every match cuts its own reel — fours, sixes and wickets, clipped and ready before the stumps are pulled."
-        />
+        <Reveal>
+          <div className="flex items-baseline justify-between gap-3 mb-8">
+            <h2 className="gc-h1" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>Highlights worth replaying</h2>
+            <Link href="/home" className="gc-section-action hidden sm:inline-flex">Open the feed<Icon name="chevR" size={15} /></Link>
+          </div>
+        </Reveal>
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {HIGHLIGHTS.map((h, i) => (
-            <Reveal key={h.over + h.type} delay={i * 80}>
-              <article className="gc-card overflow-hidden group">
+            <Reveal key={h.over + h.type} delay={i * 70}>
+              <article className={`gc-card overflow-hidden ${i === 0 ? 'sm:col-span-2' : ''}`}>
                 <div className="relative">
-                  <Photo photo={h.photo} w={420} ratio="16/9" scrim="soft" />
+                  <Photo photo={h.photo} w={i === 0 ? 900 : 480} ratio="16/9" scrim="soft" />
                   <span className="absolute inset-0 grid place-items-center">
-                    <span className="w-9 h-9 rounded-full grid place-items-center bg-[rgba(21,18,16,.74)] border border-[rgba(243,236,224,.3)] text-[#f3ece0] transition-transform group-hover:scale-105">
+                    <span className="opacity-90 group-hover:opacity-100 w-9 h-9 rounded-full grid place-items-center bg-[rgba(21,18,16,.74)] border border-[rgba(243,236,224,.3)] text-[#f3ece0] transition-transform">
                       <Icon name="play" size={16} />
                     </span>
                   </span>
@@ -322,16 +391,40 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* ── stats band ── */}
+      {/* ── the gallery tray: chat, wearing the product's own bubbles ── */}
       <section className="border-y border-[var(--gc-border)] bg-[var(--gc-surface)]">
-        <div className="mx-auto max-w-[1180px] px-4 sm:px-5 py-14 grid grid-cols-3 gap-6">
-          <Stat val="50K+" label="Viewers" delay={0} />
-          <Stat val="200+" label="Matches" delay={90} />
-          <Stat val="4K" label="Quality" delay={180} />
+        <div className="mx-auto max-w-[1180px] px-4 sm:px-5 py-16 grid lg:grid-cols-[1fr_0.9fr] gap-10 items-center">
+          <Reveal>
+            <h2 className="gc-h1" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>The gully watches together</h2>
+            <p className="text-[14.5px] text-[var(--gc-text-2)] max-w-[50ch] mt-4">
+              Every match carries its own gallery. Talk while the ball is still in the air:
+              one thread for the sixes, the wide calls and the umpire's life choices.
+            </p>
+          </Reveal>
+          <Reveal delay={140}>
+            <div className="gc-card p-5 flex flex-col gap-2.5 max-w-[520px] lg:ml-auto w-full">
+              {GALLERY.map((m, i) => (
+                <Reveal key={i} delay={200 + i * 90}>
+                  <div className="flex flex-col gap-0.5">
+                    <span className="text-[11px] font-semibold px-1 text-[var(--gc-text-3)]">{m.name}</span>
+                    <div
+                      className={`px-3 py-2 text-[14px] leading-[1.4] border w-fit max-w-full ${
+                        m.me
+                          ? 'self-end bg-[var(--gc-brand-press)] text-[#fff8f2] border-[var(--gc-brand-press)] rounded-[12px] rounded-tr-[4px]'
+                          : 'bg-[var(--gc-raised)] text-[var(--gc-text)] border-[var(--gc-border)] rounded-[12px] rounded-tl-[4px]'
+                      }`}
+                    >
+                      {m.text}
+                    </div>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+          </Reveal>
         </div>
       </section>
 
-      {/* ── organisers ── */}
+      {/* ── organisers: the desk behind the broadcast ── */}
       <section className="mx-auto max-w-[1180px] px-4 sm:px-5 py-16">
         <Reveal>
           <article className="gc-card overflow-hidden grid lg:grid-cols-[1fr_0.9fr]">
@@ -341,7 +434,7 @@ export default function Landing() {
                 Run the show.<br /><span className="gc-chalk">Every ball.</span>
               </h2>
               <p className="text-[14px] text-[var(--gc-text-2)] max-w-[44ch]">
-                One desk for the whole match day — schedule, cameras, score console and ad slots.
+                One desk for the whole match day: schedule, cameras, score console and ad slots.
               </p>
               <Link
                 href="/login"
@@ -356,17 +449,15 @@ export default function Landing() {
               </Link>
             </div>
             <div className="border-t lg:border-t-0 lg:border-l border-[var(--gc-border)] bg-[var(--gc-sunken)] p-6 sm:p-9 flex flex-col justify-center gap-3.5">
-              {['Create & schedule matches', 'Run multi-camera streams', 'Control live scores', 'Manage advertisements'].map((f, i) => (
-                <Reveal key={f} delay={120 + i * 70}>
-                  <div className="flex items-center gap-3">
-                    <span className="w-[22px] h-[22px] grid place-items-center rounded-full border shrink-0 bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]">
-                      <svg className="gc-draw" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" style={{ animationDelay: `${200 + i * 90}ms` }}>
-                        <path d="M2 6.2 5 9l5-6" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    </span>
-                    <span className="text-[14px] text-[var(--gc-text-2)]">{f}</span>
-                  </div>
-                </Reveal>
+              {['Create and schedule matches', 'Run multi-camera streams', 'Control live scores', 'Manage advertisements'].map((f, i) => (
+                <div key={f} className="flex items-center gap-3">
+                  <span className="w-[22px] h-[22px] grid place-items-center rounded-full border shrink-0 bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]">
+                    <svg className="gc-draw" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" style={{ animationDelay: `${180 + i * 90}ms` }}>
+                      <path d="M2 6.2 5 9l5-6" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="text-[14px] text-[var(--gc-text-2)]">{f}</span>
+                </div>
               ))}
             </div>
           </article>
@@ -374,22 +465,22 @@ export default function Landing() {
       </section>
 
       {/* ── FAQ ── */}
-      <section className="mx-auto max-w-[760px] px-4 sm:px-5 pb-16">
-        <SectionHead id="faq" kicker="FAQ" title="Questions, answered" />
+      <section id="faq" className="mx-auto max-w-[760px] px-4 sm:px-5 pb-16 scroll-mt-16">
+        <Reveal>
+          <h2 className="gc-h1 mb-8" style={{ fontSize: 'clamp(28px, 3.4vw, 42px)' }}>Questions, answered</h2>
+        </Reveal>
         <div className="flex flex-col gap-3">
-          {FAQS.map((f, i) => (
-            <Reveal key={f.q} delay={i * 70}>
-              <details className="gc-card group">
-                <summary className="flex items-center justify-between gap-3 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
-                  <span className="text-[14.5px] font-semibold">{f.q}</span>
-                  <Icon
-                    name="chevD" size={16}
-                    className="shrink-0 text-[var(--gc-text-3)] transition-transform duration-200 group-open:rotate-180"
-                  />
-                </summary>
-                <p className="px-4 pb-4 text-[13.5px] leading-relaxed text-[var(--gc-text-2)]">{f.a}</p>
-              </details>
-            </Reveal>
+          {FAQS.map((f) => (
+            <details key={f.q} className="gc-card group">
+              <summary className="flex items-center justify-between gap-3 p-4 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                <span className="text-[14.5px] font-semibold">{f.q}</span>
+                <Icon
+                  name="chevD" size={16}
+                  className="shrink-0 text-[var(--gc-text-3)] transition-transform duration-200 group-open:rotate-180"
+                />
+              </summary>
+              <p className="px-4 pb-4 text-[13.5px] leading-relaxed text-[var(--gc-text-2)]">{f.a}</p>
+            </details>
           ))}
         </div>
       </section>
@@ -410,16 +501,16 @@ export default function Landing() {
               Made for the ground,<br />not the boardroom.
             </h2>
             <p className="text-[14.5px] text-[var(--gc-text-2)] max-w-[46ch]">
-              Start your free pass today. If the cricket is good, you will stay — that is the whole business model.
+              Start your free pass today. If the cricket is good, you will stay, and that is the whole business model.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
-              <Link href="/login" className="gc-btn gc-btn--primary group" style={{ minHeight: 52, padding: '0 24px', fontSize: 16.5 }}>
+              <Link href="/login" className="gc-btn gc-btn--primary group" style={{ minHeight: 52, padding: '0 22px', fontSize: 16.5 }}>
                 <span>Start free pass</span>
                 <span className="inline-flex transition-transform duration-200 ease-out group-hover:translate-x-1">
                   <Icon name="arrowR" size={18} strokeWidth={2.5} />
                 </span>
               </Link>
-              <Link href="/home" className="gc-btn gc-btn--ghost" style={{ minHeight: 52, padding: '0 24px', fontSize: 16.5 }}>
+              <Link href="/home" className="gc-btn gc-btn--ghost" style={{ minHeight: 52, padding: '0 22px', fontSize: 16.5 }}>
                 Browse first
               </Link>
             </div>
@@ -440,7 +531,7 @@ export default function Landing() {
           <div className="w-full flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-[var(--gc-border)]">
             <Wordmark size="sm" />
             <p className="text-[12px] text-[var(--gc-text-3)] text-center">
-              Your local cricket, your own broadcast. &copy; 2025 Gullycast.
+              Your local cricket, your own broadcast. &copy; 2026 Gullycast.
             </p>
             <div className="flex items-center gap-4 text-[12px] text-[var(--gc-text-3)]">
               <span className="hover:text-[var(--gc-text-2)] cursor-pointer transition-colors">Terms</span>
