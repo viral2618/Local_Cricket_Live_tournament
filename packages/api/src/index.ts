@@ -239,13 +239,19 @@ const challengeHistory: ChallengeMsg[] = [];
 
 export interface Highlight {
   id: string;
-  type: '4' | '6' | 'W';
+  type: '4' | '6' | 'W' | 'NB' | 'WD';
   label: string;
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
+  /** WebRTC highlight clip ka public URL (Supabase storage highlight-clips bucket) */
+  clipUrl?: string;
   created_at: string;
 }
+
+// WebRTC highlight clips — highlight mark hone par chosen publisher apnea local
+// stream se itna time record karke Supabase storage pe upload karta hai.
+const HIGHLIGHT_CLIP_MS = 12_000;
 
 export interface MatchSummary {
   matchId: string;
@@ -687,12 +693,35 @@ io.on('connection', (socket) => {
     const saved: Highlight = data ? {
       id: data.id, type: data.type, label: data.label,
       ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
-      batter: data.batter, created_at: data.created_at,
+      batter: data.batter, clipUrl: data.clip_url || '', created_at: data.created_at,
     } : { ...highlight };
     const list = getHighlights(matchId);
     list.push(saved);
     if (list.length > 100) list.shift();
     io.to(`match:${matchId}`).emit('highlight:list', list);
+
+    // Highlight clip trigger — is match ke live WebRTC publishers ko bhejo.
+    // Sab cameras record karte to bandwidth pe is 10 tbx cams ka dump aata,
+    // isliye ek deterministic camera pick: alphabetically pehli live camera.
+    // (koi publisher live nahi → koi clip trigger nahi, YT backfill path theek)
+    const livePubKeys = [...webrtcPublishers.keys()]
+      .filter((k) => k.startsWith(`${matchId}|`))
+      .sort();
+    if (livePubKeys.length > 0) {
+      const chosenKey = livePubKeys[0];
+      const chosenCam = chosenKey.split('|')[1];
+      const chosenPub = webrtcPublishers.get(chosenKey)!;
+      io.to(chosenPub).emit('highlight:clip:trigger', {
+        matchId,
+        highlightId: saved.id,
+        cameraKey: chosenCam,
+        type: highlight.type,
+        label: saved.label,
+        batter: saved.batter,
+        durationMs: HIGHLIGHT_CLIP_MS,
+      });
+      console.log(`[HLIP] clip trigger matchId=${slog(matchId)} highlight=${saved.id} cam=${slog(chosenCam)}`);
+    }
   });
 
   // Admin — edit a saved highlight (fix seconds / backfill videoId / relabel)
@@ -715,13 +744,13 @@ io.on('connection', (socket) => {
     await supabase.from('highlights').update(updates).eq('id', id).eq('match_id', matchId);
     const { data } = await supabase
       .from('highlights')
-      .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
+      .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
     const list: Highlight[] = (data || []).map((h: any) => ({
       id: h.id, type: h.type, label: h.label,
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-      batter: h.batter, created_at: h.created_at,
+      batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
     }));
     matchHighlights.set(matchId, list);
     io.to(`match:${matchId}`).emit('highlight:list', list);
@@ -748,13 +777,13 @@ io.on('connection', (socket) => {
     // Always fetch from DB — ensures fresh data after score:reset
     const { data } = await supabase
       .from('highlights')
-      .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
+      .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
     const dbHighlights: Highlight[] = (data || []).map((h: any) => ({
       id: h.id, type: h.type, label: h.label,
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-      batter: h.batter, created_at: h.created_at,
+      batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
     }));
     // Always sync in-memory with DB — prevents stale cache after reset
     matchHighlights.set(matchId, dbHighlights);
@@ -839,14 +868,14 @@ io.on('connection', (socket) => {
     if (currentHighlights.length === 0) {
       const { data } = await supabase
         .from('highlights')
-        .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
+        .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
         .eq('match_id', matchId)
         .order('created_at', { ascending: true });
       if (data && data.length > 0) {
         currentHighlights = data.map((h: any) => ({
           id: h.id, type: h.type, label: h.label,
           ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-          batter: h.batter, created_at: h.created_at,
+          batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
         }));
       }
     }

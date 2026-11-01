@@ -13,11 +13,12 @@ import Watermark from '@/components/Watermark';
 interface Match { id: string; title: string; venue: string; status: string; }
 interface Highlight {
   id: string;
-  type: '4' | '6' | 'W';
+  type: '4' | '6' | 'W' | 'NB' | 'WD';
   label: string;
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
+  clipUrl?: string;
   created_at: string;
 }
 

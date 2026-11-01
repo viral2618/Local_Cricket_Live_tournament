@@ -109,8 +109,8 @@ export interface BallOutcome {
   matchOver: boolean;
   /** agli ball free hit hogi — sirf Box Cricket */
   freeHitNext: boolean;
-  /** highlight-worthy ball ('4' | '6' | 'W' ya undefined) */
-  highlight?: '4' | '6' | 'W';
+  /** highlight-worthy ball ('4' | '6' | 'W' | 'NB' (koi variant) | 'WD' ya undefined) */
+  highlight?: '4' | '6' | 'W' | 'NB' | 'WD';
 }
 
 export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts): BallOutcome {
@@ -177,8 +177,12 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
     updated.lastWicket = `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls}b)`;
   }
 
-  // Highlight-worthy raw ball code ('4' | '6' | 'W')
-  const highlight = (ball === '4' || ball === '6' || ball === 'W') ? (ball as '4' | '6' | 'W') : undefined;
+  // Highlight-worthy raw ball code — 4/6/W + har no ball variant + wide
+  const highlight: '4' | '6' | 'W' | 'NB' | 'WD' | undefined =
+    (ball === '4' || ball === '6' || ball === 'W') ? (ball as '4' | '6' | 'W')
+    : isNoBall ? 'NB'
+    : isWide ? 'WD'
+    : undefined;
 
   // Odd run pe strike swap
   if (strikeRotate) {

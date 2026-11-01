@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
+import { useAuthStore } from '@/store/authStore';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -30,6 +31,29 @@ const ICE_SERVERS: RTCIceServer[] = (() => {
   }
   return base;
 })();
+
+/* Highlight clip capture — admin score tap (6/4/W/NB/wide) se server is
+ * camera pe `highlight:clip:trigger` bhejta hai. Publisher apnea local
+ * stream ke `durationMs` record karta hai (MediaRecorder) aur raw bytes
+ * ko /api/highlights/:matchId/:id/clip pe upload karta hai — clip ka
+ * public URL highlight row pe chala jaata hai. YT backfill abhi bhi kaam
+ * karta hai, WebRTC feed ke liye ye video source hai. */
+type ClipState = 'idle' | 'recording' | 'uploading' | 'saved' | 'failed';
+
+function pickClipMime(rec: any): string {
+  const candidates = ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4', 'video/ogg'];
+  if (typeof rec?.isTypeSupported === 'function') {
+    for (const c of candidates) if (rec.isTypeSupported(c)) return c;
+    return '';
+  }
+  return ''; // Safari-style fallback — recorder without mimeType
+}
+
+function mimeToExt(mime: string): string {
+  if (mime.startsWith('video/mp4')) return 'mp4';
+  if (mime.startsWith('video/ogg')) return 'ogg';
+  return 'webm';
+}
 
 interface Props {
   matchId: string;
@@ -49,6 +73,99 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
   const [publishing, setPublishing] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
   const [error, setError] = useState('');
+
+  // highlight clip capture state
+  const [clipState, setClipState] = useState<ClipState>('idle');
+  const [clipMsg, setClipMsg] = useState('');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const clipChunksRef = useRef<Blob[]>([]);
+  const clipBusyRef = useRef(false);
+
+  function resetClipUI() {
+    setClipState('idle');
+    setClipMsg('');
+  }
+
+  function onClipTrigger(t: { matchId: string; highlightId: string; durationMs?: number; label?: string }) {
+    if (!publishing || !t?.highlightId) return;
+    if (t.matchId !== matchId) return;
+    if (clipBusyRef.current) {
+      setClipState('failed');
+      setClipMsg('Ek clip already record ho raha hai — is highlight ka clip miss hua');
+      setTimeout(resetClipUI, 6000);
+      return;
+    }
+    const stream = localStreamRef.current;
+    const MR: any = (window as any).MediaRecorder;
+    if (!stream || !MR) {
+      setClipState('failed');
+      setClipMsg('Is browser pe clip recording support nahi — YT link backfill use karo');
+      setTimeout(resetClipUI, 6000);
+      return;
+    }
+    let mime = '';
+    try {
+      mime = pickClipMime(MR);
+      const opts: any = {};
+      if (mime) { opts.mimeType = mime; opts.videoBitsPerSecond = 2_500_000; }
+      const rec: MediaRecorder = new MR(stream, opts);
+      recorderRef.current = rec;
+      clipChunksRef.current = [];
+      const actualMime = rec.mimeType || mime || 'video/webm';
+      rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) clipChunksRef.current.push(e.data); };
+      rec.onerror = () => {
+        clipBusyRef.current = false;
+        recorderRef.current = null;
+        setClipState('failed');
+        setClipMsg('Clip recording error — highlight pending (YT backfill possible)');
+        setTimeout(resetClipUI, 6000);
+      };
+      rec.onstop = async () => {
+        recorderRef.current = null;
+        clipBusyRef.current = false;
+        const blob = new Blob(clipChunksRef.current, { type: actualMime.split(';')[0] });
+        if (blob.size < 1_000) {
+          setClipState('failed');
+          setClipMsg('Clip recording khali — event repeated nahi hai, dobara try jab naya event aaye');
+          setTimeout(resetClipUI, 6000);
+          return;
+        }
+        setClipState('uploading');
+        setClipMsg('Clip upload ho raha hai…');
+        const token = inviteToken || useAuthStore.getState().token || '';
+        try {
+          const r = await fetch(
+            `${API}/api/highlights/${matchId}/${t.highlightId}/clip?ext=${mimeToExt(actualMime)}`,
+            { method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : undefined, body: blob },
+          );
+          const j: any = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || `Upload fail (${r.status})`);
+          setClipState('saved');
+          setClipMsg('✓ Clip save — match ke Highlights feed mein play/download');
+        } catch (e: any) {
+          setClipState('failed');
+          setClipMsg(`Clip upload fail: ${e?.message || e}`);
+        }
+        setTimeout(resetClipUI, 8000);
+      };
+      rec.start(1_000);
+      clipBusyRef.current = true;
+      setClipState('recording');
+      setClipMsg(`⏺ REC ${Math.round((t.durationMs || 12_000) / 1000)}s clip — ${t.label || 'highlight'}`);
+      const ms = Math.min(Math.max(t.durationMs || 12_000, 4_000), 60_000);
+      setTimeout(() => {
+        try {
+          if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+        } catch { /* already stopped */ }
+      }, ms + 300);
+    } catch (e: any) {
+      clipBusyRef.current = false;
+      recorderRef.current = null;
+      setClipState('failed');
+      setClipMsg(`Clip record nahi hua: ${e?.message || e}`);
+      setTimeout(resetClipUI, 6000);
+    }
+  }
 
   async function start() {
     setError('');
@@ -84,6 +201,13 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
     publishing && socketRef.current?.emit('webrtc:unpublish', { matchId, cameraKey });
     setPublishing(false);
     setViewerCount(0);
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+    } catch { /* already inactive */ }
+    recorderRef.current = null;
+    clipBusyRef.current = false;
+    clipChunksRef.current = [];
+    resetClipUI();
     pcsRef.current.forEach((pc) => { try { pc.close(); } catch {} });
     pcsRef.current.clear();
     localStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -179,6 +303,7 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
     socket.on('webrtc:viewer', newViewer);
     socket.on('webrtc:signal', onSignal);
     socket.on('webrtc:error', onWebRTCError);
+    socket.on('highlight:clip:trigger', onClipTrigger);
     socket.on('connect', onOnline);
     socket.on('disconnect', onOffline);
     if (socket.connected) publish();
@@ -187,6 +312,7 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       socket.off('webrtc:viewer', newViewer);
       socket.off('webrtc:signal', onSignal);
       socket.off('webrtc:error', onWebRTCError);
+      socket.off('highlight:clip:trigger', onClipTrigger);
       socket.off('connect', onOnline);
       socket.off('disconnect', onOffline);
     };
@@ -235,6 +361,17 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
             <p className="text-[var(--gc-text-3)] text-xs">Preview off — Go Live dabao</p>
           </div>
         )}
+        {clipState === 'recording' && (
+          <div className="absolute top-3 left-3 flex items-center gap-1.5 bg-black/70 border border-[var(--gc-live)]/60 rounded-full px-2.5 py-1">
+            <span className="w-2 h-2 rounded-full bg-[var(--gc-live)] animate-pulse" />
+            <span className="text-[10px] font-bold text-white tracking-wide">REC CLIP</span>
+          </div>
+        )}
+        {clipState === 'uploading' && (
+          <div className="absolute top-3 left-3 bg-black/70 border border-[var(--gc-brand)]/60 rounded-full px-2.5 py-1">
+            <span className="text-[10px] font-bold text-white tracking-wide">CLIP UPLOAD…</span>
+          </div>
+        )}
       </div>
 
       <div className="flex gap-2">
@@ -256,6 +393,9 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       </p>
 
       {error && <p className="text-[var(--gc-maroon-ink)] text-xs">{error}</p>}
+      {clipMsg && (
+        <p className={`text-xs ${clipState === 'failed' ? 'text-[var(--gc-maroon-ink)]' : 'text-[var(--gc-green-ink)]'}`}>{clipMsg}</p>
+      )}
     </div>
   );
 }
