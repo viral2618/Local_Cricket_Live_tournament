@@ -73,6 +73,8 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
   const [publishing, setPublishing] = useState(false);
   const [viewerCount, setViewerCount] = useState(0);
   const [error, setError] = useState('');
+  // false = mic track absent (denied) ya user ne mute mara
+  const [micOn, setMicOn] = useState(true);
 
   // highlight clip capture state
   const [clipState, setClipState] = useState<ClipState>('idle');
@@ -172,11 +174,17 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
     if (!matchId) return;
     if (inviteToken && !cameraKey) { setError('Invite link mein camera key missing hai'); return; }
     try {
-      // Back camera on phones, best-effort audio
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: true,
-      });
+      // Back camera on phones. Mic denied/blocked hona common hai — us case
+      // me bina audio publish karte raho (audio-only fail pura broadcast
+      // rokna nahi chahiye).
+      const video: MediaTrackConstraints = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      }
+      setMicOn(stream.getAudioTracks().length > 0);
       localStreamRef.current = stream;
       if (previewRef.current) {
         previewRef.current.srcObject = stream;
@@ -201,6 +209,7 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
     publishing && socketRef.current?.emit('webrtc:unpublish', { matchId, cameraKey });
     setPublishing(false);
     setViewerCount(0);
+    setMicOn(true);
     try {
       if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
     } catch { /* already inactive */ }
@@ -215,8 +224,14 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
     if (previewRef.current) previewRef.current.srcObject = null;
   }
 
+  function toggleMic() {
+    const tracks = localStreamRef.current?.getAudioTracks() ?? [];
+    const next = !(tracks[0]?.enabled ?? false);
+    tracks.forEach((t) => { t.enabled = next; });
+    setMicOn(next && tracks.length > 0);
+  }
+
   useEffect(() => {
-    // match switch = stop everything
     if (!publishing) {
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
@@ -375,6 +390,22 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       </div>
 
       <div className="flex gap-2">
+        {publishing && (
+          <button onClick={toggleMic}
+            title={micOn ? 'Mic mute karo' : 'Mic unmute karo'}
+            className={`shrink-0 w-11 grid place-items-center rounded-xl border transition-colors ${
+              micOn
+                ? 'bg-[var(--gc-raised)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                : 'bg-[var(--gc-maroon)] border-[var(--gc-maroon)] text-white'
+            }`}
+          >
+            {micOn ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-10"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-10"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+            )}
+          </button>
+        )}
         {!publishing ? (
           <button onClick={start} disabled={!matchId}
             className="flex-1 bg-[var(--gc-live)] disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm transition-colors">
@@ -387,6 +418,12 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
           </button>
         )}
       </div>
+
+      {publishing && !micOn && (
+        <p className="text-[var(--gc-ochre)] text-xs">
+          ⚠ Mic nahi chal raha — audio go off karo phir jab Audio ON ho jab tak viewers ko sirf video dikhega
+        </p>
+      )}
 
       <p className="text-[var(--gc-text-3)] text-[10px]">
         Mesh cap 8 viewers — usse bade audience ke liye YT feed yaad rakho. HTTPS zaroori hai camera ke liye.
