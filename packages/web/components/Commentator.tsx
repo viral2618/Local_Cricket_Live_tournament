@@ -30,6 +30,26 @@ function pseudoAmp(t: number): number {
   return gate * (0.2 + 0.62 * Math.abs(Math.sin(t * 8.7) * Math.sin(t * 3.1 + 2)));
 }
 
+/* moment badge — 6!/4!/W! caption near head, reaction ke saath pop up */
+function Burst({ label, bg, ink = '#fff' }: { label: string; bg: string; ink?: string }) {
+  return (
+    <g transform="translate(86 22)">
+      <rect x="-15" y="-11" width="34" height="22" rx="11" fill={bg} opacity="0.95" />
+      <text
+        x="2"
+        y="5.5"
+        textAnchor="middle"
+        fontSize="13"
+        fontWeight="900"
+        fill={ink}
+        style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif' }}
+      >
+        {label}
+      </text>
+    </g>
+  );
+}
+
 // Precompute a 46ms-step RMS envelope from the MP3 — no MediaElementSource,
 // so playback stays through the browser and nothing gets CORS-tainted
 async function buildEnvelope(url: string, ac: AudioContext): Promise<number[] | null> {
@@ -185,19 +205,26 @@ export default function Commentator({ visible, text, audioRef, audioSrc, charId 
             )}
             {/* Brows */}
             <g className="cmt-brow" style={{ transformBox: 'view-box', transformOrigin: '47px 45px', transition: 'transform 180ms ease' }}>
-              <rect x="43" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} />
+              <rect x="43" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} transform="rotate(-5 47.5 45)" />
             </g>
             <g className="cmt-brow" style={{ transformBox: 'view-box', transformOrigin: '64px 45px', transition: 'transform 180ms ease' }}>
-              <rect x="59" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} />
+              <rect x="59" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} transform="rotate(5 63.5 45)" />
             </g>
             {c.bindi && <circle cx="55" cy="47.4" r="1.2" fill="#8e2f4f" />}
-            {/* Eyes */}
+            {/* cheek blush — face ko zinda look */}
+            <ellipse cx="43" cy="57" rx="3" ry="1.8" fill="#d4744f" opacity="0.22" />
+            <ellipse cx="67" cy="57" rx="3" ry="1.8" fill="#d4744f" opacity="0.22" />
+            {/* Eyes — sclera ke saath wide read */}
             <g className="cmt-eyes" style={{ transformBox: 'view-box' }}>
+              <ellipse cx="47.5" cy="52" rx="3.4" ry="3.6" fill="#fff" />
+              <ellipse cx="62.5" cy="52" rx="3.4" ry="3.6" fill="#fff" />
               <circle cx="47.5" cy="52" r="2.5" fill="#221b18" />
               <circle cx="62.5" cy="52" r="2.5" fill="#221b18" />
               <circle cx="48.4" cy="51.1" r="0.8" fill="#fff" />
               <circle cx="63.4" cy="51.1" r="0.8" fill="#fff" />
             </g>
+            {/* nose */}
+            <ellipse cx="55" cy="53.4" rx="1.7" ry="2.6" fill={c.skinShade} opacity="0.55" />
             {c.glasses && (
               <g fill="rgba(255,255,255,0.10)" stroke={c.dark} strokeWidth="1.8">
                 <circle cx="47.5" cy="52.4" r="5.2" />
@@ -227,6 +254,10 @@ export default function Commentator({ visible, text, audioRef, audioSrc, charId 
               </>
             )}
           </g>
+          {/* Moment badges — 6/4/W caption, reaction ke saath pop */}
+          {reaction === 'big' && <Burst label="6!" bg="var(--gc-live)" />}
+          {reaction === 'celebrate' && <Burst label="4!" bg="var(--gc-brand)" />}
+          {reaction === 'shock' && <Burst label="W!" bg="var(--gc-ochre)" ink="#26201c" />}
         </g>
       </svg>
     </div>

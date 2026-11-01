@@ -30,6 +30,15 @@ export default function CommentaryOverlay({ matchId }: Props) {
     return () => window.removeEventListener('storage', h);
   }, []);
 
+  /* clone backend status — 'Meri Awaaz' pe preset fallback dikhega to batao */
+  const [cloneReady, setCloneReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch(`${API}/api/voice-config`)
+      .then((r) => r.json())
+      .then((j: { cloneConfigured?: boolean }) => setCloneReady(!!j?.cloneConfigured))
+      .catch(() => setCloneReady(null));
+  }, []);
+
   /* Character change pe uska fix voice chalu ho, jab tak server list me ho */
   useEffect(() => {
     if (!voices || Object.keys(voices).length === 0) return;
@@ -103,6 +112,15 @@ export default function CommentaryOverlay({ matchId }: Props) {
 
   {/* Mascot — lip-syncs to the commentary audio, profile se pick kiya hua */}
   <Commentator visible={visible} text={text} audioRef={audioRef} audioSrc={audioSrc} charId={charId} />
+
+  {/* Meri Awaaz select hai par backend nahi laga — kyun fallback hua clear batao */}
+  {enabled && voice === 'clone' && cloneReady === false && (
+    <div className="fixed bottom-[72px] left-0 right-0 flex justify-center z-50 px-4 pointer-events-none">
+      <span className="bg-black/80 border border-white/15 rounded-full px-3 py-1.5 text-[10px] font-bold text-white/85 tracking-wide">
+        Meri Awaaz: clone backend nahi laga — abhi preset voice chal rahi hai
+      </span>
+    </div>
+  )}
 
   {/* Unlock nudge — shown until user taps */}
   {!unlocked && (

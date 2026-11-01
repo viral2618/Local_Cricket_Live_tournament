@@ -137,14 +137,21 @@ export function CommentatorBust({ id, size = 72 }: { id: CastId; size?: number }
         <path d="M30 30 C 30 12 66 12 66 30 L 66 32 L 30 32 Z" fill={c.cap} />
       )}
       {/* brows */}
-      <rect x="36" y="33" width="9" height="2.6" rx="1.3" fill={c.dark} />
-      <rect x="51" y="33" width="9" height="2.6" rx="1.3" fill={c.dark} />
+      <rect x="36" y="33" width="9" height="2.6" rx="1.3" fill={c.dark} transform="rotate(-5 40.5 34)" />
+      <rect x="51" y="33" width="9" height="2.6" rx="1.3" fill={c.dark} transform="rotate(5 55.5 34)" />
       {c.bindi && <circle cx="48" cy="36.6" r="1.4" fill="#8e2f4f" />}
-      {/* eyes */}
+      {/* cheek blush */}
+      <ellipse cx="35.5" cy="45" rx="2.8" ry="1.7" fill="#d4744f" opacity="0.22" />
+      <ellipse cx="60.5" cy="45" rx="2.8" ry="1.7" fill="#d4744f" opacity="0.22" />
+      {/* eyes — sclera ke saath */}
+      <ellipse cx="41" cy="40" rx="3.2" ry="3.4" fill="#fff" />
+      <ellipse cx="55" cy="40" rx="3.2" ry="3.4" fill="#fff" />
       <circle cx="41" cy="40" r="2.6" fill="#221b18" />
       <circle cx="55" cy="40" r="2.6" fill="#221b18" />
       <circle cx="41.9" cy="39.1" r="0.8" fill="#fff" />
       <circle cx="55.9" cy="39.1" r="0.8" fill="#fff" />
+      {/* nose */}
+      <ellipse cx="48" cy="44.4" rx="1.6" ry="2.4" fill={c.skinShade} opacity="0.55" />
       {c.glasses && (
         <g fill="rgba(255,255,255,0.10)" stroke={c.dark} strokeWidth="1.6">
           <circle cx="41" cy="40" r="5.2" />

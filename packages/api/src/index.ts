@@ -21,7 +21,7 @@ import turfRoutes from './routes/turfs';
 import { supabase } from './services/supabase';
 import notificationRoutes from './routes/notifications';
 import voiceProfileRoutes from './routes/voiceProfile';
-import { matchOwnerSample } from './services/voiceClone';
+import { matchOwnerSample, cloningConfigured } from './services/voiceClone';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
 import { startStreamHealthChecker } from './services/streamHealth';
@@ -136,6 +136,11 @@ app.get('/health', (_req, res) => {
 
 // Commentary audio endpoint — serves latest MP3 for a match
 // Optional ?voice= param lets users fetch audio in their preferred voice
+app.get('/api/voice-config', (_req, res) => {
+  // public, harmless — UI pata karne ke liye clone backend lagta ya nahi
+  res.json({ cloneConfigured: cloningConfigured() });
+});
+
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
   const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
