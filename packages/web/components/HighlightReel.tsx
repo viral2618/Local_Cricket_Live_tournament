@@ -3,11 +3,12 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 
 interface Highlight {
   id: string;
-  type: '4' | '6' | 'W';
+  type: '4' | '6' | 'W' | 'NB' | 'WD';
   label: string;
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
+  clipUrl?: string;
 }
 
 interface Props {
@@ -20,6 +21,8 @@ const TYPE_CONFIG = {
   '6': { color: 'var(--gc-ochre-ink)', glow: 'color-mix(in oklab, var(--gc-ochre) 40%, transparent)', bg: 'var(--gc-ochre-tint)', borderColor: 'color-mix(in oklab, var(--gc-ochre) 31%, transparent)', label: 'SIX', emoji: '💥' },
   '4': { color: 'var(--gc-green-ink)', glow: 'color-mix(in oklab, var(--gc-green) 40%, transparent)', bg: 'var(--gc-green-tint)', borderColor: 'color-mix(in oklab, var(--gc-green) 31%, transparent)', label: 'FOUR', emoji: '🏏' },
   'W': { color: 'var(--gc-live-ink)', glow: 'color-mix(in oklab, var(--gc-live) 40%, transparent)', bg: 'var(--gc-live-tint)', borderColor: 'color-mix(in oklab, var(--gc-live) 31%, transparent)', label: 'WICKET', emoji: '🎯' },
+  'NB': { color: 'var(--gc-maroon-ink)', glow: 'color-mix(in oklab, var(--gc-maroon) 40%, transparent)', bg: 'var(--gc-maroon-tint)', borderColor: 'color-mix(in oklab, var(--gc-maroon) 31%, transparent)', label: 'NO-BALL', emoji: '🚫' },
+  'WD': { color: 'var(--gc-text-2)', glow: 'color-mix(in oklab, var(--gc-border-strong) 40%, transparent)', bg: 'var(--gc-sunken)', borderColor: 'color-mix(in oklab, var(--gc-border-strong) 31%, transparent)', label: 'WIDE', emoji: '↔️' },
 };
 
 const CLIP_DURATION = 8;

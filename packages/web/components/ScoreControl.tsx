@@ -102,7 +102,14 @@ export function fmtClock(totalSec: number): string {
 }
 
 // Highlight row shape as returned by highlight:get / highlight:list
-interface Clip { id: string; type: string; label: string; ytVideoId?: string; ytSeconds?: number; batter?: string; created_at?: string; }
+interface Clip { id: string; type: string; label: string; ytVideoId?: string; ytSeconds?: number; batter?: string; clipUrl?: string; created_at?: string; }
+const CLIP_TYPE_CLS: Record<string, string> = {
+  'W': 'bg-[var(--gc-live)] text-[var(--gc-text)]',
+  '6': 'bg-[var(--gc-ochre)] text-[var(--gc-text)]',
+  '4': 'bg-[var(--gc-green)] text-[var(--gc-text)]',
+  'NB': 'bg-[var(--gc-maroon-tint)] text-[var(--gc-maroon-ink)] border border-[var(--gc-maroon)]/40',
+  'WD': 'bg-[var(--gc-sunken)] text-[var(--gc-text-2)] border border-[var(--gc-border-strong)]/40',
+};
 
 // One captured clip in the editor: relabel, fix seconds, backfill video id, delete
 function ClipRow({ clip, videoId, onEdit, onRemove, onBackfill }: {
@@ -114,9 +121,7 @@ function ClipRow({ clip, videoId, onEdit, onRemove, onBackfill }: {
   useEffect(() => { setLabel(clip.label); }, [clip.label]);
   const [seconds, setSeconds] = useState(clip.ytSeconds ?? 0);
   useEffect(() => { setSeconds(clip.ytSeconds ?? 0); }, [clip.ytSeconds]);
-  const typeCls = clip.type === 'W' ? 'bg-[var(--gc-live)] text-[var(--gc-text)]'
-    : clip.type === '6' ? 'bg-[var(--gc-green)] text-[var(--gc-text)]'
-    : 'bg-[var(--gc-slate)] text-[var(--gc-text)]';
+  const typeCls = CLIP_TYPE_CLS[clip.type] || 'bg-[var(--gc-slate)] text-[var(--gc-text)]';
   const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
 
   return (
@@ -148,7 +153,9 @@ function ClipRow({ clip, videoId, onEdit, onRemove, onBackfill }: {
   <button onClick={() => { const n = seconds + 5; setSeconds(n); onEdit({ yt_seconds: n }); }}
   className="w-7 h-7 rounded-lg bg-[var(--gc-raised)] border border-[var(--gc-border)] text-[var(--gc-text-2)] text-xs font-bold hover:brightness-125">+5</button>
   {!clip.ytVideoId && (
-  videoId
+  clip.clipUrl
+  ? <span className="text-[10px] text-[var(--gc-green-ink)]">✓ clip saved (live feed)</span>
+  : videoId
   ? <button onClick={onBackfill} className="text-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] px-2 py-0.5 rounded-full">+ lagao video ID</button>
   : <span className="text-[10px] text-[var(--gc-text-3)]">video ID missing — upar daalo</span>
   )}
@@ -336,12 +343,16 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
   }, [score?.inning, score?.wickets, score?.overs, score?.totalOvers]);
 
-  function emitHighlight(type: '4' | '6' | 'W', batter: string) {
+  function emitHighlight(type: '4' | '6' | 'W' | 'NB' | 'WD', batter: string) {
   // Edge case #1 — warn when scoring a boundary without marking stream start:
   // ytSeconds lands at 0 and the clip becomes useless until edited
   if (streamStartRef.current === null) setStartWarn(true);
   const ytSeconds = streamStartRef.current !== null ? Math.floor((Date.now() - streamStartRef.current) / 1000) : 0;
-  const label = type === 'W' ? `Wicket! ${batter}` : type === '6' ? `SIX by ${batter}` : `FOUR by ${batter}`;
+  const label = type === 'W' ? `Wicket! ${batter}`
+  : type === '6' ? `SIX by ${batter}`
+  : type === '4' ? `FOUR by ${batter}`
+  : type === 'NB' ? 'No-Ball!'
+  : 'Wide!';
   socketRef.current?.emit('highlight:add', {
   matchId,
   highlight: {
@@ -350,7 +361,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   label,
   ytVideoId: parseYtVideoId(ytVideoId) || '',
   ytSeconds,
-  batter,
+  batter: type === 'W' || type === '6' || type === '4' ? batter : '',
   created_at: new Date().toISOString(),
   },
   });

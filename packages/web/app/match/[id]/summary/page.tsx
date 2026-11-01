@@ -7,8 +7,8 @@ import SummaryHighlightsFeed from '@/components/SummaryHighlightsFeed';
 import Watermark from '@/components/Watermark';
 
 interface Highlight {
-  id: string; type: '4' | '6' | 'W'; label: string;
-  ytVideoId: string; ytSeconds: number; batter: string; created_at: string;
+  id: string; type: '4' | '6' | 'W' | 'NB' | 'WD'; label: string;
+  ytVideoId: string; ytSeconds: number; batter: string; clipUrl?: string; created_at: string;
 }
 interface MatchScore {
   battingTeam: string; bowlingTeam: string;

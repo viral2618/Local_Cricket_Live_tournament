@@ -351,4 +351,82 @@ test.describe.serial('WebRTC signaling', () => {
     closeAll(pubB, vA, pubC);
   });
 
+  test('🎯 highlight clip trigger — event pe chosen publisher ko trigger + REST clip upload', async () => {
+    test.skip(!ADMIN_PASS, 'admin password nahi mila');
+
+    // 2 live publishers: alphabetical pehli camera trigger paati hai
+    const pubFirst = connect(adminToken);
+    const echoF = waitEvent<{ cameraKey: string }>(pubFirst, 'webrtc:publisher');
+    pubFirst.emit('webrtc:publish', { matchId, cameraKey: 'aab-cam' });
+    const pubLast = connect(adminToken);
+    const echoL = waitEvent<{ cameraKey: string }>(pubLast, 'webrtc:publisher');
+    pubLast.emit('webrtc:publish', { matchId, cameraKey: 'zzz-cam' });
+    expect((await echoF).cameraKey).toBe('aab-cam');
+    expect((await echoL).cameraKey).toBe('zzz-cam');
+
+    // admin highlight add → DB row + room broadcast; clip trigger christened publisher on FIRST camera
+    const admin = connect(adminToken);
+    admin.on('connect', () => admin.emit('join:match', matchId));
+    const listWait = waitEvent<any[]>(admin, 'highlight:list');
+    const LABEL = `SIX by Tester ${RUN_ID}`;
+    admin.emit('highlight:add', {
+      matchId,
+      highlight: {
+        id: `tmp-${RUN_ID}`, type: '6', label: LABEL,
+        ytVideoId: '', ytSeconds: 0, batter: 'Tester',
+        created_at: new Date().toISOString(),
+      },
+    });
+    const added = (await listWait).find((h) => h.label === LABEL);
+    expect(added).toBeTruthy();
+    expect(added.id).not.toBe(`tmp-${RUN_ID}`); // DB id aa gaya
+
+    const trigger = waitEvent<{ matchId: string; highlightId: string; cameraKey: string; durationMs: number }>(pubFirst, 'highlight:clip:trigger');
+    const t = await trigger;
+    expect(t.matchId).toBe(matchId);
+    expect(t.highlightId).toBe(added.id);
+    expect(t.cameraKey).toBe('aab-cam');
+    expect(t.durationMs).toBe(12_000);
+
+    // doosri camera trigger NAHI paati (1 clip per highlight policy)
+    const noTrig = new Promise<string>((res) => {
+      const to = setTimeout(() => res('no-trigger'), 1200);
+      pubLast.once('highlight:clip:trigger', () => { clearTimeout(to); res('got-trigger'); });
+    });
+    expect(await noTrig).toBe('no-trigger');
+
+    // REST clip upload — admin owner, fake webm bytes → 201 + storage public URL
+    const ctx = await pwRequest.newContext();
+    const blob = Buffer.alloc(2048, 7);
+    const up = await ctx.post(`${API}/api/highlights/${matchId}/${added.id}/clip?ext=webm`, {
+      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'video/webm' },
+      data: blob,
+    });
+    expect(up.status()).toBe(201);
+    const upJson = await up.json();
+    expect(upJson.clipUrl).toContain('highlight-clips');
+
+    // highlight:get — clipUrl ab row pe save hai
+    const refresh = waitEvent<any[]>(admin, 'highlight:list');
+    admin.emit('highlight:get', { matchId });
+    const got = (await refresh).find((h) => h.id === added.id);
+    expect(got?.clipUrl).toContain('highlight-clips');
+
+    // bina token par upload reject
+    const anonUp = await ctx.post(`${API}/api/highlights/${matchId}/${added.id}/clip?ext=webm`, {
+      headers: { 'Content-Type': 'video/webm' },
+      data: blob,
+    });
+    expect(anonUp.status()).toBe(401);
+
+    // galti se galat.highlight id → 404
+    const bogus = await ctx.post(`${API}/api/highlights/${matchId}/00000000-0000-4000-8000-000000000000/clip?ext=webm`, {
+      headers: { Authorization: `Bearer ${adminToken}`, 'Content-Type': 'video/webm' },
+      data: blob,
+    });
+    expect(bogus.status()).toBe(404);
+
+    closeAll(admin, pubFirst, pubLast);
+  });
+
 });

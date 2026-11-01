@@ -3,11 +3,12 @@ import { useState } from 'react';
 
 interface Highlight {
   id: string;
-  type: '4' | '6' | 'W';
+  type: '4' | '6' | 'W' | 'NB' | 'WD';
   label: string;
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
+  clipUrl?: string;
   created_at: string;
 }
 
@@ -16,6 +17,8 @@ const TYPE_CFG = {
   '6': { bg: 'var(--gc-ochre-tint)', text: 'var(--gc-ochre-ink)', border: 'var(--gc-ochre)', label: 'SIX' },
   '4': { bg: 'var(--gc-green-tint)', text: 'var(--gc-green-ink)', border: 'var(--gc-green)', label: 'FOUR' },
   'W': { bg: 'var(--gc-live-tint)', text: 'var(--gc-live-ink)', border: 'var(--gc-live)', label: 'WICKET' },
+  'NB': { bg: 'var(--gc-maroon-tint)', text: 'var(--gc-maroon-ink)', border: 'var(--gc-maroon)', label: 'NO-BALL' },
+  'WD': { bg: 'var(--gc-sunken)', text: 'var(--gc-text-2)', border: 'var(--gc-border-strong)', label: 'WIDE' },
 };
 
 function fmtTime(s: number) {
@@ -26,19 +29,26 @@ function fmtTime(s: number) {
 function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
   const [downloading, setDownloading] = useState(false);
   const cfg = TYPE_CFG[h.type];
+  const isClip = !h.ytVideoId && !!h.clipUrl;
 
   async function downloadClip() {
   if (downloading) return;
   setDownloading(true);
   try {
+  const a = document.createElement('a');
+  if (isClip) {
+  a.href = h.clipUrl!;
+  a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.${h.clipUrl?.split('.').pop() || 'webm'}`;
+  a.target = '_blank';
+  } else {
   const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
   const url = `${API}/api/reel/stream/${h.ytVideoId}?label=${encodeURIComponent(h.label)}`;
-  const a = document.createElement('a');
   a.href = url;
   a.download = `${h.label.replace(/[^a-z0-9]/gi, '_')}.mp4`;
+  }
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   } catch {
-  window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank');
+  if (!isClip) window.open(`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.ytSeconds}`, '_blank');
   } finally { setDownloading(false); }
   }
 
@@ -54,6 +64,15 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
   >
   {/* Video */}
   <div className="relative w-full" style={{ aspectRatio: '16/9' }}>
+  {isClip ? (
+  <video
+  src={h.clipUrl}
+  className="absolute inset-0 w-full h-full bg-black"
+  controls
+  autoPlay
+  playsInline
+  />
+  ) : (
   <iframe
   src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${h.ytSeconds}&rel=0&modestbranding=1&playsinline=1&controls=1`}
   className="absolute inset-0 w-full h-full"
@@ -61,6 +80,7 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
   allowFullScreen
   style={{ border: 'none' }}
   />
+  )}
   {/* Type badge overlay — broadcast bug */}
   <div
   className="absolute top-3 left-3 text-[10px] px-2 py-1 rounded-[4px] border"
@@ -199,9 +219,9 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
   return (
   <div
   key={h.id}
-  onClick={() => h.ytVideoId && setActiveClip(h)}
+  onClick={() => (h.ytVideoId || h.clipUrl) && setActiveClip(h)}
   className={`group flex items-center gap-3.5 rounded-2xl px-4 py-3.5 border border-[var(--gc-border)] transition-all duration-200 opacity-0 animate-float-up ${
-  h.ytVideoId
+  (h.ytVideoId || h.clipUrl)
   ? 'cursor-pointer hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]'
   : 'cursor-default'
   }`}
@@ -233,6 +253,9 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
   {h.ytVideoId && (
   <span className="text-[var(--gc-text-3)] text-xs tabular-nums">YT {fmtTime(h.ytSeconds)}</span>
   )}
+  {!h.ytVideoId && h.clipUrl && (
+  <span className="text-[var(--gc-green-ink)] text-xs tabular-nums">⏺ WebRTC clip</span>
+  )}
   <span className="text-[var(--gc-border-strong)]">·</span>
   <span className="text-[var(--gc-text-3)] text-xs">
   {new Date(h.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -241,7 +264,7 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
   </div>
 
   {/* Play button */}
-  {h.ytVideoId && (
+  {(h.ytVideoId || h.clipUrl) && (
   <div className="w-9 h-9 rounded-full bg-[var(--gc-glass-field)] group-hover:bg-[var(--gc-brand-tint)] border border-[var(--gc-glass-line)] group-hover:border-[var(--gc-brand)] flex items-center justify-center transition-all flex-shrink-0">
   <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="text-[var(--gc-text-3)] group-hover:text-[var(--gc-brand)] transition-colors ml-0.5">
   <polygon points="5 3 19 12 5 21 5 3"/>
