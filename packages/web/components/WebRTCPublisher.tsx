@@ -14,6 +14,7 @@ import { io } from 'socket.io-client';
 import type { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
 import { useAuthStore } from '@/store/authStore';
+import { applyQualityToSender, isWebrtcQuality, type WebrtcQuality } from '@/lib/webrtcQuality';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
 
@@ -82,6 +83,19 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
   const recorderRef = useRef<MediaRecorder | null>(null);
   const clipChunksRef = useRef<Blob[]>([]);
   const clipBusyRef = useRef(false);
+
+  // landscape hint — portrait mein gully match chhota/pixelated dikhta hai
+  const [portrait, setPortrait] = useState(false);
+  useEffect(() => {
+    const check = () => setPortrait(window.innerHeight > window.innerWidth);
+    check();
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
+  }, []);
 
   function resetClipUI() {
     setClipState('idle');
@@ -177,7 +191,7 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       // Back camera on phones. Mic denied/blocked hona common hai — us case
       // me bina audio publish karte raho (audio-only fail pura broadcast
       // rokna nahi chahiye).
-      const video: MediaTrackConstraints = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
+      const video: MediaTrackConstraints = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
       let stream: MediaStream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video, audio: true });
@@ -252,6 +266,18 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
       pcsRef.current.set(viewer, pc);
       stream.getTracks().forEach((t) => pc.addTrack(t, stream));
+      // Crisp start — default encoder weak wifi pe jaldi pisakti hai; 720p
+      // ceiling de do, bandwidth pressure aane pe browser khud ghatayega.
+      try {
+        const vs = pc.getSenders().find((s) => s.track?.kind === 'video');
+        if (vs) {
+          const p = vs.getParameters();
+          if (!Array.isArray(p.encodings) || p.encodings.length === 0) p.encodings = [{}];
+          p.encodings[0].maxBitrate = 2_600_000;
+          p.encodings[0].scaleResolutionDownBy = 1;
+          await vs.setParameters(p);
+        }
+      } catch { /* Safari/kabhi reject — chute nahi, stream chalte rahegi */ }
       pc.onicecandidate = (e) => {
         if (e.candidate) socket.emit('webrtc:signal', { matchId, to: viewer, kind: 'ice', payload: e.candidate });
       };
@@ -279,6 +305,14 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
           }
         } else if (kind === 'ice' && payload) {
           await pc.addIceCandidate(new RTCIceCandidate(payload)).catch(() => {});
+        } else if (kind === 'quality') {
+          // is VIEWER ka dedicated sender — per-viewer quality mesh me possible
+          if (isWebrtcQuality(payload)) {
+            const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+            if (sender) {
+              try { await applyQualityToSender(sender, payload as WebrtcQuality); } catch { /* Safari */ }
+            }
+          }
         } else if (kind === 'bye') {
           pcsRef.current.get(from)?.close();
           pcsRef.current.delete(from);
@@ -385,6 +419,14 @@ export default function WebRTCPublisher({ matchId, matchTitle, cameraKey, camera
         {clipState === 'uploading' && (
           <div className="absolute top-3 left-3 bg-black/70 border border-[var(--gc-brand)]/60 rounded-full px-2.5 py-1">
             <span className="text-[10px] font-bold text-white tracking-wide">CLIP UPLOAD…</span>
+          </div>
+        )}
+        {publishing && portrait && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-black/75 border border-white/15 rounded-full px-3 py-1.5 whitespace-nowrap">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2">
+              <path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10"/><path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+            </svg>
+            <span className="text-[10px] font-bold text-white tracking-wide">Phone LANDSCAPE pakdo — stream wide jayega</span>
           </div>
         )}
       </div>

@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import Watermark from '@/components/Watermark';
@@ -9,6 +9,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Button, Segmented, Select, SectionHead, Toggle } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
+import { CAST, CAST_IDS, COMMENTATOR_KEY, readCommentatorId, CommentatorBust, type CastId } from '@/components/CommentatorCast';
 import pkg from '../../package.json';
 
 const VOICES = [
@@ -64,6 +65,45 @@ function nameFromEmail(email: string): string {
   return parts.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
 }
 
+/* ── voice clone helpers ── */
+
+/* browser recording (webm/mp4) -> standard 16-bit PCM WAV blob, jo XTTS
+   space seedha khaa jaata hai — server pe conversion ki zaroorat nahi */
+async function recordingToWav(blob: Blob): Promise<Blob> {
+  const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const ac = new Ctor();
+  try {
+    const buf = await ac.decodeAudioData(await blob.arrayBuffer());
+    const ch = buf.getChannelData(0);
+    const len = ch.length;
+    const out = new ArrayBuffer(44 + len * 2);
+    const dv = new DataView(out);
+    const wStr = (off: number, s: string) => {
+      for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i));
+    };
+    wStr(0, 'RIFF');
+    dv.setUint32(4, 36 + len * 2, true);
+    wStr(8, 'WAVE');
+    wStr(12, 'fmt ');
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint32(24, buf.sampleRate, true);
+    dv.setUint32(28, buf.sampleRate * 2, true);
+    dv.setUint16(32, 2, true);
+    dv.setUint16(34, 16, true);
+    wStr(36, 'data');
+    dv.setUint32(40, len * 2, true);
+    for (let i = 0; i < len; i++) {
+      const s = Math.max(-1, Math.min(1, ch[i]));
+      dv.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+    return new Blob([out], { type: 'audio/wav' });
+  } finally {
+    ac.close();
+  }
+}
+
 export default function ProfilePage() {
   const { user, isAdmin, logout } = useAuthStore();
   const router = useRouter();
@@ -98,6 +138,111 @@ export default function ProfilePage() {
   useEffect(() => {
     try { localStorage.setItem('gc-quality', quality); } catch { /* private mode */ }
   }, [quality]);
+
+  /* AI commentator — the commentary overlay's cartoon avatar + its voice */
+  const [commentator, setCommentator] = useState<CastId>(() => readCommentatorId());
+  useEffect(() => {
+    try { localStorage.setItem(COMMENTATOR_KEY, commentator); } catch { /* private mode */ }
+  }, [commentator]);
+
+  /* voice clone — mera sample record karke, 'Meri Awaaz' voice */
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  const [vpStatus, setVpStatus] = useState<'loading' | 'none' | 'ready'>('loading');
+  const [vpMsg, setVpMsg] = useState('');
+  const [recState, setRecState] = useState<'idle' | 'recording' | 'busy'>('idle');
+  const [recSecs, setRecSecs] = useState(0);
+  const mrRef = useRef<MediaRecorder | null>(null);
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    const token = useAuthStore.getState().token || '';
+    if (!token) { setVpStatus('none'); return; }
+    apiFetch('/api/voice-profile', { cache: 'no-store' }, token)
+      .then((j: { hasSample?: boolean }) => setVpStatus(j?.hasSample ? 'ready' : 'none'))
+      .catch(() => setVpStatus('none'));
+  }, []);
+
+  function resetRecording(): void {
+    if (recTimerRef.current) { clearInterval(recTimerRef.current); recTimerRef.current = null; }
+    try { mrRef.current?.stream.getTracks().forEach((t) => t.stop()); } catch { /* already */ }
+    mrRef.current = null;
+  }
+
+  async function uploadSample(blob: Blob): Promise<void> {
+    setRecState('busy');
+    setVpMsg('Sample pack ho raha hai…');
+    try {
+      const wav = await recordingToWav(blob);
+      if (wav.size < 60_000) throw new Error('Recording bohot chhoti — 15 se 30 second bolo');
+      if (wav.size > 12 * 1024 * 1024) throw new Error('Recording lambi ho gayi — 30 sec ke andar bolo');
+      const token = useAuthStore.getState().token || '';
+      const r = await fetch(`${API_URL}/api/voice-profile?ext=wav`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        body: wav,
+      });
+      const j: { error?: string } = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || `Upload fail (${r.status})`);
+      setVpStatus('ready');
+      setVpMsg('✅ Sample save ho gaya — live match me "Meri Awaaz" voice choose karo');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setVpMsg(`❌ ${msg}`);
+    } finally {
+      setRecState('idle');
+    }
+  }
+
+  async function startRec(): Promise<void> {
+    setVpMsg('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const MR: typeof MediaRecorder = window.MediaRecorder;
+      let mime = '';
+      try {
+        for (const m of ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']) {
+          if (typeof MR.isTypeSupported === 'function' && MR.isTypeSupported(m)) { mime = m; break; }
+        }
+      } catch { /* no mimeType support — default recorder */ }
+      const mr = new MR(stream, mime ? { mimeType: mime, audioBitsPerSecond: 96_000 } : undefined);
+      mrRef.current = mr;
+      chunksRef.current = [];
+      mr.ondataavailable = (e: BlobEvent) => { if (e.data && e.data.size > 0) chunksRef.current.push(e.data); };
+      mr.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: mr.mimeType || mime || 'audio/webm' });
+        resetRecording();
+        uploadSample(blob);
+      };
+      mr.start(500);
+      setRecState('recording');
+      setRecSecs(0);
+      recTimerRef.current = setInterval(() => setRecSecs((s) => (s >= 29 ? s : s + 1)), 1000);
+      // 30 sec cap — lambi recording XTTS ko akad deti hai
+      setTimeout(() => { if (mrRef.current && mrRef.current.state !== 'inactive') mrRef.current?.stop(); }, 30_500);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setVpMsg(`Mic access nahi mila: ${msg}`);
+    }
+  }
+
+  function stopRec(): void {
+    setRecState('busy');
+    try { mrRef.current?.stop(); } catch { /* already stopped */ }
+  }
+
+  async function deleteSample(): Promise<void> {
+    const token = useAuthStore.getState().token || '';
+    if (!token) return;
+    try {
+      await apiFetch('/api/voice-profile', { method: 'DELETE' }, token);
+      setVpStatus('none');
+      setVpMsg('Sample delete ho gaya');
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setVpMsg(`❌ ${msg}`);
+    }
+  }
 
   useEffect(() => {
     apiFetch('/api/matches').then((r) => setMatches(Array.isArray(r) ? r : [])).catch(() => setMatches([]));
@@ -188,6 +333,135 @@ export default function ProfilePage() {
                 <div className="text-[10.5px] uppercase tracking-[0.1em] text-[var(--gc-text-3)] mt-1.5">{s.label}</div>
               </div>
             ))}
+          </section>
+
+          {/* AI commentator picker — the cartoon aapke overlay me dikhega aur
+              uske saath ek fixed TTS voice jaata hai */}
+          <section>
+            <SectionHead title="AI Commentator" />
+            <div className="gc-card p-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {CAST_IDS.map((id) => {
+                  const c = CAST[id];
+                  const on = commentator === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setCommentator(id)}
+                      aria-pressed={on}
+                      className={`flex flex-col items-center gap-2 p-3 rounded-[12px] border transition-colors text-left ${
+                        on
+                          ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
+                          : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] hover:border-[var(--gc-border-strong)]'
+                      }`}
+                    >
+                      <CommentatorBust id={id} size={72} />
+                      <span className="block font-semibold text-[14px] leading-tight mt-1">{c.name}</span>
+                      <span className="block text-[11.5px] text-[var(--gc-text-3)] leading-tight">{c.tag}</span>
+                      <span
+                        className="text-[9px] font-bold uppercase tracking-[0.08em] rounded-full px-2 py-0.5"
+                        style={on
+                          ? { background: 'var(--gc-brand)', color: 'var(--gc-text)' }
+                          : { background: 'var(--gc-raised)', color: 'var(--gc-text-3)' }}
+                      >
+                        {on ? 'Selected' : 'Tap to pick'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="gc-hint mt-3">
+                Live match me yehi cartoon commentary karega — har kiradaar ka apna voice hai. Isi device pe saved rehta hai.
+              </p>
+            </div>
+          </section>
+
+          {/* voice clone — 20-30s sample record, 'Meri Awaaz' voice */}
+          <section>
+            <SectionHead title="Mera Awaaz (voice clone)" />
+            <div className="gc-card p-4 flex flex-col gap-3">
+              <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                Apni awaaz ka naanu sample record karo — commentary teri hi awaaz mon mein chalegi.
+                <span className="block text-[12.5px] text-[var(--gc-text-3)] mt-1">
+                  15 se 30 second normal bola karo (Hindi/English dono chalega), chup nahi raho.
+                </span>
+              </p>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {recState === 'idle' && vpStatus !== 'ready' && (
+                  <button
+                    type="button"
+                    onClick={startRec}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] border transition-colors"
+                    style={{ background: 'var(--gc-brand)', color: 'var(--gc-text)', borderColor: 'var(--gc-brand)' }}
+                  >
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--gc-live)' }} />
+                    <span className="font-semibold text-[14px]">Record sample</span>
+                  </button>
+                )}
+
+                {recState === 'recording' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={stopRec}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-[10px] border transition-colors"
+                      style={{ background: 'var(--gc-maroon-tint)', color: 'var(--gc-maroon-ink)', borderColor: 'var(--gc-maroon)' }}
+                    >
+                      <span className="w-2.5 h-2.5 rounded-full animate-pulse" style={{ background: 'var(--gc-live)' }} />
+                      <span className="font-semibold text-[14px] tabular-nums">
+                        Rec 0:{String(recSecs).padStart(2, '0')} — Stop
+                      </span>
+                    </button>
+                    <span className="text-[12px] text-[var(--gc-text-3)]">30 sec pe khud ruk jayega</span>
+                  </>
+                )}
+
+                {recState === 'busy' && (
+                  <span className="inline-flex items-center gap-2 text-[13px] text-[var(--gc-text-2)]">
+                    <span className="w-4 h-4 rounded-full border-2 animate-spin"
+                      style={{ borderColor: 'var(--gc-border)', borderTopColor: 'var(--gc-brand)' }} />
+                    Sample pack + upload ho raha hai…
+                  </span>
+                )}
+
+                {recState === 'idle' && vpStatus === 'ready' && (
+                  <>
+                    <span
+                      className="inline-flex items-center gap-1.5 text-[12px] font-bold px-2.5 py-1 rounded-full"
+                      style={{ background: 'var(--gc-green-tint)', color: 'var(--gc-green-ink)', border: '1px solid var(--gc-green)' }}
+                    >
+                      Sample saved
+                    </span>
+                    <button
+                      type="button"
+                      onClick={startRec}
+                      className="text-[13px] font-semibold px-3 py-2 rounded-[10px] border transition-colors"
+                      style={{ borderColor: 'var(--gc-border)', color: 'var(--gc-text-2)' }}
+                    >
+                      Dobara record
+                    </button>
+                    <button
+                      type="button"
+                      onClick={deleteSample}
+                      className="text-[13px] font-semibold px-3 py-2 rounded-[10px] transition-colors"
+                      style={{ color: 'var(--gc-maroon-ink)' }}
+                    >
+                      Delete
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {vpMsg && <p className="text-[12.5px] text-[var(--gc-text-2)]">{vpMsg}</p>}
+
+              <p className="gc-hint">
+                Free backend note: clone generation self-hosted XTTS pe chalti hai — server pe
+                <code style={{ marginLeft: 4 }}>XTTS_SPACE_URL</code> lagne tak sample safe saved rehta hai aur
+                commentary preset voices se hi chalegi. Warm server pe per line 10-40 sec, pehli baar ~2 min.
+              </p>
+            </div>
           </section>
 
           <div className="grid gap-5 lg:grid-cols-2">

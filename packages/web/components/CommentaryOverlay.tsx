@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCommentary } from '@/hooks/useCommentary';
 import Commentator from '@/components/Commentator';
+import { CAST, readCommentatorId, type CastId } from '@/components/CommentatorCast';
 
 interface Props { matchId: string; }
 
@@ -10,6 +11,7 @@ const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4
 
 export default function CommentaryOverlay({ matchId }: Props) {
   const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId);
+  const [charId, setCharId] = useState<CastId>(() => readCommentatorId());
   const [visible, setVisible] = useState(false);
   const [text, setText] = useState('');
   const [audioSrc, setAudioSrc] = useState('');
@@ -18,6 +20,23 @@ export default function CommentaryOverlay({ matchId }: Props) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAudioBaseUrl = useRef<string>('');
   const API = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+  const cast = CAST[charId] ?? CAST.virat;
+
+  /* Profile page se pick kiya hua character — 'storage' event doosre tab
+     se aane pe react karta hai; watch page fresh mount khud read karta hai */
+  useEffect(() => {
+    const h = () => setCharId(readCommentatorId());
+    window.addEventListener('storage', h);
+    return () => window.removeEventListener('storage', h);
+  }, []);
+
+  /* Character change pe uska fix voice chalu ho, jab tak server list me ho */
+  useEffect(() => {
+    if (!voices || Object.keys(voices).length === 0) return;
+    const charVoice = cast.voice;
+    if (voices[charVoice] && voice !== charVoice) setVoice(charVoice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [charId]);
 
   // Unlock iOS audio session by playing a silent MP3 directly in the user gesture call stack
   const unlockAudio = () => {
@@ -82,8 +101,8 @@ export default function CommentaryOverlay({ matchId }: Props) {
   <>
   <audio ref={audioRef} style={{ display: 'none' }} playsInline />
 
-  {/* Mascot — lip-syncs to the commentary audio */}
-  <Commentator visible={visible} text={text} audioRef={audioRef} audioSrc={audioSrc} />
+  {/* Mascot — lip-syncs to the commentary audio, profile se pick kiya hua */}
+  <Commentator visible={visible} text={text} audioRef={audioRef} audioSrc={audioSrc} charId={charId} />
 
   {/* Unlock nudge — shown until user taps */}
   {!unlocked && (
@@ -112,19 +131,19 @@ export default function CommentaryOverlay({ matchId }: Props) {
   <div className="bg-[var(--gc-sunken)] border-t border-[var(--gc-glass-line)]">
   <div className="flex items-center gap-0 max-w-full overflow-hidden">
 
-  {/* Left badge — broadcast bug */}
+  {/* Left badge — broadcast bug: selected commentator ka naam */}
   <div className="flex-shrink-0 flex items-center gap-2 bg-[var(--gc-brand)] px-3 sm:px-4 py-3 sm:py-3.5 self-stretch">
   <span
   className="text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em] leading-none"
   style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
   >
-  AI
+  {cast.bug}
   </span>
   <span
   className="hidden sm:block text-[var(--gc-text)] text-[11px] uppercase tracking-[.06em] leading-none"
   style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
   >
-  Live
+  AI
   </span>
   </div>
 
