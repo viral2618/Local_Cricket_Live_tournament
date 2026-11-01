@@ -1,4 +1,5 @@
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
+import { synthesizeCloned, wavToMp3 } from './voiceClone';
 
 export const TTS_VOICES: Record<string, { label: string; lang: string }> = {
   'en-IN-PrabhatNeural':   { label: 'Prabhat (Hindi-EN Male)',   lang: 'en-IN' },
@@ -7,6 +8,8 @@ export const TTS_VOICES: Record<string, { label: string; lang: string }> = {
   'hi-IN-SwaraNeural':     { label: 'Swara (Hindi Female)',      lang: 'hi-IN' },
   'en-US-GuyNeural':       { label: 'Guy (US Male)',             lang: 'en-US' },
   'en-GB-RyanNeural':      { label: 'Ryan (UK Male)',            lang: 'en-GB' },
+  // virtual voice — sample + XTTS space se aata hai, warna preset fallback
+  'clone':                 { label: 'Meri Awaaz (voice clone)',  lang: 'hi-IN' },
 };
 
 export const DEFAULT_VOICE = 'en-IN-PrabhatNeural';
@@ -65,7 +68,17 @@ async function googleTTS(text: string, voice: string): Promise<Buffer> {
 }
 
 // Primary = Edge (best quality). Any failure -> automatic Google fallback.
-export async function textToSpeech(text: string, voice = DEFAULT_VOICE): Promise<Buffer> {
+// voice 'clone' = sample (user ki awaaz) ke saath XTTS space se synth,
+// sample na aaye ya space fail -> preset voice pe graceful fallback.
+export async function textToSpeech(text: string, voice = DEFAULT_VOICE, sample?: Buffer | null): Promise<Buffer> {
+  if (voice === 'clone') {
+    if (sample) {
+      const wav = await synthesizeCloned(text, sample);
+      if (wav) return await wavToMp3(wav);
+      console.warn('[TTS] clone synth fail — preset voice pe fallback');
+    }
+    voice = DEFAULT_VOICE;
+  }
   try {
     return await edgeTTS(text, voice);
   } catch (e: any) {
