@@ -160,7 +160,20 @@ export default function ProfilePage() {
     if (!token) { setVpStatus('none'); return; }
     apiFetch('/api/voice-profile', { cache: 'no-store' }, token)
       .then((j: { hasSample?: boolean }) => setVpStatus(j?.hasSample ? 'ready' : 'none'))
-      .catch(() => setVpStatus('none'));
+      .catch((e: unknown) => {
+        const msg = e instanceof Error ? e.message : String(e);
+        // 401/expired token pe theek status dikha, blind 'none' nahi
+        if (/401|unauthor/i.test(msg)) setVpMsg('Login dobara karo — token expire ho gaya');
+        setVpStatus('none');
+      });
+  }, []);
+
+  /* clone backend deployed hai ya nahi — visible diagnosis */
+  const [cloneReady, setCloneReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    apiFetch('/api/voice-config')
+      .then((j: { cloneConfigured?: boolean }) => setCloneReady(!!j?.cloneConfigured))
+      .catch(() => setCloneReady(null));
   }, []);
 
   function resetRecording(): void {
@@ -461,11 +474,46 @@ export default function ProfilePage() {
                 <code style={{ marginLeft: 4 }}>XTTS_SPACE_URL</code> lagne tak sample safe saved rehta hai aur
                 commentary preset voices se hi chalegi. Warm server pe per line 10-40 sec, pehli baar ~2 min.
               </p>
+
+              {/* clone backend status — @visible diagnosis, 'Meri Awaaz' kyun swap ho gayi pata ho */}
+              <div
+                className="flex items-center justify-between gap-3 px-3 py-2 rounded-[10px] border"
+                style={{
+                  background: cloneReady === false ? 'var(--gc-maroon-tint)' : 'var(--gc-green-tint)',
+                  borderColor: cloneReady === false ? 'var(--gc-maroon)' : 'var(--gc-green)',
+                }}
+              >
+                <span className="flex items-center gap-2">
+                  <span
+                    className="w-2 h-2 rounded-full"
+                    style={{
+                      background: cloneReady === false ? 'var(--gc-live)' : cloneReady === true ? 'var(--gc-green)' : 'var(--gc-ochre)',
+                    }}
+                  />
+                  <span
+                    className="text-[12px] font-semibold"
+                    style={{ color: cloneReady === false ? 'var(--gc-maroon-ink)' : 'var(--gc-green-ink)' }}
+                  >
+                    {cloneReady === null
+                      ? 'Status check chal raha…'
+                      : cloneReady
+                        ? 'Clone backend ready — Meri Awaaz chalega'
+                        : 'Clone backend nahi laga — abhi preset voice hi bhari gi'}
+                  </span>
+                </span>
+                {cloneReady === false && (
+                  <span
+                    className="text-[10.5px] font-bold uppercase tracking-[0.06em]"
+                    style={{ color: 'var(--gc-maroon-ink)' }}
+                  >
+                    packages/voice-clone-space README
+                  </span>
+                )}
+              </div>
             </div>
           </section>
 
           <div className="grid gap-5 lg:grid-cols-2">
-
             <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
               <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Account</p>
               {isAdmin() && (
