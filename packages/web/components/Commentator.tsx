@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { CAST, type CastId } from '@/components/CommentatorCast';
+import { CAST, HairBack, HeadArt, type CastId } from '@/components/CommentatorCast';
 
 type Reaction = 'idle' | 'talk' | 'celebrate' | 'big' | 'shock';
 
@@ -33,7 +33,7 @@ function pseudoAmp(t: number): number {
 /* moment badge — 6!/4!/W! caption near head, reaction ke saath pop up */
 function Burst({ label, bg, ink = '#fff' }: { label: string; bg: string; ink?: string }) {
   return (
-    <g transform="translate(86 22)">
+    <g transform="translate(100 30)">
       <rect x="-15" y="-11" width="34" height="22" rx="11" fill={bg} opacity="0.95" />
       <text
         x="2"
@@ -142,7 +142,7 @@ export default function Commentator({ visible, text, audioRef, audioSrc, charId 
       }
       amp += (target - amp) * (target > amp ? 0.55 : 0.22);
       amp = Math.max(0, Math.min(1, amp));
-      mouthRef.current?.setAttribute('ry', (2 + amp * 9.6).toFixed(2));
+      mouthRef.current?.setAttribute('ry', (2 + amp * 9.4).toFixed(2));
       headRef.current?.style.setProperty('transform', `translateY(${(-amp * 1.8).toFixed(2)}px)`);
       raf = requestAnimationFrame(step);
     };
@@ -157,103 +157,52 @@ export default function Commentator({ visible, text, audioRef, audioSrc, charId 
         visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'
       }`}
     >
-      <svg width="108" height="146" viewBox="0 0 110 146" data-re={reaction} className="cmt-svg" role="presentation">
+      <svg width="124" height="176" viewBox="0 0 120 170" data-re={reaction} className="cmt-svg" role="presentation">
         {/* Shadow stays on the ground */}
-        <ellipse cx="55" cy="141" rx="24" ry="4" fill="rgba(0,0,0,0.35)" />
-        <g className="cmt-body" style={{ transformBox: 'view-box', transformOrigin: '55px 140px' }}>
+        <ellipse cx="60" cy="164" rx="23" ry="4" fill="rgba(0,0,0,0.35)" />
+        <g className="cmt-body" style={{ transformBox: 'view-box', transformOrigin: '60px 163px' }}>
+          <HairBack c={c} />
+
           {/* Legs + shoes */}
-          <rect x="44" y="110" width="8" height="16" rx="3" fill={c.dark} />
-          <rect x="58" y="110" width="8" height="16" rx="3" fill={c.dark} />
-          <rect x="40" y="124" width="14" height="7" rx="3.5" fill="#efe6da" />
-          <rect x="56" y="124" width="14" height="7" rx="3.5" fill="#efe6da" />
-          {/* Torso */}
-          <rect x="36" y="84" width="38" height="32" rx="11" fill={c.jersey} />
-          <rect x="47" y="97" width="16" height="7" rx="3.5" fill={c.jerseyAlt} opacity="0.55" />
+          <rect x="50" y="126" width="9" height="25" rx="4" fill={c.dark} />
+          <rect x="61" y="126" width="9" height="25" rx="4" fill={c.dark} />
+          <rect x="45" y="148" width="18" height="8" rx="4" fill="#eef2fa" />
+          <rect x="60" y="148" width="18" height="8" rx="4" fill="#eef2fa" />
+          <rect x="45" y="152.5" width="18" height="3" rx="1.5" fill={c.accent} opacity="0.85" />
+          <rect x="60" y="152.5" width="18" height="3" rx="1.5" fill={c.accent} opacity="0.85" />
+
+          {/* Torso + broadcast jersey collar */}
+          <path d="M36 132 L36 105 C36 96 45 92 60 92 C75 92 84 96 84 105 L84 132 Z" fill={c.jersey} />
+          <path d="M36 132 L36 120 C43 124 50 126 60 126 C70 126 77 124 84 120 L84 132 Z" fill="#000" opacity="0.16" />
+          <path d="M48 92 L60 107 L72 92 L67 91 L60 100 L53 91 Z" fill={c.jerseyAlt} />
+          <path d="M48 92 L60 107 L72 92" stroke={c.accent} strokeOpacity="0.55" strokeWidth="1.2" fill="none" />
+          <circle cx="70" cy="113" r="3.4" fill={c.accent} opacity="0.9" />
+
           {/* Left arm */}
-          <g className="cmt-arm cmt-arm-l" style={{ transformBox: 'view-box', transformOrigin: '40px 90px' }}>
-            <path d="M40 90 C 31 96 27 103 27 112" stroke={c.skin} strokeWidth="6" fill="none" strokeLinecap="round" />
-            <circle cx="27" cy="113" r="4.2" fill={c.skin} />
+          <g className="cmt-arm cmt-arm-l" style={{ transformBox: 'view-box', transformOrigin: '42px 104px' }}>
+            <path d="M42 104 C34 110 30 119 30 128" stroke={c.skin} strokeWidth="7" fill="none" strokeLinecap="round" />
+            <circle cx="30" cy="129" r="4.4" fill={c.skin} />
           </g>
-          {/* Right arm + mic */}
-          <g className="cmt-arm cmt-arm-r" style={{ transformBox: 'view-box', transformOrigin: '70px 90px' }}>
-            <path d="M70 90 C 76 84 77 78 76 71" stroke={c.skin} strokeWidth="6" fill="none" strokeLinecap="round" />
-            <circle cx="76" cy="70" r="4" fill={c.skin} />
-            <rect x="73" y="54" width="6" height="16" rx="3" fill="#39312c" />
-            <ellipse cx="76" cy="51" rx="6.5" ry="8" fill="#4a4047" />
-            <ellipse cx="74.4" cy="48.6" rx="2.2" ry="3" fill="#6b5f66" />
+
+          {/* Right arm + microphone */}
+          <g className="cmt-arm cmt-arm-r" style={{ transformBox: 'view-box', transformOrigin: '78px 104px' }}>
+            <path d="M78 104 C85 98 87 89 88 83" stroke={c.skin} strokeWidth="7" fill="none" strokeLinecap="round" />
+            <circle cx="88" cy="81" r="4.4" fill={c.skin} />
+            <rect x="88" y="63" width="6" height="18" rx="3" fill="#39312c" />
+            <ellipse cx="91" cy="59" rx="6.6" ry="8.2" fill="#4a4047" />
+            <ellipse cx="89.2" cy="56.4" rx="2.2" ry="3" fill="#6b5f66" />
+            <rect x="90.4" y="63" width="1.4" height="17" rx="0.7" fill={c.accent} opacity="0.6" />
           </g>
-          {/* Head */}
-          <g ref={headRef} className="cmt-head" style={{ transformBox: 'view-box', transformOrigin: '55px 84px', transition: 'transform 80ms linear' }}>
-            {c.longHair && (
-              <path d="M35 52 C 31 20 79 20 75 52 L 75 62 L 69 62 L 69 40 L 41 40 L 41 62 L 35 62 Z" fill={c.dark} />
-            )}
-            <rect x="50" y="76" width="10" height="10" rx="4" fill={c.skinShade} />
-            <circle cx="38" cy="50" r="3.4" fill={c.skinShade} />
-            <rect x="38" y="28" width="34" height="38" rx="15" fill={c.skin} />
-            {/* Cap ya hair — character ka signature */}
-            {c.capKind !== 'none' && (
-              <>
-                <path d="M36 38 C 36 23 74 23 74 38 L 74 40 L 36 40 Z" fill={c.cap} />
-                {c.capKind === 'cap' && (
-                  <>
-                    <rect x="31" y="37" width="17" height="5" rx="2.5" fill="#000" opacity="0.22" />
-                    <circle cx="55" cy="26" r="2.6" fill={c.cap} />
-                    <circle cx="55" cy="26" r="2.6" fill="#000" opacity="0.18" />
-                  </>
-                )}
-              </>
-            )}
-            {/* Brows */}
-            <g className="cmt-brow" style={{ transformBox: 'view-box', transformOrigin: '47px 45px', transition: 'transform 180ms ease' }}>
-              <rect x="43" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} transform="rotate(-5 47.5 45)" />
-            </g>
-            <g className="cmt-brow" style={{ transformBox: 'view-box', transformOrigin: '64px 45px', transition: 'transform 180ms ease' }}>
-              <rect x="59" y="44" width="9" height="2.4" rx="1.2" fill={c.dark} transform="rotate(5 63.5 45)" />
-            </g>
-            {c.bindi && <circle cx="55" cy="47.4" r="1.2" fill="#8e2f4f" />}
-            {/* cheek blush — face ko zinda look */}
-            <ellipse cx="43" cy="57" rx="3" ry="1.8" fill="#d4744f" opacity="0.22" />
-            <ellipse cx="67" cy="57" rx="3" ry="1.8" fill="#d4744f" opacity="0.22" />
-            {/* Eyes — sclera ke saath wide read */}
-            <g className="cmt-eyes" style={{ transformBox: 'view-box' }}>
-              <ellipse cx="47.5" cy="52" rx="3.4" ry="3.6" fill="#fff" />
-              <ellipse cx="62.5" cy="52" rx="3.4" ry="3.6" fill="#fff" />
-              <circle cx="47.5" cy="52" r="2.5" fill="#221b18" />
-              <circle cx="62.5" cy="52" r="2.5" fill="#221b18" />
-              <circle cx="48.4" cy="51.1" r="0.8" fill="#fff" />
-              <circle cx="63.4" cy="51.1" r="0.8" fill="#fff" />
-            </g>
-            {/* nose */}
-            <ellipse cx="55" cy="53.4" rx="1.7" ry="2.6" fill={c.skinShade} opacity="0.55" />
-            {c.glasses && (
-              <g fill="rgba(255,255,255,0.10)" stroke={c.dark} strokeWidth="1.8">
-                <circle cx="47.5" cy="52.4" r="5.2" />
-                <circle cx="62.5" cy="52.4" r="5.2" />
-                <line x1="52.7" y1="52.4" x2="57.3" y2="52.4" />
-                <line x1="42.3" y1="51.6" x2="38.4" y2="50.4" />
-                <line x1="67.7" y1="51.6" x2="71.6" y2="50.4" />
-              </g>
-            )}
-            {/* Mouth — ry driven live */}
-            <ellipse ref={mouthRef} cx="55" cy="59" rx="7" ry="2.2" fill="#3a2320" />
-            <ellipse cx="55" cy="61.6" rx="3.2" ry="1.8" fill="#7b3f38" opacity="0.5" />
-            {c.mustache && (
-              <path d="M48.6 55.6 Q 55 59.4 61.4 55.6 Q 55 61.6 48.6 55.6 Z" fill={c.dark} />
-            )}
-            {c.beard && (
-              <>
-                <path d="M42 60.5 Q 55 68.5 68 60.5 L 68 63 Q 55 71.5 42 63 Z" fill={c.dark} />
-                <rect x="38.6" y="54" width="3.4" height="10.5" rx="1.7" fill={c.dark} />
-                <rect x="68" y="54" width="3.4" height="10.5" rx="1.7" fill={c.dark} />
-              </>
-            )}
-            {c.earrings && (
-              <>
-                <circle cx="37" cy="54.4" r="1.4" fill="#e6b23c" />
-                <circle cx="73" cy="54.4" r="1.4" fill="#e6b23c" />
-              </>
-            )}
+
+          {/* Head — same portrait as the picker card */}
+          <g
+            ref={headRef}
+            className="cmt-head"
+            style={{ transformBox: 'view-box', transformOrigin: '60px 88px', transition: 'transform 80ms linear' }}
+          >
+            <HeadArt c={c} mouthRef={mouthRef} animated />
           </g>
+
           {/* Moment badges — 6/4/W caption, reaction ke saath pop */}
           {reaction === 'big' && <Burst label="6!" bg="var(--gc-live)" />}
           {reaction === 'celebrate' && <Burst label="4!" bg="var(--gc-brand)" />}

@@ -20,8 +20,6 @@ import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
 import { supabase } from './services/supabase';
 import notificationRoutes from './routes/notifications';
-import voiceProfileRoutes from './routes/voiceProfile';
-import { matchOwnerSample, cloningConfigured } from './services/voiceClone';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
 import { startStreamHealthChecker } from './services/streamHealth';
@@ -128,7 +126,6 @@ app.use('/api/reel', reelRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
 app.use('/api/notifications', notificationRoutes);
-app.use('/api/voice-profile', voiceProfileRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -136,11 +133,6 @@ app.get('/health', (_req, res) => {
 
 // Commentary audio endpoint — serves latest MP3 for a match
 // Optional ?voice= param lets users fetch audio in their preferred voice
-app.get('/api/voice-config', (_req, res) => {
-  // public, harmless — UI pata karne ke liye clone backend lagta ya nahi
-  res.json({ cloneConfigured: cloningConfigured() });
-});
-
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
   const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
@@ -151,17 +143,7 @@ app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
     const textCache = commentaryTextCache.get(matchId);
     if (!textCache) return res.status(404).end();
     try {
-      let useVoice = requestedVoice!;
-      if (useVoice === 'clone') {
-        const sample = await matchOwnerSample(matchId);
-        if (!sample) useVoice = DEFAULT_VOICE; // clone sample nahi hai — preset
-        const buf = await textToSpeech(textCache, useVoice, sample);
-        res.setHeader('Content-Type', 'audio/mpeg');
-        res.setHeader('Content-Length', buf.length);
-        res.setHeader('Cache-Control', 'no-store');
-        return res.end(buf);
-      }
-      const buf = await textToSpeech(textCache, useVoice);
+      const buf = await textToSpeech(textCache, requestedVoice);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Content-Length', buf.length);
       res.setHeader('Cache-Control', 'no-store');
@@ -597,14 +579,7 @@ io.on('connection', (socket) => {
               });
               console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
               if (text) {
-                let useVoice = voice;
-                let sample: Buffer | null = null;
-                if (useVoice === 'clone') {
-                  // clone = match OWNER ka sample broadcast hota hai
-                  sample = await matchOwnerSample(matchId);
-                  if (!sample) useVoice = DEFAULT_VOICE;
-                }
-                const audioBuffer = await textToSpeech(text, useVoice, sample);
+                const audioBuffer = await textToSpeech(text, voice);
                 console.log(`[CMT] audio size=${audioBuffer.length}`);
                 commentaryTextCache.set(matchId, text);
                 commentaryAudioCache.set(matchId, audioBuffer);
