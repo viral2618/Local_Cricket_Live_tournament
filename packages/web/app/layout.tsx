@@ -5,39 +5,13 @@ import NotificationToast from '../components/NotificationToast';
 import PageLoader from '../components/PageLoader';
 import PinchGuard from '../components/PinchGuard';
 import type { Viewport } from "next";
-import { Anton, Barlow_Condensed, DM_Sans, Geist_Mono } from "next/font/google";
+import { gcDisplay, gcBody, geistMono, gcAnton } from "./fonts/fonts";
 import Script from "next/script";
 import "./globals.css";
 
 const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
-
-/* Headings and scoreboard numerals: sturdy condensed display face */
-const gcDisplay = Barlow_Condensed({
-  variable: "--font-gc-display",
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
-});
-
-/* Body and UI text */
-const gcBody = DM_Sans({
-  variable: "--font-gc-body",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-gc-mono",
-  subsets: ["latin"],
-});
-
-/* Poster voice: the giant VS, hero team names, big moments */
-const gcAnton = Anton({
-  variable: "--font-gc-anton",
-  subsets: ["latin"],
-  weight: "400",
-});
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),

@@ -1,0 +1,29 @@
+import localFont from 'next/font/local';
+
+export const gcDisplay = localFont({
+  src: [
+    { path: './barlow-condensed-500.woff2', weight: '500', style: 'normal' },
+    { path: './barlow-condensed-600.woff2', weight: '600', style: 'normal' },
+    { path: './barlow-condensed-700.woff2', weight: '700', style: 'normal' },
+  ],
+  variable: '--font-gc-display',
+  display: 'swap',
+});
+
+export const gcBody = localFont({
+  src: [{ path: './dm-sans-latin.woff2', weight: '400 700', style: 'normal' }],
+  variable: '--font-gc-body',
+  display: 'swap',
+});
+
+export const geistMono = localFont({
+  src: [{ path: './geist-mono-latin.woff2', weight: '100 900', style: 'normal' }],
+  variable: '--font-gc-mono',
+  display: 'swap',
+});
+
+export const gcAnton = localFont({
+  src: [{ path: './anton-400.woff2', weight: '400', style: 'normal' }],
+  variable: '--font-gc-anton',
+  display: 'swap',
+});
