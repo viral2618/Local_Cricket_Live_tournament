@@ -218,7 +218,7 @@ export function TeamAvatar({
       alt=""
       onError={() => setFailed(true)}
       className="absolute inset-0 h-full w-full object-contain p-1.5"
-      style={{ background: '#f3ece0' }}
+      style={{ background: '#f2f6ff' }}
     />
   ) : (
     <span

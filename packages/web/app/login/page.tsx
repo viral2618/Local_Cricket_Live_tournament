@@ -28,9 +28,10 @@ function LeftPanel({ isAdmin }: { isAdmin: boolean }) {
     ? ['Create & schedule matches', 'Run multi-camera streams', 'Control live scores', 'Manage advertisements']
     : ['Ball-by-ball live scores', 'Multi-camera streams', 'Live chat with fans', 'Highlight reels & clips'];
 
+/* product truths, not inflated numbers — what the app does, in three words */
   const stats = isAdmin
     ? [{ val: 'Matches', label: 'Create' }, { val: 'Streams', label: 'Manage' }, { val: 'Scores', label: 'Control' }]
-    : [{ val: '50K+', label: 'Viewers' }, { val: '200+', label: 'Matches' }, { val: '4K', label: 'Quality' }];
+    : [{ val: 'Live', label: 'Streaming' }, { val: 'Free', label: 'To watch' }, { val: 'Gully', label: 'Not boardroom' }];
 
   const accent = isAdmin ? 'var(--gc-ochre)' : 'var(--gc-brand)';
   const accentInk = isAdmin ? 'var(--gc-ochre-ink)' : 'var(--gc-brand)';

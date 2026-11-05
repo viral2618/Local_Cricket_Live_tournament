@@ -4,14 +4,12 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
-import Watermark from '@/components/Watermark';
 import AppManual from '@/components/AppManual';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
-import { Photo, TeamAvatar, photoFor, teamColor } from '@/components/Photo';
-import { CricketArt, TeamDisc } from '@/components/CricketCover';
-import { Icon, type IconName } from '@/components/Icon';
+import { Photo, photoFor } from '@/components/Photo';
+import { Icon } from '@/components/Icon';
 import {
-  BallChip, Button, EmptyState, MatchCard, Skeleton, SkeletonCard, StatusBadge, Stitch,
+  Button, EmptyState, MatchCard, Skeleton, SkeletonCard, Stitch,
   type MatchCardData, type Status,
 } from '@/components/Ui';
 import type { MatchScore } from '@/hooks/useLiveScore';
@@ -19,6 +17,7 @@ import { useAuthStore } from '@/store/authStore';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
 import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
+import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
 
 interface Match {
   id: string;
@@ -46,11 +45,11 @@ interface Turf {
 /* Split "A vs B" into two team names. The API also returns them, but the title
    is the source of truth when the match was created by hand. */
 function splitTitle(title: string): [string, string] {
-  const m = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-â€?"|,]|$)/i);
+  const m = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-\u2013\u2014?"|,]|$)/i);
   return m ? [m[1].trim(), m[2].trim()] : [title, 'Guests'];
 }
 
-function toCard(m: Match, score: { runs: number; wickets: number; overs: number } | null): MatchCardData {
+function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const [home, away] = m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
   const status: Status =
     m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
@@ -63,7 +62,7 @@ function toCard(m: Match, score: { runs: number; wickets: number; overs: number 
     awayLogo: m.team_logo_away,
     status,
     venue: m.venue,
-    format: 'T20',
+    format: m.status === 'live' && score?.matchType ? score.matchType : '',
     score: score ? `${score.runs}/${score.wickets}` : undefined,
     overs: score ? `${score.overs} ov` : undefined,
     starts: m.status === 'upcoming'
@@ -74,6 +73,19 @@ function toCard(m: Match, score: { runs: number; wickets: number; overs: number 
 
 function teamPair(m: Match): [string, string] {
   return m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
+}
+
+/* Over chip tone: plain ring, tape four, turf six, ball-tinted wicket —
+   the exact colour roles the reference board gives each dismissal */
+function ballTone(code: string): string {
+  return isNoBallBall(code) ? 'gc-ball--NB'
+    : isFreeHitBall(code) ? 'gc-ball--FH'
+    : code === '6' ? 'gc-ball--6'
+    : code === '4' ? 'gc-ball--4'
+    : code === 'W' ? 'gc-ball--W'
+    : code === 'WD' ? 'gc-ball--WD'
+    : code === '0' ? 'gc-ball--0'
+    : 'gc-ball--run';
 }
 
 /* ------------------------------------------------------- countdown tiles */
@@ -103,13 +115,17 @@ function Countdown({ target }: { target: string }) {
   ].filter((t) => !(t.l === 'days' && t.v === 0));
 
   return (
-    <span className="flex items-center gap-2 flex-wrap">
+    <span className="flex items-center gap-1.5 flex-wrap">
       {tiles.map((t, i) => (
-        <span key={t.l} className="flex items-center gap-2">
-          {i > 0 && <span className="gc-score text-[18px] text-[rgba(243,236,224,.5)]">:</span>}
-          <span className="flex flex-col items-center min-w-[54px] py-1.5 px-2 rounded-[10px] border border-[rgba(243,236,224,.25)] bg-[rgba(21,18,16,.72)]">
-            <span className="gc-score text-[22px] leading-none text-[#f3ece0]">{String(t.v).padStart(2, '0')}</span>
-            <span className="text-[9.5px] uppercase tracking-[.12em] text-[rgba(243,236,224,.6)] mt-1">{t.l}</span>
+        <span key={t.l} className="flex items-center gap-1.5">
+          {i > 0 && <span className="gc-score text-[16px] text-[var(--gc-text-3)]" aria-hidden="true">:</span>}
+          <span
+            key={`${t.l}-${t.v}`}
+            className="gch-pop flex flex-col items-center min-w-[52px] py-1.5 px-2 rounded-[10px] bg-[var(--gc-raised)]"
+            style={{ animationDelay: `${480 + i * 70}ms`, animationFillMode: 'forwards' }}
+          >
+            <span className="gc-score text-[22px] leading-none text-[var(--gc-text)]">{String(t.v).padStart(2, '0')}</span>
+            <span className="text-[9.5px] uppercase tracking-[.14em] text-[var(--gc-text-3)] mt-1">{t.l}</span>
           </span>
         </span>
       ))}
@@ -118,8 +134,8 @@ function Countdown({ target }: { target: string }) {
 }
 
 /* ------------------------------------------------------------ section head */
-/* Hairline rule + count badge, instead of the chalk underline — keeps the
-   home feed quiet so the live score is the loudest thing on the page. */
+/* Hairline rule + count badge — keeps the feed quiet so the live score is
+   the loudest thing on the page. */
 function HomeSectionHead({ title, count, action, href }: {
   title: string; count?: number; action?: string; href?: string;
 }) {
@@ -139,41 +155,13 @@ function HomeSectionHead({ title, count, action, href }: {
 }
 
 /* ------------------------------------------------------------------- hero */
-/* A split-screen matchup board. No stock photography — the teams are the
-   artwork: each side wears its own colour, discs carry the logos, and the
-   centre chip holds VS. The lower third carries score, meta and actions. */
-
-/* Team names are the artwork, so they earn room before they shrink: the
-   display font steps down with length, wraps to a balanced second line past
-   ~22 chars, and only a truly enormous name ellipses. Never a hard cut. */
-function nameSize(n: string) {
-  const L = n.length;
-  return L <= 8 ? 22 : L <= 12 ? 19 : L <= 16 ? 16.5 : 13.5;
-}
-
-function TeamName({ name, tone }: { name: string; tone: 'Home' | 'Away' }) {
-  const long = name.length > 22;
-  return (
-    <div className="min-w-0 text-right sm:text-center">
-      <div
-        className={`font-anton ${long ? 'line-clamp-2' : 'gc-truncate'}`}
-        style={{
-          fontSize: `clamp(${nameSize(name)}px, 3vw, 36px)`,
-          lineHeight: 1.08,
-          overflowWrap: 'anywhere',
-        }}
-      >
-        {name}
-      </div>
-      <div className="text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-[.2em] text-[var(--gc-text-3)] mt-0.5 sm:mt-1">{tone}</div>
-    </div>
-  );
-}
-
-function Hero({ match, score, viewers, reminded, onRemind, onWatch, onSummary }: {
+/* The reference board: one rounded dusk card split 1.5fr/1fr. Left — the
+   live tag, the matchup on one big line, venue, the giant score and the
+   chase line. Right — a sunken panel with "This over" and the crease rows.
+   Upcoming matches run the same geometry with a countdown panel. */
+function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
   match: Match;
   score: MatchScore | null;
-  viewers: number;
   reminded: boolean;
   onRemind: () => void;
   onWatch: () => void;
@@ -181,91 +169,79 @@ function Hero({ match, score, viewers, reminded, onRemind, onWatch, onSummary }:
 }) {
   const [home, away] = teamPair(match);
   const live = match.status === 'live';
-  const hc = teamColor(home);
-  const ac = teamColor(away);
-  const need = score?.target ? score.target - score.runs : null;
-  const ballsLeft = score?.totalOvers != null
-    ? Math.max(0, Math.round((score.totalOvers - score.overs) * 6))
-    : null;
+  const batting = score ? (score.battingTeam || home) : '';
   const startD = new Date(match.match_date);
   const start = Number.isNaN(startD.getTime())
     ? 'TBA'
     : startD.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
+  const chasing = live && score?.target != null && score.inning === 2;
+  const need = chasing && score && score.target != null ? score.target - score.runs : null;
+  const ballsLeft = chasing && score?.totalOvers != null
+    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    : null;
+  const crr = score && typeof score.crr === 'number' ? score.crr.toFixed(2) : null;
+
+  const batters = score ? [
+    { name: score.batter1Name, runs: score.batter1Runs, balls: score.batter1Balls },
+    { name: score.batter2Name, runs: score.batter2Runs, balls: score.batter2Balls },
+  ].filter((b) => b.name) : [];
+
+  /* the over reads like the ref: the balls played, then one dashed "next" */
+  const shown = score ? (score.lastBalls || []).slice(-6) : [];
+  const hasNext = shown.length < 6;
+
   return (
-    <article className="gc-card overflow-hidden">
-      <h1 className="sr-only">{home} vs {away}</h1>
+    <article className="gch-hero">
+      <div className="gch-hero-grid">
 
-      {/* the matchup: one arena, the two colours bleeding in from the edges.
-          A single horizontal line on every screen — name, disc, VS, disc,
-          name — the discs simply grow on sm+. */}
-      <div
-        className="relative flex items-center justify-center gap-2 sm:gap-7 min-h-[150px] sm:min-h-[240px] lg:min-h-[290px] px-3 sm:px-5 py-5 sm:py-7 opacity-0 animate-fade-in"
-        style={{ ...anim(0), background: `linear-gradient(90deg, ${hc}2e 0%, transparent 40%, transparent 60%, ${ac}2e 100%)` }}
-      >
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 justify-end sm:justify-center sm:flex-col">
-          <TeamDisc name={home} logo={match.team_logo_home} size={46} className="sm:hidden" />
-          <TeamDisc name={home} logo={match.team_logo_home} size={84} className="hidden sm:grid" />
-          <TeamName name={home} tone="Home" />
-        </div>
-
-        <span aria-hidden="true" className="font-anton shrink-0 select-none" style={{ fontSize: 'clamp(26px, 6vw, 74px)', lineHeight: 1, color: 'var(--gc-ochre)' }}>
-          VS
-        </span>
-
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 justify-start sm:justify-center sm:flex-col">
-          <TeamDisc name={away} logo={match.team_logo_away} size={46} className="sm:hidden" />
-          <TeamDisc name={away} logo={match.team_logo_away} size={84} className="hidden sm:grid" />
-          <TeamName name={away} tone="Away" />
-        </div>
-      </div>
-
-      {/* lower third */}
-      <div className="border-t border-[var(--gc-border)] bg-[var(--gc-surface-2)] px-5 sm:px-7 lg:px-9 py-4 flex flex-col gap-3">
-        <div className="flex items-center gap-2 flex-wrap opacity-0 animate-fade-in" style={anim(60)}>
-          <StatusBadge status={live ? 'live' : 'upcoming'} />
-          <span className="gc-badge gc-badge--ghost">T20</span>
-          <span className="text-[11px] font-semibold uppercase tracking-[.14em] text-[var(--gc-text-3)] gc-truncate min-w-0 flex-1 basis-full sm:basis-auto">
-            {live ? 'Live from' : 'Next up'} &middot; {match.venue || 'Venue TBA'}
+        {/* main: tag, matchup, venue, the giant score, the chase line */}
+        <div className="gch-hero-main">
+          <span className="gch-tag gch-line" style={anim(0)}>
+            {live
+              ? <i className="gc-live-dot" aria-hidden="true" />
+              : <i className="gch-dot" aria-hidden="true" />}
+            {live ? `Live now${score ? `, over ${score.overs}` : ''}` : 'Next up'}
           </span>
-          {live && (
-            <span className="sm:ml-auto flex items-center gap-4 text-[12.5px] text-[var(--gc-text-2)]">
-              <span className="inline-flex items-center gap-1.5"><Icon name="eye" size={14} />{viewers.toLocaleString()} watching</span>
-              <span className="inline-flex items-center gap-1.5"><Icon name="activity" size={14} />~2s behind</span>
+
+          <h1 className="gch-title gch-line" style={anim(90)}>
+            {home} <span className="gc-dim">vs</span> {away}
+          </h1>
+          <p className="gch-venue gch-line" style={anim(150)}>{match.venue || 'Venue TBA'}</p>
+
+          {live && score ? (
+            <div className="gch-score-big gch-line" style={anim(240)}>
+              <span className="gch-flash inline-block" key={`${score.runs}-${score.wickets}`}>
+                {score.runs}/{score.wickets}
+              </span>
+              <small>{batting} batting</small>
+            </div>
+          ) : null}
+
+          <p className="gch-sub gch-line" style={anim(300)}>
+            {live && score ? (
+              chasing && need != null && need > 0 ? (
+                <>Need <b>{need} more</b> off {ballsLeft} balls{crr ? <> &middot; Run rate <b>{crr}</b></> : null}</>
+              ) : (
+                crr ? <>Run rate <b>{crr}</b></> : 'Waiting for scoring'
+              )
+            ) : (
+              <>Starts <b>{start}</b></>
+            )}
+          </p>
+          {live && !score && (
+            <span className="gch-line gch-sub flex items-center gap-2" style={anim(300)}>
+              <i className="gc-live-dot" aria-hidden="true" />
+              Picking up the live feed
             </span>
           )}
-        </div>
 
-        {/* one broadcast bar: score or countdown left, actions right — no dead corner */}
-        <div className="flex items-end justify-between gap-x-6 gap-y-3 flex-wrap opacity-0 animate-fade-in" style={anim(120)}>
-          {live ? (
-            <div className="flex items-end gap-x-4 gap-y-2 flex-wrap min-w-0">
-              {score && (
-                <span className="flex items-baseline gap-2.5">
-                  <span className="gc-score" style={{ fontSize: 'clamp(40px, 5.4vw, 58px)', lineHeight: 1 }}>
-                    {score.runs}/{score.wickets}
-                  </span>
-                  <span className="text-[13px] text-[var(--gc-text-2)]">{score.overs} ov</span>
-                </span>
-              )}
-              {need != null && need > 0 && (
-                <span className="gc-badge gc-badge--upcoming">Need {need}{ballsLeft ? ` off ${ballsLeft}` : ''}</span>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-end gap-x-4 gap-y-2 flex-wrap min-w-0">
-              <Countdown target={match.match_date} />
-              <span className="flex items-center gap-1.5 text-[13px] text-[var(--gc-text-2)]">
-                <Icon name="clock" size={14} />Starts {start}
-              </span>
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-2">
+          {/* actions */}
+          <div className="gch-line flex items-center gap-2.5 flex-wrap mt-7" style={anim(360)}>
             {live ? (
               <>
                 <Button size="lg" icon="play" onClick={onWatch}>Watch live</Button>
-                <Button size="lg" variant="secondary" icon="scoreboard" onClick={onSummary}>Scorecard</Button>
+                <Button size="lg" variant="secondary" onClick={onSummary}>Scorecard</Button>
               </>
             ) : (
               <>
@@ -280,6 +256,61 @@ function Hero({ match, score, viewers, reminded, onRemind, onWatch, onSummary }:
             )}
           </div>
         </div>
+
+        {/* side: this over + the crease, or the countdown board */}
+        <aside className="gch-side">
+          {live && score ? (
+            <>
+              <div className="gch-line" style={anim(430)}>
+                <h2 className="gch-sidehead">This over</h2>
+                <div className="gch-over">
+                  {shown.map((b, i) => (
+                    <span
+                      key={`${i}-${b}`}
+                      className={`gc-ball ${ballTone(b)}`}
+                      role="img"
+                      aria-label={ballChipText(b)}
+                      title={ballChipText(b)}
+                    >
+                      {ballChipText(b)}
+                    </span>
+                  ))}
+                  {hasNext && <span className="gc-ball gc-ball--next" aria-hidden="true">&middot;</span>}
+                </div>
+              </div>
+
+              <div className="gch-facts gch-line" style={anim(500)} aria-label="Batting and bowling">
+                {batters.map((b, i) => (
+                  <div key={`${b.name}-${i}`} className="gch-fact">
+                    <span>{b.name}</span>
+                    <b>{b.runs}<em>{b.balls} balls</em></b>
+                  </div>
+                ))}
+                {score.bowlerName && (
+                  <div className="gch-fact">
+                    <span>Bowling: {score.bowlerName}</span>
+                    <b>{score.bowlerWickets}/{score.bowlerRuns}<em>{score.bowlerOvers}</em></b>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : live ? (
+            <div className="gch-line" style={anim(430)}>
+              <h2 className="gch-sidehead">This over</h2>
+              <div className="gch-over">
+                <span className="gc-ball gc-ball--next" aria-hidden="true">&middot;</span>
+              </div>
+            </div>
+          ) : (
+            <div className="gch-line" style={anim(400)}>
+              <h2 className="gch-sidehead">First ball in</h2>
+              <div className="mt-3"><Countdown target={match.match_date} /></div>
+              <p className="gch-venue flex items-center gap-1.5 mt-4">
+                <Icon name="clock" size={13} />Starts {start}
+              </p>
+            </div>
+          )}
+        </aside>
       </div>
     </article>
   );
@@ -297,63 +328,37 @@ function FixtureList({ soon, reminded, onRemind }: {
 
   return (
     <section>
-      <HomeSectionHead title="Starting soon" count={soon.length} action="Full schedule" href="/matches" />
-      <div className="gc-card divide-y divide-[var(--gc-border)] overflow-hidden">
+      <HomeSectionHead title="Starting soon" action="Full schedule" href="/matches" />
+      <div className="gch-fxlist">
         {soon.slice(0, 4).map((m, i) => {
           const [home, away] = teamPair(m);
           const d = new Date(m.match_date);
           const on = !!reminded[m.id];
           const now = new Date();
           const isToday = d.toDateString() === now.toDateString();
-          const isTmrw = d.toDateString() === new Date(now.getTime() + 864e5).toDateString();
-          const dayLabel = isToday ? 'Today' : isTmrw ? 'Tmrw' : d.toLocaleDateString(undefined, { weekday: 'short' });
+          const dayLabel = isToday ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' });
           const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-          const hrs = (d.getTime() - now.getTime()) / 36e5;
-          const rel = hrs <= 0 ? null
-            : hrs < 1 ? `in ${Math.max(1, Math.round(hrs * 60))}m`
-            : hrs < 12 ? `in ${Math.floor(hrs)}h ${Math.round((hrs % 1) * 60)}m`
-            : null;
           const active = pulse?.id === m.id ? pulse : null;
-          const showCheck = active ? active.step === 'pop' : on;
+
           return (
             <div
               key={m.id}
-              className="flex items-center gap-3 sm:gap-4 p-3 sm:p-4 transition-colors hover:bg-[var(--gc-raised)] opacity-0 animate-float-up"
-              style={{ animationDelay: `${i * 60}ms`, animationFillMode: 'forwards' }}
+              className="gch-fx opacity-0 animate-float-up"
+              style={{ animationDelay: `${60 + i * 70}ms`, animationFillMode: 'forwards' }}
             >
-              <div className={`w-[46px] shrink-0 text-center py-1.5 rounded-[8px] border ${isToday ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]' : 'border-[var(--gc-border)] bg-[var(--gc-sunken)]'}`}>
-                <div className={`text-[9.5px] font-semibold uppercase tracking-[.08em] ${isToday ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-text-3)]'}`}>
-                  {dayLabel}
-                </div>
-                <div className={`font-anton text-[18px] leading-none mt-1 ${isToday ? 'text-[var(--gc-ochre-ink)]' : ''}`}>{d.getDate()}</div>
+              <div className={`gch-when ${isToday ? 'text-[var(--gc-ochre-ink)]' : ''}`}>
+                <span>{dayLabel}</span>
+                <small>{time}</small>
               </div>
 
-              <span className="relative flex items-center shrink-0">
-                <TeamAvatar team={m.team_logo_home || home} name={home} size="md" ring />
-                <TeamAvatar team={m.team_logo_away || away} name={away} size="md" ring overlap />
-                <span
-                  className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[18px] h-[18px] grid place-items-center rounded-full font-anton text-[9px] leading-none"
-                  style={{ background: 'rgba(21,18,16,0.92)', color: 'var(--gc-ochre)', border: '1px solid rgba(243,236,224,0.25)' }}
-                  aria-hidden="true"
-                >
-                  v
+              <Link href={`/match/${m.id}`} className="min-w-0 group">
+                <span className="gch-fxname block group-hover:underline underline-offset-2">
+                  {home} vs {away}
                 </span>
-              </span>
-
-              <Link href={`/match/${m.id}`} className="flex-1 min-w-0 group">
-                <div className="font-anton text-[15px] tracking-[0.01em] gc-truncate group-hover:underline underline-offset-2">
-                  {home} <span className="gc-dim">vs</span> {away}
-                </div>
-                <div className="text-[12px] text-[var(--gc-text-3)] gc-truncate flex items-center gap-1 mt-1">
-                  <Icon name="pin" size={12} />{m.venue}
-                  <span className="sm:hidden">&middot; {time}</span>
-                </div>
+                <span className="gch-fxmeta flex items-center gap-1 gc-truncate">
+                  <Icon name="pin" size={12} />{m.venue || 'Venue TBA'}
+                </span>
               </Link>
-
-              <span className={`hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11.5px] whitespace-nowrap ${rel ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] font-semibold' : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)]'}`}>
-                <Icon name="clock" size={12} />
-                {rel || `${dayLabel} ${time}`}
-              </span>
 
               <button
                 onClick={() => {
@@ -365,14 +370,11 @@ function FixtureList({ soon, reminded, onRemind }: {
                 }}
                 aria-label={on ? `Reminder set for ${home} vs ${away}` : `Remind me for ${home} vs ${away}`}
                 aria-pressed={on}
-                className={`shrink-0 w-10 h-10 grid place-items-center rounded-[10px] border transition-colors ${
-                  on
-                    ? 'bg-[var(--gc-brand-press)] border-[var(--gc-brand-press)] text-[#fff8f2]'
-                    : 'bg-[var(--gc-raised)] border-[var(--gc-border-strong)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
-                }`}
+                className={`gch-remind ${active ? (active.step === 'pop' ? 'gc-pop' : 'gc-ring') : ''}`}
               >
-                <span className={active ? (active.step === 'pop' ? 'gc-pop' : 'gc-ring') : ''}>
-                  <Icon name={showCheck ? 'check' : 'bell'} size={17} />
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name={on ? 'check' : 'bell'} size={15} />
+                  {on ? 'Reminder set' : 'Remind me'}
                 </span>
               </button>
             </div>
@@ -384,72 +386,48 @@ function FixtureList({ soon, reminded, onRemind }: {
 }
 
 /* -------------------------------------------------------------- highlights */
-const HIGHLIGHTS = [
-  { photo: 'batLoft', type: '6', over: '16.4 overs', batter: 'R. Tambe', label: 'Six, over deep square leg', dur: '0:04' },
-  { photo: 'bowlDeliver', type: 'W', over: '15.3 overs', batter: 'A. Shaikh', label: 'Wicket, bowled', dur: '0:09' },
-  { photo: 'batNets', type: '4', over: '15.1 overs', batter: 'S. Kadam', label: 'Four, off the pads', dur: '0:04' },
-  { photo: 'batDrive', type: '6', over: '13.2 overs', batter: 'R. Tambe', label: 'Six, straight', dur: '0:04' },
-];
+/* Real reel clips recorded off the streams — 4 / 6 / W moments. No clips,
+   no section. The tile pools in a deep colour keyed to the ball. */
+const CLIP_BG: Record<string, string> = {
+  '6': 'var(--gc-bold-purple)',
+  '4': 'var(--gc-bold-blue)',
+  'W': 'var(--gc-bold-red)',
+};
 
-function HighlightsGrid() {
-  const TINT: Record<string, string> = {
-    '6': 'var(--gc-ochre)',
-    '4': '#4f8a5b',
-    'W': 'var(--gc-brand)',
-  };
+type Clip = { ytVideoId: string; ytSeconds: number; type: string; label: string; batter: string; matchId: string };
+
+function HighlightTile({ clip, i }: { clip: Clip; i: number }) {
+  return (
+    <Link
+      href={`/match/${clip.matchId}/highlights`}
+      aria-label={`${clip.type} from ${clip.batter}: ${clip.label}`}
+      className="gch-clip gch-lift opacity-0 animate-float-up"
+      style={{
+        animationDelay: `${i * 60}ms`,
+        animationFillMode: 'forwards',
+        background: CLIP_BG[clip.type] || 'var(--gc-surface)',
+      }}
+    >
+      <span className="gc-truncate">{clip.label}</span>
+    </Link>
+  );
+}
+
+function HighlightsGrid({ clips }: { clips: Clip[] }) {
+  if (clips.length === 0) return null;
+
   return (
     <section>
-      <HomeSectionHead title="Latest highlights" action="All highlights" href="/matches" />
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {HIGHLIGHTS.map((h, i) => (
-          <article
-            key={h.over + h.type}
-            className="gc-card relative overflow-hidden group aspect-[4/3] p-3.5 flex flex-col opacity-0 animate-float-up"
-            style={{ animationDelay: `${i * 60}ms`, animationFillMode: 'forwards' }}
-          >
-            {/* the snapshot: a typographic poster of the moment — the shot's
-                number looming over the tile, no stock photography */}
-            <span
-              className="absolute -right-3 -top-5 font-anton leading-none select-none pointer-events-none transition-transform duration-500 group-hover:scale-110"
-              style={{ fontSize: 118, color: TINT[h.type] || 'var(--gc-ochre)', opacity: 0.15 }}
-              aria-hidden="true"
-            >
-              {h.type}
-            </span>
-
-            <span className="relative z-[1] self-start gc-badge">{h.over}</span>
-
-            <span className="absolute inset-0 grid place-items-center z-[1]">
-              <span className="w-9 h-9 rounded-full grid place-items-center bg-[rgba(21,18,16,.74)] border border-[rgba(243,236,224,.3)] text-[#f3ece0] transition-transform group-hover:scale-110">
-                <Icon name="play" size={16} />
-              </span>
-            </span>
-
-            <span className="absolute right-2 bottom-2 z-[1] gc-badge bg-[rgba(21,18,16,.8)] text-[#f3ece0] border border-[rgba(243,236,224,.2)]">
-              {h.dur}
-            </span>
-
-            <div className="relative z-[1] mt-auto">
-              <div className="flex items-center gap-2 mb-1">
-                <BallChip code={h.type} size="sm" />
-                <span className="text-[11px] text-[var(--gc-text-3)]">{h.batter}</span>
-              </div>
-              <div className="text-[13.5px] font-semibold gc-truncate">{h.label}</div>
-            </div>
-          </article>
-        ))}
+      <HomeSectionHead title="Latest highlights" action="All matches" href="/matches" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        {clips.slice(0, 4).map((c, i) => <HighlightTile key={`${c.matchId}-${c.ytVideoId}-${c.ytSeconds}`} clip={c} i={i} />)}
       </div>
     </section>
   );
 }
 
 /* ---------------------------------------------------------------- turfs */
-const AMEN_ICON: Record<string, IconName> = {
-  Floodlights: 'bolt', Parking: 'car', 'Open ground': 'boundary', Cafe: 'building',
-  Nets: 'grid', Water: 'pin', 'Changing rooms': 'building',
-};
-
-function TurfCard({ turf, km }: { turf: Turf; km: string }) {
+function TurfCard({ turf }: { turf: Turf }) {
   const toMin = (s?: string) => {
     if (!s) return null;
     const [h, m] = s.split(':').map(Number);
@@ -461,78 +439,64 @@ function TurfCard({ turf, km }: { turf: Turf; km: string }) {
   const c = toMin(turf.closing_time);
   const open = o != null && c != null ? (c > o ? cur >= o && cur < c : cur >= o || cur < c) : null;
 
+  const directions = `https://www.google.com/maps/dir/?api=1&destination=${turf.lat},${turf.lng}`;
+
   return (
-    <article className="gc-card gc-tcard p-3 flex gap-3.5 items-stretch transition-colors hover:border-[var(--gc-border-strong)]">
-      <div className="relative w-[112px] shrink-0 rounded-[8px] overflow-hidden">
-        <Photo photo={photoFor(turf.id, 'upcoming')} w={320} ratio="4/5" scrim="bottom" />
-        <span className="absolute left-2 bottom-2 z-[2] inline-flex items-baseline gap-0.5 rounded-full border border-[rgba(243,236,224,0.2)] bg-[rgba(21,18,16,0.82)] px-2.5 py-1">
-          <span className="gc-score text-[15px] text-[#f3ece0]">&#8377;{turf.price_per_hour}</span>
-          <span className="text-[10px] text-[rgba(243,236,224,0.65)]">/hr</span>
-        </span>
+    <article className="gch-turf gch-lift">
+      <div className="gch-tpic">
+        <Photo photo={photoFor(turf.id, 'upcoming')} w={320} ratio="4/3" scrim="bottom" />
       </div>
-      <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="font-anton text-[17px] tracking-[0.01em] gc-truncate">{turf.name}</div>
-          {open === true && (
-            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[var(--gc-green-ink)]">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#4f8a5b' }} />
-              Open
-            </span>
-          )}
-          {open === false && (
-            <span className="inline-flex items-center gap-1.5 shrink-0 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#d2432e]">
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: '#d2432e' }} />
-              Closed
-            </span>
-          )}
+
+      <div className="min-w-0">
+        <div className="flex items-baseline min-w-0">
+          <h3 className="gch-tname gc-truncate">{turf.name}</h3>
+          <span className={`gch-tstatus shrink-0 ${open === false ? 'closed' : ''}`}>{open === false ? 'Closed' : 'Open'}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-[var(--gc-text-3)]">
-          <span className="inline-flex items-center gap-1"><Icon name="pin" size={12} />{km} away</span>
-          {turf.opening_time && turf.closing_time && (
-            <span className="inline-flex items-center gap-1"><Icon name="clock" size={12} />{turf.opening_time.slice(0, 5)}–{turf.closing_time.slice(0, 5)}</span>
-          )}
+        <div className="gch-tmeta flex items-center gap-1 gc-truncate">
+          <Icon name="pin" size={12} />{turf.address}
         </div>
-        <div className="flex flex-wrap gap-x-3 gap-y-1">
-          {(turf.amenities || []).slice(0, 3).map((a) => (
-            <span key={a} className="inline-flex items-center gap-1 text-[11px] text-[var(--gc-text-3)]">
-              <Icon name={AMEN_ICON[a] || 'checkCircle'} size={12} />{a}
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-2 mt-auto pt-1">
-          <Button size="sm" variant="secondary" icon="nav">Directions</Button>
-          <Button size="sm" variant="ghost" icon="phone">Call</Button>
+
+        <div className="gch-tgo">
+          <span className="price tabular-nums">&#8377;{turf.price_per_hour}</span>
+          <a href={directions} target="_blank" rel="noreferrer" aria-label={`Directions to ${turf.name}`}>Directions</a>
+          <Link href="/turfs" aria-label={`See ${turf.name} on the map`}>On map</Link>
         </div>
       </div>
     </article>
   );
 }
 
-/* ------------------------------------------------------------- results */
-function ResultCard({ id, home, away, homeLogo, awayLogo, venue }: {
-  id: string; home: string; away: string; homeLogo?: string; awayLogo?: string; venue?: string;
+/* ------------------------------------------------------------- challenge */
+function ChallengeBoard() {
+  return (
+    <Link
+      href="/chat"
+      className="gch-challenge gch-lift group"
+      aria-label="Open the Challenge Arena"
+    >
+      <span className="min-w-0">
+        <p>Challenge a team</p>
+        <small>Set up a game against teams waiting in the Challenge Arena.</small>
+      </span>
+      <span className="gch-lift group-hover:scale-[1.02] transition-transform shrink-0 inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[var(--gc-brand)] text-[var(--gc-on-brand)] font-semibold text-[14.5px] tracking-[.01em] shadow-[var(--gc-shadow-brand)]">
+        Open arena
+      </span>
+    </Link>
+  );
+}
+
+/* --------------------------------------------------------------- results */
+function ResultCard({ id, home, away, venue }: {
+  id: string; home: string; away: string; venue?: string;
 }) {
   return (
     <Link
       href={`/match/${id}/summary`}
-      className="gc-card p-3.5 flex items-center gap-3 transition-colors hover:border-[var(--gc-border-strong)]"
+      className="gch-done gch-lift"
     >
-      <span className="relative flex items-center shrink-0">
-        <TeamAvatar team={homeLogo || home} name={home} size="sm" ring />
-        <TeamAvatar team={awayLogo || away} name={away} size="sm" ring overlap />
-        <span
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[16px] h-[16px] grid place-items-center rounded-full font-anton text-[8px] leading-none"
-          style={{ background: 'rgba(21,18,16,0.92)', color: 'var(--gc-ochre)', border: '1px solid rgba(243,236,224,0.25)' }}
-          aria-hidden="true"
-        >
-          v
-        </span>
-      </span>
-      <span className="flex-1 min-w-0">
-        <span className="block text-[14px] font-semibold gc-truncate">{home} vs {away}</span>
-        <span className="block text-[12px] text-[var(--gc-text-3)] gc-truncate">{venue || 'Result'}</span>
-      </span>
-      <span className="shrink-0"><StatusBadge status="done" /></span>
+      <strong>{home} vs {away}</strong>
+      <span>Completed</span>
+      {venue && <span className="gch-venue block gc-truncate">{venue}</span>}
     </Link>
   );
 }
@@ -547,6 +511,11 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
+  const [dayNow, setDayNow] = useState('');
+
+  useEffect(() => {
+    setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
+  }, []);
 
   useEffect(() => {
     if (!_hasHydrated) return;
@@ -570,7 +539,13 @@ export default function Home() {
 
   const { scores } = useAllLiveScores(live.map((m) => m.id));
   const heroMatch = live[0] ?? soon[0] ?? null;
-  const heroScore = live[0] ? scores[live[0].id] ?? null : null;
+  const heroLive = heroMatch?.status === 'live' ? heroMatch : null;
+  const heroScore = heroLive ? scores[heroLive.id] ?? null : null;
+
+  /* real highlights: reel_clips recorded off finished and live matches */
+  const clips: Clip[] = matches
+    .filter((m) => Array.isArray(m.reel_clips) && m.reel_clips.length > 0)
+    .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id })));
 
   const watch = (id: string) => router.push(`/match/${id}/watch`);
   const summary = (id: string) => router.push(`/match/${id}/summary`);
@@ -581,18 +556,15 @@ export default function Home() {
   const showEmpty = !loading && matches.length === 0;
 
   return (
-    <AppShell liveCount={live.length} onSearch={setSearchQuery}>
-      <div className="relative min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
-
-        {/* the wordmark, tiled diagonally across the page background */}
-        <Watermark />
+    <AppShell className="gc-home" liveCount={live.length} onSearch={setSearchQuery}>
+      <div className="relative">
 
         <main className="relative mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-6 flex flex-col gap-6">
 
           {/* loading — skeletons shaped like the page they stand in for */}
           {loading && (
             <section className="flex flex-col gap-10">
-              <Skeleton style={{ width: '100%', height: 300, borderRadius: 12 }} />
+              <Skeleton style={{ width: '100%', height: 372, borderRadius: 12 }} />
               <div className="flex flex-col gap-4">
                 <Skeleton style={{ width: 220, height: 24 }} />
                 <div className="gc-rail">
@@ -620,7 +592,7 @@ export default function Home() {
               {/* search — a results page, not quietly filtered sections */}
               {searching ? (
                 <section className="flex flex-col gap-6">
-                  <div className="gc-card p-4 flex items-center justify-between gap-3">
+                  <div className="gc-card p-3.5 sm:p-4 flex items-center justify-between gap-3">
                     <span className="inline-flex items-center gap-2 text-[13.5px] text-[var(--gc-text-2)] min-w-0">
                       <Icon name="search" size={15} className="shrink-0" />
                       <span className="gc-truncate">
@@ -632,14 +604,19 @@ export default function Home() {
 
                   {filtered.length > 0 ? (
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {filtered.map((m) => (
-                        <MatchCard
+                      {filtered.map((m, i) => (
+                        <div
                           key={m.id}
-                          match={toCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
-                          href={m.status === 'completed' ? `/match/${m.id}/summary`
-                            : m.status === 'live' ? `/match/${m.id}/watch`
-                            : `/match/${m.id}`}
-                        />
+                          className="opacity-0 animate-float-up"
+                          style={{ animationDelay: `${40 + i * 60}ms`, animationFillMode: 'forwards' }}
+                        >
+                          <MatchCard
+                            match={toCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
+                            href={m.status === 'completed' ? `/match/${m.id}/summary`
+                              : m.status === 'live' ? `/match/${m.id}/watch`
+                              : `/match/${m.id}`}
+                          />
+                        </div>
                       ))}
                     </div>
                   ) : (
@@ -656,12 +633,26 @@ export default function Home() {
                 </section>
               ) : (
                 <>
+                  {/* the day strip: today's date and the live count */}
+                  {(dayNow || live.length > 0) && (
+                    <header className="opacity-0 animate-fade-in flex items-center gap-3" style={anim(0)}>
+                      <p className="text-[11.5px] font-semibold uppercase tracking-[.22em] text-[var(--gc-text-3)] gc-truncate">
+                        {dayNow ? dayNow : '\u00a0'}
+                      </p>
+                      <span className="flex-1 h-px bg-[var(--gc-border)]" aria-hidden="true" />
+                      {live.length > 0 && (
+                        <span className="gc-badge gc-badge--live shrink-0 tabular-nums"><i className="gc-live-dot" />{live.length} live</span>
+                      )}
+                    </header>
+                  )}
+
+                  {/* the featured match — live first, otherwise the next one up.
+                      The board carries its own choreography, so no wrapper anim. */}
                   {heroMatch && (
-                    <section className="opacity-0 animate-float-up" style={anim(0)}>
+                    <section>
                       <Hero
                         match={heroMatch}
                         score={heroScore}
-                        viewers={1243}
                         reminded={!!reminded[heroMatch.id]}
                         onRemind={() => toggleRemind(heroMatch.id)}
                         onWatch={() => watch(heroMatch.id)}
@@ -670,18 +661,34 @@ export default function Home() {
                     </section>
                   )}
 
-                  {/* live now — rail of cards */}
-                  {live.length > 0 && (
-                    <section className="opacity-0 animate-float-up" style={anim(80)}>
-                      <HomeSectionHead title="Live now" count={live.length} action="All matches" href="/matches" />
-                      <div className="gc-rail gc-rail--wide">
-                        {live.map((m) => (
-                          <MatchCard
-                            key={m.id}
-                            match={toCard(m, scores[m.id] ?? null)}
-                            href={`/match/${m.id}/watch`}
-                          />
-                        ))}
+                  {/* also live — the other live games as rows; the hero is the
+                      first live match, so it does not appear twice */}
+                  {live.length > 1 && (
+                    <section>
+                      <HomeSectionHead title="Also live" action="All matches" href="/matches" />
+                      <div className="gch-live-list">
+                        {live.slice(1).map((m, i) => {
+                          const [home, away] = teamPair(m);
+                          const s = scores[m.id] ?? null;
+                          return (
+                            <Link
+                              key={m.id}
+                              href={`/match/${m.id}/watch`}
+                              className="gch-live opacity-0 animate-float-up"
+                              style={{ animationDelay: `${90 + i * 70}ms`, animationFillMode: 'forwards' }}
+                            >
+                              <span className="gch-tag gch-tag--sm">
+                                <i className="gc-live-dot" aria-hidden="true" />
+                                Live now{s ? `, over ${s.overs}` : ''}
+                              </span>
+                              <span className="min-w-0">
+                                <strong className="gc-truncate">{home} vs {away}</strong>
+                                <span className="gch-venue block gc-truncate">{m.venue || 'Venue TBA'}</span>
+                              </span>
+                              <span className="gch-livescore">{s ? `${s.runs}/${s.wickets}` : '—'}</span>
+                            </Link>
+                          );
+                        })}
                       </div>
                     </section>
                   )}
@@ -690,55 +697,51 @@ export default function Home() {
                   <div className="grid gap-10 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] xl:items-start opacity-0 animate-float-up" style={anim(160)}>
                     <div className="flex flex-col gap-10 min-w-0">
                       <FixtureList soon={soon} reminded={reminded} onRemind={toggleRemind} />
-                      <HighlightsGrid />
+                      <HighlightsGrid clips={clips} />
                     </div>
 
                     <div className="flex flex-col gap-10 min-w-0">
                       {turfs.length > 0 && (
                         <section>
-                          <HomeSectionHead title="Turfs near you" count={turfs.length} action="Nearby" href="/turfs" />
+                          <HomeSectionHead title="Turfs near you" action="Nearby" href="/turfs" />
                           <div className="flex flex-col gap-3">
                             {turfs.slice(0, 2).map((t, i) => (
-                              <TurfCard key={t.id} turf={t} km={i === 0 ? '1.4 km' : '2.8 km'} />
+                              <div
+                                key={t.id}
+                                className="opacity-0 animate-float-up"
+                                style={{ animationDelay: `${140 + i * 90}ms`, animationFillMode: 'forwards' }}
+                              >
+                                <TurfCard turf={t} />
+                              </div>
                             ))}
                           </div>
                         </section>
                       )}
 
-                      <section>
-                        <article className="gc-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-4">
-                          <span className="w-11 h-11 grid place-items-center rounded-[10px] bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border border-[var(--gc-ochre)] shrink-0">
-                            <Icon name="bats" size={20} />
-                          </span>
-                          <div className="flex-1 min-w-0">
-                            <h2 className="gc-h3">Challenge a team</h2>
-                            <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1">
-                              Four teams within 25 km are looking for a game this weekend.
-                            </p>
-                          </div>
-                          <Button variant="ochre" icon="send" className="shrink-0">Send a challenge</Button>
-                        </article>
-                      </section>
+                      <ChallengeBoard />
                     </div>
                   </div>
 
                   {/* recently finished — compact rows, not full cards */}
                   {done.length > 0 && (
                     <section className="opacity-0 animate-float-up" style={anim(240)}>
-                      <HomeSectionHead title="Recently finished" count={done.length} />
+                      <HomeSectionHead title="Recently finished" />
                       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {done.slice(0, 3).map((m) => {
+                        {done.slice(0, 3).map((m, i) => {
                           const [home, away] = teamPair(m);
                           return (
-                            <ResultCard
+                            <div
                               key={m.id}
-                              id={m.id}
-                              home={home}
-                              away={away}
-                              homeLogo={m.team_logo_home}
-                              awayLogo={m.team_logo_away}
-                              venue={m.venue}
-                            />
+                              className="opacity-0 animate-float-up"
+                              style={{ animationDelay: `${60 + i * 60}ms`, animationFillMode: 'forwards' }}
+                            >
+                              <ResultCard
+                                id={m.id}
+                                home={home}
+                                away={away}
+                                venue={m.venue}
+                              />
+                            </div>
                           );
                         })}
                       </div>

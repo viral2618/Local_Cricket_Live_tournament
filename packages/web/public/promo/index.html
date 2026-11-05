@@ -1,0 +1,906 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GullyCast — Product Film</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* ============================================================
+     GULLYCAST — 44s product film (self-contained, black letterbox)
+     Tokens mirror the app's dark premium sports system.
+     ============================================================ */
+  :root {
+    --bg: #04060b;
+    --bg-2: #070a12;
+    --surface: #0d1220;
+    --raised: #131a2c;
+    --ice: #f2f6ff;
+    --text-2: #a4adbf;
+    --text-3: #6f7889;
+    --line: rgba(242, 246, 255, 0.10);
+    --line-2: rgba(242, 246, 255, 0.20);
+    --brand: #3d7bff;
+    --brand-press: #2e63d8;
+    --live: #ff4757;
+    --live-ink: #ff7d89;
+    --gold: #ffc53d;
+    --green: #00c878;
+    --glow-brand: 0 0 28px rgba(61, 123, 255, 0.35);
+    --glow-live: 0 0 16px rgba(255, 71, 87, 0.55);
+    --e: cubic-bezier(0.16, 1, 0.3, 1);
+    --dur: 44s;
+    --mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+    --cond: "Barlow Condensed", "Arial Narrow", sans-serif;
+    --anton: "Anton", var(--cond);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: var(--bg); overflow: hidden; }
+  body { font-family: var(--cond); color: var(--ice); }
+
+  /* 16:9 stage letterboxed dead-center — record fullscreen (F11) at 16:9 */
+  .stage {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: min(100vw, 177.78vh);
+    aspect-ratio: 16 / 9;
+    background: var(--bg-2);
+    overflow: hidden;
+    box-shadow: 0 0 120px rgba(0, 0, 0, 0.8);
+  }
+
+  /* cinema texture: vignette + grain, above scenes, below nothing else */
+  .stage::after {
+    content: "";
+    position: absolute; inset: 0; z-index: 60; pointer-events: none;
+    background: radial-gradient(120% 120% at 50% 42%, transparent 58%, rgba(2, 3, 7, 0.55) 100%);
+  }
+  .grain {
+    position: absolute; inset: -60px; z-index: 59; pointer-events: none; opacity: 0.05;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
+  .play .grain { animation: flick 1.6s steps(1) infinite; }
+  @keyframes flick { 0%, 100% { opacity: 0.05; } 40% { opacity: 0.075; } 70% { opacity: 0.045; } }
+
+  /* persistent cinema chrome — tiny caption bar, like broadcast bugs */
+  .filmcap {
+    position: absolute; left: 14px; bottom: 10px; z-index: 70;
+    font-family: var(--mono); font-size: 10px; font-weight: 600;
+    letter-spacing: 0.22em; color: var(--text-3); text-transform: uppercase; opacity: 0; pointer-events: none;
+  }
+  .play .filmcap { animation: capIn 700ms var(--e) 0.5s both; }
+  @keyframes capIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 0.9; transform: none; } }
+
+  /* ken-burns — photos drift like footage, never dead stills */
+  .cams img, .theatre img, .hl img, .map .ph img { animation: kb 10s var(--e) both; }
+  @keyframes kb { from { transform: scale(1.015); } to { transform: scale(1.08) translateY(-1.5%); } }
+
+  /* underline sweep — draws under the key word, Claude-ad style */
+  .h .sw { position: relative; display: inline-block; }
+  .h .sw::after {
+    content: ""; position: absolute; left: 2%; right: 6%; bottom: 0.02em; height: 0.07em;
+    background: currentColor; opacity: 0.5; transform: scaleX(0); transform-origin: left;
+  }
+  .play .h .sw::after { animation: grow 0.8s var(--e) both; }
+  .sw--a::after { animation-delay: 1.9s; }
+  .sw--b::after { animation-delay: 22.8s; }
+  @keyframes grow { to { transform: scaleX(1); } }
+
+  @keyframes settle { from { letter-spacing: 0.06em; } }
+
+  /* scene-0 ambience: ball bob + floodlight breathe */
+  .play .s0 .ball { animation: bob 5s ease-in-out infinite alternate; }
+  @keyframes bob { from { transform: translateY(0) rotate(0deg); } to { transform: translateY(-2.5%) rotate(10deg); } }
+  .play .s0 .aura { animation: breathe 6s ease-in-out infinite alternate; }
+  @keyframes breathe { from { opacity: 0.85; } to { opacity: 1; } }
+
+  .scene { position: absolute; inset: 0; opacity: 0; z-index: 10; }
+  .play .scene {
+    animation:
+      sceneIn 640ms var(--e) both var(--in),
+      sceneOut 620ms var(--e) forwards var(--out);
+  }
+  @keyframes sceneIn  { from { opacity: 0; transform: scale(1.03) translateY(-6px); filter: blur(7px); } to { opacity: 1; transform: none; filter: blur(0); } }
+  @keyframes sceneOut { from { opacity: 1; transform: none; filter: blur(0); } to { opacity: 0; transform: scale(0.985) translateY(8px); filter: blur(9px); } }
+
+  /* scene base layout */
+  .wrap { position: relative; height: 100%; padding: clamp(28px, 5.4vw, 74px); display: flex; flex-direction: column; }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 10px;
+    font-family: var(--mono); font-size: clamp(10px, 1.05vw, 13px);
+    font-weight: 600; letter-spacing: 0.26em; text-transform: uppercase; color: var(--text-2);
+  }
+  .kicker::before { content: ""; width: 8px; height: 8px; background: var(--brand); box-shadow: var(--glow-brand); }
+  .h {
+    font-family: var(--anton); font-weight: 400; text-transform: uppercase;
+    line-height: 0.98; letter-spacing: 0.005em;
+    font-size: clamp(34px, 6.2vw, 92px);
+    margin-top: clamp(12px, 2vw, 26px);
+  }
+  .h .u { color: var(--brand); }
+  .h .l { color: var(--live); text-shadow: 0 0 40px rgba(255, 71, 87, 0.35); }
+  .h .g { color: var(--gold); }
+  .sub {
+    margin-top: clamp(12px, 1.8vw, 22px);
+    font-size: clamp(14px, 1.65vw, 22px);
+    line-height: 1.55; color: var(--text-2); max-width: 52ch; font-weight: 500;
+  }
+  .meta {
+    margin-top: auto; display: flex; align-items: center; gap: 14px;
+    font-family: var(--mono); font-size: clamp(9.5px, 1vw, 12.5px);
+    font-weight: 600; letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-3);
+  }
+  .meta .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--live); box-shadow: var(--glow-live); animation: blink 1.4s infinite; }
+
+  /* generic rises — every element hides until its delay, then plays once */
+  .r { opacity: 0; }
+  .play .r { animation: rise 720ms var(--e) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+
+  .play .blink { animation: blink 1.2s steps(2, jump-none) infinite; }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+  /* ------- scene 0: hook ------------------------------------------------- */
+  .s0 .aura {
+    position: absolute; z-index: 0; right: -12%; top: -22%;
+    width: 68%; aspect-ratio: 1; border-radius: 50%;
+    background: radial-gradient(circle, rgba(61, 123, 255, 0.17) 0%, transparent 62%);
+  }
+  .s0 .ball {
+    position: absolute; z-index: 0; left: -6%; bottom: -30%;
+    width: 46%; aspect-ratio: 1; border-radius: 50%;
+    background:
+      radial-gradient(circle at 32% 28%, rgba(242, 246, 255, 0.10) 0 18%, transparent 42%),
+      radial-gradient(circle, #5e1220 0%, #3a0a15 68%, #23060c 100%);
+    box-shadow: 0 40px 120px rgba(0, 0, 0, 0.5), var(--glow-live);
+    filter: saturate(0.85);
+  }
+  .s0 .ball::before { /* stitch seam */
+    content: ""; position: absolute; inset: 22% 6% 22% 6%;
+    border: 2px solid rgba(242, 246, 255, 0.22); border-radius: 50%;
+    border-top-color: transparent; border-bottom-color: transparent;
+    transform: rotate(24deg);
+  }
+  .s0 .word {
+    position: relative; z-index: 2;
+    display: flex; align-items: center; gap: 14px;
+    font-family: var(--mono); font-size: clamp(10px, 1.05vw, 13px);
+    font-weight: 600; letter-spacing: 0.3em; text-transform: uppercase; color: var(--text-2);
+  }
+  .s0 .word .red { color: var(--live-ink); }
+
+  /* ------- scene 1: cameras ---------------------------------------------- */
+  .cams { margin-top: clamp(16px, 3vw, 34px); display: grid; grid-template-columns: 1.55fr 1fr 1fr; gap: clamp(8px, 1.2vw, 14px); height: 58%; }
+  .cam {
+    position: relative; border-radius: 10px; overflow: hidden;
+    border: 1px solid var(--line-2); background: #03050a;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .cam img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturation(0.92) contrast(1.04); }
+  .cam::after { content: ""; position: absolute; inset: 0; background: linear-gradient(to top, rgba(4, 6, 11, 0.55), transparent 55%); }
+  .cam .tag {
+    position: absolute; left: 10px; top: 10px; z-index: 2;
+    font-family: var(--mono); font-size: clamp(8.5px, 0.85vw, 11px); font-weight: 600;
+    letter-spacing: 0.14em; color: var(--ice);
+    background: rgba(4, 6, 11, 0.82); border: 1px solid var(--line-2);
+    padding: 4px 8px; border-radius: 5px;
+  }
+  .cam .tag i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--live); box-shadow: var(--glow-live); margin-right: 6px; }
+  .cam .q {
+    position: absolute; left: 10px; bottom: 10px; z-index: 2;
+    font-family: var(--mono); font-size: clamp(7.5px, 0.8vw, 10px); font-weight: 600;
+    letter-spacing: 0.12em; color: var(--text-2); text-transform: uppercase;
+    background: rgba(4, 6, 11, 0.82); border: 1px solid var(--line);
+    padding: 3px 7px; border-radius: 5px;
+  }
+  .cam .q b { color: var(--green); font-weight: 600; }
+  .cam.add { display: grid; place-items: center; border-style: dashed; background: transparent; }
+  .cam.add .addl {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: clamp(9px, 0.9vw, 12px); font-weight: 600;
+    letter-spacing: 0.14em; color: var(--text-3); text-transform: uppercase;
+  }
+  .invite {
+    margin-top: clamp(12px, 1.8vw, 20px);
+    display: inline-flex; align-items: center; gap: 10px;
+    border: 1px dashed var(--line-2); border-radius: 8px;
+    padding: clamp(8px, 1.1vw, 12px) clamp(12px, 1.5vw, 18px);
+    font-family: var(--mono); font-size: clamp(9.5px, 1vw, 13px); font-weight: 600;
+    letter-spacing: 0.12em; color: var(--text-2);
+  }
+  .invite .chip { color: var(--brand); }
+
+  /* the pointer — moves to "add a phone", clicks it, tile flashes */
+  .curs {
+    position: absolute; z-index: 40; left: 84%; top: 86%;
+    width: clamp(18px, 2vw, 26px); height: auto; opacity: 0; pointer-events: none;
+    filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
+  }
+  .curs svg { display: block; width: 100%; }
+  .play .curs { animation: curs 3s var(--e) 6.7s both; }
+  .ripple {
+    position: absolute; z-index: 39; opacity: 0; pointer-events: none;
+    left: calc(84% - 6vw); top: calc(86% - 35.4vh);
+    width: clamp(24px, 2.6vw, 34px); height: clamp(24px, 2.6vw, 34px);
+    border: 2px solid rgba(61, 123, 255, 0.85); border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+  .play .ripple { animation: ring 0.6s var(--e) var(--rd, 8.62s) forwards; }
+  @keyframes ring { 0% { opacity: 0.9; transform: translate(-50%, -50%) scale(0.35); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); } }
+  @keyframes curs {
+    0%   { opacity: 0; transform: translate(0, 0); }
+    8%   { opacity: 1; transform: translate(0, 0); }
+    42%  { transform: translate(-6.4vw, -34vh); }
+    55%  { transform: translate(-6vw, -35.4vh); }
+    63%  { transform: translate(-6vw, -35.4vh) scale(0.85); }
+    68%  { transform: translate(-6vw, -35.4vh); }
+    88%  { transform: translate(-5.2vw, -31vh); }
+    100% { opacity: 0; transform: translate(-4.8vw, -29vh); }
+  }
+  .play .cam.add::before {
+    content: ""; position: absolute; inset: 0; border-radius: 10px; opacity: 0;
+    animation: camflash 0.8s var(--e) 8.62s both;
+  }
+  @keyframes camflash {
+    0%   { box-shadow: inset 0 0 0 0 rgba(61, 123, 255, 0); opacity: 1; }
+    35%  { box-shadow: inset 0 0 0 2px rgba(61, 123, 255, 0.8); opacity: 1; }
+    100% { box-shadow: inset 0 0 0 2px rgba(61, 123, 255, 0); opacity: 1; }
+  }
+
+  /* demo cursors — scene 2: taps the 6 as it lands */
+  @keyframes cursS2 {
+    0%   { opacity: 0; transform: translate(0, 0); }
+    10%  { opacity: 1; transform: translate(0, 0); }
+    38%  { transform: translate(-20.5vw, -34vh); }
+    48%  { transform: translate(-20vw, -34.3vh); }
+    56%  { transform: translate(-20vw, -34.3vh) scale(0.85); }
+    62%  { transform: translate(-20vw, -34.3vh); }
+    80%  { transform: translate(-18.8vw, -31.5vh); }
+    100% { opacity: 0; transform: translate(-17.8vw, -30vh); }
+  }
+  /* scene 4: opens the first highlight poster */
+  @keyframes cursS4 {
+    0%   { opacity: 0; transform: translate(0, 0); }
+    9%   { opacity: 1; transform: translate(0, 0); }
+    40%  { transform: translate(-27vw, -26vh); }
+    52%  { transform: translate(-26.7vw, -26.4vh); }
+    60%  { transform: translate(-26.7vw, -26.4vh) scale(0.85); }
+    66%  { transform: translate(-26.7vw, -26.4vh); }
+    86%  { transform: translate(-25.4vw, -23.5vh); }
+    100% { opacity: 0; transform: translate(-24.6vw, -22.2vh); }
+  }
+  .play .reel .hl:nth-child(1)::after {
+    content: ""; position: absolute; inset: 0; z-index: 3; border-radius: 10px; opacity: 0;
+    border: 3px solid rgba(61, 123, 255, 0.85);
+    transform: scale(1.04);
+    animation: hlOpen 800ms var(--e) 25.25s both;
+    pointer-events: none;
+  }
+  @keyframes hlOpen { 0% { opacity: 0; transform: scale(1.05); } 30% { opacity: 1; transform: scale(1.01); } 100% { opacity: 0; transform: scale(1); } }
+  /* scene 5: presses Directions */
+  @keyframes cursS5 {
+    0%   { opacity: 0; transform: translate(0, 0); }
+    9%   { opacity: 1; transform: translate(0, 0); }
+    42%  { transform: translate(-41.5vw, 29.5vh); }
+    54%  { transform: translate(-41.2vw, 29vh); }
+    62%  { transform: translate(-41.2vw, 29vh) scale(0.85); }
+    68%  { transform: translate(-41.2vw, 29vh); }
+    88%  { transform: translate(-39.8vw, 26.5vh); }
+    100% { opacity: 0; transform: translate(-39vw, 25vh); }
+  }
+  .play .map .sheet .go { animation: goTap 640ms var(--e) 31.9s both; }
+  @keyframes goTap {
+    0% { transform: none; filter: none; }
+    35% { transform: scale(0.93); filter: brightness(1.25); }
+    70% { transform: scale(1.04); filter: brightness(1.1); }
+    100% { transform: none; filter: none; }
+  }
+
+  /* ------- scene 2: scoring ---------------------------------------------- */
+  .s2 .center { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+  .bug {
+    position: relative;
+    width: min(680px, 78%);
+    display: flex; align-items: center; gap: clamp(12px, 2vw, 24px);
+    padding: clamp(14px, 2.2vw, 26px) clamp(16px, 2.4vw, 30px);
+    border-radius: 12px;
+    background: rgba(4, 6, 11, 0.86);
+    border: 1px solid var(--line-2);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+  }
+  .bug .brow {
+    position: absolute; top: -13px; left: 16px;
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: clamp(8px, 0.8vw, 10.5px); font-weight: 600;
+    letter-spacing: 0.18em; color: var(--text-2); text-transform: uppercase;
+    background: rgba(7, 10, 18, 0.92); border: 1px solid var(--line-2);
+    padding: 4px 10px; border-radius: 6px;
+  }
+  .bug .brow b { color: var(--live-ink); font-weight: 600; }
+  .score .d { display: inline-block; width: 0.6em; text-align: center; }
+  .play .bug .score.bump { animation: bump 0.32s var(--e); }
+  @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  .bug .score { font-family: var(--anton); font-variant-numeric: tabular-nums; font-size: clamp(44px, 7vw, 96px); line-height: 1; }
+  .bug .score small { font-size: 0.55em; opacity: 0.55; }
+  .bug .ov { font-family: var(--cond); font-weight: 600; font-size: clamp(13px, 1.4vw, 18px); color: var(--text-2); }
+  .balls { margin-left: auto; display: flex; gap: 10px; }
+  .b {
+    width: clamp(30px, 3.6vw, 46px); height: clamp(30px, 3.6vw, 46px); border-radius: 50%;
+    display: grid; place-items: center;
+    font-family: var(--cond); font-weight: 700; font-size: clamp(13px, 1.5vw, 19px);
+    border: 1px solid transparent;
+  }
+  .b--run { background: rgba(242, 246, 255, 0.16); color: var(--ice); }
+  .b--dot { background: transparent; border: 1px solid var(--line-2); color: var(--text-3); }
+  .b--4   { background: var(--green); color: #04160d; }
+  .b--6   { background: var(--gold); color: #2a1c06; }
+  .b--W   { background: var(--live); color: var(--ice); box-shadow: var(--glow-live); }
+  .play .b { animation: pop 480ms var(--e) both; }
+  @keyframes pop { 0% { opacity: 0; transform: scale(0.4); } 62% { transform: scale(1.18); } 100% { opacity: 1; transform: scale(1); } }
+  .s2 .tick { margin-top: clamp(14px, 2vw, 24px); display: inline-flex; align-items: center; gap: 10px; font-family: var(--mono); font-size: clamp(10px, 1.05vw, 13px); font-weight: 600; letter-spacing: 0.22em; color: var(--text-3); text-transform: uppercase; }
+  .s2 .ghost { position: absolute; inset: 0; z-index: -1; }
+  .s2 .ghost img { width: 100%; height: 100%; object-fit: cover; opacity: 0.16; filter: grayscale(0.5) contrast(1.05); animation: kb 12s var(--e) both; }
+  .s2 .ghost::after {
+    content: ""; position: absolute; inset: 0;
+    background:
+      radial-gradient(90% 90% at 50% 55%, transparent 30%, var(--bg-2) 78%),
+      linear-gradient(to top, var(--bg-2), transparent 40%);
+  }
+
+  /* ------- scene 3: fans -------------------------------------------------- */
+  .watch { flex: 1; display: grid; grid-template-columns: 1.6fr 1fr; gap: clamp(10px, 1.6vw, 18px); margin-top: clamp(14px, 2.4vw, 28px); min-height: 0; }
+  .theatre {
+    position: relative; border-radius: 12px; overflow: hidden;
+    border: 1px solid var(--line-2); background: #03050a;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+  }
+  .theatre img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturation(0.92); }
+  .theatre .topbar {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 3;
+    display: flex; justify-content: space-between; align-items: center;
+    padding: clamp(8px, 1.2vw, 14px) clamp(10px, 1.4vw, 16px);
+    background: linear-gradient(to bottom, rgba(4, 6, 11, 0.9), transparent);
+    font-family: var(--mono); font-size: clamp(8.5px, 0.9vw, 11.5px); font-weight: 600;
+    letter-spacing: 0.16em; color: var(--ice); text-transform: uppercase;
+  }
+  .theatre .live { display: inline-flex; align-items: center; gap: 6px; color: var(--live-ink); }
+  .theatre .live i { width: 6px; height: 6px; border-radius: 50%; background: var(--live); box-shadow: var(--glow-live); animation: blink 1.3s infinite; }
+  .theatre .tc { color: var(--live-ink); animation: blink 2s steps(2, jump-none) infinite; }
+  .theatre .minibug {
+    position: absolute; left: 10px; bottom: 10px; z-index: 3;
+    display: flex; align-items: center; gap: 10px;
+    font-family: var(--anton); font-size: clamp(17px, 2vw, 27px);
+    background: rgba(4, 6, 11, 0.86); border: 1px solid var(--line-2);
+    border-radius: 8px; padding: 6px 12px;
+  }
+  .theatre .minibug .ovv { font-family: var(--cond); font-weight: 600; font-size: 0.55em; color: var(--text-2); }
+  .chat {
+    display: flex; flex-direction: column; gap: clamp(8px, 1.1vw, 13px);
+    border-radius: 12px; border: 1px solid var(--line); background: rgba(13, 18, 32, 0.72);
+    backdrop-filter: blur(18px); padding: clamp(10px, 1.4vw, 18px); overflow: hidden;
+  }
+  .chat .head { display: flex; justify-content: space-between; font-family: var(--mono); font-size: clamp(8px, 0.85vw, 11px); font-weight: 600; letter-spacing: 0.16em; color: var(--text-3); text-transform: uppercase; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  .msg { width: fit-content; max-width: 92%; padding: clamp(6px, 0.9vw, 10px) clamp(9px, 1.2vw, 14px); border-radius: 3px;
+         font-size: clamp(11px, 1.2vw, 16px); font-weight: 500; line-height: 1.4;
+         background: var(--raised); border: 1px solid var(--line); color: var(--ice); }
+  .msg b { display: block; font-family: var(--mono); font-size: clamp(7.5px, 0.8vw, 10px); letter-spacing: 0.14em; color: var(--text-3); text-transform: uppercase; margin-bottom: 3px; font-weight: 600; }
+  .msg.me { align-self: flex-end; background: var(--brand-press); border-color: transparent; box-shadow: var(--glow-brand); }
+  .msg.me b { color: rgba(242, 246, 255, 0.75); }
+  .msg b .av {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: clamp(11px, 1.15vw, 16px); height: clamp(11px, 1.15vw, 16px);
+    border-radius: 50%; margin-right: 6px; vertical-align: -0.18em;
+    color: #04160d; font-family: var(--cond); font-weight: 700;
+    font-size: clamp(6.5px, 0.7vw, 9px); font-style: normal; letter-spacing: 0;
+  }
+  .typing { display: none; align-items: center; gap: 5px; padding: 10px 14px; background: var(--raised); border: 1px solid var(--line); border-radius: 3px; width: fit-content; }
+  .typing i { width: 5px; height: 5px; border-radius: 50%; background: var(--text-3); animation: tdots 1s infinite; }
+  .typing i:nth-child(2) { animation-delay: 0.15s; }
+  .typing i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes tdots { 0%, 100% { opacity: 0.3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-3px); } }
+  .typing.on { display: flex; }
+  .msg.you2 { display: none; }
+  .msg.you2.sent { display: block; animation: rise 500ms var(--e) both; }
+  .viewcount { margin-top: auto; display: flex; align-items: baseline; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+  .viewcount .n { font-family: var(--anton); font-size: clamp(22px, 2.6vw, 36px); color: var(--gold); font-variant-numeric: tabular-nums; }
+  .viewcount .l { font-family: var(--mono); font-size: clamp(8px, 0.85vw, 11px); letter-spacing: 0.18em; color: var(--text-3); text-transform: uppercase; font-weight: 600; }
+
+  /* ------- scene 4: highlights -------------------------------------------- */
+  .reel { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: clamp(8px, 1.2vw, 14px); margin-top: clamp(14px, 2.4vw, 28px); min-height: 0; }
+  .hl {
+    position: relative; border-radius: 10px; overflow: hidden; cursor: default;
+    border: 1px solid var(--line); background: #03050a; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .hl img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; filter: saturate(0.9); transition: transform 700ms var(--e); }
+  .play .hl { animation: slam 620ms var(--e) both; }
+  @keyframes slam { from { opacity: 0; transform: scale(0.88) translateY(18px); } to { opacity: 1; transform: none; } }
+  .hl:hover img { transform: scale(1.06); }
+  .hl .t6 {
+    position: absolute; right: -4%; top: -14%; font-family: var(--anton);
+    font-size: clamp(58px, 9vw, 132px); line-height: 1;
+    color: var(--gold); opacity: 0.16; pointer-events: none;
+  }
+  .hl .t4 { color: var(--green); }
+  .hl .tW { color: var(--live); }
+  .hl .stamp {
+    position: absolute; left: 10px; top: 10px; z-index: 2;
+    font-family: var(--mono); font-size: clamp(8px, 0.85vw, 10.5px); font-weight: 600;
+    letter-spacing: 0.16em; text-transform: uppercase; color: var(--ice);
+    background: rgba(4, 6, 11, 0.82); border: 1px solid var(--line-2);
+    padding: 4px 8px; border-radius: 5px; display: inline-flex; align-items: center; gap: 6px;
+  }
+  .hl .dur { position: absolute; right: 10px; bottom: 10px; z-index: 2; font-family: var(--mono); font-size: clamp(8px, 0.85vw, 10.5px); font-weight: 600; background: rgba(4, 6, 11, 0.82); border: 1px solid var(--line-2); padding: 4px 8px; border-radius: 5px; color: var(--ice); }
+  .hl .cap { position: absolute; left: 10px; right: 44px; bottom: 10px; z-index: 2; font-size: clamp(10px, 1.05vw, 14px); font-weight: 600; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6); }
+
+  /* ------- scene 5: turf map ---------------------------------------------- */
+  .map {
+    flex: 1; position: relative; margin-top: clamp(14px, 2.4vw, 28px); border-radius: 12px;
+    border: 1px solid var(--line);
+    background:
+      repeating-linear-gradient(0deg, transparent 0 46px, rgba(242, 246, 255, 0.05) 46px 47px),
+      repeating-linear-gradient(90deg, transparent 0 46px, rgba(242, 246, 255, 0.05) 46px 47px),
+      var(--raised);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+  }
+  .map .blk { position: absolute; background: rgba(242, 246, 255, 0.04); border: 1px solid rgba(242, 246, 255, 0.06); border-radius: 6px; }
+  .route { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; }
+  .route path {
+    fill: none; stroke: var(--green); stroke-width: 2.5px; stroke-linecap: round; stroke-linejoin: round;
+    vector-effect: non-scaling-stroke; stroke-dasharray: 100;
+    filter: drop-shadow(0 0 6px rgba(0, 200, 120, 0.45));
+  }
+  .play .route path { stroke-dashoffset: 100; animation: draw 1.25s var(--e) 30s both; }
+  @keyframes draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+  .youpin { position: absolute; z-index: 5; left: 15%; top: 88%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px; opacity: 0; }
+  .play .youpin { animation: pinIn 600ms var(--e) 29.9s both; }
+  @keyframes pinIn { from { opacity: 0; transform: translate(-50%, -38%); } to { opacity: 1; transform: translate(-50%, -50%); } }
+  .youpin i { width: 11px; height: 11px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 4px rgba(61, 123, 255, 0.18), var(--glow-brand); }
+  .youpin span { font-family: var(--mono); font-size: clamp(8px, 0.85vw, 10.5px); font-weight: 600; letter-spacing: 0.16em; background: rgba(4, 6, 11, 0.86); border: 1px solid var(--line-2); color: var(--ice); padding: 3px 8px; border-radius: 5px; }
+  .pin { position: absolute; display: flex; align-items: center; gap: 8px; transform: translate(-50%, -100%); }
+  .pin i { width: 12px; height: 12px; border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 5px rgba(61, 123, 255, 0.16), var(--glow-brand); animation: ping 2.2s var(--e) infinite; }
+  .pin.t i { background: var(--green); box-shadow: 0 0 0 5px rgba(0, 200, 120, 0.16); }
+  @keyframes ping { 0% { transform: scale(0.8); } 55% { transform: scale(1.12); } 100% { transform: scale(0.8); } }
+  .pin span {
+    font-family: var(--mono); font-size: clamp(8.5px, 0.9vw, 11.5px); font-weight: 600; letter-spacing: 0.12em;
+    background: rgba(4, 6, 11, 0.86); border: 1px solid var(--line-2); color: var(--ice);
+    padding: 4px 9px; border-radius: 5px; white-space: nowrap;
+  }
+  .map .sheet {
+    position: absolute; left: 16px; bottom: 16px; z-index: 5;
+    display: flex; align-items: center; gap: 12px;
+    background: rgba(7, 10, 18, 0.82); backdrop-filter: blur(18px);
+    border: 1px solid var(--line-2); border-radius: 10px;
+    padding: clamp(8px, 1.1vw, 14px) clamp(10px, 1.4vw, 16px);
+  }
+  .map .sheet .ph { width: clamp(40px, 4.6vw, 62px); height: clamp(40px, 4.6vw, 62px); border-radius: 8px; overflow: hidden; flex: 0 0 auto; }
+  .map .sheet .ph img { width: 100%; height: 100%; object-fit: cover; }
+  .map .sheet .nm { font-family: var(--anton); font-size: clamp(14px, 1.7vw, 22px); text-transform: uppercase; letter-spacing: 0.01em; }
+  .map .sheet .sub { font-family: var(--mono); font-size: clamp(7.5px, 0.8vw, 10.5px); letter-spacing: 0.14em; color: var(--text-3); text-transform: uppercase; margin-top: 2px; font-weight: 600; }
+  .map .sheet .go { margin-left: 14px; font-family: var(--cond); font-weight: 700; font-size: clamp(11px, 1.15vw, 15px); color: #04160d; background: var(--green); padding: 7px 13px; border-radius: 7px; }
+
+  /* ------- scene 6: manifesto + CTA ---------------------------------------- */
+  .s6 .lines { margin-top: clamp(20px, 3.4vw, 48px); }
+  .s6 .line {
+    font-family: var(--anton); text-transform: uppercase; line-height: 1.04; letter-spacing: 0.005em;
+    font-size: clamp(40px, 8vw, 118px); display: block;
+  }
+  .s6 .line.o { color: transparent; -webkit-text-stroke: 1.5px rgba(242, 246, 255, 0.34); }
+  .s6 .line:nth-of-type(2) { margin-left: clamp(10px, 5vw, 90px); }
+  .s6 .line:nth-of-type(3) { margin-left: clamp(20px, 10vw, 180px); }
+  .cta {
+    margin-top: auto; display: flex; align-items: center; gap: clamp(14px, 2.4vw, 30px); flex-wrap: wrap;
+    padding-top: clamp(14px, 2vw, 24px); border-top: 1px solid var(--line);
+  }
+  .btn {
+    position: relative; overflow: hidden;
+    display: inline-flex; align-items: center; gap: 10px;
+    background: var(--brand); color: var(--ice);
+    font-family: var(--cond); font-weight: 700; font-size: clamp(15px, 1.7vw, 22px);
+    padding: clamp(12px, 1.6vw, 18px) clamp(20px, 2.6vw, 34px);
+    border-radius: 7px; box-shadow: var(--glow-brand);
+    text-decoration: none; letter-spacing: 0.02em;
+  }
+  .btn::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: -10%; width: 32%;
+    background: linear-gradient(105deg, transparent, rgba(242, 246, 255, 0.35), transparent);
+    transform: translateX(-160%) skewX(-18deg); pointer-events: none;
+  }
+  .play .btn::after { animation: sheen 1.2s var(--e) 36.4s both; }
+  @keyframes sheen { to { transform: translateX(480%) skewX(-18deg); } }
+  .btn .arr { display: inline-block; transition: transform 200ms var(--e); font-family: var(--mono); }
+  .btn:hover { background: var(--brand-press); }
+  .btn:hover .arr { transform: translateX(4px); }
+  .cta .mk { display: flex; flex-direction: column; gap: 4px; }
+  .cta .wm { font-family: var(--anton); font-size: clamp(20px, 2.4vw, 34px); letter-spacing: 0.02em; }
+  .cta .wm b { color: var(--brand); font-weight: 400; }
+  .cta .free { font-family: var(--mono); font-size: clamp(8.5px, 0.9vw, 11px); font-weight: 600; letter-spacing: 0.2em; color: var(--text-3); text-transform: uppercase; }
+
+  /* ------- chrome: progress + replay ---------------------------------------- */
+  .bar { position: absolute; left: 0; top: 0; height: 4px; width: 100%; z-index: 70; background: rgba(242, 246, 255, 0.08); }
+  .bar .fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--brand), var(--live)); }
+  .goffer {
+    position: absolute; right: 10px; bottom: 10px; z-index: 70;
+    font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.16em;
+    color: var(--text-3); text-transform: uppercase; user-select: none;
+  }
+  .replaywrap {
+    position: absolute; inset: 0; z-index: 80; display: none;
+    align-items: center; justify-content: center; background: rgba(4, 6, 11, 0.55);
+    backdrop-filter: blur(6px);
+  }
+  .done .replaywrap { display: flex; }
+  .replay {
+    cursor: pointer; user-select: none;
+    font-family: var(--cond); font-weight: 700; font-size: 18px;
+    color: var(--ice); background: var(--brand); border: 0; box-shadow: var(--glow-brand);
+    padding: 14px 26px; border-radius: 8px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .stage *, .stage *::before, .stage *::after { animation-duration: 0.001s !important; animation-delay: 0s !important; }
+  }
+</style>
+</head>
+<body>
+  <div class="stage" id="stage">
+
+    <!-- ============ SCENE 0 — HOOK (0.3s → 3.9s) ============ -->
+    <section class="scene s0" style="--in: 0.3s; --out: 3.9s;">
+      <span class="aura" aria-hidden="true"></span>
+      <span class="ball" aria-hidden="true"></span>
+      <div class="wrap">
+        <p class="word r" style="animation-delay: 0.45s;">GULLYCAST <span class="red">● REC</span></p>
+        <h1 class="h" style="margin-top: auto; margin-bottom: auto;">
+          <span class="r" style="animation: rise 720ms var(--e) 0.7s both, settle 1.2s var(--e) 0.7s both; display: block;">Your local cricket.</span>
+          <span class="r u" style="animation: rise 720ms var(--e) 1.25s both, settle 1.2s var(--e) 1.25s both; display: block;"><span class="sw sw--a">Your own broadcast.</span></span>
+        </h1>
+        <p class="meta r" style="animation-delay: 1.7s;">
+          <span class="dot" aria-hidden="true"></span>
+          Free on matchday · No card · Made in India
+        </p>
+      </div>
+    </section>
+
+    <!-- ============ SCENE 1 — PHONES = CAMERAS (4.3s → 9.7s) ============ -->
+    <section class="scene s1" style="--in: 4.3s; --out: 9.7s;">
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 4.45s;">Broadcast desk</p>
+        <h2 class="h r" style="animation-delay: 4.6s;">Every phone is a <span class="u">broadcast camera</span></h2>
+        <div class="cams">
+          <div class="cam r" style="animation-delay: 4.95s;">
+            <img src="https://images.pexels.com/photos/35887612/pexels-photo-35887612.jpeg?auto=compress&cs=tinysrgb&w=900" alt="" />
+            <span class="tag"><i></i>CAM 01 — BOUNDARY</span>
+            <span class="q">720P · <b>STABLE</b></span>
+          </div>
+          <div class="cam r" style="animation-delay: 5.15s;">
+            <img src="https://images.pexels.com/photos/30671897/pexels-photo-30671897.jpeg?auto=compress&cs=tinysrgb&w=640" alt="" />
+            <span class="tag">CAM 02 — STRIKER</span>
+            <span class="q">480P · <b>STABLE</b></span>
+          </div>
+          <div class="cam add r" style="animation-delay: 5.35s;">
+            <span class="addl">＋ CAM 03 — ADD A PHONE</span>
+          </div>
+        </div>
+        <p class="invite r" style="animation-delay: 5.6s;">⇗ CO-STREAMER LINK — ONE LINK, EXPIRES IN 24H · FRIENDS JOIN THEIR ANGLE</p>
+        <p class="meta r" style="animation-delay: 5.8s;">Cut between angles as the match turns</p>
+      </div>
+      <svg class="curs" viewBox="0 0 24 28" aria-hidden="true"><path d="M2 1 L2 21 L7.4 16.4 L10.8 24.4 L14.2 23 L10.9 15.2 L18 14.4 Z" fill="#f2f6ff" stroke="#04060b" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span class="ripple" aria-hidden="true"></span>
+    </section>
+
+    <!-- ============ SCENE 2 — SCORE (10.1s → 15.6s) ============ -->
+    <section class="scene s2" style="--in: 10.1s; --out: 15.6s;">
+      <div class="ghost" aria-hidden="true"><img src="https://images.pexels.com/photos/30719566/pexels-photo-30719566.jpeg?auto=compress&amp;cs=tinysrgb&amp;w=1400" alt="" /></div>
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 10.25s;">Scoring desk</p>
+        <div class="center">
+          <div class="bug r" style="animation-delay: 10.45s;">
+            <span class="brow" aria-hidden="true">LANE 7 BOYS · BATTING&nbsp;&nbsp;<b>● LIVE</b></span>
+            <span class="score"><span id="rs">141</span><small id="rw">/4</small></span>
+            <span class="ov" id="rov">16.2 ov</span>
+            <span class="balls" aria-hidden="true">
+              <span class="b b--run" style="animation-delay: 10.9s;">1</span>
+              <span class="b b--dot" style="animation-delay: 11.25s;">0</span>
+              <span class="b b--4" style="animation-delay: 11.6s;">4</span>
+              <span class="b b--6" style="animation-delay: 11.95s;">6</span>
+              <span class="b b--W" style="animation-delay: 12.3s;">W</span>
+            </span>
+          </div>
+          <p class="tick r" style="animation-delay: 12.7s;">
+            <span class="dot" aria-hidden="true"></span>
+            BALL-BY-BALL · UPDATES AFTER EVERY BALL
+          </p>
+        </div>
+        <p class="meta r" style="animation-delay: 12.9s;">If the ground is offline — the score still ticks</p>
+      </div>
+      <svg class="curs" style="left: 92%; top: 86%; animation: cursS2 3.2s var(--e) 10.4s both;" viewBox="0 0 24 28" aria-hidden="true"><path d="M2 1 L2 21 L7.4 16.4 L10.8 24.4 L14.2 23 L10.9 15.2 L18 14.4 Z" fill="#f2f6ff" stroke="#04060b" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span class="ripple" style="--rd: 12.15s; left: 71.5%; top: 52%;" aria-hidden="true"></span>
+    </section>
+
+    <!-- ============ SCENE 3 — FANS (16.0s → 21.7s) ============ -->
+    <section class="scene s3" style="--in: 16.0s; --out: 21.7s;">
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 16.15s;">The watch party</p>
+        <h2 class="h r" style="animation-delay: 16.3s;">Your gully, watching <span class="u">live from the ground</span></h2>
+        <div class="watch">
+          <div class="theatre r" style="animation-delay: 16.6s;">
+            <img src="https://images.pexels.com/photos/30671899/pexels-photo-30671899.jpeg?auto=compress&cs=tinysrgb&w=1100" alt="" />
+            <div class="topbar">
+              <span class="live"><i aria-hidden="true"></i>LIVE</span>
+              <span class="tc" id="tc">● REC 00:12:00</span>
+              <span>GULLYCAST</span>
+            </div>
+            <span class="minibug">141<small class="ovv">/4 · 16.4 OV</small></span>
+          </div>
+          <div class="chat r" style="animation-delay: 16.8s;">
+            <div class="head"><span>Match chat</span><span>In room</span></div>
+            <div class="msg r" style="animation-delay: 17.2s;"><b><i class="av" style="background: var(--brand);">S</i>Sameer</b>who has the stream link</div>
+            <div class="msg r" style="animation-delay: 17.55s;"><b><i class="av" style="background: var(--gold);">N</i>Niraj</b>cover drive pe rockstar aaj</div>
+            <div class="msg me r" style="animation-delay: 17.9s;"><b>You</b>wide hai wide, dekh</div>
+            <div class="msg r" style="animation-delay: 18.25s;"><b><i class="av" style="background: var(--green);">A</i>Aftab</b>boundary camera chalu karo</div>
+            <div class="typing" id="typ" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="msg me you2" id="you2"><b>You</b>chal raha hai bhai</div>
+            <div class="viewcount r" style="animation-delay: 18.8s;">
+              <span class="n" id="viewers">0</span>
+              <span class="l">watching now</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ SCENE 4 — HIGHLIGHTS (22.1s → 27.5s) ============ -->
+    <section class="scene s4" style="--in: 22.1s; --out: 27.5s;">
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 22.25s;">After the match</p>
+        <h2 class="h r" style="animation-delay: 22.4s;">Highlights in <span class="g sw sw--b">one tap</span></h2>
+        <div class="reel">
+          <article class="hl" style="animation-delay: 22.75s;">
+            <img src="https://images.pexels.com/photos/29047136/pexels-photo-29047136.jpeg?auto=compress&cs=tinysrgb&w=640" alt="" />
+            <span class="t6" aria-hidden="true">6</span>
+            <span class="stamp">▶ SIX</span><span class="dur">0:04</span>
+            <span class="cap">Six, deep square leg</span>
+          </article>
+          <article class="hl" style="animation-delay: 22.95s;">
+            <img src="https://images.pexels.com/photos/30497263/pexels-photo-30497263.jpeg?auto=compress&cs=tinysrgb&w=640" alt="" />
+            <span class="t6 tW" aria-hidden="true">W</span>
+            <span class="stamp">WICKET</span><span class="dur">0:09</span>
+            <span class="cap">Wicket, bowled</span>
+          </article>
+          <article class="hl" style="animation-delay: 23.15s;">
+            <img src="https://images.pexels.com/photos/13067379/pexels-photo-13067379.jpeg?auto=compress&cs=tinysrgb&w=640" alt="" />
+            <span class="t6 t4" aria-hidden="true">4</span>
+            <span class="stamp">FOUR</span><span class="dur">0:04</span>
+            <span class="cap">Four, off the pads</span>
+          </article>
+          <article class="hl" style="animation-delay: 23.35s;">
+            <img src="https://images.pexels.com/photos/3657154/pexels-photo-3657154.jpeg?auto=compress&cs=tinysrgb&w=640" alt="" />
+            <span class="t6" aria-hidden="true">6</span>
+            <span class="stamp">▶ SIX</span><span class="dur">0:04</span>
+            <span class="cap">Six, straight</span>
+          </article>
+        </div>
+        <p class="meta r" style="animation-delay: 24.1s;">Captured from the live feed · Reel ready before the chai cools</p>
+      </div>
+      <svg class="curs" style="left: 44%; top: 90%; animation: cursS4 3.1s var(--e) 23.4s both;" viewBox="0 0 24 28" aria-hidden="true"><path d="M2 1 L2 21 L7.4 16.4 L10.8 24.4 L14.2 23 L10.9 15.2 L18 14.4 Z" fill="#f2f6ff" stroke="#04060b" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span class="ripple" style="--rd: 25.3s; left: 17%; top: 64%;" aria-hidden="true"></span>
+    </section>
+
+    <!-- ============ SCENE 5 — TURFS (27.9s → 32.7s) ============ -->
+    <section class="scene s5" style="--in: 27.9s; --out: 32.7s;">
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 28.05s;">Turf discovery</p>
+        <h2 class="h r" style="animation-delay: 28.2s;">Your next game is <span class="u">closer than you think</span></h2>
+        <div class="map r" style="animation-delay: 28.5s;">
+          <span class="blk" style="left: 6%; top: 12%;  width: 20%; height: 24%;"></span>
+          <span class="blk" style="left: 34%; top: 44%; width: 22%; height: 20%;"></span>
+          <span class="blk" style="left: 62%; top: 8%;  width: 16%; height: 22%;"></span>
+          <span class="blk" style="left: 80%; top: 48%; width: 14%; height: 18%;"></span>
+          <svg class="route" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path pathLength="100" d="M 15 88 L 15 66 L 24 56 L 46 50 L 67 58" />
+          </svg>
+          <span class="youpin"><i aria-hidden="true"></i><span>U R HERE</span></span>
+          <span class="pin" style="left: 16%; top: 58%;"><i></i><span>TURF 01 · 1.1 KM</span></span>
+          <span class="pin" style="left: 44%; top: 30%;"><i></i><span>TURF 02 · 2.4 KM</span></span>
+          <span class="pin t" style="left: 68%; top: 62%;"><i></i><span>TURF 03 · 3.0 KM</span></span>
+          <span class="pin" style="left: 86%; top: 34%;"><i></i><span>TURF 04 · 4.2 KM</span></span>
+          <div class="sheet r" style="animation-delay: 29.6s;">
+            <span class="ph"><img src="https://images.pexels.com/photos/17628651/pexels-photo-17628651.jpeg?auto=compress&cs=tinysrgb&w=300" alt="" /></span>
+            <span>
+              <span class="nm">Sai Garden Turf</span>
+              <span class="sub">₹350 / HR · FLOODLIGHTS · NETS · PARKING</span>
+            </span>
+            <span class="go">Directions →</span>
+          </div>
+        </div>
+        <p class="meta r" style="animation-delay: 30.4s;">Open / closed live · Prices up front · Directions in one tap</p>
+      </div>
+      <svg class="curs" style="left: 80%; top: 62%; animation: cursS5 2.9s var(--e) 30.2s both;" viewBox="0 0 24 28" aria-hidden="true"><path d="M2 1 L2 21 L7.4 16.4 L10.8 24.4 L14.2 23 L10.9 15.2 L18 14.4 Z" fill="#f2f6ff" stroke="#04060b" stroke-width="1.6" stroke-linejoin="round"/></svg>
+      <span class="ripple" style="--rd: 31.95s; left: 38.5%; top: 91%;" aria-hidden="true"></span>
+    </section>
+
+    <!-- ============ SCENE 6 — MANIFESTO + CTA (33.1s → END) ============ -->
+    <section class="scene s6" style="--in: 33.1s; --out: 44s;">
+      <span class="aura" aria-hidden="true" style="position: absolute; z-index: 0; left: -14%; top: -24%; width: 64%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, rgba(255, 71, 87, 0.10) 0%, transparent 62%);"></span>
+      <div class="wrap">
+        <p class="kicker r" style="animation-delay: 33.3s;">GullyCast</p>
+        <div class="lines">
+          <span class="line r" style="animation: rise 720ms var(--e) 33.5s both, settle 1.4s var(--e) 33.6s both;">No stadium.</span>
+          <span class="line o r" style="animation: rise 720ms var(--e) 34.15s both, settle 1.4s var(--e) 34.25s both;">No big budget.</span>
+          <span class="line l r" style="animation: rise 720ms var(--e) 34.8s both, settle 1.4s var(--e) 34.9s both;">Just your game.</span>
+        </div>
+        <div class="cta">
+          <a class="btn r" style="animation-delay: 35.6s;" href="/">Watch live matches <span class="arr">→</span></a>
+          <div class="mk r" style="animation-delay: 35.8s;">
+            <span class="wm">GULLY<b>CAST</b></span>
+            <span class="free">Free on matchday · One sign-in after · Made in India</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- chrome -->
+    <div class="bar" aria-hidden="true"><div class="fill" id="fill"></div></div>
+    <div class="grain" aria-hidden="true"></div>
+    <p class="filmcap">GULLYCAST · PRODUCT FILM · '26</p>
+    <p class="goffer" id="goffer">0:00 / 0:44</p>
+    <div class="replaywrap"><button class="replay" id="replay" type="button">↻ Replay the film</button></div>
+  </div>
+
+<script>
+  (function () {
+    'use strict';
+    var DUR = 44000;
+    var FPS = 24;
+    var stage = document.getElementById('stage');
+    var fill = document.getElementById('fill');
+    var goffer = document.getElementById('goffer');
+    var start = null;
+    var raf = 0;
+    var viewers = document.getElementById('viewers');
+    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var rscore = document.getElementById('rs');
+    var rwkt = document.getElementById('rw');
+    var rov = document.getElementById('rov');
+    var bugScore = document.querySelector('.s2 .bug .score');
+    var typ = document.getElementById('typ');
+    var you2 = document.getElementById('you2');
+    var tc = document.getElementById('tc');
+
+    /* deterministic seek mode — ?f=<frame#> freezes the whole film at that instant.
+       Used by the headless renderer to stamp out video frames (24fps).
+       ?f=0 also seeks (frame 0); absent param = normal playback. */
+    var qsRaw = (new URLSearchParams(location.search).get('f'));
+    var qsF = qsRaw == null ? -1 : Math.floor(Number(qsRaw));
+    var SEEK = (isFinite(qsF) && qsF >= 0) ? qsF / FPS * 1000 : -1;
+
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    function fmt(ms) { var s = Math.max(0, Math.floor(ms / 1000)); return ((s / 60) | 0) + ':' + pad(s % 60); }
+    function digits(n) { return String(n).split('').map(function (d) { return '<span class="d">' + d + '</span>'; }).join(''); }
+
+    /* beat-accurate score sheet — rides along with the ball pops (see .balls delays) */
+    var seq = [
+      { t: 10.90, r: 142, w: 4, ov: '16.3' },
+      { t: 11.25, r: 142, w: 4, ov: '16.4' },
+      { t: 11.60, r: 146, w: 4, ov: '16.5' },
+      { t: 11.95, r: 152, w: 4, ov: '16.6' },
+      { t: 12.30, r: 152, w: 5, ov: '17.0' }
+    ];
+    var si = 0, tOn = false, tOff = false;
+
+    /* viewer count — drifts 0 → 1,287 between 16.8s and 19.6s */
+    var vStart = 16800, vEnd = 19600;
+    function tickViewers(t) {
+      var p = (t - vStart) / (vEnd - vStart);
+      if (p <= 0) { viewers.textContent = '0'; return; }
+      if (p >= 1) { viewers.textContent = '1,287'; return; }
+      var e = 1 - Math.pow(1 - p, 3);
+      viewers.textContent = Math.round(1287 * e).toLocaleString();
+    }
+
+    function frame(t) {
+      var el = t - start;
+      if (el >= DUR) {
+        fill.style.transition = 'background 300ms';
+        fill.style.width = '100%';
+        goffer.textContent = '0:44 / 0:44';
+        stage.classList.add('done');
+        return;
+      }
+      fill.style.transition = 'none';
+      fill.style.width = (el / DUR * 100) + '%';
+      goffer.textContent = fmt(el) + ' / 0:44';
+      tickViewers(el);
+      while (si < seq.length && el >= seq[si].t * 1000) {
+        rscore.innerHTML = digits(seq[si].r);
+        rwkt.textContent = '/' + seq[si].w;
+        rov.textContent = seq[si].ov + ' ov';
+        bugScore.classList.remove('bump');
+        void bugScore.offsetWidth;
+        bugScore.classList.add('bump');
+        si++;
+      }
+      if (el >= 19050 && !tOn) { tOn = true; typ.classList.add('on'); }
+      if (el >= 19550 && !tOff) { tOff = true; typ.classList.remove('on'); you2.classList.add('sent'); }
+      if (el >= 16000 && el < 21700) {
+        var tcs = (720 + (el - 16000) / 1000) | 0;
+        tc.textContent = '● REC ' + pad((tcs / 60 | 0) % 60) + ':' + pad(tcs % 60);
+      }
+      raf = requestAnimationFrame(frame);
+    }
+
+    function play() {
+      stage.classList.remove('done');
+      /* restart: drop + re-add .play with a reflow, so every CSS animation replays */
+      stage.classList.remove('play');
+      void stage.offsetWidth;
+      stage.classList.add('play');
+      si = 0; tOn = false; tOff = false;
+      typ.classList.remove('on');
+      you2.classList.remove('sent');
+      rscore.innerHTML = digits(141);
+      rwkt.textContent = '/4';
+      rov.textContent = '16.2 ov';
+      tc.textContent = '● REC 00:12:00';
+      cancelAnimationFrame(raf);
+      start = null;
+      if (SEEK >= 0) {
+        /* freeze every animation at exactly SEEK ms and pin the JS state there too.
+           Second pass catches animations that only exist after seekState's class
+           toggles (typing dots, .sent message). */
+        function pauseAll() {
+          var anims = document.getAnimations();
+          for (var i = 0; i < anims.length; i++) {
+            try { if (anims[i].playState !== 'paused') { anims[i].pause(); anims[i].currentTime = SEEK; } } catch (e) { /* detached */ }
+          }
+        }
+        pauseAll();
+        seekState(SEEK);
+        pauseAll();
+        return;
+      }
+      raf = requestAnimationFrame(function (t) { start = t; frame(t); });
+    }
+
+    function seekState(el) {
+      while (si < seq.length && el >= seq[si].t * 1000) {
+        rscore.innerHTML = digits(seq[si].r);
+        rwkt.textContent = '/' + seq[si].w;
+        rov.textContent = seq[si].ov + ' ov';
+        si++;
+      }
+      tickViewers(el);
+      typ.classList.toggle('on', el >= 19050 && el < 19550);
+      you2.classList.toggle('sent', el >= 19550);
+      if (el >= 16000 && el < 21700) {
+        var tcs = (720 + (el - 16000) / 1000) | 0;
+        tc.textContent = '● REC ' + pad((tcs / 60 | 0) % 60) + ':' + pad(tcs % 60);
+      }
+      fill.style.width = (el / DUR * 100) + '%';
+      goffer.textContent = fmt(el) + ' / 0:44';
+      raf = 0; /* no live loop in seek mode — frame stays frozen */
+    }
+
+    if (reduced) {
+      /* accessibility: static final frame with narration intact */
+      document.querySelectorAll('.scene').forEach(function (s) { s.style.opacity = 0; });
+      var s6 = document.querySelectorAll('.s6 .r');
+      document.querySelector('.s6').style.opacity = 1;
+      s6.forEach(function (el) { el.style.animation = 'none'; el.style.opacity = 1; });
+      fill.style.width = '100%';
+      goffer.textContent = 'static mode';
+      document.querySelector('.s6').classList.add('done-frame');
+      stage.classList.add('done');
+      document.getElementById('replay').addEventListener('click', function () { location.reload(); });
+    } else {
+      play();
+      document.getElementById('replay').addEventListener('click', play);
+    }
+  })();
+</script>
+</body>
+</html>

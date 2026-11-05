@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import AppShell from '@/components/AppShell';
-import Watermark from '@/components/Watermark';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, Chip, EmptyState, SkeletonCard, Stitch } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
@@ -134,18 +133,20 @@ export default function AlertsPage() {
 
   return (
     <AppShell liveCount={liveCount} unreadCount={unread}>
-      <div className="relative min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
-        <Watermark />
+      <div className="relative">
         <main className="relative mx-auto w-full max-w-[760px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-6">
 
-        <header className="flex items-start justify-between gap-4">
+        <header className="flex items-end justify-between gap-4">
           <div>
-            <h1 className="gc-h1">Alerts</h1>
-            <p className="text-[14px] text-[var(--gc-text-2)] mt-1">
+            <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[.22em] text-[var(--gc-text-3)]">
+              <i className="gch-dot" aria-hidden="true" />From the feed
+            </p>
+            <h1 className="font-anton text-[clamp(26px,3.5vw,36px)] leading-[1.05] mt-1.5">Alerts</h1>
+            <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">
               Live games, starts and results from the grounds you follow.
             </p>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex gap-2 shrink-0 pb-1">
             <Button size="sm" variant="secondary" onClick={() => setReadIds(new Set(alerts.map((a) => a.id)))}>
               Mark all read
             </Button>

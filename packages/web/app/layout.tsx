@@ -5,7 +5,7 @@ import NotificationToast from '../components/NotificationToast';
 import PageLoader from '../components/PageLoader';
 import PinchGuard from '../components/PinchGuard';
 import type { Viewport } from "next";
-import { gcDisplay, gcBody, geistMono, gcAnton } from "./fonts/fonts";
+import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody } from "./fonts/fonts";
 import Script from "next/script";
 import "./globals.css";
 
@@ -61,11 +61,9 @@ const jsonLd = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#151210',
+  themeColor: '#04060b',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 };
 
 export default function RootLayout({
@@ -79,7 +77,7 @@ export default function RootLayout({
       /* the before-paint script sets data-theme on this element; without
          suppression React hydration wipes the attribute back to default */
       suppressHydrationWarning
-      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} h-full antialiased`}
+      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} h-full antialiased`}
     >
       <head>
         {/* apply the saved theme before first paint — every page, no flash */}

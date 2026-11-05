@@ -57,7 +57,16 @@ export default function TurfsPage() {
             </button>
           </div>
         ) : (
-          <TurfMap turfs={turfs as never} />
+          <>
+            {/* the page bug: orientation over the map, like a broadcast slate */}
+            <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-[15]">
+              <div className="gc-glass rounded-[14px] border border-[var(--gc-glass-line)] px-3.5 py-2.5 shadow-[0_10px_30px_rgba(0,0,0,0.25)]">
+                <p className="text-[10px] font-bold uppercase tracking-[.2em] text-[var(--gc-text-3)]">GullyCast</p>
+                <p className="text-[14px] font-semibold leading-tight">Turfs near you</p>
+              </div>
+            </div>
+            <TurfMap turfs={turfs as never} />
+          </>
         )}
       </div>
     </AppShell>

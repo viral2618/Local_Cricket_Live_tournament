@@ -12,7 +12,7 @@ export default function Watermark() {
               fontSize: 150,
               lineHeight: 1,
               letterSpacing: '0.06em',
-              color: r % 2 ? '#c2462f' : '#f3ece0',
+              color: r % 2 ? 'var(--gc-brand)' : 'var(--gc-text)',
               opacity: r % 2 ? 0.05 : 0.04,
               transform: `translateX(${r % 2 ? -180 : -60}px)`,
             }}

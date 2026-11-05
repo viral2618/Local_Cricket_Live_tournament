@@ -85,11 +85,11 @@ function Plate({ seed, status }: { seed: string; status: string }) {
   const variant = variantFor(seed);
 
   const bg =
-    status === 'live'     ? 'linear-gradient(135deg,#241e19 0%,#1c2620 100%)'
-    : status === 'done'   ? 'linear-gradient(135deg,#1f1b18 0%,#262119 100%)'
-    :                      'linear-gradient(135deg,#221d18 0%,#2a2318 100%)';
+    status === 'live'     ? 'linear-gradient(135deg,#111827 0%,#0c2b21 100%)'
+    : status === 'done'   ? 'linear-gradient(135deg,#0d1220 0%,#11182a 100%)'
+    :                      'linear-gradient(135deg,#0f1526 0%,#1a180a 100%)';
 
-  const accent = status === 'live' ? '#d2432e' : status === 'done' ? '#4f8a5b' : '#d9a441';
+  const accent = status === 'live' ? '#ff4757' : status === 'done' ? '#00c878' : '#ffc53d';
 
   return (
     <div
@@ -129,7 +129,7 @@ export function CricketCover({
   const variant = variantFor(seed);
   const ch = teamColor(home);
   const ca = teamColor(away);
-  const accent = status === 'live' ? '#d2432e' : status === 'done' ? '#4f8a5b' : '#d9a441';
+  const accent = status === 'live' ? '#ff4757' : status === 'done' ? '#00c878' : '#ffc53d';
 
   return (
     <div className={`relative overflow-hidden ${className}`} style={{ aspectRatio: ratio }}>

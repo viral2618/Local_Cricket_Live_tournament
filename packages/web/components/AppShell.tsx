@@ -47,11 +47,15 @@ export default function AppShell({
   liveCount = 0,
   unreadCount = 3,
   onSearch,
+  className = '',
   children,
 }: {
   liveCount?: number;
   unreadCount?: number;
   onSearch?: (q: string) => void;
+  /* optional scope class on the shell root — lets a route theme the whole
+     shell (bar, tab bar and content) without touching the other routes */
+  className?: string;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -166,8 +170,7 @@ export default function AppShell({
   const desktopNav = nav.filter((n) => n.key !== 'profile');
 
   return (
-    <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
-
+    <div className={`min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] ${className}`}>
       {/* ── one frosted glass bar for every screen, apple-style ── */}
       <header className="gc-glass sticky top-0 z-40 border-b border-[var(--gc-glass-line)]">
 
@@ -198,7 +201,7 @@ export default function AppShell({
                   )}
                   {item.badge === 'count' && unreadCount > 0 && (
                     <span
-                      className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#fff8f2]"
+                      className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#f2f6ff]"
                       style={{ background: 'var(--gc-live)' }}
                     >
                       {unreadCount > 99 ? '99+' : unreadCount}

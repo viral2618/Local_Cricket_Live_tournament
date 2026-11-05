@@ -4,8 +4,8 @@
   "description": "Live cricket streaming with real-time ball-by-ball scores",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#151210",
-  "theme_color": "#4f8a5b",
+  "background_color": "#04060b",
+  "theme_color": "#04060b",
   "icons": [
     { "src": "/favicon.ico", "type": "image/x-icon", "sizes": "16x16 32x32" },
     { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },

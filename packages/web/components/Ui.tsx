@@ -344,7 +344,7 @@ export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: 
         <span className="gc-mcard__vs font-anton" aria-hidden="true">V<span style={{ color: 'var(--gc-brand)' }}>S</span></span>
 
         <span className="gc-mcard__badge"><StatusBadge status={match.status} /></span>
-        <span className="gc-mcard__format">{match.format}</span>
+        {match.format && <span className="gc-mcard__format">{match.format}</span>}
 
         {live && match.score && (
           <span className="gc-mcard__score">
@@ -371,7 +371,7 @@ export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: 
           </div>
         )}
 
-        {match.status === 'done' && (
+        {match.status === 'done' && match.result && (
           <div className="gc-mcard__line">
             <span className="gc-mcard__meta gc-truncate">{match.result}</span>
           </div>

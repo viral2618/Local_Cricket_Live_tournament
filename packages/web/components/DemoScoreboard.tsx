@@ -39,17 +39,17 @@ export default function DemoScoreboard() {
 
   return (
     <div
-      className="absolute left-3 right-3 bottom-3 flex items-center gap-3 rounded-[10px] border px-3 py-2"
-      style={{ background: 'rgba(21, 18, 16, 0.88)', borderColor: 'rgba(243, 236, 224, 0.16)' }}
+      className="absolute left-3 right-3 bottom-3 flex items-center gap-3 rounded-[8px] border px-3 py-2"
+      style={{ background: 'rgba(4, 6, 11, 0.88)', borderColor: 'rgba(242, 246, 255, 0.16)' }}
       aria-hidden="true"
     >
       <span className="flex items-center gap-1.5 shrink-0">
         <i className="gc-live-dot" />
-        <span className="text-[10px] font-bold tracking-[.14em] text-[#e8735c]">LIVE</span>
+        <span className="text-[10px] font-bold tracking-[.14em] text-[#ff7d89]">LIVE</span>
       </span>
 
-      <span className="gc-score text-[24px] leading-none text-[#f3ece0]">{runs}/{wickets}</span>
-      <span className="text-[11px] text-[rgba(243,236,224,.6)]">{overs} ov</span>
+      <span className="gc-score text-[24px] leading-none text-[#f2f6ff]">{runs}/{wickets}</span>
+      <span className="text-[11px] text-[rgba(242,246,255,.6)]">{overs} ov</span>
 
       <span className="grow" />
 

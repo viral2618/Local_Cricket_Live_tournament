@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
-import Watermark from '@/components/Watermark';
 import { TeamAvatar } from '@/components/Photo';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, Segmented, Select, SectionHead, Toggle } from '@/components/Ui';
@@ -150,8 +149,7 @@ export default function ProfilePage() {
 
   return (
     <AppShell liveCount={stats[1].n} unreadCount={0}>
-      <div className="relative min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)]">
-        <Watermark />
+      <div className="relative">
         <main className="relative mx-auto w-full max-w-[820px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-5">
 
           {/* identity masthead: warm wash, the member's initials looming, name
@@ -327,7 +325,7 @@ export default function ProfilePage() {
         {logoutOpen && (
           <div
             className="fixed inset-0 z-[9999] grid place-items-center p-5"
-            style={{ background: 'rgba(12,10,9,.78)' }}
+            style={{ background: 'rgba(16, 20, 36, 0.80)' }}
             onClick={() => setLogoutOpen(false)}
             role="dialog"
             aria-modal="true"
