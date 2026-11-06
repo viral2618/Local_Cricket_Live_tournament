@@ -1514,22 +1514,219 @@ table th {
 }
 .gc-section-action:hover { color: var(--gc-text); }
 
-/* --- match card --------------------------------------------------------- */
+/* --- match card ---------------------------------------------------------
+   One card, three states, straight from the reference: a status strip,
+   crest rows with scores, the over and the chase on the featured card,
+   then a foot. Standard cards span 2 of the 6-column grid; the featured
+   card spans 4. A stretched link covers the card so only real controls
+   (a reminder) sit above it. */
 
-.gc-mcard {
+.gc-mc {
   position: relative;
-  display: block;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   background: var(--gc-surface);
-  border: 1px solid rgba(242, 246, 255, 0.09);
+  border: 1px solid var(--gc-border);
   border-radius: var(--gc-r-card);
+  padding: 20px 22px;
   transition: border-color var(--gc-t-fast) var(--gc-ease);
 }
-.gc-mcard:hover { border-color: rgba(242, 246, 255, 0.22); }
-/* the cover breathes a little when the card is hovered */
-.gc-mcard:hover .gc-ph img { transform: scale(1.03); }
-.gc-hcard:hover .gc-ph img { transform: scale(1.04); }
-.gc-tcard:hover .gc-ph img { transform: scale(1.05); }
+.gc-mc:hover { border-color: var(--gc-border-strong); }
+/* the featured card: roomier, with the over and the chase inside */
+.gc-mc--wide { border-radius: 20px; padding: 24px 28px; }
+
+/* stretched link: the whole card navigates */
+.gc-mc__sheet {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  outline-offset: -2px;
+}
+.gc-mc__keep { position: relative; z-index: 2; }
+
+/* status strip: the live dot and over, or the start, or "finished" */
+.gc-mc__status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+  color: var(--gc-text-3);
+  min-height: 20px;
+}
+.gc-mc__istatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--gc-live-ink);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gc-mc__watch { white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* team rows: crest, name, score — batting side bright, the other dims */
+.gc-mc__team {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+}
+.gc-mc__team + .gc-mc__team { margin-top: 10px; }
+.gc-mc--wide .gc-mc__team { grid-template-columns: 42px minmax(0, 1fr) auto; }
+.gc-mc__crest {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #151b34;
+  flex: 0 0 auto;
+}
+.gc-mc--wide .gc-mc__crest { width: 42px; height: 42px; font-size: 14px; }
+.gc-mc__crest img { width: 100%; height: 100%; object-fit: contain; }
+.gc-mc__name {
+  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
+  font-weight: 600;
+  font-size: 18px;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  font-variation-settings: 'wdth' 80;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.gc-mc--wide .gc-mc__name { font-size: 22px; }
+.gc-mc__scorecol { text-align: right; margin-left: 10px; }
+.gc-mc__score {
+  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
+  font-weight: 800;
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variation-settings: 'wdth' 75;
+  white-space: nowrap;
+}
+.gc-mc--wide .gc-mc__score { font-size: 40px; }
+.gc-mc__overs {
+  display: block;
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--gc-text-3);
+  margin-top: 3px;
+}
+.gc-mc--wide .gc-mc__overs { font-size: 13.5px; }
+/* dimmed: already batted out, lost, or not chasing */
+.gc-mc__team.is-dim .gc-mc__name,
+.gc-mc__team.is-dim .gc-mc__score { color: var(--gc-text-3); }
+
+/* upcoming: the big when */
+.gc-mc__when {
+  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  font-variation-settings: 'wdth' 80;
+}
+.gc-mc--wide .gc-mc__when { font-size: 24px; }
+.gc-mc__when small {
+  display: block;
+  font-family: var(--font-gc-body), system-ui, sans-serif;
+  font-weight: 500;
+  font-size: 13.5px;
+  color: var(--gc-text-3);
+  margin-top: 2px;
+}
+
+/* this over: plain dot, tape four, turf six, ball wicket */
+.gc-mc__over { display: flex; gap: 7px; flex-wrap: wrap; }
+.gc-mc__ball {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
+  font-weight: 700;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background: var(--gc-sunken);
+  border: 1px solid var(--gc-border-strong);
+  color: var(--gc-text);
+  flex: 0 0 auto;
+}
+.gc-mc__ball--0 { color: var(--gc-text-3); }
+.gc-mc__ball--4 { background: var(--gc-ochre); border-color: var(--gc-ochre); color: #151b34; }
+.gc-mc__ball--6 { background: var(--gc-green); border-color: var(--gc-green); color: #151b34; }
+.gc-mc__ball--W { background: var(--gc-live); border-color: var(--gc-live); color: #f1eee4; }
+.gc-mc__ball--WD { background: var(--gc-ochre); border-color: var(--gc-ochre); color: #151b34; }
+.gc-mc__ball--NB { background: var(--gc-rust); border-color: var(--gc-rust); color: #f1eee4; }
+.gc-mc__ball--soon { border-style: dashed; background: transparent; color: var(--gc-text-3); }
+
+/* the chase line under the over */
+.gc-mc__chase { margin: 10px 0 0; font-weight: 600; font-size: 14px; }
+
+/* done: the full-time line */
+.gc-mc__result { margin: 0; font-weight: 600; font-size: 14px; color: var(--gc-green-ink); }
+
+/* foot: venue left, action right, dashed rule */
+.gc-mc__foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px dashed var(--gc-border-strong);
+  padding-top: 14px;
+  margin-top: auto;
+}
+.gc-mc__venue {
+  font-size: 13.5px;
+  color: var(--gc-text-3);
+  min-width: 0;
+}
+.gc-mc__act {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--gc-border-strong);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gc-text-2);
+  white-space: nowrap;
+  flex: 0 0 auto;
+  transition: color var(--gc-t-fast) var(--gc-ease), border-color var(--gc-t-fast) var(--gc-ease);
+}
+.gc-mc:hover .gc-mc__act { color: var(--gc-ochre-ink); border-color: var(--gc-ochre); }
+/* the featured card carries the one tape-coloured action */
+.gc-mc__act--primary { background: var(--gc-ochre-ink); border-color: var(--gc-ochre-ink); color: #151b34; }
+.gc-mc:hover .gc-mc__act--primary { color: #151b34; border-color: var(--gc-ochre-ink); }
+[data-theme="daylight"] .gc-mc__act--primary { color: #f2f6ff; }
+
+/* match-card grid: featured card 4 of 6 columns, standards 2 */
+.gc-mcgrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 16px;
+}
+.gc-mcgrid > * { grid-column: span 2; min-width: 0; }
+.gc-mcgrid > .gc-mc--wide { grid-column: span 4; }
+@media (max-width: 860px) {
+  .gc-mcgrid { grid-template-columns: minmax(0, 1fr); }
+  .gc-mcgrid > *,
+  .gc-mcgrid > .gc-mc--wide { grid-column: auto; }
+}
 
 /* remind button feedback: the bell shakes when a reminder is cleared,
    pops when one is set */
@@ -1557,71 +1754,6 @@ table th {
 }
 .gc-hcard { transition: border-color var(--gc-t-fast) var(--gc-ease); }
 .gc-hcard:hover { border-color: var(--gc-border-strong); }
-
-.gc-mcard__thumb { position: relative; aspect-ratio: 16 / 9; }
-.gc-mcard__thumb .gc-ph { background: var(--gc-sunken); }
-.gc-mcard__badge { position: absolute; left: 10px; top: 10px; z-index: 4; }
-.gc-mcard__format {
-  position: absolute;
-  right: 10px; top: 10px;
-  z-index: 4;
-  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
-  font-weight: 600;
-  font-size: 10.5px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #f2f6ff;
-  background: rgba(4, 6, 11, 0.78);
-  border: 1px solid rgba(242, 246, 255, 0.2);
-  padding: 3px 7px;
-  border-radius: var(--gc-r-chip);
-}
-
-/* the VS sits bare on the diagonal seam in the wordmark's pairing —
-   V in white, S in leather red, Anton, with a soft dark lift */
-.gc-mcard__vs {
-  position: absolute;
-  left: 50%; top: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 4;
-  font-size: 24px;
-  line-height: 1;
-  color: #f2f6ff;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
-}
-
-/* live score rides the bottom-right of the cover like a broadcast bug */
-.gc-mcard__score {
-  position: absolute;
-  right: 10px; bottom: 10px;
-  z-index: 4;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  background: rgba(4, 6, 11, 0.82);
-  border: 1px solid rgba(242, 246, 255, 0.2);
-  padding: 4px 9px;
-  border-radius: var(--gc-r-chip);
-}
-.gc-mcard__score .gc-score { font-size: 20px; line-height: 1; color: #f2f6ff; }
-.gc-mcard__overs { font-size: 10.5px; color: rgba(242, 246, 255, 0.65); }
-
-.gc-mcard__body { padding: 12px 13px 13px; display: flex; flex-direction: column; gap: 6px; }
-.gc-mcard__teams-text {
-  font-family: var(--font-gc-display), "Barlow Condensed", sans-serif;
-  font-weight: 600;
-  font-size: 18px;
-  line-height: 1.15;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.gc-mcard__line { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--gc-text-2); min-width: 0; }
-.gc-mcard__line--score .gc-score { font-size: 15px; color: var(--gc-text); }
-.gc-mcard__meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.gc-mcard__meta svg { flex: 0 0 auto; color: var(--gc-text-3); }
 
 /* --- responsive grids: rhythm, not a uniform grid ------------------------ */
 
@@ -2085,16 +2217,16 @@ body {
 /* --- card hovers: lift, not glow ------------------------------------------ */
 
 .gc-home .gch-lift,
-.gc-home .gc-mcard {
+.gc-home .gc-mc {
   transition: border-color var(--gc-t-fast) var(--gc-ease), transform 240ms var(--gc-ease);
 }
 .gc-home .gch-lift:hover,
-.gc-home .gc-mcard:hover {
+.gc-home .gc-mc:hover {
   transform: translateY(-3px);
   border-color: var(--gc-border-strong);
 }
 .gc-home .gch-lift:active,
-.gc-home .gc-mcard:active { transform: translateY(-1px); }
+.gc-home .gc-mc:active { transform: translateY(-1px); }
 
 /* highlight tiles: a light band sweeps across the poster once per hover */
 .gc-home .gch-sheen::after {
@@ -2129,65 +2261,29 @@ body {
     transform: none !important;
   }
   .gc-home .gch-sheen::after { opacity: 0 !important; }
-  .gc-home .gch-lift:hover, .gc-home .gc-mcard:hover { transform: none; }
+  .gc-home .gch-lift:hover, .gc-home .gc-mc:hover { transform: none; }
 }
 
 /* --- global page loader ---------------------------------------------------
-   "The bowl-out" — a one-beat broadcast slate on every page load: the
-   wordmark walks in, then a brand-red ball is bowled down the pitch,
-   hopping over the chalk ground line while the run fills behind it.
-   Rendered inline in app/layout.tsx. */
+   "The bowl-out" — one beat on every page load: a red ball is bowled from
+   the top of the pitch, bounces once, and cartwheels the stumps. Ball,
+   wobble and bails share one cycle; the overlay hold drives the cycle so a
+   longer boot gets the full 1.6s bowl and a quick navigation gets a quick
+   one. Rendered inline in app/layout.tsx. */
 
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
-@keyframes gc-loadfill {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
-@keyframes gc-loadflow {
-  to { background-position: 200% 0; }
-}
-@keyframes gc-loadword {
-  from { opacity: 0; transform: translateY(12px); letter-spacing: 0.34em; }
-  to { opacity: 1; transform: translateY(0); letter-spacing: 0.14em; }
-}
-@keyframes gc-loadshine {
-  from { transform: translateX(-120%) skewX(-14deg); }
-  to { transform: translateX(300%) skewX(-14deg); }
-}
-@keyframes gc-loadtag {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes gc-loadlivedot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-@keyframes gc-run {
-  from { transform: translateX(0); }
-  to { transform: translateX(216px); }
-}
-@keyframes gc-hop {
-  0%, 100% { transform: translateY(0) scale(1, 1); }
-  16% { transform: translateY(-11px) scale(0.94, 1.08); }
-  40% { transform: translateY(1px) scale(1.22, 0.74); }
-  48% { transform: translateY(-2px) scale(0.97, 1.03); }
-}
 @keyframes gc-spin {
   to { transform: rotate(360deg); }
 }
-@keyframes gc-loadghost {
-  from { transform: scale(1.06); }
-  to { transform: scale(1); }
-}
+
 .gc-loader {
   position: fixed;
   inset: 0;
   z-index: 10000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
   background: var(--gc-bg);
   overflow: hidden;
   transform: scale(1);
@@ -2199,175 +2295,123 @@ body {
   pointer-events: none;
   transform: scale(0.985);
 }
-.gc-loader__inner {
-  display: flex;
+
+/* the loader figure itself — pitch, stumps, ball, and the two lines of copy */
+.gc-load {
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
-  position: relative;
-  transition: transform 340ms var(--gc-ease), opacity 340ms ease;
+  gap: 14px;
+  opacity: 0;
+  animation: gc-load-rise 480ms var(--gc-ease) 60ms forwards;
 }
-.gc-loader.is-out .gc-loader__inner {
-  transform: translateY(-12px);
+@keyframes gc-load-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.gc-loader.is-out .gc-load {
   opacity: 0.6;
+  transform: translateY(-10px);
+  transition: opacity 340ms ease, transform 340ms var(--gc-ease);
 }
-/* ghost GC watermark — broadcast-slate depth, hairline outline, no glow */
-.gc-loader__ghost {
+
+/* the pitch — a chalk ground line and the stumps at the far end */
+.gc-load__pitch {
+  position: relative;
+  width: 200px;
+  height: 84px;
+}
+.gc-load__pitch::after {
+  content: "";
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  height: 2px;
+  background: var(--gc-border-strong);
+  border-radius: 2px;
+}
+.gc-load__stumps {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  width: 30px;
+  height: 56px;
   display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  font-family: var(--font-gc-anton), "Anton", "Barlow Condensed", "Arial Narrow", sans-serif;
-  font-size: clamp(140px, 36vw, 320px);
-  line-height: 1;
-  letter-spacing: 0.02em;
-  color: transparent;
-  -webkit-text-stroke: 1px color-mix(in srgb, var(--gc-text) 9%, transparent);
-  animation: gc-loadghost 1100ms var(--gc-ease) both;
+  justify-content: space-between;
+  align-items: flex-end;
+  animation: gc-load-hit var(--gc-load-cycle, 1600ms) linear infinite;
 }
-.gc-loader__ghost::after { content: "GC"; }
-/* safe-frame corner ticks — broadcast slate framing */
-.gc-loader__tick {
-  --tick: 22px;
-  position: absolute;
-  width: 26px;
-  height: 26px;
-  pointer-events: none;
-}
-.gc-loader__tick--tl { top: var(--tick); left: var(--tick); border-top: 1px solid var(--gc-border-strong); border-left: 1px solid var(--gc-border-strong); }
-.gc-loader__tick--tr { top: var(--tick); right: var(--tick); border-top: 1px solid var(--gc-border-strong); border-right: 1px solid var(--gc-border-strong); }
-.gc-loader__tick--bl { bottom: var(--tick); left: var(--tick); border-bottom: 1px solid var(--gc-border-strong); border-left: 1px solid var(--gc-border-strong); }
-.gc-loader__tick--br { bottom: var(--tick); right: var(--tick); border-bottom: 1px solid var(--gc-border-strong); border-right: 1px solid var(--gc-border-strong); }
-.gc-loader__word {
-  position: relative;
-  overflow: hidden;
-  padding: 0 2px;
-  font-family: var(--font-gc-anton), "Barlow Condensed", sans-serif;
-  font-size: 32px;
-  line-height: 1;
-  letter-spacing: 0.14em;
-  color: var(--gc-text);
-  animation: gc-loadword 620ms var(--gc-ease) both;
-}
-/* sheen sweeps the wordmark once it has landed */
-.gc-loader__word::after {
-  content: "";
-  position: absolute;
-  top: -20%;
-  bottom: -20%;
-  left: 0;
-  width: 34%;
-  background: linear-gradient(105deg, transparent, color-mix(in srgb, var(--gc-text) 26%, transparent), transparent);
-  pointer-events: none;
-  animation: gc-loadshine 760ms var(--gc-ease) 640ms both;
-}
-.gc-loader__word .accent { color: var(--gc-live-ink); }
-.gc-loader__tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: -6px;
-  font-family: var(--font-gc-anton), "Anton", "Barlow Condensed", "Arial Narrow", sans-serif;
-  font-size: 11px;
-  line-height: 1;
-  letter-spacing: 0.26em;
-  text-transform: uppercase;
-  color: var(--gc-text-2);
-  white-space: nowrap;
-  animation: gc-loadtag 480ms var(--gc-ease) 520ms both;
-}
-.gc-loader__tag::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--gc-live);
-  animation: gc-loadlivedot 1300ms ease-in-out infinite;
-}
-/* the pitch — clean chalk ground line that fills behind the ball,
-   creases at both ends */
-.gc-loader__pitch {
-  position: relative;
-  width: 252px;
-  height: 30px;
-  margin-top: 4px;
-}
-.gc-loader__ground {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--gc-border);
-  overflow: hidden;
-}
-.gc-loader__fill {
-  display: block;
+.gc-load__stumps i {
+  width: 5px;
   height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(100deg, var(--gc-live), var(--gc-ochre) 38%, var(--gc-live) 76%);
-  background-size: 200% 100%;
-  transform-origin: left center;
-  animation:
-    gc-loadfill var(--gc-loader-hold, 520ms) var(--gc-ease) both,
-    gc-loadflow 1100ms linear infinite;
+  background: var(--gc-text);
+  border-radius: 2px 2px 0 0;
 }
-/* chalk creases */
-.gc-loader__pitch::before,
-.gc-loader__pitch::after {
-  content: "";
+/* the bails — tape yellow, they fly when the ball arrives */
+.gc-load__stumps b {
   position: absolute;
-  bottom: 4px;
-  width: 1px;
-  height: 8px;
-  background: color-mix(in srgb, var(--gc-text) 26%, transparent);
+  top: -4px;
+  left: 2px;
+  width: 12px;
+  height: 4px;
+  background: var(--gc-ochre);
+  border-radius: 2px;
+  animation: gc-load-bail var(--gc-load-cycle, 1600ms) linear infinite;
 }
-.gc-loader__pitch::before { left: 12px; }
-.gc-loader__pitch::after { left: 226px; }
-/* ball travel: drive (X, synced with fill) > runner > ball */
-.gc-loader__drive {
-  position: absolute;
-  left: 3px;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  animation: gc-run var(--gc-loader-hold, 520ms) var(--gc-ease) both;
-}
-.gc-loader__runner { position: absolute; inset: 0; }
-.gc-loader__runner .gc-loader__ball {
+.gc-load__stumps b + b { left: 16px; }
+/* the ball — bowled in flat, pitched once, then into the timber */
+.gc-load__ball {
   position: absolute;
   left: 0;
-  bottom: 2px;
-}
-/* the ball — brand red, dashed seam spins as it hops with squash */
-.gc-loader__ball {
-  width: 12px;
-  height: 12px;
+  bottom: 8px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--gc-live);
-  animation: gc-hop calc(var(--gc-loader-hold, 520ms) / 3) cubic-bezier(0.33, 0, 0.3, 1) infinite;
+  animation: gc-load-bowl var(--gc-load-cycle, 1600ms) linear infinite;
 }
-.gc-loader__ball::before {
-  content: "";
-  position: absolute;
-  inset: 1px;
-  border-radius: 50%;
-  border: 1px dashed color-mix(in srgb, var(--gc-bg) 78%, transparent);
-  animation: gc-spin 640ms linear infinite;
+@keyframes gc-load-bowl {
+  0% { transform: translate(0, -60px); }
+  45% { transform: translate(120px, 0); }      /* pitches */
+  62% { transform: translate(150px, -26px); }  /* bounces up */
+  78% { transform: translate(172px, -4px); }   /* reaches the stumps */
+  100% { transform: translate(172px, -4px); opacity: 0; }
 }
-@media (max-width: 640px) {
-  .gc-loader__tick { --tick: 14px; }
+@keyframes gc-load-hit {
+  0%, 76% { transform: none; }
+  80% { transform: rotate(-3deg); }
+  84% { transform: rotate(2deg); }
+  90%, 100% { transform: none; }
 }
-/* motion-sensitive users: same beat, no choreography */
+@keyframes gc-load-bail {
+  0%, 76% { transform: none; opacity: 1; }
+  90% { transform: translate(8px, -18px) rotate(40deg); opacity: 0; }
+  91%, 100% { opacity: 0; }
+}
+
+/* small inline size — refresh moments inside a page */
+.gc-load--sm .gc-load__pitch {
+  width: 110px;
+  height: 48px;
+  margin: 0 -45px;
+  transform: scale(0.55);
+  transform-origin: center bottom;
+}
+
+.gc-load__text { margin: 0; font-weight: 600; font-size: 15px; }
+.gc-load__sub { color: var(--gc-text-3); font-size: 13px; margin-top: -10px; }
+
+/* motion-sensitive users: the scene holds on a mid-pitch frame, no choreography */
 @media (prefers-reduced-motion: reduce) {
-  .gc-loader__word, .gc-loader__tag, .gc-loader__ghost { animation: none; }
-  .gc-loader__word::after { display: none; }
-  .gc-loader__fill, .gc-loader__drive, .gc-loader__ball, .gc-loader__ball::before, .gc-loader__tag::before { animation: none; }
-  .gc-loader.is-out .gc-loader__inner { transform: none; }
+  .gc-load,
+  .gc-load__ball,
+  .gc-load__stumps,
+  .gc-load__stumps b { animation: none; }
+  .gc-load { opacity: 1; }
+  .gc-load__ball { left: 60px; bottom: 30px; }
   .gc-loader { transition-duration: 200ms; transform: none; }
+  .gc-loader.is-out .gc-load { transform: none; }
 }
 
 /* ── Commentary mascot (Commentator.tsx) ── */

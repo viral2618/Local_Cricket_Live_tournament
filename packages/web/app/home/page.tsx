@@ -53,6 +53,15 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const [home, away] = m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
   const status: Status =
     m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
+  const batting: 'home' | 'away' | undefined =
+    score ? (score.battingTeam === away ? 'away' : 'home') : undefined;
+
+  const chasing = !!score && score.target != null && score.inning === 2;
+  const need = chasing && score && score.target != null ? score.target - score.runs : null;
+  const ballsLeft = chasing && score?.totalOvers != null
+    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    : null;
+  const chaseLive = chasing && need != null && need > 0;
 
   return {
     id: m.id,
@@ -62,9 +71,17 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     awayLogo: m.team_logo_away,
     status,
     venue: m.venue,
-    format: m.status === 'live' && score?.matchType ? score.matchType : '',
-    score: score ? `${score.runs}/${score.wickets}` : undefined,
-    overs: score ? `${score.overs} ov` : undefined,
+    batting,
+    chasing: chaseLive,
+    overTag: score ? `over ${score.overs}` : undefined,
+    homeScore: batting === 'home' && score ? `${score.runs}/${score.wickets}` : undefined,
+    homeOvers: batting === 'home' && score ? `${score.overs} overs` : undefined,
+    awayScore: batting === 'away' && score ? `${score.runs}/${score.wickets}` : undefined,
+    awayOvers: batting === 'away' && score ? `${score.overs} overs` : undefined,
+    lastBalls: score?.lastBalls,
+    chase: chaseLive && ballsLeft != null && need != null
+      ? `Need ${need} off ${ballsLeft} balls`
+      : undefined,
     starts: m.status === 'upcoming'
       ? new Date(m.match_date).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
       : undefined,
@@ -486,20 +503,8 @@ function ChallengeBoard() {
 }
 
 /* --------------------------------------------------------------- results */
-function ResultCard({ id, home, away, venue }: {
-  id: string; home: string; away: string; venue?: string;
-}) {
-  return (
-    <Link
-      href={`/match/${id}/summary`}
-      className="gch-done gch-lift"
-    >
-      <strong>{home} vs {away}</strong>
-      <span>Completed</span>
-      {venue && <span className="gch-venue block gc-truncate">{venue}</span>}
-    </Link>
-  );
-}
+/* Finished matches use the same match card as everywhere else — winner
+   bright, loser dim, and a Scorecard door. */
 
 /* --------------------------------------------------------------- Home */
 export default function Home() {
@@ -603,7 +608,7 @@ export default function Home() {
                   </div>
 
                   {filtered.length > 0 ? (
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="gc-mcgrid">
                       {filtered.map((m, i) => (
                         <div
                           key={m.id}
@@ -722,28 +727,24 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* recently finished — compact rows, not full cards */}
+                  {/* recently finished — the reference card, loser dimmed */}
                   {done.length > 0 && (
                     <section className="opacity-0 animate-float-up" style={anim(240)}>
                       <HomeSectionHead title="Recently finished" />
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {done.slice(0, 3).map((m, i) => {
-                          const [home, away] = teamPair(m);
-                          return (
-                            <div
-                              key={m.id}
-                              className="opacity-0 animate-float-up"
-                              style={{ animationDelay: `${60 + i * 60}ms`, animationFillMode: 'forwards' }}
-                            >
-                              <ResultCard
-                                id={m.id}
-                                home={home}
-                                away={away}
-                                venue={m.venue}
-                              />
-                            </div>
-                          );
-                        })}
+                      <div className="gc-mcgrid">
+                        {done.slice(0, 3).map((m, i) => (
+                          <div
+                            key={m.id}
+                            className="opacity-0 animate-float-up"
+                            style={{ animationDelay: `${60 + i * 60}ms`, animationFillMode: 'forwards' }}
+                          >
+                            <MatchCard
+                              match={toCard(m, null)}
+                              href={`/match/${m.id}/summary`}
+                              action="Scorecard"
+                            />
+                          </div>
+                        ))}
                       </div>
                     </section>
                   )}

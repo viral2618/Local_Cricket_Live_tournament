@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import Link from 'next/link';
 import AppShell from '@/components/AppShell';
-import { Icon } from '@/components/Icon';
 import {
-  Chip, EmptyState, SectionHead, SkeletonCard, type Status,
+  Chip, EmptyState, MatchCard, PitchLoader, SectionHead, SkeletonCard,
+  type MatchCardData, type Status,
 } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
+import { useAllLiveScores } from '@/hooks/useAllLiveScores';
+import type { MatchScore } from '@/lib/scoring';
 
 interface Match {
   id: string;
@@ -45,49 +46,56 @@ function statusOf(m: Match): Status {
   return m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
 }
 
-function dayMeta(m: Match) {
-  const d = new Date(m.match_date);
-  const now = new Date();
-  const isToday = d.toDateString() === now.toDateString();
-  const isTmrw = d.toDateString() === new Date(now.getTime() + 864e5).toDateString();
-  const day = isToday ? 'Today' : isTmrw ? 'Tmrw' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  return { day, time };
+/* The chase line: "Need 36 off 20 balls" once the second innings is on */
+function chaseOf(score: MatchScore | null): string | undefined {
+  if (!score || score.inning !== 2 || score.target == null) return undefined;
+  const need = score.target - score.runs;
+  if (need <= 0) return undefined;
+  const ballsLeft = score.totalOvers != null
+    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    : undefined;
+  return ballsLeft != null ? `Need ${need} off ${ballsLeft} balls` : undefined;
 }
 
-/* One editorial row: status/date cell, name cell, action cell. The whole row
-   navigates; the action names the destination it actually goes to. */
-function MatchRow({ m, i }: { m: Match; i: number }) {
+function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const [home, away] = pairOf(m);
   const st = statusOf(m);
-  const { day, time } = dayMeta(m);
-  const cta = st === 'live' ? 'Watch live' : st === 'done' ? 'Scorecard' : 'View match';
-  const href = st === 'live' ? `/match/${m.id}/watch` : st === 'done' ? `/match/${m.id}/summary` : `/match/${m.id}`;
 
-  return (
-    <Link
-      href={href}
-      className="gcm-row opacity-0 animate-float-up group"
-      style={{ animationDelay: `${i * 55}ms`, animationFillMode: 'forwards' }}
-    >
-      <span className="gcm-tagcell min-w-0">
-        {st === 'live' ? (
-          <span className="gcm-tag"><i className="gc-live-dot" aria-hidden="true" />Live now</span>
-        ) : (
-          <span className={`gcm-when ${st === 'upcoming' && day === 'Today' ? 'text-[var(--gc-ochre-ink)]' : ''}`}>
-            <span>{day}</span><small>{time}</small>
-          </span>
-        )}
-      </span>
-      <span className="min-w-0">
-        <strong className="gc-truncate group-hover:underline underline-offset-2">{home} vs {away}</strong>
-        <span className="gcm-venue flex items-center gap-1 gc-truncate">
-          <Icon name="pin" size={12} />{m.venue || 'Venue TBA'}
-        </span>
-      </span>
-      <span className="gcm-cta shrink-0 tabular-nums">{cta}<Icon name={st === 'live' ? 'play' : 'arrowR'} size={14} /></span>
-    </Link>
-  );
+  const d = new Date(m.match_date);
+  const ok = !Number.isNaN(d.getTime());
+  const now = new Date();
+  const isToday = ok && d.toDateString() === now.toDateString();
+  const isTmrw = ok && d.toDateString() === new Date(now.getTime() + 864e5).toDateString();
+  const time = ok ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'TBA';
+
+  const batting: 'home' | 'away' | undefined = score
+    ? score.battingTeam === away ? 'away' : 'home'
+    : undefined;
+
+  return {
+    id: m.id,
+    home,
+    away,
+    homeLogo: m.team_logo_home,
+    awayLogo: m.team_logo_away,
+    status: st,
+    venue: m.venue || 'Venue TBA',
+    batting,
+    chasing: st === 'live' ? score?.inning === 2 : undefined,
+    overTag: score ? `over ${score.overs}` : undefined,
+    homeScore: batting === 'home' && score ? `${score.runs}/${score.wickets}` : undefined,
+    homeOvers: batting === 'home' && score ? `${score.overs} overs` : undefined,
+    awayScore: batting === 'away' && score ? `${score.runs}/${score.wickets}` : undefined,
+    awayOvers: batting === 'away' && score ? `${score.overs} overs` : undefined,
+    lastBalls: score?.lastBalls,
+    chase: chaseOf(score),
+    starts: st === 'upcoming' && ok
+      ? `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${time}`
+      : undefined,
+    startsNote: st === 'upcoming' && ok
+      ? isToday ? 'Today' : isTmrw ? 'Tomorrow' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+      : undefined,
+  };
 }
 
 export default function MatchesPage() {
@@ -96,6 +104,7 @@ export default function MatchesPage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
   const [q, setQ] = useState('');
+  const [reminded, setReminded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!_hasHydrated) return;
@@ -104,6 +113,13 @@ export default function MatchesPage() {
       .catch(() => setMatches([]))
       .finally(() => setLoading(false));
   }, [_hasHydrated]);
+
+  /* live boards ride the socket so the cards breathe with the game */
+  const liveIds = useMemo(
+    () => matches.filter((m) => m.status === 'live').map((m) => m.id),
+    [matches],
+  );
+  const { scores } = useAllLiveScores(liveIds);
 
   const counts = useMemo(() => ({
     all: matches.length,
@@ -122,6 +138,15 @@ export default function MatchesPage() {
         .some((v) => String(v).toLowerCase().includes(term));
     });
   }, [matches, filter, q]);
+
+  const card = (m: Match) => toCard(m, scores[m.id] ?? null);
+  const hrefFor = (m: Match) => {
+    const st = statusOf(m);
+    return st === 'live' ? `/match/${m.id}/watch`
+      : st === 'done' ? `/match/${m.id}/summary`
+      : `/match/${m.id}`;
+  };
+  const toggleRemind = (id: string) => setReminded((r) => ({ ...r, [id]: !r[id] }));
 
   if (!_hasHydrated) return null;
 
@@ -166,8 +191,13 @@ export default function MatchesPage() {
           </div>
 
           {loading && (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard />
+            <div className="flex flex-col gap-6">
+              <div className="flex justify-center" aria-hidden="true">
+                <PitchLoader sm />
+              </div>
+              <div className="gc-mcgrid">
+                <SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard />
+              </div>
             </div>
           )}
 
@@ -192,8 +222,16 @@ export default function MatchesPage() {
                   {liveRows.length > 0 && (
                     <section>
                       <SectionHead title="Live now" pulse />
-                      <div key="live" className="gcm-list">
-                        {liveRows.map((m, i) => <MatchRow key={m.id} m={m} i={i} />)}
+                      <div key="live" className="gc-mcgrid">
+                        {liveRows.map((m, i) => (
+                          <div
+                            key={m.id}
+                            className="opacity-0 animate-float-up"
+                            style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'forwards' }}
+                          >
+                            <MatchCard match={card(m)} href={hrefFor(m)} wide={i === 0} action="Watch live" />
+                          </div>
+                        ))}
                       </div>
                     </section>
                   )}
@@ -201,8 +239,21 @@ export default function MatchesPage() {
                   {soonRows.length > 0 && (
                     <section>
                       <SectionHead title="Starting soon" />
-                      <div key="soon" className="gcm-list">
-                        {soonRows.map((m, i) => <MatchRow key={m.id} m={m} i={i} />)}
+                      <div key="soon" className="gc-mcgrid">
+                        {soonRows.map((m, i) => (
+                          <div
+                            key={m.id}
+                            className="opacity-0 animate-float-up"
+                            style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'forwards' }}
+                          >
+                            <MatchCard
+                              match={card(m)}
+                              href={hrefFor(m)}
+                              onRemind={() => toggleRemind(m.id)}
+                              remindOn={!!reminded[m.id]}
+                            />
+                          </div>
+                        ))}
                       </div>
                     </section>
                   )}
@@ -210,8 +261,16 @@ export default function MatchesPage() {
                   {doneRows.length > 0 && (
                     <section>
                       <SectionHead title="Recently finished" />
-                      <div key="done" className="gcm-list">
-                        {doneRows.map((m, i) => <MatchRow key={m.id} m={m} i={i} />)}
+                      <div key="done" className="gc-mcgrid">
+                        {doneRows.map((m, i) => (
+                          <div
+                            key={m.id}
+                            className="opacity-0 animate-float-up"
+                            style={{ animationDelay: `${i * 65}ms`, animationFillMode: 'forwards' }}
+                          >
+                            <MatchCard match={card(m)} href={hrefFor(m)} action="Scorecard" />
+                          </div>
+                        ))}
                       </div>
                     </section>
                   )}
@@ -219,8 +278,23 @@ export default function MatchesPage() {
               ) : (
                 <section>
                   <SectionHead title={FILTERS.find((f) => f.key === filter)!.label} />
-                  <div key={filter} className="gcm-list">
-                    {visible.map((m, i) => <MatchRow key={m.id} m={m} i={i} />)}
+                  <div key={filter} className="gc-mcgrid">
+                    {visible.map((m, i) => (
+                      <div
+                        key={m.id}
+                        className="opacity-0 animate-float-up"
+                        style={{ animationDelay: `${i * 65}ms`, animationFillMode: 'forwards' }}
+                      >
+                        <MatchCard
+                          match={card(m)}
+                          href={hrefFor(m)}
+                          wide={filter === 'live' && i === 0}
+                          action={filter === 'live' ? 'Watch live' : filter === 'done' ? 'Scorecard' : undefined}
+                          onRemind={filter === 'upcoming' ? () => toggleRemind(m.id) : undefined}
+                          remindOn={!!reminded[m.id]}
+                        />
+                      </div>
+                    ))}
                   </div>
                 </section>
               )}

@@ -8,8 +8,9 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
-import { teamColor, teamInitials, type PhotoKey } from './Photo';
+import { teamColor, teamInitials } from './Photo';
 import { CricketArt, TeamDisc } from './CricketCover';
+import { ballChipText } from '@/lib/scoring';
 
 /* ------------------------------------------------------------------ STATUS */
 
@@ -247,13 +248,18 @@ export function Skeleton({ className = '', style }: { className?: string; style?
   return <div className={`gc-skel ${className}`} style={style} aria-hidden="true" />;
 }
 
+/* Shaped like the match card it stands in for: status strip, two team
+   rows, then the foot line. */
 export function SkeletonCard() {
   return (
-    <div className="gc-card overflow-hidden">
-      <Skeleton style={{ width: '100%', aspectRatio: '16/9', borderRadius: 0 }} />
-      <div className="p-3 flex flex-col gap-2">
-        <Skeleton style={{ width: '80%', height: 14 }} />
-        <Skeleton style={{ width: '45%', height: 11 }} />
+    <div className="gc-mc" aria-hidden="true">
+      <div className="gc-mc__status">
+        <Skeleton style={{ width: '40%', height: 12 }} />
+      </div>
+      <Skeleton style={{ height: 34 }} />
+      <Skeleton style={{ height: 34, width: '85%', alignSelf: 'flex-end' }} />
+      <div className="gc-mc__foot">
+        <Skeleton style={{ width: '55%', height: 14 }} />
       </div>
     </div>
   );
@@ -284,6 +290,27 @@ export function EmptyState({ art = 'ball', title, text, action, onAction }: {
   );
 }
 
+/* ------------------------------------------------------------------ LOADER */
+
+/* The bowl-out from the reference loader, inline: a red ball is bowled,
+   pitches once and flattens the stumps, over and over until the data
+   lands. Used where a page is refetching and skeletons alone are too
+   quiet. */
+export function PitchLoader({ sm = false, text, sub }: {
+  sm?: boolean; text?: string; sub?: string;
+}) {
+  return (
+    <div className={`gc-load ${sm ? 'gc-load--sm' : ''}`} role="status" aria-live="polite">
+      <div className="gc-load__pitch" aria-hidden="true">
+        <span className="gc-load__ball" />
+        <span className="gc-load__stumps"><i /><i /><i /><b /><b /></span>
+      </div>
+      {text && <p className="gc-load__text">{text}</p>}
+      {sub && <small className="gc-load__sub">{sub}</small>}
+    </div>
+  );
+}
+
 /* --------------------------------------------------------------- MATCH CARD */
 
 export type MatchCardData = {
@@ -293,97 +320,199 @@ export type MatchCardData = {
   homeLogo?: string;
   awayLogo?: string;
   status: Status;
-  photo?: PhotoKey | string;
   venue?: string | null;
-  format: string;
-  overs?: string;
-  score?: string;
-  inning?: string;
+  /* scores, split per side so each row carries its own innings */
+  homeScore?: string;   // "92/3"
+  homeOvers?: string;   // "8 overs"
+  awayScore?: string;
+  awayOvers?: string;
+  batting?: 'home' | 'away';  // who is at the crease right now (live)
+  chasing?: boolean;          // second innings is under way (live)
+  overTag?: string;           // "over 16.4" for the status strip
   viewers?: number;
-  starts?: string;
-  result?: string;
+  starts?: string;            // upcoming — "Sat, 10:00 pm"
+  startsNote?: string;        // upcoming — "Tomorrow"
+  lastBalls?: string[];
+  chase?: string;             // "Need 36 off 20 balls"
+  result?: string;            // done — "Mahakal won by 4 runs"
 };
 
-export function MatchCard({ match, href = '#' }: { match: MatchCardData; href?: string }) {
+const MC_TONES: Record<string, string> = {
+  '0': 'gc-mc__ball--0',
+  '4': 'gc-mc__ball--4',
+  '6': 'gc-mc__ball--6',
+  W: 'gc-mc__ball--W',
+  WD: 'gc-mc__ball--WD',
+  NB: 'gc-mc__ball--NB',
+};
+
+/* FH-6 is still a six — read the run under the free hit */
+function mcBallTone(code: string): string {
+  return MC_TONES[code.startsWith('FH-') ? code.slice(3) : code] || '';
+}
+
+function McTeam({ name, logo, score, overs, note, dim, wide }: {
+  name: string; logo?: string; score?: string; overs?: string;
+  note?: string; dim?: boolean; wide?: boolean;
+}) {
+  return (
+    <div className={`gc-mc__team ${dim ? 'is-dim' : ''}`}>
+      <span
+        className="gc-mc__crest"
+        style={{ background: dim ? 'var(--gc-text-3)' : teamColor(name) }}
+        aria-hidden="true"
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {logo ? <img src={logo} alt="" /> : teamInitials(name)}
+      </span>
+      <span className="gc-mc__name">{name}</span>
+      <span className="gc-mc__scorecol">
+        {score ? (
+          <>
+            <span className="gc-mc__score">{score}</span>
+            {overs && <span className="gc-mc__overs">{overs}</span>}
+          </>
+        ) : note ? (
+          <span className="gc-mc__overs">{note}</span>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+/* One card, three states: a live match, a coming match and a finished
+   match tell you different things. The winner stays bright, the other
+   team goes dim. The whole card navigates through a stretched link; a
+   real reminder button sits above it when one is wired. */
+export function MatchCard({ match, href = '#', wide = false, action, onRemind, remindOn = false }: {
+  match: MatchCardData;
+  href?: string;
+  wide?: boolean;
+  action?: string;
+  onRemind?: () => void;
+  remindOn?: boolean;
+}) {
   const live = match.status === 'live';
-  const hc = teamColor(match.home);
-  const ac = teamColor(match.away);
+  const upcoming = match.status === 'upcoming';
+  const done = match.status === 'done';
+
+  /* who goes quiet: the non-striking side while play is on, the loser after */
+  let dim: 'home' | 'away' | null = null;
+  if (live && match.batting) dim = match.batting === 'home' ? 'away' : 'home';
+  else if (done) {
+    const hr = parseInt(match.homeScore ?? '', 0);
+    const ar = parseInt(match.awayScore ?? '', 0);
+    if (Number.isFinite(hr) && Number.isFinite(ar)) {
+      if (hr > ar) dim = 'away';
+      else if (ar > hr) dim = 'home';
+    }
+  }
+
+  /* first innings: the side that hasn't walked in yet */
+  const idleNote = live && match.batting && !match.chasing
+    ? match.batting === 'home' ? 'away' : 'home'
+    : null;
+
+  const balls = (match.lastBalls ?? []).slice(-6);
+
+  const act = action ?? (live ? 'Watch live' : done ? 'Scorecard' : 'View match');
 
   return (
-    <Link
-      href={href}
-      className="gc-mcard group"
-    >
-      {/* the teams ARE the cover: each half wears its own colour and carries
-          its crest — the logo image edge to edge when the team has one, giant
-          first letters when it does not — cut on a diagonal, VS at the seam */}
-      <div className="gc-mcard__thumb">
-        <div className="absolute inset-0 overflow-hidden" style={{ background: `linear-gradient(135deg, ${hc}2b, transparent 76%)`, clipPath: 'polygon(0 0, 56% 0, 44% 100%, 0 100%)' }}>
-          <span className="absolute inset-y-0 left-0 w-[58%]">
-            {match.homeLogo ? (
-              <img src={match.homeLogo} alt="" className="h-full w-full object-contain" />
-            ) : (
-              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 font-anton" style={{ fontSize: 72, lineHeight: 1, color: hc, opacity: 0.92 }}>
-                {teamInitials(match.home)}
-              </span>
-            )}
-          </span>
-        </div>
-        <div className="absolute inset-0 overflow-hidden" style={{ background: `linear-gradient(225deg, ${ac}2b, transparent 76%)`, clipPath: 'polygon(56% 0, 100% 0, 100% 100%, 44% 100%)' }}>
-          <span className="absolute inset-y-0 right-0 w-[58%]">
-            {match.awayLogo ? (
-              <img src={match.awayLogo} alt="" className="h-full w-full object-contain" />
-            ) : (
-              <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 font-anton" style={{ fontSize: 72, lineHeight: 1, color: ac, opacity: 0.92 }}>
-                {teamInitials(match.away)}
-              </span>
-            )}
-          </span>
-        </div>
+    <article className={`gc-mc ${wide ? 'gc-mc--wide' : ''}`}>
+      <Link href={href} className="gc-mc__sheet" aria-label={`${match.home} vs ${match.away}`} />
 
-        <span className="gc-mcard__vs font-anton" aria-hidden="true">V<span style={{ color: 'var(--gc-brand)' }}>S</span></span>
-
-        <span className="gc-mcard__badge"><StatusBadge status={match.status} /></span>
-        {match.format && <span className="gc-mcard__format">{match.format}</span>}
-
-        {live && match.score && (
-          <span className="gc-mcard__score">
-            <span className="gc-score">{match.score}</span>
-            {match.overs && <span className="gc-mcard__overs">{match.overs}</span>}
+      <div className="gc-mc__status">
+        {live ? (
+          <span className="gc-mc__istatus">
+            <i className="gc-live-dot" aria-hidden="true" />
+            Live{match.overTag ? `, ${match.overTag}` : ''}
           </span>
+        ) : upcoming ? (
+          <span>Starts soon</span>
+        ) : (
+          <span>Finished</span>
+        )}
+        {match.viewers != null && match.viewers > 0 && (
+          <span className="gc-mc__watch">{match.viewers.toLocaleString()} watching</span>
         )}
       </div>
 
-      <div className="gc-mcard__body">
-        <div className="gc-mcard__teams-text">{match.home} <span className="gc-dim">vs</span> {match.away}</div>
+      {upcoming && match.starts && (
+        <p className="gc-mc__when">
+          {match.starts}
+          {match.startsNote && <small>{match.startsNote}</small>}
+        </p>
+      )}
 
-        {live && (
-          <div className="gc-mcard__line">
-            {match.viewers != null && (
-              <span className="gc-mcard__meta"><Icon name="eye" size={13} />{match.viewers.toLocaleString()} watching</span>
+      <div>
+        <McTeam
+          name={match.home}
+          logo={match.homeLogo}
+          score={match.homeScore}
+          overs={match.homeOvers}
+          note={idleNote === 'home' ? 'Yet to bat' : undefined}
+          dim={dim === 'home'}
+          wide={wide}
+        />
+        <McTeam
+          name={match.away}
+          logo={match.awayLogo}
+          score={match.awayScore}
+          overs={match.awayOvers}
+          note={idleNote === 'away' ? 'Yet to bat' : undefined}
+          dim={dim === 'away'}
+          wide={wide}
+        />
+      </div>
+
+      {done && match.result && <p className="gc-mc__result">{match.result}</p>}
+
+      <div className="gc-mc__foot">
+        {wide && live ? (
+          <>
+            <div className="min-w-0">
+              <div className="gc-mc__over">
+                {balls.map((b, i) => (
+                  <span
+                    key={`${i}-${b}`}
+                    className={`gc-mc__ball ${mcBallTone(b)}`}
+                    role="img"
+                    aria-label={ballChipText(b)}
+                    title={ballChipText(b)}
+                  >
+                    {ballChipText(b)}
+                  </span>
+                ))}
+                {balls.length < 6 && (
+                  <span className="gc-mc__ball gc-mc__ball--soon" aria-hidden="true">&middot;</span>
+                )}
+              </div>
+              {match.chase && <p className="gc-mc__chase">{match.chase}</p>}
+            </div>
+            <span className="gc-mc__act gc-mc__act--primary">{act}</span>
+          </>
+        ) : (
+          <>
+            <span className="gc-mc__venue gc-truncate">{match.venue}</span>
+            {onRemind ? (
+              <span className="gc-mc__keep">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={remindOn ? 'check' : 'bell'}
+                  aria-pressed={remindOn}
+                  onClick={onRemind}
+                >
+                  {remindOn ? 'Reminder set' : 'Remind me'}
+                </Button>
+              </span>
+            ) : (
+              <span className="gc-mc__act">{act}</span>
             )}
-          </div>
-        )}
-
-        {match.status === 'upcoming' && (
-          <div className="gc-mcard__line">
-            <span className="gc-mcard__meta"><Icon name="clock" size={13} />{match.starts}</span>
-          </div>
-        )}
-
-        {match.status === 'done' && match.result && (
-          <div className="gc-mcard__line">
-            <span className="gc-mcard__meta gc-truncate">{match.result}</span>
-          </div>
-        )}
-
-        {match.venue && (
-          <div className="gc-mcard__line">
-            <span className="gc-mcard__meta gc-truncate"><Icon name="pin" size={13} />{match.venue}</span>
-          </div>
+          </>
         )}
       </div>
-    </Link>
+    </article>
   );
 }
 
