@@ -74,34 +74,48 @@ export default function ProfilePage() {
   const [turfs, setTurfs] = useState<unknown[]>([]);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
 
-  /* preferences persist on this device — the switch state is the truth */
-  const [prefs, setPrefs] = useState<Record<string, boolean>>(() => {
-    if (typeof window === 'undefined') return Object.fromEntries(PREFS.map((p) => [p.key, p.on]));
-    try { const s = localStorage.getItem('gc-prefs'); if (s) return JSON.parse(s); } catch { /* private mode */ }
-    return Object.fromEntries(PREFS.map((p) => [p.key, p.on]));
-  });
+  /* the store rehydrates from localStorage after mount — server HTML must
+     render the logged-out view first, or hydration tears the page down */
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (useAuthStore.getState()._hasHydrated) setReady(true);
+    const unsub = useAuthStore.subscribe((s) => { if (s._hasHydrated) setReady(true); });
+    return unsub;
+  }, []);
+
+  /* preferences persist on this device — read them after mount so the
+     server-rendered and first client deck match exactly */
+  const [prefs, setPrefs] = useState<Record<string, boolean>>(
+    () => Object.fromEntries(PREFS.map((p) => [p.key, p.on]))
+  );
+  useEffect(() => {
+    try { const s = localStorage.getItem('gc-prefs'); if (s) setPrefs(JSON.parse(s)); } catch { /* private mode */ }
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('gc-prefs', JSON.stringify(prefs)); } catch { /* private mode */ }
   }, [prefs]);
 
-  const [voice, setVoice] = useState<string>(() => {
-    if (typeof window === 'undefined') return VOICES[0];
-    try { return localStorage.getItem('gc-voice') || VOICES[0]; } catch { return VOICES[0]; }
-  });
+  const [voice, setVoice] = useState<string>(VOICES[0]);
+  useEffect(() => {
+    try { setVoice(localStorage.getItem('gc-voice') || VOICES[0]); } catch { /* private mode */ }
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('gc-voice', voice); } catch { /* private mode */ }
   }, [voice]);
 
-  const [quality, setQuality] = useState<string>(() => {
-    if (typeof window === 'undefined') return QUALITIES[0];
-    try { return localStorage.getItem('gc-quality') || QUALITIES[0]; } catch { return QUALITIES[0]; }
-  });
+  const [quality, setQuality] = useState<string>(QUALITIES[0]);
+  useEffect(() => {
+    try { setQuality(localStorage.getItem('gc-quality') || QUALITIES[0]); } catch { /* private mode */ }
+  }, []);
   useEffect(() => {
     try { localStorage.setItem('gc-quality', quality); } catch { /* private mode */ }
   }, [quality]);
 
   /* AI commentator — the commentary overlay's cartoon avatar + its voice */
-  const [commentator, setCommentator] = useState<CastId>(() => readCommentatorId());
+  const [commentator, setCommentator] = useState<CastId>(CAST_IDS[0]);
+  useEffect(() => {
+    setCommentator(readCommentatorId());
+  }, []);
   useEffect(() => {
     try { localStorage.setItem(COMMENTATOR_KEY, commentator); } catch { /* private mode */ }
   }, [commentator]);
@@ -175,7 +189,7 @@ export default function ProfilePage() {
                   <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">{email}</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="gc-badge gc-badge--ghost">{isAdmin() ? 'Organiser' : 'Fan'}</span>
+                  <span className="gc-badge gc-badge--ghost">{ready && isAdmin() ? 'Organiser' : 'Fan'}</span>
                   {verified === true && (
                     <span className="gc-badge" style={{ color: 'var(--gc-green-ink)', background: 'var(--gc-green-tint)', border: '1px solid var(--gc-green)' }}>
                       Email verified
@@ -241,7 +255,7 @@ export default function ProfilePage() {
           <div className="grid gap-5 lg:grid-cols-2">
             <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
               <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Account</p>
-              {isAdmin() && (
+              {ready && isAdmin() && (
                 <Row icon="shield" title="Organiser Mode" sub="Create matches, run the score console" onClick={() => router.push('/admin')} />
               )}
               {verified === false && (

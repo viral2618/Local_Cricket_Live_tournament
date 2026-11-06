@@ -75,7 +75,8 @@ export default function LandingNav() {
     <header className="gcl-nav">
       <div className="gcl-container gcl-nav__inner">
         <Link href="/" aria-label="GullyCast home">
-          <Wordmark size="md" />
+          {/* landing is dusk at every turn of the theme dial, so pin the chalk file */}
+          <Wordmark size="md" variant="dark" priority />
         </Link>
 
         <nav className="hidden lg:flex items-center gap-7" aria-label="Primary">

@@ -7,7 +7,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import WebRTCPublisher from '@/components/WebRTCPublisher';
-import CricketLogo from '@/components/CricketLogo';
+import { Wordmark } from '@/components/Icon';
 import { copyText } from '@/components/InviteLinkBox';
 
 const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
@@ -63,7 +63,7 @@ function PublishInner() {
     <div className="min-h-screen flex flex-col items-center px-4 py-6" style={{ background: 'var(--gc-bg)' }}>
       <div className="w-full max-w-md flex flex-col gap-4">
         <div className="flex items-center justify-center gap-2 pt-2">
-          <CricketLogo />
+          <Wordmark height={34} priority />
         </div>
 
         <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 text-center flex flex-col gap-1">

@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useLiveScore } from '@/hooks/useLiveScore';
+import { Icon } from '@/components/Icon';
 import { appSocket } from '@/lib/appSocket';
 
 interface BallEntry {
@@ -138,19 +139,9 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
 
   if (history.length === 0) {
     return (
-      <div className="w-full bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden">
-        <div className="flex items-center gap-2 px-5 py-3.5 border-b border-[var(--gc-border)]">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-text-3)' }}>
-            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-          </svg>
-          <span className="text-[var(--gc-text)] font-bold text-sm">Score History</span>
-        </div>
-        <div className="flex flex-col items-center justify-center py-10 gap-3">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-border-strong)' }}>
-            <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-          </svg>
-          <p className="text-[var(--gc-text-3)] text-xs">Waiting for the match to start</p>
-        </div>
+      <div className="flex flex-col items-center justify-center py-12 gap-3 border-t border-[var(--gc-border)] text-center">
+        <Icon name="clock" size={20} className="text-[var(--gc-text-3)]" />
+        <p className="text-[var(--gc-text-3)] text-[13px]">Waiting for the match to start</p>
       </div>
     );
   }
@@ -180,7 +171,7 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
     return list.map((og) => {
       const last = og.balls[og.balls.length - 1];
       return (
-        <div key={`${og.inning}-${og.overLabel}`} className="px-5 py-3.5">
+        <div key={`${og.inning}-${og.overLabel}`} className="py-3.5">
           <div className="flex items-center justify-between mb-2.5">
             <div className="flex items-center gap-2">
               <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-widest">Over {og.overLabel}</span>
@@ -222,25 +213,14 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   }
 
   return (
-    <div className="w-full bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden">
-      <div className="flex items-center gap-2 px-5 py-3.5 border-b border-[var(--gc-border)]">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-text-3)' }}>
-          <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-        </svg>
-        <span
-          className="text-[var(--gc-text)] text-[16px] leading-none"
-          style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600, letterSpacing: '.01em' }}
-        >
-          Score History
-        </span>
-        <span className="ml-auto text-[var(--gc-text-3)] text-xs">{history.length} ball{history.length !== 1 ? 's' : ''}</span>
-      </div>
+    <div className="w-full border-t border-[var(--gc-border)]">
+      <span className="sr-only">Ball by ball, {history.length} balls</span>
 
       {/* 1st Innings — always first */}
       {inning1Groups.length > 0 && (
         <>
-          <div className="flex items-center gap-2 px-5 py-2 bg-[var(--gc-green-tint)] border-b border-[var(--gc-border)]">
-            <span className="text-[var(--gc-green-ink)] text-[10px] font-bold uppercase tracking-widest">1st Innings</span>
+          <div className="flex items-center gap-2 py-2 bg-[var(--gc-green-tint)] border-b border-[var(--gc-border)] px-2 rounded-[6px]">
+            <span className="text-[var(--gc-green-ink)] text-[11px] font-bold uppercase tracking-widest">1st Innings</span>
           </div>
           <div className="flex flex-col divide-y divide-[var(--gc-border)]/40">
             {renderGroups(inning1Groups)}
@@ -251,8 +231,8 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
       {/* 2nd Innings — always after 1st */}
       {hasInning2 && (
         <>
-          <div className={`flex items-center gap-2 px-5 py-2 bg-[var(--gc-slate-tint)] border-y border-[var(--gc-border)] ${inning1Groups.length > 0 ? '' : 'border-b-0'}`}>
-            <span className="text-[var(--gc-slate-ink)] text-[10px] font-bold uppercase tracking-widest">2nd Innings</span>
+          <div className={`flex items-center gap-2 py-2 bg-[var(--gc-slate-tint)] border-y border-[var(--gc-border)] px-2 rounded-[6px] ${inning1Groups.length > 0 ? '' : 'border-b-0'}`}>
+            <span className="text-[var(--gc-slate-ink)] text-[11px] font-bold uppercase tracking-widest">2nd Innings</span>
           </div>
           <div className="flex flex-col divide-y divide-[var(--gc-border)]/40">
             {renderGroups(inning2Groups)}

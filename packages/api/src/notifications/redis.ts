@@ -125,6 +125,17 @@ export async function getTokensForMatch(matchId: string): Promise<string[]> {
   return Array.from(memTokens.get(matchId) || []);
 }
 
+// All tokens one user has saved (their devices). These live in the
+// fcm_tokens table — Redis only indexes tokens per match, never per user.
+export async function getTokensForUser(userId: string): Promise<string[]> {
+  try {
+    const { data } = await supabase.from('fcm_tokens').select('token').eq('user_id', userId);
+    return ((data || []) as { token: string }[]).map((r) => r.token).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 // ── Streaming token reader using SSCAN ──
 // Yields pages of SCAN_PAGE_SIZE tokens — never loads all 1M into RAM at once.
 // Use this for global sends (match_started, match_ended).

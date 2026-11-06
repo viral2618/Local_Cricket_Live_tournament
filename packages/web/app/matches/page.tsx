@@ -57,6 +57,17 @@ function chaseOf(score: MatchScore | null): string | undefined {
   return ballsLeft != null ? `Need ${need} off ${ballsLeft} balls` : undefined;
 }
 
+/* "Yesterday" / "2 days ago" for finished cards, as the ref does */
+function agoNote(dateStr: string): string | undefined {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return undefined;
+  const midnight0 = new Date(); midnight0.setHours(0, 0, 0, 0);
+  const days = Math.floor((midnight0.getTime() - new Date(d).setHours(12, 0, 0, 0)) / 864e5);
+  if (days < 0) return 'Today';
+  if (days === 0) return 'Yesterday';
+  return days === 1 ? '2 days ago' : `${days + 1} days ago`;
+}
+
 function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const [home, away] = pairOf(m);
   const st = statusOf(m);
@@ -76,8 +87,6 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     id: m.id,
     home,
     away,
-    homeLogo: m.team_logo_home,
-    awayLogo: m.team_logo_away,
     status: st,
     venue: m.venue || 'Venue TBA',
     batting,
@@ -89,6 +98,7 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     awayOvers: batting === 'away' && score ? `${score.overs} overs` : undefined,
     lastBalls: score?.lastBalls,
     chase: chaseOf(score),
+    doneNote: st === 'done' ? agoNote(m.match_date) : undefined,
     starts: st === 'upcoming' && ok
       ? `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${time}`
       : undefined,
@@ -229,7 +239,13 @@ export default function MatchesPage() {
                             className="opacity-0 animate-float-up"
                             style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'forwards' }}
                           >
-                            <MatchCard match={card(m)} href={hrefFor(m)} wide={i === 0} action="Watch live" />
+                            <MatchCard
+                              match={card(m)}
+                              href={hrefFor(m)}
+                              wide={i === 0}
+                              action="Watch live"
+                              secondary={{ label: 'Scorecard', href: `/match/${m.id}/summary` }}
+                            />
                           </div>
                         ))}
                       </div>
@@ -290,6 +306,7 @@ export default function MatchesPage() {
                           href={hrefFor(m)}
                           wide={filter === 'live' && i === 0}
                           action={filter === 'live' ? 'Watch live' : filter === 'done' ? 'Scorecard' : undefined}
+                          secondary={filter === 'live' && i === 0 ? { label: 'Scorecard', href: `/match/${m.id}/summary` } : undefined}
                           onRemind={filter === 'upcoming' ? () => toggleRemind(m.id) : undefined}
                           remindOn={!!reminded[m.id]}
                         />

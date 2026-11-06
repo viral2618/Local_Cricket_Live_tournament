@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
 import { TeamAvatar } from './Photo';
 import TrialBanner from './TrialBanner';
@@ -169,135 +169,183 @@ export default function AppShell({
      Profile so nothing in the bar says the same thing twice */
   const desktopNav = nav.filter((n) => n.key !== 'profile');
 
+  /* ── scroll: after a few pixels the notch detaches from the top edge and
+     tucks itself into a slim floating capsule, apple-style ── */
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 6);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  /* ── the sliding pill: one element per row, measured under whichever link
+     is active, width and position easing between them ── */
+  const deskSliderRef = useRef<HTMLSpanElement>(null);
+  const dockSliderRef = useRef<HTMLSpanElement>(null);
+  const linkNodes = useRef(new Map<string, HTMLAnchorElement>());
+  const [sliderReady, setSliderReady] = useState(false);
+
+  const place = useCallback(() => {
+    [
+      { slider: deskSliderRef.current, group: 'desk', keys: desktopNav.map((n) => n.key) },
+      { slider: dockSliderRef.current, group: 'dock', keys: NAV.map((n) => n.key) },
+    ].forEach(({ slider, group, keys }) => {
+      if (!slider) return;
+      const i = keys.indexOf(activeKey);
+      const link = i >= 0 ? linkNodes.current.get(`${group}:${keys[i]}`) : null;
+      if (!link) { slider.style.opacity = '0'; return; }
+      slider.style.opacity = '';
+      slider.style.width = `${link.offsetWidth}px`;
+      slider.style.transform = `translateX(${link.offsetLeft}px)`;
+    });
+  }, [activeKey, desktopNav]);
+
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => { place(); setSliderReady(true); });
+    return () => cancelAnimationFrame(raf);
+  }, [place, mounted]);
+
+  /* label widths move with the faces once webfonts settle, and on resizes */
+  useEffect(() => {
+    const onFonts = () => place();
+    document.fonts?.ready.then(onFonts);
+    window.addEventListener('resize', onFonts);
+    return () => window.removeEventListener('resize', onFonts);
+  }, [place]);
+
+  const setLinkRef = (group: string, key: string) => (el: HTMLAnchorElement | null) => {
+    if (el) linkNodes.current.set(`${group}:${key}`, el);
+    else linkNodes.current.delete(`${group}:${key}`);
+  };
+
   return (
     <div className={`min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] ${className}`}>
-      {/* ── one frosted glass bar for every screen, apple-style ── */}
-      <header className="gc-glass sticky top-0 z-40 border-b border-[var(--gc-glass-line)]">
+      {/* ── desktop: notch capsule hugging the top edge — on scroll it tucks
+         into a floating pill ── */}
+      <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'}>
+        <a href="/home" aria-label="GullyCast home" className="shrink-0 pl-2"><Wordmark size="sm" /></a>
 
-        {/* desktop: wordmark left, links centre, actions right */}
-        <div className="hidden lg:grid grid-cols-[1fr_auto_1fr] items-center h-[52px] px-6 max-w-[1280px] mx-auto">
-          <div className="flex items-center">
-            <a href="/home" aria-label="GullyCast home"><Wordmark size="sm" /></a>
-          </div>
+        <nav aria-label="Main" className="gc-linkrow">
+          <span className="gc-islider" ref={deskSliderRef} aria-hidden="true" />
+          {desktopNav.map((item) => {
+            const on = item.key === activeKey;
+            return (
+              <a
+                key={item.key}
+                href={item.href}
+                aria-current={on ? 'page' : undefined}
+                className="gc-notch__link"
+                ref={setLinkRef('desk', item.key)}
+              >
+                {item.label}
+                {item.badge === 'live' && liveCount > 0 && (
+                  <span aria-hidden="true" className="absolute -top-0.5 right-1 w-2 h-2 rounded-full" style={{ background: 'var(--gc-live)' }} />
+                )}
+                {item.badge === 'count' && unreadCount > 0 && (
+                  <span
+                    className="absolute -top-1.5 -right-1 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#f2f6ff]"
+                    style={{ background: 'var(--gc-live)' }}
+                  >
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
+              </a>
+            );
+          })}
+        </nav>
 
-          <nav aria-label="Main" className="flex items-center gap-1">
-            {desktopNav.map((item) => {
-              const on = item.key === activeKey;
-              return (
-                <a
-                  key={item.key}
-                  href={item.href}
-                  aria-current={on ? 'page' : undefined}
-                  className={`relative inline-flex items-center gap-1.5 h-[32px] px-3.5 rounded-full text-[13.5px] font-semibold transition-colors ${
-                    on
-                      ? 'bg-[var(--gc-glass-pill)] text-[var(--gc-text)]'
-                      : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-glass-pill)]'
-                  }`}
-                >
-                  <Icon name={item.icon} size={16} strokeWidth={2} />
-                  {item.label}
-                  {item.badge === 'live' && liveCount > 0 && (
-                    <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full" style={{ background: 'var(--gc-live)' }} />
-                  )}
-                  {item.badge === 'count' && unreadCount > 0 && (
-                    <span
-                      className="absolute -top-1.5 -right-2 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#f2f6ff]"
-                      style={{ background: 'var(--gc-live)' }}
+        {liveCount > 0 && (
+          <a href="/matches" className="gc-notch__live" aria-label={`${liveCount} matches live right now`}>
+            <i className="gc-live-dot" aria-hidden="true" />
+            <b>{liveCount}</b>
+            live
+          </a>
+        )}
+
+        {/* search stays in the capsule; ⌘K / Ctrl+K lands here */}
+        <div ref={searchBoxRef} className="relative flex items-center min-w-0">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] pointer-events-none">
+            <Icon name="search" size={16} />
+          </span>
+          <input
+            ref={searchRef}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (!dropOpen || hits.length === 0) return;
+              if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => (c + 1) % hits.length); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => (c - 1 + hits.length) % hits.length); }
+              else if (e.key === 'Enter' && cursor >= 0) { e.preventDefault(); go(hits[cursor]); }
+              else if (e.key === 'Escape') { setDropOpen(false); searchRef.current?.blur(); }
+            }}
+            onFocus={() => { if (q.trim().length >= 2) setDropOpen(true); }}
+            placeholder="Search matches"
+            aria-label="Search matches, teams and venues"
+            className="peer w-[150px] xl:w-[200px] h-[34px] pl-9 pr-9 rounded-full bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] text-[13px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] focus:outline-none focus:border-[var(--gc-border-strong)] focus:bg-[var(--gc-glass-pill)] focus:w-[210px] xl:focus:w-[280px] transition-all duration-200"
+          />
+          <kbd className="absolute right-2.5 pointer-events-none peer-focus:opacity-0 transition-opacity h-[19px] px-1.5 grid place-items-center rounded-[6px] border border-[var(--gc-glass-line)] bg-[var(--gc-glass-pill)] text-[10px] font-semibold tracking-wide text-[var(--gc-text-3)]">
+            Ctrl K
+          </kbd>
+
+          {/* spotlight dropdown: live results under the field */}
+          {dropOpen && (
+            <div className="gc-glass absolute left-0 right-0 top-[calc(100%+8px)] z-50 overflow-hidden rounded-[16px] border border-[var(--gc-glass-line)] shadow-[0_18px_50px_rgba(0,0,0,0.35)] opacity-0 animate-fade-in">
+              {hits.length > 0 ? (
+                <div className="max-h-[320px] overflow-y-auto p-1.5">
+                  {hits.map((h, i) => (
+                    <button
+                      key={`${h.kind}-${h.id}`}
+                      onMouseDown={() => go(h)}
+                      onMouseEnter={() => setCursor(i)}
+                      className={`w-full flex items-center gap-2.5 px-3 min-h-[44px] rounded-[10px] text-left transition-colors ${i === cursor ? 'bg-[var(--gc-glass-pill)]' : ''}`}
                     >
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  )}
-                </a>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center justify-end gap-2">
-            <div ref={searchBoxRef} className="relative flex items-center">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] pointer-events-none">
-                <Icon name="search" size={16} />
-              </span>
-              <input
-                ref={searchRef}
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => {
-                  if (!dropOpen || hits.length === 0) return;
-                  if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => (c + 1) % hits.length); }
-                  else if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => (c - 1 + hits.length) % hits.length); }
-                  else if (e.key === 'Enter' && cursor >= 0) { e.preventDefault(); go(hits[cursor]); }
-                  else if (e.key === 'Escape') { setDropOpen(false); searchRef.current?.blur(); }
-                }}
-                onFocus={() => { if (q.trim().length >= 2) setDropOpen(true); }}
-                placeholder="Search matches"
-                aria-label="Search matches, teams and venues"
-                className="peer w-[170px] xl:w-[220px] h-[36px] pl-9 pr-10 rounded-full bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] text-[13.5px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] focus:outline-none focus:border-[var(--gc-border-strong)] focus:bg-[var(--gc-glass-pill)] focus:w-[250px] xl:focus:w-[300px] transition-all duration-200"
-              />
-              <kbd className="absolute right-2.5 pointer-events-none peer-focus:opacity-0 transition-opacity h-[20px] px-1.5 grid place-items-center rounded-[6px] border border-[var(--gc-glass-line)] bg-[var(--gc-glass-pill)] text-[10px] font-semibold tracking-wide text-[var(--gc-text-3)]">
-                Ctrl K
-              </kbd>
-
-              {/* spotlight dropdown: live results under the field */}
-              {dropOpen && (
-                <div className="gc-glass absolute left-0 right-0 top-[calc(100%+8px)] z-50 overflow-hidden rounded-[16px] border border-[var(--gc-glass-line)] shadow-[0_18px_50px_rgba(0,0,0,0.35)] opacity-0 animate-fade-in">
-                  {hits.length > 0 ? (
-                    <div className="max-h-[320px] overflow-y-auto p-1.5">
-                      {hits.map((h, i) => (
-                        <button
-                          key={`${h.kind}-${h.id}`}
-                          onMouseDown={() => go(h)}
-                          onMouseEnter={() => setCursor(i)}
-                          className={`w-full flex items-center gap-2.5 px-3 min-h-[44px] rounded-[10px] text-left transition-colors ${i === cursor ? 'bg-[var(--gc-glass-pill)]' : ''}`}
-                        >
-                          <span className={`grid place-items-center w-7 h-7 rounded-[8px] shrink-0 ${h.kind === 'match' ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)]' : 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)]'}`}>
-                            <Icon name={h.kind === 'match' ? 'trophy' : 'pin'} size={14} />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[13px] font-semibold text-[var(--gc-text)] gc-truncate">{h.title}</span>
-                            <span className="block text-[11px] text-[var(--gc-text-3)] gc-truncate">{h.sub}</span>
-                          </span>
-                          {h.live && (
-                            <span className="gc-badge gc-badge--live shrink-0"><i className="gc-live-dot" />Live</span>
-                          )}
-                          <Icon name="chevR" size={13} className="text-[var(--gc-text-3)] shrink-0" />
-                        </button>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="px-4 py-3.5 text-[12.5px] text-[var(--gc-text-3)]">
-                      No matches for &ldquo;{q.trim()}&rdquo;
-                    </div>
-                  )}
+                      <span className={`grid place-items-center w-7 h-7 rounded-[8px] shrink-0 ${h.kind === 'match' ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)]' : 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)]'}`}>
+                        <Icon name={h.kind === 'match' ? 'trophy' : 'pin'} size={14} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[13px] font-semibold text-[var(--gc-text)] gc-truncate">{h.title}</span>
+                        <span className="block text-[11px] text-[var(--gc-text-3)] gc-truncate">{h.sub}</span>
+                      </span>
+                      {h.live && (
+                        <span className="gc-badge gc-badge--live shrink-0"><i className="gc-live-dot" />Live</span>
+                      )}
+                      <Icon name="chevR" size={13} className="text-[var(--gc-text-3)] shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="px-4 py-3.5 text-[12.5px] text-[var(--gc-text-3)]">
+                  No matches for &ldquo;{q.trim()}&rdquo;
                 </div>
               )}
             </div>
-
-            <button
-              onClick={() => router.push('/profile')}
-              aria-label="Your profile"
-              className="shrink-0 transition-transform active:scale-95"
-            >
-              <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
-            </button>
-          </div>
+          )}
         </div>
 
-        {/* small screens: just the wordmark — navigation lives in the tab bar */}
-        <div className="lg:hidden flex items-center h-[52px] px-4">
-          <a href="/home" aria-label="GullyCast home"><Wordmark size="sm" /></a>
-        </div>
+        <button
+          onClick={() => router.push('/profile')}
+          aria-label="Your profile"
+          className="shrink-0 transition-transform active:scale-95 mr-0.5"
+        >
+          <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
+        </button>
       </header>
+
+      {/* the notch floats free of the flow, so desktop content starts below it */}
+      <div aria-hidden="true" className="hidden lg:block h-[64px]" />
 
       <TrialBanner />
 
-      {/* room for the floating glass tab bar on phones */}
-      <div className="min-w-0 pb-[calc(92px+env(safe-area-inset-bottom))] lg:pb-0">
+      {/* room for the floating glass dock on phones */}
+      <div className="min-w-0 pt-6 pb-[calc(104px+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
         {children}
       </div>
 
-      {/* ── mobile tab bar: iOS liquid glass, floating above the content ── */}
-      <nav aria-label="Main" className="gc-tabbar lg:hidden">
-        <div className="flex items-stretch h-[56px] px-1.5">
+      {/* ── mobile: floating glass dock at the bottom edge ── */}
+      <nav aria-label="Main" className="gc-dock" data-ready={sliderReady ? '1' : '0'}>
+        <div className="gc-linkrow">
+          <span className="gc-islider" ref={dockSliderRef} aria-hidden="true" />
           {NAV.map((item) => {
             const on = item.key === activeKey;
             return (
@@ -305,22 +353,15 @@ export default function AppShell({
                 key={item.key}
                 href={item.href}
                 aria-current={on ? 'page' : undefined}
-                className={`relative flex-1 flex flex-col items-center justify-center gap-[3px] rounded-[20px] transition-colors ${
-                  on ? 'text-[var(--gc-brand)]' : 'text-[var(--gc-text-3)]'
-                }`}
+                className="gc-dock__link"
+                ref={setLinkRef('dock', item.key)}
               >
-                <span className={`relative grid place-items-center h-[30px] px-[18px] rounded-[15px] transition-all duration-200 ${on ? 'bg-[var(--gc-glass-lens)] scale-105' : ''}`}>
-                  <Icon name={item.icon} size={21} strokeWidth={2} />
-                  {item.badge === 'live' && liveCount > 0 && (
-                    <span className="absolute -top-0.5 -right-1 gc-badge gc-badge--live" style={{ height: 16, fontSize: 9 }}>{liveCount}</span>
-                  )}
-                  {item.badge === 'count' && unreadCount > 0 && (
-                    <span className="absolute -top-0.5 -right-1 gc-badge gc-badge--solid" style={{ height: 16, fontSize: 9 }}>
-                      {unreadCount > 99 ? '99+' : unreadCount}
-                    </span>
-                  )}
+                <span className="relative">
+                  <Icon name={item.icon} size={22} strokeWidth={2} />
+                  {item.badge === 'live' && liveCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
+                  {item.badge === 'count' && unreadCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
                 </span>
-                <span className="text-[10px] font-semibold leading-none tracking-[0.02em]">{item.label}</span>
+                {item.label}
               </a>
             );
           })}

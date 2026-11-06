@@ -2,6 +2,7 @@
 import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
 import NotificationToast from '../components/NotificationToast';
+import Feedback from '../components/Feedback';
 import PageLoader from '../components/PageLoader';
 import PinchGuard from '../components/PinchGuard';
 import type { Viewport } from "next";
@@ -32,13 +33,13 @@ export const metadata: Metadata = {
     siteName: 'Gullycast',
     title: 'Gullycast â€” Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: [{ url: '/gullycast-logo.svg', width: 400, height: 120, alt: 'Gullycast' }],
+    images: [{ url: '/logos/gullycast-wordmark-user-dark.svg', width: 512, height: 130, alt: 'Gullycast' }],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Gullycast â€” Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: ['/gullycast-logo.svg'],
+    images: ['/logos/gullycast-wordmark-user-dark.svg'],
   },
   alternates: { canonical: BASE_URL },
   other: {
@@ -102,6 +103,7 @@ export default function RootLayout({
         <PinchGuard />
         {children}
         <NotificationToast />
+        <Feedback />
         <SpeedInsights />
         <Analytics />
         <Script id="sw-register" strategy="afterInteractive">

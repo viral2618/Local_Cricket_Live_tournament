@@ -1,6 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import Image from 'next/image';
+import { Wordmark } from '@/components/Icon';
 import NotificationBell from './NotificationBell';
 
 interface Props {
@@ -36,7 +36,7 @@ export default function WatchNavbar({ matchId, matchTitle, hasRealStream, viewer
 
   {/* Center — logo + title */}
   <div className="flex items-center gap-3 absolute left-1/2 -translate-x-1/2 max-w-[52%] sm:max-w-none">
-  <Image src="/gullycast-logo.svg" alt="Gullycast" width={105} height={32} priority className="flex-shrink-0" />
+  <Wordmark height={30} priority />
   {matchTitle && (
   <div className="hidden md:flex items-center gap-2.5 border-l border-[var(--gc-glass-line)] pl-3">
   {hasRealStream && (

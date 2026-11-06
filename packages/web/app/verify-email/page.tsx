@@ -3,7 +3,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { sendVerificationEmail } from '@/lib/emailjs';
-import CricketLogo from '@/components/CricketLogo';
+import { Wordmark } from '@/components/Icon';
 
 type Status = 'idle' | 'verifying' | 'success' | 'error' | 'resent';
 
@@ -48,13 +48,8 @@ function VerifyEmailContent() {
   <div className="w-full max-w-md flex flex-col gap-6">
 
   {/* Logo */}
-  <div className="flex items-center gap-3 justify-center">
-  <div className="w-12 h-12 rounded-xl flex items-center justify-center">
-  <CricketLogo size={44} />
-  </div>
-  <div>
-  <span className="text-[var(--gc-text)] font-bold text-xl tracking-tight">Gullycast</span>
-  </div>
+  <div className="flex items-center justify-center">
+    <Wordmark height={40} priority />
   </div>
 
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-8 flex flex-col gap-6 text-center">

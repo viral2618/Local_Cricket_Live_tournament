@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { quickNote } from './Feedback';
 
 export interface InviteInfo {
   url: string;
@@ -46,6 +47,7 @@ export default function InviteLinkBox({ invite, compact, onRegenerate, regenerat
     const ok = await copyText(invite.url);
     if (ok) {
       setCopied(true);
+      quickNote('Invite link copied');
       setTimeout(() => setCopied(false), 1800);
     }
   }

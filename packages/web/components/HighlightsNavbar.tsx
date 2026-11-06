@@ -1,6 +1,6 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import CricketLogo from '@/components/CricketLogo';
+import { Wordmark } from '@/components/Icon';
 
 interface Props {
   matchId: string;
@@ -32,12 +32,8 @@ export default function HighlightsNavbar({ matchId, matchTitle, matchEnded, isLi
   </button>
 
   {/* Center */}
-  <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2 max-w-[42%] sm:max-w-none">
-  <div className="w-8 h-8 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-border)] flex items-center justify-center flex-shrink-0">
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--gc-ochre-ink)]">
-  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
-  </svg>
-  </div>
+  <div className="flex items-center gap-3 absolute left-1/2 -translate-x-1/2 max-w-[42%] sm:max-w-none">
+  <Wordmark height={24} priority />
   <span
   className="text-[var(--gc-text)] text-[17px] leading-none hidden sm:block truncate max-w-[200px]"
   style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600, letterSpacing: '.01em' }}

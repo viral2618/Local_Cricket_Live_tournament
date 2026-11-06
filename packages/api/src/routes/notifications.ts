@@ -1,6 +1,8 @@
 import { Router } from 'express';
-import { saveToken, removeToken, getTokensForMatch, getAllTokens, removeStaleTokens } from '../notifications/redis';
+import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUser, removeStaleTokens } from '../notifications/redis';
 import { sendPushToTokens } from '../notifications/fcm';
+import { authMiddleware, adminOnly } from '../middleware/auth';
+import { supabase } from '../services/supabase';
 
 const router = Router();
 
@@ -64,19 +66,109 @@ router.get('/debug', async (req, res) => {
   });
 });
 
-// POST /api/notifications/test
-router.post('/test', async (req, res) => {
+// POST /api/notifications/test — admin only, broadcast one test push to every saved device
+router.post('/test', authMiddleware, adminOnly, async (req, res) => {
   const allTokens = await getAllTokens();
   if (allTokens.length === 0) {
     return res.status(400).json({ error: 'No tokens saved. User must click the bell icon first.' });
   }
-  const stale = await sendPushToTokens(allTokens, '🏏 Test Notification', 'GullyCast notifications are working!', {
+  const stale = await sendPushToTokens(allTokens, 'Test notification', 'GullyCast alerts are working. This is how they will land.', {
     type: 'match_started',
     matchId: '',
     url: '/',
   });
   await removeStaleTokens(stale);
   res.json({ success: true, sentTo: allTokens.length, rejected: stale.length });
+});
+
+/*───────────────────────────────────────────────────────────────────────────
+  POST /api/notifications/test-user — admin only.
+
+  Send one test notification to a specific user, looked up by email, so the
+  whole system (FCM → web island / phone notifications) can be checked for
+  a single person without spooking everyone else.
+
+  body: {
+    email: string            // required — who gets it
+    type?: EventType         // match_started | match_ended | wicket | six | four | upcoming_reminder (default match_started)
+    matchId?: string         // optional — makes the push deep-link to that match
+    batter?: string          // wicket/six/four — whose name goes in the title
+    minutesLeft?: number     // upcoming_reminder — how soon the match starts
+    title?: string           // optional override, e.g. "Match starts soon"
+    body?: string            // optional override
+  }
+───────────────────────────────────────────────────────────────────────────*/
+const EVENT_TYPES = new Set(['match_started', 'match_ended', 'wicket', 'six', 'four', 'upcoming_reminder']);
+
+type TestCtx = { matchId: string; matchTitle: string; batter?: string; minutesLeft?: number };
+
+function buildTestMessage(type: string, ctx: TestCtx, customTitle: string, customBody: string): { title: string; body: string } {
+  if (customTitle || customBody) {
+    return { title: customTitle || 'GullyCast', body: customBody };
+  }
+  const batter = ctx.batter?.trim();
+  switch (type) {
+    case 'match_ended':       return { title: 'Match ended', body: ctx.matchTitle };
+    case 'wicket':            return { title: `Wicket! ${batter || 'Batter'} is out`, body: ctx.matchTitle };
+    case 'six':               return { title: `Six! ${batter || 'Batter'}`, body: ctx.matchTitle };
+    case 'four':              return { title: `Four! ${batter || 'Batter'}`, body: ctx.matchTitle };
+    case 'upcoming_reminder': return { title: `Your match starts in ${ctx.minutesLeft || 10} minutes`, body: ctx.matchTitle };
+    case 'match_started':
+    default:                  return { title: 'Match started', body: ctx.matchTitle };
+  }
+}
+
+router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
+  const raw = req.body || {};
+  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const type = typeof raw.type === 'string' ? raw.type : 'match_started';
+  const matchId = typeof raw.matchId === 'string' ? raw.matchId.trim() : '';
+  const customTitle = typeof raw.title === 'string' ? raw.title.trim() : '';
+  const customBody = typeof raw.body === 'string' ? raw.body.trim() : '';
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ error: 'A valid email is required' });
+  }
+  if (!EVENT_TYPES.has(type)) {
+    return res.status(400).json({ error: `type must be one of: ${[...EVENT_TYPES].join(', ')}` });
+  }
+
+  const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
+  if (!user) {
+    return res.status(404).json({ error: `No user with this email: ${email}` });
+  }
+
+  const tokens = await getTokensForUser((user as { id: string }).id);
+  if (tokens.length === 0) {
+    return res.status(400).json({ error: 'This user has no saved devices yet. They must tap the bell icon on the site or open the app once.' });
+  }
+
+  let matchTitle = 'A GullyCast match';
+  if (matchId) {
+    const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).single();
+    const t = m as { title?: string } | null;
+    if (t?.title) matchTitle = t.title;
+  }
+
+  const ctx: TestCtx = {
+    matchId,
+    matchTitle,
+    batter: typeof raw.batter === 'string' ? raw.batter : undefined,
+    minutesLeft: typeof raw.minutesLeft === 'number' ? raw.minutesLeft : undefined,
+  };
+  const msg = buildTestMessage(type, ctx, customTitle, customBody);
+  const fcmData = { type, matchId, url: matchId ? `/match/${matchId}` : '/' };
+
+  const stale = await sendPushToTokens(tokens, msg.title, msg.body, fcmData);
+  await removeStaleTokens(stale);
+
+  res.json({
+    success: true,
+    email: (user as { email: string }).email,
+    sentTo: tokens.length,
+    rejected: stale.length,
+    title: msg.title,
+    body: msg.body,
+  });
 });
 
 export default router;

@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gullycast: every notification type</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --dusk:#1a2140;--dusk-2:#232c52;--dusk-3:#2d3865;--chalk:#f1eee4;--chalk-dim:#a9acc4;
+  --ball:#e8452c;--tape:#f3c53a;--turf:#5fc48a;
+  --display:'Bricolage Grotesque','Arial Narrow',sans-serif;--body:'Figtree',system-ui,sans-serif;
+  --spring:cubic-bezier(.3,1.3,.5,1);
+}
+*{box-sizing:border-box;margin:0}
+body{font-family:var(--body);color:var(--chalk);background:var(--dusk);line-height:1.5;font-size:15px;-webkit-font-smoothing:antialiased;padding:40px 0 64px}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--tape);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px;display:grid;grid-template-columns:270px 1fr;gap:44px;align-items:start}
+h1{font-family:var(--display);font-weight:800;font-size:32px;letter-spacing:-.02em;line-height:1.1;margin-bottom:8px}
+.lead{color:var(--chalk-dim);margin-bottom:8px}
+h2{font-family:var(--display);font-size:15px;font-weight:600;color:var(--chalk-dim);margin:22px 0 8px}
+.list{display:grid;gap:4px}
+.list button{padding:9px 12px;border-radius:10px;font-weight:600;text-align:left}
+.list button:hover{background:var(--dusk-2)}
+.list button[aria-pressed=true]{background:var(--tape);color:var(--dusk)}
+.btn{padding:10px 16px;border-radius:12px;font-weight:600;border:1px solid var(--dusk-3)}
+.btn:hover{background:var(--dusk-3)}
+.btn.main{background:var(--tape);color:var(--dusk);border-color:var(--tape)}
+.right{display:grid;grid-template-columns:auto 1fr;gap:36px;align-items:start}
+.spec h2.t{font-size:26px;color:var(--chalk);margin:0 0 4px}
+.spec .where{color:var(--turf);font-weight:600;font-size:14px;margin-bottom:14px}
+.spec dl{display:grid;grid-template-columns:90px 1fr;gap:10px 14px;font-size:14.5px;margin-bottom:18px}
+.spec dt{color:var(--chalk-dim)}.spec dd{margin:0}
+.spec .acts{display:flex;gap:10px;flex-wrap:wrap}
+
+/* phone */
+.phone{position:relative;width:292px;height:600px;border-radius:46px;border:9px solid #0b0e1f;overflow:hidden;background:var(--dusk)}
+.scr{position:absolute;inset:0;overflow:hidden}
+.scr.bgw{background:linear-gradient(170deg,#3b4a8a,#1f2850 55%,#2a1f45)}
+.notch{position:absolute;top:9px;left:50%;transform:translateX(-50%);width:100px;height:28px;border-radius:20px;background:#05060d;z-index:9}
+.sb{display:flex;justify-content:space-between;padding:14px 26px 0;font-size:13px;font-weight:600}
+.app{padding-bottom:20px}
+.app .mt{padding:40px 22px 0;color:var(--chalk-dim);font-weight:500}
+.app .sc{padding:6px 22px 0;font-family:var(--display);font-weight:800;font-size:76px;letter-spacing:-.03em;line-height:1;font-variation-settings:'wdth' 75;transition:color .6s}
+.app .sc.flash{color:var(--tape)}
+.app .cap{padding:6px 22px 18px;color:var(--chalk-dim);font-size:14px}
+.app .rw{margin:0 22px 10px;height:46px;border-radius:12px}
+.lock{text-align:center;padding-top:80px}
+.lock small{display:block;color:rgba(255,255,255,.75)}
+.lock b{display:block;font-family:var(--display);font-size:72px;font-weight:700;line-height:1;letter-spacing:-.03em;font-variation-settings:'wdth' 80}
+.ics{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 10px;padding:40px 20px;text-align:center}
+.ics i{position:relative;display:block;aspect-ratio:1;border-radius:16px}
+.ics i.g{background:var(--dusk);color:var(--tape);font-style:normal;font-family:var(--display);font-weight:800;font-size:26px;display:grid;place-items:center}
+.bdg{position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--ball);color:#fff;font:700 13px/22px var(--body);transform:scale(0);transition:transform .35s var(--spring)}
+.bdg.on{transform:scale(1)}
+
+/* notification pieces */
+.nx{position:absolute;opacity:0;transition:transform .5s var(--spring),opacity .25s}
+.nx.on{opacity:1;transform:none!important}
+.toast{top:56px;left:50%;margin-left:-110px;width:220px;padding:11px 16px;border-radius:999px;background:var(--dusk-3);border:1px solid rgba(255,255,255,.14);font-weight:600;font-size:14px;text-align:center;transform:translateY(-18px)}
+.strip{top:44px;left:0;right:0;padding:11px 18px;background:var(--ball);color:#fff;font-weight:600;font-size:14px;transform:translateY(-100%);transition:transform .45s ease,background .3s}
+.strip.ok{background:var(--turf);color:var(--dusk)}
+.snack{bottom:20px;left:14px;right:14px;padding:13px 16px;border-radius:14px;background:var(--chalk);color:var(--dusk);font-weight:600;font-size:14px;display:flex;justify-content:space-between;align-items:center;transform:translateY(30px)}
+.snack button{font-weight:700;color:#2b3a9a}
+.scrim{inset:0;background:rgba(5,6,13,.6);display:grid;place-items:center;padding:24px;transition:opacity .25s}
+.scrim.sheetp{place-items:end center;padding:0}
+.dlg{width:100%;background:var(--dusk-2);border:1px solid var(--dusk-3);border-radius:22px;padding:22px;transform:scale(.92);transition:transform .45s var(--spring)}
+.on .dlg{transform:none}
+.dlg h3{font-family:var(--display);font-size:21px;font-weight:700;line-height:1.15;margin-bottom:6px}
+.dlg p{color:var(--chalk-dim);font-size:14.5px;margin-bottom:18px}
+.dlg .row{display:grid;gap:8px}
+.dlg .row.two{grid-template-columns:1fr 1fr}
+.dlg .btn{text-align:center;padding:11px 0}
+.sheet .dlg{border-radius:26px 26px 0 0;transform:translateY(100%);padding-bottom:28px}
+.sheet.on .dlg{transform:none}
+.glass{border-radius:22px;padding:12px 14px;background:rgba(40,46,84,.7);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);border:1px solid rgba(255,255,255,.16);box-shadow:0 12px 28px rgba(0,0,0,.4)}
+.pb{top:14px;left:10px;right:10px;transform:translateY(-130%)}
+.hd{display:grid;grid-template-columns:34px 1fr;gap:10px}
+.lg{width:34px;height:34px;border-radius:9px;background:var(--dusk);color:var(--tape);font:800 18px/34px var(--display);text-align:center}
+.glass b{display:block;font-size:14.5px;font-weight:600;line-height:1.25}
+.glass small{display:block;font-size:13px;opacity:.78}
+.glass .meta{font-size:11.5px;opacity:.65;margin-bottom:2px}
+.img{height:104px;border-radius:12px;margin:10px 0;background:linear-gradient(160deg,#3f7d57,#2a5a3e);position:relative}
+.img span{position:absolute;left:10px;bottom:10px;background:var(--dusk);padding:3px 10px;border-radius:999px;font-size:12.5px;font-weight:700}
+.pills{display:flex;gap:8px;margin-top:10px}
+.pills span{flex:1;text-align:center;padding:7px 0;border-radius:999px;background:rgba(255,255,255,.16);font-weight:600;font-size:13.5px}
+.pills span.m{background:var(--tape);color:var(--dusk)}
+.lk{position:absolute;left:10px;right:10px;top:236px}
+.ln{position:absolute;left:0;right:0;transition:transform .5s var(--spring),opacity .3s;opacity:0;cursor:pointer}
+.ln.on{opacity:1}
+.cnt{position:absolute;left:0;right:0;text-align:center;font-size:12.5px;opacity:0;transition:opacity .3s;color:rgba(255,255,255,.8)}
+.live .big{font-family:var(--display);font-weight:800;font-size:38px;line-height:1;letter-spacing:-.02em;font-variation-settings:'wdth' 78}
+.live .top{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:600}
+.live .top i{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ball);margin-right:6px}
+.live .ov{display:flex;gap:6px;margin-top:10px;min-height:26px}
+.live .ov span{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:rgba(255,255,255,.14)}
+.live .ov .f{background:var(--tape);color:var(--dusk)}.live .ov .s{background:var(--turf);color:var(--dusk)}.live .ov .w{background:var(--ball)}
+.ts{border-color:var(--tape)}
+.tl{display:inline-block;background:var(--tape);color:var(--dusk);font-size:11.5px;font-weight:700;padding:2px 9px;border-radius:999px;margin-bottom:6px}
+.ap{position:absolute;bottom:26px;left:0;right:0;text-align:center;font-size:13px;color:var(--chalk-dim);opacity:0;transition:opacity .4s}
+.ap.on{opacity:1}
+
+@media (max-width:980px){.wrap,.right{grid-template-columns:1fr}.phone{margin:0 auto}}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <h1>Notification types</h1>
+    <p class="lead">Pick a type, watch it play, then copy its spec for your agent.</p>
+    <div id="menu"></div>
+    <h2>Hand off to your agent</h2>
+    <button class="btn main" id="copyAll">Copy full spec, all types</button>
+  </div>
+  <div class="right">
+    <div class="phone"><span class="notch"></span><div class="scr" id="scr"></div></div>
+    <div class="spec" id="spec"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var $=function(i){return document.getElementById(i)},scr=$('scr'),tm=[],iv=null,cur=null;
+  function later(f,ms){tm.push(setTimeout(f,ms))}
+  function reset(){tm.forEach(clearTimeout);tm=[];clearInterval(iv)}
+  function add(h){var d=document.createElement('div');d.innerHTML=h;var e=d.firstElementChild;scr.appendChild(e);return e}
+  function show(e,ms){later(function(){e.classList.add('on')},ms||80)}
+  function hide(e,ms){later(function(){e.classList.remove('on')},ms)}
+  var SB='<div class="sb"><span>7:42</span><span>5G</span></div>';
+  var SCREEN={
+    app:function(){scr.className='scr';scr.innerHTML=SB+'<div class="app"><p class="mt">Mumbai Indians vs CSK</p><div class="sc" id="sc">133/6</div><p class="cap" id="cap">Over 16.2, need 36 off 22</p><div class="rw" style="background:var(--turf)"></div><div class="rw" style="background:var(--tape)"></div><div class="rw" style="background:var(--ball)"></div></div>'},
+    home:function(){scr.className='scr bgw';var ic='';for(var i=0;i<11;i++)ic+='<i style="background:'+['#6aa8ff','#5fc48a','#e8452c','#a9acc4','#f3c53a'][i%5]+'"></i>';scr.innerHTML=SB+'<div class="ics"><i class="g" id="gci">g<span class="bdg" id="bdg">0</span></i>'+ic+'</div>'},
+    lock:function(){scr.className='scr bgw';scr.innerHTML='<div class="lock"><small>Friday, 6 November</small><b>7:42</b></div><div class="lk" id="lk"></div>'}
+  };
+  var G='<div class="hd"><span class="lg">g</span><div>';
+  var T=[
+   {g:'App open',n:'Quick toast',w:'App open',k:'app',
+    d:{Trigger:'User finishes a small action (link copied, saved, posted).',Show:'Pill near the top, 3 seconds, then fades up.',Actions:'None.',Sound:'None. Light haptic on iPhone.',Access:'role="status", polite.'},
+    p:function(){var e=add('<div class="nx toast">Match link copied</div>');show(e);hide(e,3000)}},
+   {g:'App open',n:'Status strip',w:'App open',k:'app',
+    d:{Trigger:'A state the user cannot fix by tapping, like offline or reconnecting.',Show:'Full-width strip under the status bar. Stays until the problem is gone, then turns green for 2 seconds and leaves.',Actions:'None.',Sound:'None.',Access:'role="alert" once, not on every retry.'},
+    p:function(){var e=add('<div class="nx strip">You\'re offline. Scores will update when you\'re back.</div>');e.style.opacity=1;later(function(){e.style.transform='none'},80);later(function(){e.className='nx strip ok';e.style.transform='none';e.textContent='Back online'},3800);later(function(){e.style.transform='translateY(-100%)'},5600)}},
+   {g:'App open',n:'Undo snackbar',w:'App open',k:'app',
+    d:{Trigger:'Something reversible happened (ball removed, team deleted).',Show:'Bar at the bottom with one action, 5 seconds.',Actions:'Undo. After Undo, text changes to "Ball restored".',Sound:'None.',Access:'Keep visible longer for screen readers.'},
+    p:function(){var e=add('<div class="nx snack"><span>Last ball removed</span><button>Undo</button></div>');show(e);e.querySelector('button').onclick=function(){e.firstChild.textContent='Ball restored';e.querySelector('button').remove();hide(e,1200)};hide(e,5200)}},
+   {g:'App open',n:'Confirm dialog',w:'App open, blocks the screen',k:'app',
+    d:{Trigger:'Action that cannot be undone, like ending a match.',Show:'Centered card over a dark scrim. Stays until the user picks.',Actions:'Cancel and a clearly named action ("End match"), never "OK".',Sound:'None.',Access:'Focus trap, Escape closes.'},
+    p:function(){var e=add('<div class="nx scrim"><div class="dlg"><h3>End this match?</h3><p>The final score is saved and viewers stop seeing it live.</p><div class="row two"><button class="btn">Cancel</button><button class="btn main">End match</button></div></div></div>');show(e);e.querySelectorAll('.btn').forEach(function(b){b.onclick=function(){e.classList.remove('on')}})}},
+   {g:'App open',n:'Permission ask',w:'App open, before the system prompt',k:'app',
+    d:{Trigger:'Right after the user follows their first match. Never on first launch.',Show:'Bottom sheet explaining the value in plain words.',Actions:'"Allow alerts" opens the system prompt. "Not now" waits at least 7 days before asking again.',Sound:'None.',Access:'Explain what they will get: wickets, sixes, start times.'},
+    p:function(){var e=add('<div class="nx scrim sheetp sheet"><div class="dlg"><h3>Get alerts for wickets and sixes?</h3><p>We\'ll only ping you for matches you follow. Turn it off any time.</p><div class="row"><button class="btn main">Allow alerts</button><button class="btn">Not now</button></div></div></div>');show(e);e.querySelectorAll('.btn').forEach(function(b){b.onclick=function(){e.classList.remove('on')}})}},
+   {g:'App in background',n:'Push banner',w:'Phone unlocked, app in background',k:'home',
+    d:{Trigger:'Wicket, six, or a match you follow starts.',Show:'Banner from the top, 5 seconds. Tap opens that exact match.',Actions:'Tap only.',Sound:'Short default sound. Respect silent mode.',Access:'Title says what happened, body says the score.'},
+    p:function(){var e=add('<div class="nx glass pb">'+G+'<span class="meta">Gullycast, now</span><b>Wicket! Rahul c Imran b Chetan</b><small>Mumbai 133/6 after 16.2 overs</small></div></div></div>');e.style.transform='translateY(-130%)';show(e);hide(e,5000);later(function(){e.style.opacity=0},5000)}},
+   {g:'App in background',n:'Rich notification',w:'Phone unlocked, press and hold or expand',k:'home',
+    d:{Trigger:'Big moments: a six in the last over, a final.',Show:'Banner with a preview image and a score tag.',Actions:'Watch live (primary), Mute match.',Sound:'Default.',Access:'Image needs alt text. Banner must work without it.'},
+    p:function(){var e=add('<div class="nx glass pb">'+G+'<span class="meta">Gullycast, now</span><b>Six! Harry takes Chetan into the crowd</b><small>Mumbai 139/6, need 30 off 17</small></div></div><div class="img"><span>139/6</span></div><div class="pills"><span class="m">Watch live</span><span>Mute match</span></div></div>');show(e);hide(e,7000)}},
+   {g:'App in background',n:'App icon badge',w:'Home screen',k:'home',
+    d:{Trigger:'Unread alerts the user has not seen.',Show:'Red count on the icon. Max "9+". Also a dot on the Alerts tab.',Actions:'Clears when the alerts are opened, not when the app opens.',Sound:'None.',Access:'Badge count equals the number in the Alerts tab.'},
+    p:function(){var b=$('bdg'),n=0,hint=add('<p class="ap">Tap the icon to clear</p>');iv=setInterval(function(){n++;b.textContent=n;b.classList.add('on');if(n===3){clearInterval(iv);hint.classList.add('on')}},900);$('gci').onclick=function(){n=0;b.classList.remove('on');hint.classList.remove('on')}}},
+   {g:'Phone locked',n:'Lock screen stack',w:'Phone locked, several alerts',k:'lock',
+    d:{Trigger:'More than one alert for the same match.',Show:'Grouped by match. Latest shown on top with "2 more". Tap to expand.',Actions:'Tap opens the match. Clear all removes the group.',Sound:'Only the first one in a group.',Access:'Thread id = match id.'},
+    p:function(){var lk=$('lk'),items=[['Wicket! Rahul c Imran b Chetan','Mumbai 133/6'],['Six! Harry into the crowd','Mumbai 139/6'],['Four! Pande through cover','Mumbai 143/6']],els=[],open=false;
+      var cnt=document.createElement('div');cnt.className='cnt';cnt.textContent='2 more notifications from this match';cnt.style.top='96px';lk.appendChild(cnt);
+      items.forEach(function(it,i){var d=document.createElement('div');d.className='ln glass';d.innerHTML=G+'<span class="meta">Gullycast, '+(i+1)+'m ago</span><b>'+it[0]+'</b><small>'+it[1]+'</small></div></div>';lk.appendChild(d);els.push(d)});
+      function lay(){els.forEach(function(d,i){d.style.zIndex=9-i;d.style.transform=open?'translateY('+(i*92)+'px)':'translateY('+(i*9)+'px) scale('+(1-i*.04)+')';d.style.transformOrigin='top center'});cnt.style.opacity=open?0:1}
+      lay();els.forEach(function(d,i){later(function(){d.classList.add('on');lay()},200+i*250)});later(function(){cnt.style.opacity=1},900);
+      lk.onclick=function(){open=!open;lay()}}},
+   {g:'Phone locked',n:'Live activity',w:'Lock screen and Dynamic Island, updates in place',k:'lock',
+    d:{Trigger:'A match the user is following goes live.',Show:'One card that updates itself, no new alerts. Ends 10 minutes after the final ball.',Actions:'Tap opens the match.',Sound:'None for normal updates. Only wickets may vibrate.',Access:'Update at most every few seconds.'},
+    p:function(){var e=add('<div class="nx glass live" style="top:236px;left:10px;right:10px"><div class="top"><span><i></i>Live, over 16.4</span><span>Mumbai Indians</span></div><div class="big" id="lr" style="margin-top:8px">133/6</div><div class="ov" id="lo"></div></div>');show(e);
+      var seq=[['1',1],['4',4,'f'],['W',0,'w'],['0',0],['6',6,'s'],['2',2]],r=133,w=6,i=0,o=$('lo');
+      iv=setInterval(function(){if(i>=seq.length){clearInterval(iv);return}var s=seq[i++];r+=s[1];if(s[0]==='W')w++;var sp=document.createElement('span');sp.className=s[2]||'';sp.textContent=s[0];o.appendChild(sp);$('lr').textContent=r+'/'+w},1400)}},
+   {g:'Phone locked',n:'Time-sensitive',w:'Phone locked, breaks through Focus',k:'lock',
+    d:{Trigger:'The user\'s own match or turf booking is about to start.',Show:'Normal banner with a yellow "Time sensitive" tag.',Actions:'Open match, Snooze 5 min.',Sound:'Default. Delivered during Focus modes.',Access:'Use rarely: only things the user would be upset to miss.'},
+    p:function(){var e=add('<div class="nx glass ts" style="top:236px;left:10px;right:10px;transform:translateY(20px)">'+G+'<span class="tl">Time sensitive</span><b>Your match starts in 5 minutes</b><small>Wide Warriors vs Rising Stars, MBA Road Turf</small></div></div><div class="pills"><span class="m">Open match</span><span>Snooze 5 min</span></div></div>');show(e)}},
+   {g:'No UI',n:'Silent update',w:'Any state, no banner and no sound',k:'app',
+    d:{Trigger:'Score changes for a match the app already shows.',Show:'Nothing pops up. The number changes quietly when the user opens the app, with a brief yellow flash.',Actions:'None.',Sound:'None.',Access:'Do not announce every change to screen readers.'},
+    p:function(){later(function(){var s=$('sc'),c=$('cap');s.textContent='139/6';s.classList.add('flash');c.textContent='Updated just now';later(function(){s.classList.remove('flash')},1400)},1500)}}
+  ];
+  var menu=$('menu'),last='',html='';
+  T.forEach(function(t,i){if(t.g!==last){html+='<h2>'+t.g+'</h2>';last=t.g}html+='<div class="list"><button data-i="'+i+'" aria-pressed="false">'+t.n+'</button></div>'});
+  menu.innerHTML=html;
+  function play(i){
+    reset();cur=i;var t=T[i];
+    menu.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',+b.dataset.i===i)});
+    SCREEN[t.k]();t.p();
+    var dl='';for(var k in t.d)dl+='<dt>'+k+'</dt><dd>'+t.d[k]+'</dd>';
+    $('spec').innerHTML='<h2 class="t">'+t.n+'</h2><p class="where">'+t.w+'</p><dl>'+dl+'</dl><div class="acts"><button class="btn" id="re">Replay</button><button class="btn main" id="cp">Copy this spec</button></div>';
+    $('re').onclick=function(){play(i)};$('cp').onclick=function(){copy(text(t),$('cp'))};
+  }
+  function text(t){var s=t.n.toUpperCase()+'\nWhere: '+t.w;for(var k in t.d)s+='\n'+k+': '+t.d[k];return s}
+  function copy(s,btn){
+    var ok=function(){var o=btn.textContent;btn.textContent='Copied';setTimeout(function(){btn.textContent=o},1400)};
+    if(navigator.clipboard)navigator.clipboard.writeText(s).then(ok,fb);else fb();
+    function fb(){var a=document.createElement('textarea');a.value=s;document.body.appendChild(a);a.select();try{document.execCommand('copy');ok()}catch(e){}a.remove()}
+  }
+  menu.addEventListener('click',function(e){var b=e.target.closest('button');if(b)play(+b.dataset.i)});
+  var RULES='GULLYCAST NOTIFICATION RULES (apply to every type)\n- One notification per event. Group by match id.\n- Max 1 push per minute per match; batch the rest into the live activity.\n- Tap always deep-links to the exact match, never the home page.\n- Same wording in-app and in push.\n- Never ask for permission on first launch.\n- Respect quiet hours and system Focus, except Time sensitive.\n- One yellow primary action at most.\n- Plain sentences, no emoji, no exclamation marks except for a wicket or a six.\n- Reduced motion: replace slides with a fade.\n';
+  $('copyAll').onclick=function(){copy(RULES+'\nTYPES\n\n'+T.map(text).join('\n\n'),$('copyAll'))};
+  play(0);
+})();
+</script>
+</body>
+</html>

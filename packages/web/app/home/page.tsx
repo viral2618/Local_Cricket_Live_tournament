@@ -49,6 +49,17 @@ function splitTitle(title: string): [string, string] {
   return m ? [m[1].trim(), m[2].trim()] : [title, 'Guests'];
 }
 
+/* "Yesterday" / "2 days ago" for finished cards, as the ref does */
+function agoNote(dateStr: string): string | undefined {
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return undefined;
+  const midnight0 = new Date(); midnight0.setHours(0, 0, 0, 0);
+  const days = Math.floor((midnight0.getTime() - new Date(d).setHours(12, 0, 0, 0)) / 864e5);
+  if (days < 0) return 'Today';
+  if (days === 0) return 'Yesterday';
+  return days === 1 ? '2 days ago' : `${days + 1} days ago`;
+}
+
 function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const [home, away] = m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
   const status: Status =
@@ -67,8 +78,6 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     id: m.id,
     home,
     away,
-    homeLogo: m.team_logo_home,
-    awayLogo: m.team_logo_away,
     status,
     venue: m.venue,
     batting,
@@ -82,6 +91,7 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     chase: chaseLive && ballsLeft != null && need != null
       ? `Need ${need} off ${ballsLeft} balls`
       : undefined,
+    doneNote: status === 'done' ? agoNote(m.match_date) : undefined,
     starts: m.status === 'upcoming'
       ? new Date(m.match_date).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
       : undefined,

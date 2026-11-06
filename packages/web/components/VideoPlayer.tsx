@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
 import WebRTCPlayer from './WebRTCPlayer';
+import { Wordmark } from '@/components/Icon';
 
 export interface Stream {
   key: string;
@@ -282,14 +283,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   >
     <span
       className="flex items-center gap-1.5 pl-2.5 pr-2"
-      style={{
-        fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-        fontWeight: 700, fontSize: 13, letterSpacing: '.015em',
-      }}
     >
-      <span style={{ color: 'var(--gc-text)' }}>Gully</span>
-      <span style={{ color: 'var(--gc-brand)' }}>cast</span>
-      <span className="gc-live-dot" style={{ marginLeft: 4 }} />
+      {/* the real wordmark, not typed text — the file switches colour-way with the theme */}
+      <Wordmark height={16} />
+      <span className="gc-live-dot" style={{ marginLeft: 2 }} />
       <span
         style={{
           fontSize: 9.5, letterSpacing: '.12em', textTransform: 'uppercase',

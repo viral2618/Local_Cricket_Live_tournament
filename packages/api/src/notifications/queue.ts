@@ -21,21 +21,24 @@ const THROTTLE_SECONDS: Partial<Record<NotificationJobData['type'], number>> = {
 };
 
 function buildMessage(job: NotificationJobData): { title: string; body: string; url: string } {
+  /* Copy style: plain sentences, no emoji — the wicket is the only event
+     that earns an exclamation mark. Wording stays identical on the phone
+     notification and the in-app island. */
   switch (job.type) {
     case 'match_started':
-      return { title: '🏏 Match Started!', body: job.matchTitle, url: `/match/${job.matchId}` };
+      return { title: 'Match started', body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'match_ended':
-      return { title: '🏆 Match Ended', body: job.matchTitle, url: `/match/${job.matchId}` };
+      return { title: 'Match ended', body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'wicket':
-      return { title: `🎯 WICKET! ${job.batter} is out`, body: `${job.matchTitle} — ${job.score}`, url: `/match/${job.matchId}` };
+      return { title: `Wicket! ${job.batter} is out`, body: `${job.matchTitle} — ${job.score}`, url: `/match/${job.matchId}` };
     case 'six':
-      return { title: `💥 SIX! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
+      return { title: `Six! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'four':
-      return { title: `🔥 FOUR! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
+      return { title: `Four! ${job.batter}`, body: job.matchTitle, url: `/match/${job.matchId}` };
     case 'special_moment':
       return { title: job.title, body: job.body, url: `/match/${job.matchId}` };
     case 'upcoming_reminder':
-      return { title: `⏰ Match in ${job.minutesLeft} mins`, body: job.matchTitle, url: `/match/${job.matchId}` };
+      return { title: `Your match starts in ${job.minutesLeft} minutes`, body: job.matchTitle, url: `/match/${job.matchId}` };
   }
 }
 

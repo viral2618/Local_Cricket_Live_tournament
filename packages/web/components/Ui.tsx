@@ -317,8 +317,6 @@ export type MatchCardData = {
   id: string;
   home: string;
   away: string;
-  homeLogo?: string;
-  awayLogo?: string;
   status: Status;
   venue?: string | null;
   /* scores, split per side so each row carries its own innings */
@@ -335,6 +333,7 @@ export type MatchCardData = {
   lastBalls?: string[];
   chase?: string;             // "Need 36 off 20 balls"
   result?: string;            // done — "Mahakal won by 4 runs"
+  doneNote?: string;          // done — "Yesterday" / "2 days ago" in the status strip
 };
 
 const MC_TONES: Record<string, string> = {
@@ -351,8 +350,8 @@ function mcBallTone(code: string): string {
   return MC_TONES[code.startsWith('FH-') ? code.slice(3) : code] || '';
 }
 
-function McTeam({ name, logo, score, overs, note, dim, wide }: {
-  name: string; logo?: string; score?: string; overs?: string;
+function McTeam({ name, score, overs, note, dim, wide }: {
+  name: string; score?: string; overs?: string;
   note?: string; dim?: boolean; wide?: boolean;
 }) {
   return (
@@ -362,8 +361,7 @@ function McTeam({ name, logo, score, overs, note, dim, wide }: {
         style={{ background: dim ? 'var(--gc-text-3)' : teamColor(name) }}
         aria-hidden="true"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        {logo ? <img src={logo} alt="" /> : teamInitials(name)}
+        {teamInitials(name)}
       </span>
       <span className="gc-mc__name">{name}</span>
       <span className="gc-mc__scorecol">
@@ -384,11 +382,12 @@ function McTeam({ name, logo, score, overs, note, dim, wide }: {
    match tell you different things. The winner stays bright, the other
    team goes dim. The whole card navigates through a stretched link; a
    real reminder button sits above it when one is wired. */
-export function MatchCard({ match, href = '#', wide = false, action, onRemind, remindOn = false }: {
+export function MatchCard({ match, href = '#', wide = false, action, secondary, onRemind, remindOn = false }: {
   match: MatchCardData;
   href?: string;
   wide?: boolean;
   action?: string;
+  secondary?: { label: string; href: string };
   onRemind?: () => void;
   remindOn?: boolean;
 }) {
@@ -432,6 +431,9 @@ export function MatchCard({ match, href = '#', wide = false, action, onRemind, r
         ) : (
           <span>Finished</span>
         )}
+        {!live && !upcoming && match.doneNote && (
+          <span>{match.doneNote}</span>
+        )}
         {match.viewers != null && match.viewers > 0 && (
           <span className="gc-mc__watch">{match.viewers.toLocaleString()} watching</span>
         )}
@@ -447,7 +449,6 @@ export function MatchCard({ match, href = '#', wide = false, action, onRemind, r
       <div>
         <McTeam
           name={match.home}
-          logo={match.homeLogo}
           score={match.homeScore}
           overs={match.homeOvers}
           note={idleNote === 'home' ? 'Yet to bat' : undefined}
@@ -456,7 +457,6 @@ export function MatchCard({ match, href = '#', wide = false, action, onRemind, r
         />
         <McTeam
           name={match.away}
-          logo={match.awayLogo}
           score={match.awayScore}
           overs={match.awayOvers}
           note={idleNote === 'away' ? 'Yet to bat' : undefined}
@@ -489,7 +489,12 @@ export function MatchCard({ match, href = '#', wide = false, action, onRemind, r
               </div>
               {match.chase && <p className="gc-mc__chase">{match.chase}</p>}
             </div>
-            <span className="gc-mc__act gc-mc__act--primary">{act}</span>
+            <span className="gc-mc__keep flex items-center gap-2.5">
+              {secondary && (
+                <Link className="gc-mc__act" href={secondary.href}>{secondary.label}</Link>
+              )}
+              <span className="gc-mc__act gc-mc__act--primary">{act}</span>
+            </span>
           </>
         ) : (
           <>

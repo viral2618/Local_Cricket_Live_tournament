@@ -2,7 +2,7 @@
 import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import CricketLogo from '@/components/CricketLogo';
+import { Wordmark } from '@/components/Icon';
 
 function AuthCompleteInner() {
   const router = useRouter();
@@ -43,9 +43,8 @@ export default function AuthCompletePage() {
   return (
     <div className="min-h-screen bg-[var(--gc-bg)] flex items-center justify-center p-6">
       <div className="w-full max-w-md flex flex-col gap-6 items-center">
-        <div className="flex items-center gap-3">
-          <CricketLogo size={44} />
-          <span className="text-[var(--gc-text)] font-bold text-xl tracking-tight">Gullycast</span>
+        <div className="flex items-center justify-center py-1">
+          <Wordmark height={40} priority />
         </div>
         <Suspense fallback={
           <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-8 flex flex-col gap-4 text-center w-full">

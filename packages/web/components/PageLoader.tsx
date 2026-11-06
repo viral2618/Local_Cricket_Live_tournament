@@ -1,34 +1,30 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { usePathname } from 'next/navigation';
 import type { CSSProperties } from 'react';
 
-/* Global page-load beat, one bowl per load: a red ball is bowled down the
-   pitch, bounces once, and knocks the stumps over — bails and all. First
-   boot gets the scene for a breath longer; a client-side navigation gets a
-   quick one. The overlay hold drives the animation cycle, so a longer wait
+/* Global page-load beat, one bowl per cold boot: a red ball is bowled down
+   the pitch, bounces once, and knocks the stumps over — bails and all. It
+   plays once when the site itself loads; client-side navigation goes
+   straight to the page, where each screen's own skeletons cover its data
+   fetches. The overlay hold drives the animation cycle, so a longer wait
    still shows the ball arrive. Rendered once in the root layout. */
 
 let booted = false;
 
 export default function PageLoader() {
-  const pathname = usePathname();
-  const [phase, setPhase] = useState<'show' | 'out' | 'gone'>('show');
+  const [phase, setPhase] = useState<'show' | 'out' | 'gone'>(booted ? 'gone' : 'show');
   const [hold, setHold] = useState(1600);
 
   useEffect(() => {
-    const reduce = typeof window !== 'undefined'
-      && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const first = !booted;
+    if (booted) return;
     booted = true;
-
-    setPhase('show');
-    const ms = reduce ? 300 : first ? 1600 : 1150;
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const ms = reduce ? 300 : 1600;
     setHold(ms);
     const t1 = setTimeout(() => setPhase('out'), ms);
     const t2 = setTimeout(() => setPhase('gone'), ms + 420);
     return () => { clearTimeout(t1); clearTimeout(t2); };
-  }, [pathname]);
+  }, []);
 
   if (phase === 'gone') return null;
 

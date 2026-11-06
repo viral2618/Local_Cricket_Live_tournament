@@ -1,7 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import CricketLogo from '@/components/CricketLogo';
+import { Wordmark } from '@/components/Icon';
 import HighlightReel from '@/components/HighlightReel';
 
 interface MatchScore {
@@ -31,10 +31,8 @@ export function SummaryNavbar({ matchId }: { matchId: string }) {
   <span className="text-sm font-medium hidden sm:block">Back</span>
   </button>
 
-  <div className="flex items-center gap-2.5 absolute left-1/2 -translate-x-1/2">
-  <div className="w-8 h-8 rounded-xl bg-[var(--gc-green-tint)] border border-[var(--gc-border)] flex items-center justify-center flex-shrink-0">
-  <CricketLogo size={28} />
-  </div>
+  <div className="flex items-center gap-3 absolute left-1/2 -translate-x-1/2">
+  <Wordmark height={24} priority />
   <span
   className="text-[var(--gc-text)] text-[17px] leading-none hidden sm:block"
   style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 600, letterSpacing: '.01em' }}

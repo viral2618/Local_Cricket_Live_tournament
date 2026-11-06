@@ -39,10 +39,9 @@ function LeftPanel({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <aside className="hidden lg:flex flex-col justify-between w-[44%] max-w-[560px] p-10 xl:p-14 border-r border-[var(--gc-border)] bg-[var(--gc-surface)]">
-      {/* logo */}
+      {/* logo — the organiser lockup carries the admin pill, so only one mark shows */}
       <div className="flex items-center gap-3">
-        <Wordmark size="lg" />
-        {isAdmin && <span className="gc-badge gc-badge--ochre">Admin</span>}
+        <Wordmark size="lg" admin={isAdmin} priority />
       </div>
 
       {/* story — elements enter 60ms apart, then the check marks draw in */}
@@ -200,9 +199,9 @@ function AuthPageInner() {
       <main className="flex-1 flex items-center justify-center p-5 sm:p-8 overflow-y-auto">
         <div className="w-full max-w-[400px] flex flex-col gap-5 py-8">
 
-          {/* mobile logo */}
+          {/* mobile logo — flips to the organiser lockup on the admin tab */}
           <div className="flex lg:hidden items-center justify-center mb-1 opacity-0 animate-float-up" style={anim(0)}>
-            <Wordmark size="md" />
+            <Wordmark size="md" admin={isAdmin} />
           </div>
 
           {/* role toggle — the thumb slides between the two roles */}

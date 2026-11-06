@@ -22,7 +22,7 @@ export default function LandingFooter() {
     <footer className="gcl-footer">
       <div className="gcl-container gcl-footer__grid">
         <div className="gcl-footer__col">
-          <Wordmark size="md" />
+          <Wordmark size="md" variant="dark" />
           <p className="gcl-body max-w-[36ch]" style={{ fontSize: 14 }}>
             Your local cricket, your own broadcast — from the gully, for the gully.
           </p>

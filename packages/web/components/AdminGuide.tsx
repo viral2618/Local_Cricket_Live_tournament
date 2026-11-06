@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Image from 'next/image';
+import { Wordmark } from '@/components/Icon';
 
 type Step = {
   title: string;
@@ -77,7 +77,7 @@ export default function AdminGuide() {
         <div className="px-5 pt-5 pb-4 flex items-start justify-between gap-4 flex-shrink-0">
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
-              <Image src="/gullycast-logo-admin.svg" alt="Gullycast Admin" width={92} height={28} priority />
+              <Wordmark admin height={24} priority />
               <span className="text-[10px] font-black bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border border-[var(--gc-ochre)]/30 px-2 py-0.5 rounded-full tracking-wider">GUIDE</span>
             </div>
             <h2 className="font-anton text-[22px] leading-none tracking-[0.01em] text-[var(--gc-text)]">

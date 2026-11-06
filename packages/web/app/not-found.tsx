@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { Wordmark } from '@/components/Icon';
 
 export default function NotFound() {
   return (
@@ -16,6 +17,9 @@ export default function NotFound() {
       />
 
       <div className="relative z-10 flex flex-col items-center gap-7 text-center max-w-md">
+
+        {/* brand mark — pinned to the chalk file, this ground never changes theme */}
+        <Wordmark height={26} variant="dark" />
 
         {/* cricket ball, flat Leather Red with a stitched seam */}
         <svg width="112" height="112" viewBox="0 0 100 100" fill="none" role="img"

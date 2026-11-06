@@ -5,6 +5,7 @@
    ========================================================================= */
 
 import type { SVGProps } from 'react';
+import Image from 'next/image';
 
 const P = {
   /* nav — the five primary destinations, refined geometry */
@@ -132,24 +133,66 @@ export function Icon({ name, size = 20, label, className = '', strokeWidth, ...r
   );
 }
 
-/* Wordmark: "Gully" in cream + "cast" in Leather Red */
-export function Wordmark({ size = 'md', className = '' }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
-  const px = { sm: 23, md: 28, lg: 42 }[size];
+/* Wordmark — the official brand SVGs from /public/logos. Each comes in two
+   colour-ways: the light file (dusk ink) sits on paper, the dark file (chalk)
+   sits on dusk. variant 'auto' flips on the html data-theme attribute that is
+   set before first paint; --dark/--light pin one file regardless of theme.
+   admin selects the organiser lockup that carries the tape "Admin" pill. */
+const WORDMARK_RATIOS = { user: 3622 / 920, admin: 4291 / 920 } as const;
+const WORDMARK_SRC = {
+  user: {
+    dark: '/logos/gullycast-wordmark-user-dark.svg',
+    light: '/logos/gullycast-wordmark-user-light.svg',
+  },
+  admin: {
+    dark: '/logos/gullycast-wordmark-admin-dark.svg',
+    light: '/logos/gullycast-wordmark-admin-light.svg',
+  },
+} as const;
+const WORDMARK_PX = { sm: 20, md: 28, lg: 42 } as const;
+
+export function Wordmark({
+  size = 'md',
+  height,
+  admin = false,
+  variant = 'auto',
+  priority = false,
+  className = '',
+}: {
+  size?: 'sm' | 'md' | 'lg';
+  height?: number;
+  admin?: boolean;
+  variant?: 'auto' | 'dark' | 'light';
+  priority?: boolean;
+  className?: string;
+}) {
+  const kind = admin ? 'admin' : 'user';
+  const h = height ?? WORDMARK_PX[size];
+  const w = Math.round(h * WORDMARK_RATIOS[kind]);
+  const alt = admin ? 'Gullycast Admin' : 'Gullycast';
   return (
     <span
-      className={`gc-wordmark ${className}`}
-      style={{
-        fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-        fontWeight: 700,
-        fontSize: px,
-        letterSpacing: '.015em',
-        display: 'inline-flex',
-        alignItems: 'baseline',
-        gap: 0,
-      }}
+      className={`gc-logo${variant !== 'auto' ? ` gc-logo--${variant}` : ''} ${className}`}
+      style={{ width: w, height: h }}
     >
-      <span style={{ color: 'var(--gc-text)' }}>Gully</span>
-      <span style={{ color: 'var(--gc-brand)' }}>cast</span>
+      <Image
+        className="gc-logo__dark"
+        src={WORDMARK_SRC[kind].dark}
+        alt={alt}
+        width={w}
+        height={h}
+        priority={priority}
+        draggable={false}
+      />
+      <Image
+        className="gc-logo__light"
+        src={WORDMARK_SRC[kind].light}
+        alt={alt}
+        width={w}
+        height={h}
+        priority={priority}
+        draggable={false}
+      />
     </span>
   );
 }

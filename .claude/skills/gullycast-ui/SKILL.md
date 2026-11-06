@@ -88,7 +88,37 @@ Before writing any UI, read this whole file. After building, run the checklist a
 - A monospace font for small labels just to look "technical".
 - Centre-aligned hero with a big headline, a subtitle and two buttons.
 
-## 8. Checklist before you finish
+## 8. Notifications
+
+Two demos at the repo root are the reference — open them in a browser before building any notification UI:
+- `notification-types.html` — the full catalog. Every type plays on a mock phone with its spec (Trigger / Show / Actions / Sound / Access) and a copy button. "Copy full spec, all types" copies everything including the rules.
+- `notification-platforms.html` — one event (wicket, six, starting soon, challenge accepted) shown on iPhone, Android, Mac and Web, so the same event is delivered the way that device already behaves.
+
+### Global rules, every type
+- One notification per event. Group by match id.
+- Max 1 push per minute per match; batch the rest into the live activity.
+- Tap always deep-links to the exact match, never the home page.
+- Same wording in-app and in push.
+- Never ask for permission on first launch.
+- Respect quiet hours and system Focus, except Time sensitive.
+- One yellow primary action at most.
+- Plain sentences, no emoji, no exclamation marks except for a wicket or a six.
+- Reduced motion: replace slides with a fade.
+
+### The 12 types (where they live)
+- **App open:** Quick toast (small pill, 3s), Status strip (full-width, red until fixed then green, top of screen), Undo snackbar (bottom bar, 5s), Confirm dialog (scrim card for unreversible actions like ending a match), Permission ask (bottom sheet, only after the first match is followed).
+- **App in background:** Push banner (top, tap opens the match), Rich notification (banner with preview image and score tag for big moments), App icon badge (red count, clears when alerts are opened, not when the app opens).
+- **Phone locked:** Lock screen stack (grouped by match id), Live activity (one self-updating card, ends 10 minutes after the final ball), Time-sensitive (yellow tag, breaks through Focus, own match or turf booking about to start).
+- **No UI (silent):** Silent update — score changes quietly with a brief yellow flash on the number, no banner.
+
+### Platform presentation of a live event
+- **iPhone:** Dynamic Island. Idle → compact (coloured dot + live score) → expanded (icon, title, "Mumbai 133/6 after 16.2 overs", Dismiss + the one yellow action) around 450ms → wicket and six settle back to compact with the score that stays, other events return to idle.
+- **Android:** light heads-up card (Lavender `#e9e7f2`, dark text, blue links) that drops from the top with inline actions and leaves itself after about five seconds.
+- **Mac:** banner sliding in from the top right, buttons directly on the banner.
+- **Web:** toasts stacking in the top right of the page, close "×" and a thin drain bar showing time left.
+- On the web app itself, live match moments use the navbar island (`components/NotificationToast.tsx`); other bumps follow the in-app types above.
+
+## 9. Checklist before you finish
 
 1. Is there exactly one memorable thing on the screen (usually the score)? Is everything else quiet?
 2. Only the tokens above are used? No stray hex values?
