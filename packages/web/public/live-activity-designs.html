@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gullycast: Dynamic Island and live activity designs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--dusk:#1a2140;--dusk-2:#232c52;--dusk-3:#2d3865;--chalk:#f1eee4;--dim:#a9acc4;--ball:#e8452c;--tape:#f3c53a;--turf:#5fc48a;
+--display:'Bricolage Grotesque','Arial Narrow',sans-serif;--body:'Figtree',system-ui,sans-serif;--spring:cubic-bezier(.3,1.35,.5,1)}
+*{box-sizing:border-box;margin:0}
+body{font-family:var(--body);color:var(--chalk);background:var(--dusk);line-height:1.5;font-size:15px;-webkit-font-smoothing:antialiased;padding:48px 0 80px}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0}
+:focus-visible{outline:2px solid var(--tape);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 24px}
+h1{font:800 clamp(30px,5vw,40px)/1.1 var(--display);letter-spacing:-.02em;margin-bottom:10px}
+.lead{color:var(--dim);max-width:46em}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:40px 28px;margin-top:36px}
+.card h2{font:700 24px var(--display);letter-spacing:-.015em;margin:16px 0 4px}
+.card p{color:var(--dim);font-size:14.5px;max-width:30em}
+.card .nat{margin-top:8px;font-size:13.5px}.card .nat b{color:var(--turf);font-weight:600}.card .nat.p b{color:var(--tape)}
+.card .btn{margin-top:12px;padding:7px 14px;border-radius:10px;border:1px solid var(--dusk-3);font-weight:600;font-size:14px}.card .btn:hover{background:var(--dusk-3)}
+.note{margin-top:44px;padding:20px 22px;border:1.5px dashed var(--tape);border-radius:16px;color:var(--dim);max-width:60em}.note b{color:var(--chalk)}
+
+/* phone top */
+.ptop{position:relative;height:360px;border-radius:38px;border:8px solid #0b0e1f;overflow:hidden;background:linear-gradient(170deg,#3b4a8a,#1f2850 55%,#2a1f45)}
+.clk{position:absolute;top:70px;left:0;right:0;text-align:center;font:700 52px/1 var(--display);letter-spacing:-.03em;color:#fff;font-variation-settings:'wdth' 80}
+.clk small{display:block;font:500 13px var(--body);opacity:.7;letter-spacing:0;margin-bottom:6px}
+.isl{position:absolute;top:10px;left:50%;transform:translateX(-50%);width:100px;height:28px;border-radius:20px;background:#05060d;border:1px solid transparent;color:#fff;overflow:hidden;z-index:4;
+ transition:width .6s var(--spring),height .6s var(--spring),border-radius .6s,background .4s,border-color .4s}
+.isl[data-s=compact]{width:214px;height:36px}
+.isl[data-s=expanded]{width:calc(100% - 20px);height:var(--eh,150px);border-radius:30px}
+.isl[data-ev=w]{background:#2b0d12;border-color:rgba(232,69,44,.6)}.isl[data-ev=s]{background:#0d2a1c;border-color:rgba(95,196,138,.6)}
+.isl.shk{animation:shk .55s}
+@keyframes shk{20%{transform:translateX(-50%) translateX(-7px)}40%{transform:translateX(-50%) translateX(7px)}60%{transform:translateX(-50%) translateX(-4px)}80%{transform:translateX(-50%) translateX(3px)}}
+.cmp,.exp{position:absolute;inset:0;opacity:0;transition:opacity .18s}
+.cmp{display:flex;align-items:center;justify-content:space-between;padding:0 12px;font:700 15px var(--display)}
+.isl[data-s=compact] .cmp{opacity:1;transition:opacity .25s .3s}
+.exp{padding:14px 16px}.isl[data-s=expanded] .exp{opacity:1;transition:opacity .25s .26s}
+.lockc{position:absolute;left:10px;right:10px;top:150px;padding:14px 16px;border-radius:24px;color:#fff;background:rgba(40,46,84,.62);-webkit-backdrop-filter:blur(22px) saturate(170%);backdrop-filter:blur(22px) saturate(170%);border:1px solid rgba(255,255,255,.16)}
+.lockc .app{display:flex;align-items:center;gap:8px;font-size:12px;opacity:.75;margin-bottom:8px}.lockc .app i{width:16px;height:16px;border-radius:5px;background:var(--dusk);display:block;position:relative}
+.lockc .app i::after{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--ball)}
+.dim{opacity:.68}
+.t{font:800 24px var(--display);letter-spacing:-.02em;font-variation-settings:'wdth' 80}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.bd{width:10px;height:10px;border-radius:50%;background:var(--ball);display:inline-block;animation:pulse 1.8s ease-out infinite;flex:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(232,69,44,.65)}100%{box-shadow:0 0 0 9px rgba(232,69,44,0)}}
+.ov{display:flex;gap:6px;margin-top:10px;min-height:24px}.ov span{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;font-weight:700;background:rgba(255,255,255,.14);animation:in .4s var(--spring)}
+.ov .f{background:var(--tape);color:var(--dusk)}.ov .s{background:var(--turf);color:var(--dusk)}.ov .w{background:var(--ball)}
+@keyframes in{from{transform:scale(0)}}
+.cr{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font:700 12px var(--display);color:var(--dusk);flex:none}
+
+/* A chase */
+.track{position:relative;height:10px;border-radius:99px;margin:20px 6px 12px;background:repeating-linear-gradient(90deg,rgba(255,255,255,.22) 0 6px,transparent 6px 12px)}
+.fill{position:absolute;left:0;top:3px;bottom:3px;width:78.7%;border-radius:99px;background:var(--tape);transition:width .9s cubic-bezier(.3,1.1,.4,1)}
+.ballr{position:absolute;top:50%;left:78.7%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--ball);transition:left .9s cubic-bezier(.3,1.1,.4,1),transform .9s cubic-bezier(.3,1.1,.4,1)}
+.ballr::after{content:"";position:absolute;inset:3px;border-radius:50%;border:2px solid rgba(255,255,255,.75);border-left-color:transparent;border-bottom-color:transparent;transform:rotate(-30deg)}
+.ballr.shake{animation:shk2 .5s}@keyframes shk2{25%{margin-top:-17px}50%{margin-top:-8px}75%{margin-top:-14px}}
+.track em{position:absolute;right:-6px;top:-22px;font:600 12px var(--body);font-style:normal;opacity:.7}
+/* B ring */
+.ring{width:64px;height:64px;transform:rotate(-90deg);flex:none}.ring.sm{width:24px;height:24px}
+.seg{fill:none;stroke:rgba(255,255,255,.2);stroke-width:5;stroke-linecap:round;stroke-dasharray:16 109.66}
+.seg.on{stroke:#f1eee4;animation:segp .5s}.seg.k4{stroke:var(--tape)}.seg.k6{stroke:var(--turf)}.seg.kW{stroke:var(--ball)}
+@keyframes segp{40%{stroke-width:9}}
+.ring.done{animation:rp .7s var(--spring)}@keyframes rp{50%{transform:rotate(-90deg) scale(1.18)}}
+.rg{position:relative;flex:none;width:64px;height:64px}.rg .ctr{position:absolute;inset:0;display:grid;place-items:center;font:800 16px var(--display)}
+.bwrap{display:flex;gap:16px;align-items:center}
+/* C wicket */
+.stp{width:84px;height:74px;flex:none}.stp rect{transform-box:fill-box;transform-origin:50% 100%}
+.stp.go .st{animation:wob .7s}.stp.go .b1{animation:b1 1s ease-out forwards}.stp.go .b2{animation:b2 1s ease-out forwards}
+.stp .b1,.stp .b2{transform-origin:50% 50%}
+@keyframes wob{25%{transform:rotate(-9deg)}55%{transform:rotate(6deg)}}
+@keyframes b1{to{transform:translate(-26px,-38px) rotate(-210deg);opacity:0}}@keyframes b2{to{transform:translate(30px,-46px) rotate(230deg);opacity:0}}
+.wd{background:var(--ball);color:#fff;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px}
+/* D six */
+.six{position:relative;height:84px}.six svg{position:absolute;inset:0;width:100%;height:100%}
+.six .tr{fill:none;stroke:rgba(255,255,255,.5);stroke-width:2.5;stroke-dasharray:2 8;stroke-linecap:round;opacity:0;transition:opacity 1s}
+.flyb{position:absolute;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:var(--ball);offset-path:path('M16 70 Q150 -34 280 12');offset-distance:0;opacity:0}
+.six.go .tr{opacity:1}.six.go .flyb{animation:fly 1.1s cubic-bezier(.3,.1,.6,1) forwards}
+@keyframes fly{0%{offset-distance:0;opacity:1;transform:scale(1)}85%{opacity:1}100%{offset-distance:100%;opacity:0;transform:scale(.4)}}
+.six .n6{position:absolute;left:0;bottom:0;font:800 64px/1 var(--display);color:var(--turf);transform:scale(0);transform-origin:left bottom}.six.go .n6{animation:pop .6s 1s var(--spring) forwards}
+@keyframes pop{to{transform:scale(1)}}
+/* E countdown */
+.cd{display:flex;align-items:center;gap:12px}.mid{flex:1;text-align:center}.clock{font:800 34px/1 var(--display);font-variation-settings:'wdth' 78;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.bounce{position:relative;height:26px;margin-top:6px;border-bottom:2px dashed rgba(255,255,255,.3)}.bounce i{position:absolute;bottom:-1px;left:0;width:14px;height:14px;border-radius:50%;background:var(--ball);animation:bx 1.8s linear infinite alternate,by .45s cubic-bezier(.3,.1,.6,1) infinite alternate}
+@keyframes bx{to{left:calc(100% - 14px)}}@keyframes by{from{margin-bottom:22px}to{margin-bottom:0}}
+.live .bounce i{animation:none;left:calc(50% - 7px)}
+.pill{display:inline-flex;align-items:center;gap:7px;font-weight:600}
+/* F result */
+.rw{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;margin-bottom:10px;position:relative}.rw b{font:600 15px var(--display)}.rw .sc{font:800 22px var(--display)}
+.rw .bar{grid-column:1/-1;height:6px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:-4px}.rw .bar i{display:block;height:100%;width:0;background:#a9acc4;border-radius:99px;transition:width 1.3s cubic-bezier(.3,1.1,.4,1)}.rw.win .bar i{background:var(--tape)}
+.won{position:absolute;right:62px;top:2px;background:var(--tape);color:var(--dusk);font-size:11.5px;font-weight:700;padding:1px 9px;border-radius:99px;opacity:0;transform:translateX(12px);transition:.5s var(--spring)}.rw.win.on .won{opacity:1;transform:none}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Dynamic Island and live activity</h1>
+  <p class="lead">Six designs in the spirit of Uber's car moving along a route and Zomato's delivery progress, but made for cricket. Each one shows the island growing out of the notch, then the same content as a lock screen card. They start on their own and you can replay any of them.</p>
+  <div class="grid" id="grid"></div>
+  <div class="note"><b>How to approve.</b> Tell your agent the numbers of the ones you like. <b>One honest warning:</b> on a real iPhone, a Live Activity cannot run free animations like a ball flying out of the island. Apple only animates number changes, progress bars, timers and colour changes. So each design says what is possible natively. The fancy ones (stumps breaking, ball flying) are still worth doing as in-app and web animations, and as the push banner.</div>
+</div>
+
+<script>
+(function(){
+var ST='<i></i>';
+function stumps(){return '<svg class="stp" viewBox="0 0 84 74" aria-hidden="true"><rect class="st" x="14" y="12" width="9" height="58" rx="4" fill="#f1eee4"/><rect class="st" x="37" y="12" width="9" height="58" rx="4" fill="#f1eee4"/><rect class="st" x="60" y="12" width="9" height="58" rx="4" fill="#f1eee4"/><rect class="b1" x="12" y="4" width="22" height="6" rx="3" fill="#f3c53a"/><rect class="b2" x="42" y="4" width="22" height="6" rx="3" fill="#f3c53a"/></svg>'}
+function ring(sm){var c='';for(var i=0;i<6;i++)c+='<circle class="seg" data-i="'+i+'" cx="28" cy="28" r="20" transform="rotate('+(i*60+3)+' 28 28)"/>';return '<svg class="ring'+(sm?' sm':'')+'" viewBox="0 0 56 56" aria-hidden="true">'+c+'</svg>'}
+var D=[
+{n:'Chase line',d:'Like the Uber car on its route. A ball rolls along a stitched line from zero to the target, and the numbers tick as runs come in.',nat:['b','Works natively: a progress bar plus changing numbers. The ball rotation is extra.'],eh:158,
+ cmp:'<i class="bd"></i><span class="num">36 off 20</span>',
+ body:'<div class="row"><span class="t"><span class="sc">133/6</span></span><span class="dim">Need <b class="need">36</b> off <b class="bl">20</b></span></div><div class="track"><i class="fill"></i><span class="ballr"></span><em>169</em></div><div class="ov"><span>1</span><span>0</span><span>2</span></div>',
+ run:function(r,T,S,all){var runs=133,bl=20,w=6;function set(){var p=Math.min(100,runs/169*100);all('.fill',function(e){e.style.width=p+'%'});all('.ballr',function(e){e.style.left=p+'%';e.style.transform='rotate('+(p*20)+'deg)'});all('.need',function(e){e.textContent=169-runs});all('.bl',function(e){e.textContent=bl});all('.sc',function(e){e.textContent=runs+'/'+w});all('.num',function(e){e.textContent=(169-runs)+' off '+bl})}
+ function ball(k,a,c){T(function(){bl--;if(k==='W'){w++;all('.ballr',function(e){e.classList.add('shake');setTimeout(function(){e.classList.remove('shake')},500)})}else runs+=a;set();all('.ov',function(e){e.insertAdjacentHTML('beforeend','<span class="'+(c||'')+'">'+k+'</span>')})},0)}
+ T(function(){S('compact')},300);T(function(){S('expanded')},1000);
+ [[2000,'4',4,'f'],[3300,'6',6,'s'],[4600,'1',1,''],[5900,'W',0,'w']].forEach(function(x){T(function(){ball(x[1],x[2],x[3])},x[0])});T(function(){S('compact')},8000)}},
+{n:'Over ring',d:'Six segments, one for each ball of the over. Each ball lights its segment in its own colour. When the over ends the ring pulses and starts again.',nat:['b','Works natively: a ring drawn as progress, updated once per ball.'],eh:128,
+ cmp:ring(1)+'<span class="sc">136/5</span>',
+ body:'<div class="bwrap"><div class="rg">'+ring()+'<b class="ctr">17.0</b></div><div style="flex:1"><div class="t"><span class="sc">136/5</span></div><div class="dim" style="font-size:13px">Harry 58*, Pande 18</div><div class="dim" style="font-size:13px;margin-top:2px">Chetan 2/31</div></div></div>',
+ run:function(r,T,S,all){var runs=136,w=5,B=['1','4','0','W','6','2'];T(function(){S('compact')},300);T(function(){S('expanded')},1000);
+ B.forEach(function(b,i){T(function(){all('.seg[data-i="'+i+'"]',function(e){e.setAttribute('class','seg on'+(b==='4'?' k4':b==='6'?' k6':b==='W'?' kW':''))});if(b==='W')w++;else runs+=+b;all('.sc',function(e){e.textContent=runs+'/'+w});all('.ctr',function(e){e.textContent='17.'+(i+1)})},1900+i*900)});
+ T(function(){all('.ring',function(e){e.classList.add('done')});all('.ctr',function(e){e.textContent='18.0'})},7500);
+ T(function(){all('.seg',function(e){e.setAttribute('class','seg')});all('.ring',function(e){e.classList.remove('done')})},8600);T(function(){S('compact')},9600)}},
+{n:'Wicket',d:'The island shakes, turns red, and the stumps fall with the bails flying off. A few seconds later it shrinks back to the score.',nat:['p','Partly native: colour, text and a short alert are fine. The falling stumps work in the app, on the web and in the push banner.'],eh:120,
+ cmp:'<span class="lead bd"></span><span class="sc">133/5</span>',
+ body:'<div class="bwrap">'+stumps()+'<div style="flex:1"><div class="t" style="color:#ff7b63">Wicket!</div><div class="dim" style="font-size:13.5px">Rahul c Imran b Chetan</div><div class="t" style="font-size:20px;margin-top:4px"><span class="sc">133/5</span></div></div></div>',
+ run:function(r,T,S,all){var isl=r.querySelector('.isl');T(function(){S('compact')},300);
+ T(function(){isl.classList.add('shk');setTimeout(function(){isl.classList.remove('shk')},600)},1800);
+ T(function(){isl.dataset.ev='w';S('expanded');all('.stp',function(e){e.classList.add('go')});all('.sc',function(e){e.textContent='133/6'});all('.lead',function(e){e.className='lead wd';e.textContent='W'})},2300);
+ T(function(){S('compact')},6000);T(function(){delete isl.dataset.ev;all('.stp',function(e){e.classList.remove('go')})},6800)}},
+{n:'Six',d:'A ball arcs out of the island along a dotted path and the island glows green as a big 6 pops in.',nat:['p','Partly native: green colour and the number change. The flying ball works in the app, on the web and in the push banner.'],eh:150,
+ cmp:'<span class="wd" style="background:var(--turf);color:#1a2140" id="x">&nbsp;</span><span class="sc">133/6</span>',
+ body:'<div class="six"><svg viewBox="0 0 296 84" aria-hidden="true"><path class="tr" d="M16 70 Q150 -34 280 12"/></svg><i class="flyb"></i><b class="n6">6</b></div><div class="row" style="margin-top:6px"><span class="dim" style="font-size:13.5px">Harry hits Chetan into the crowd</span><span class="t" style="font-size:20px"><span class="sc">133/6</span></span></div>',
+ run:function(r,T,S,all){var isl=r.querySelector('.isl');T(function(){S('compact')},300);
+ T(function(){isl.dataset.ev='s';S('expanded');all('.six',function(e){e.classList.add('go')});all('.sc',function(e){e.textContent='139/6'});all('[id=x]',function(e){e.textContent='6';e.style.background='var(--turf)'})},1800);
+ T(function(){S('compact')},5600);T(function(){delete isl.dataset.ev;all('.six',function(e){e.classList.remove('go')})},6400)}},
+{n:'Starting soon',d:'A countdown with a ball bouncing on the pitch between the two teams. When it hits zero the island flips to live.',nat:['b','Works natively: the system timer counts down by itself, so no updates are needed. The bouncing ball is extra.'],eh:140,
+ cmp:'<span class="clock2" style="font:800 15px var(--display)">0:08</span><span class="dim" style="font-size:13px">WW vs RS</span>',
+ body:'<div class="cd"><span class="cr" style="background:#5fc48a">WW</span><div class="mid"><div class="clock">00:08</div><div class="bounce"><i></i></div></div><span class="cr" style="background:#e8452c">RS</span></div><div class="dim" style="font-size:13px;margin-top:10px;text-align:center" id="sub">MBA Road Turf, Andheri</div>',
+ run:function(r,T,S,all){var n=8;T(function(){S('compact')},300);T(function(){S('expanded')},1000);
+ for(var i=1;i<=8;i++)(function(i){T(function(){n=8-i;var s='00:0'+n;all('.clock',function(e){e.textContent=s});all('.clock2',function(e){e.textContent='0:0'+n})},1600+i*750)})(i);
+ T(function(){all('.clock',function(e){e.innerHTML='<span class="pill"><i class="bd"></i>Live now</span>';e.style.fontSize='26px'});all('.clock2',function(e){e.textContent='Live'});all('.bounce',function(e){e.parentNode.parentNode.classList.add('live')});all('[id=sub]',function(e){e.textContent='Toss done. Wide Warriors bat first.'})},7800);
+ T(function(){S('compact')},10200)}},
+{n:'Result',d:'When the match ends the two score bars race each other, the winner gets a yellow bar and a Won tag slides in.',nat:['b','Works natively: two progress bars and a final text update.'],eh:176,
+ cmp:'<span class="cr" style="background:#f3c53a;width:22px;height:22px;font-size:9px">MW</span><span>won by 4 runs</span>',
+ body:'<div class="rw win"><span class="cr" style="background:#f3c53a">MW</span><b>Mahakal Warriors</b><span class="sc">92/3</span><span class="won">Won</span><div class="bar"><i data-w="100"></i></div></div><div class="rw"><span class="cr" style="background:#a9acc4">SB</span><b>Sector 9 Boys</b><span class="sc" style="color:#a9acc4">88/7</span><div class="bar"><i data-w="95"></i></div></div><div class="dim" style="font-size:13.5px">Mahakal won by 4 runs. Galli Cup final.</div>',
+ run:function(r,T,S,all){T(function(){S('compact')},300);T(function(){S('expanded')},1000);T(function(){all('.bar i',function(e){e.style.width=e.dataset.w+'%'})},1900);T(function(){all('.rw.win',function(e){e.classList.add('on')})},3300);T(function(){S('compact')},8200)}}
+];
+var grid=document.getElementById('grid'),tm={};
+function render(i){var d=D[i],c=document.getElementById('c'+i);
+ c.querySelector('.slot').innerHTML='<div class="ptop"><div class="isl" data-s="idle" style="--eh:'+d.eh+'px"><div class="cmp">'+d.cmp+'</div><div class="exp">'+d.body+'</div></div><div class="clk"><small>Friday, 6 November</small>7:42</div><div class="lockc"><div class="app"><i></i>Gullycast, now</div>'+d.body+'</div></div>'}
+function play(i){(tm[i]||[]).forEach(clearTimeout);tm[i]=[];render(i);var r=document.getElementById('c'+i);
+ function T(f,ms){tm[i].push(setTimeout(f,ms))}function S(s){r.querySelector('.isl').dataset.s=s}function all(sel,f){r.querySelectorAll(sel).forEach(f)}
+ D[i].run(r,T,S,all)}
+D.forEach(function(d,i){grid.insertAdjacentHTML('beforeend','<article class="card" id="c'+i+'"><div class="slot"></div><h2>'+(i+1)+'. '+d.n+'</h2><p>'+d.d+'</p><p class="nat '+d.nat[0]+'"><b>'+(d.nat[0]==='b'?'Doable':'Partly doable')+'.</b> '+d.nat[1]+'</p><button class="btn" data-i="'+i+'">Replay</button></article>');render(i)});
+grid.addEventListener('click',function(e){var b=e.target.closest('.btn');if(b)play(+b.dataset.i)});
+if('IntersectionObserver' in window){var io=new IntersectionObserver(function(en){en.forEach(function(x){if(x.isIntersecting&&!x.target.dataset.p){x.target.dataset.p=1;play(+x.target.id.slice(1))}})},{threshold:.5});D.forEach(function(d,i){io.observe(document.getElementById('c'+i))})}else D.forEach(function(d,i){play(i)});
+})();
+</script>
+</body>
+</html>

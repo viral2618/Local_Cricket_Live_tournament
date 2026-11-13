@@ -385,13 +385,11 @@
   height: 128px;
   border-radius: 22px;
 }
-.gc-island__chip,
-.gc-island__full {
+.gc-island__chip {
   position: absolute;
   inset: 0;
   transition: opacity 240ms ease;
 }
-.gc-island[data-state="chip"] .gc-island__full { opacity: 0; pointer-events: none; }
 .gc-island[data-state="full"] .gc-island__chip { opacity: 0; pointer-events: none; }
 .gc-island__chip {
   display: flex;
@@ -435,17 +433,12 @@
   visibility: visible;
 }
 .gc-island__close:hover { color: var(--gc-text); }
-.gc-island__full {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 0 14px;
-}
 .gc-island__row {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex: 1;
 }
 .gc-island__disc {
   display: grid;
@@ -478,7 +471,8 @@
 .gc-island__pills {
   display: flex;
   gap: 8px;
-  margin-top: 11px;
+  margin-top: auto;
+  padding-top: 10px;
 }
 .gc-island__pill {
   flex: 1;
@@ -505,6 +499,113 @@
 @media (min-width: 1024px) {
   /* desktop notices hang directly beneath the notch capsule */
   .gc-island-wrap { top: 62px; }
+}
+
+/* ── designed island bodies (live-activity-designs.html): the reminder
+   countdown that flips to live, four/six ball arc, the wicket shake with
+   falling stumps, and the result race. Colour only where the game is. ── */
+/* per-event island tint: red wicket, green six, yellow four */
+.gc-island[data-ev="w"] { background: #2b0d12; border-color: rgba(232, 69, 44, 0.6); }
+.gc-island[data-ev="s"] { background: #0d2a1c; border-color: rgba(95, 196, 138, 0.6); }
+.gc-island[data-ev="f"] { background: #2b230a; border-color: rgba(243, 197, 58, 0.55); }
+/* the wicket shiver runs on the wrap so it never fights the island's own spring */
+.gc-island-wrap[data-shake="1"] { animation: gc-island-shk 0.55s both; }
+@keyframes gc-island-shk {
+  20% { transform: translateX(-50%) translateX(-7px); }
+  40% { transform: translateX(-50%) translateX(7px); }
+  60% { transform: translateX(-50%) translateX(-4px); }
+  80% { transform: translateX(-50%) translateX(3px); }
+}
+/* full frame: mounted only while open, so it fades in over the chip */
+.gc-island__frame {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 12px;
+  animation: gc-island-fade 240ms ease;
+}
+@keyframes gc-island-fade { from { opacity: 0; } }
+@keyframes gc-island-fade-out { to { opacity: 0; } }
+/* heights per design */
+.gc-island[data-ev="w"][data-state="full"] { height: 128px; }
+.gc-island[data-ev="s"][data-state="full"],
+.gc-island[data-ev="f"][data-state="full"] { height: 136px; }
+.gc-island[data-ev="c"][data-state="full"] { height: 156px; }
+.gc-island[data-ev="l"][data-state="full"] { height: 124px; }
+.gc-island[data-ev="r"][data-state="full"] { height: 168px; }
+
+/* wicket: stumps wobble, bails fly, red headline */
+.gc-island__wk { display: flex; align-items: center; gap: 14px; flex: 1; min-height: 0; }
+.gc-island__stumps { width: 62px; height: 54px; flex: none; }
+.gc-island__stumps .st { fill: var(--gc-text); transform-box: fill-box; transform-origin: 50% 100%; }
+.gc-island__stumps .b1, .gc-island__stumps .b2 { fill: var(--gc-ochre); transform-box: fill-box; transform-origin: 50% 50%; }
+.gc-island[data-state="full"] .gc-island__stumps .st { animation: gc-stump-wob 0.7s; }
+.gc-island[data-state="full"] .gc-island__stumps .b1 { animation: gc-bail-1 1s ease-out 0.15s both; }
+.gc-island[data-state="full"] .gc-island__stumps .b2 { animation: gc-bail-2 1s ease-out 0.15s both; }
+@keyframes gc-stump-wob { 25% { transform: rotate(-9deg); } 55% { transform: rotate(6deg); } }
+@keyframes gc-bail-1 { to { transform: translate(-20px, -30px) rotate(-210deg); opacity: 0; } }
+@keyframes gc-bail-2 { to { transform: translate(24px, -36px) rotate(230deg); opacity: 0; } }
+.gc-island__wk-col { min-width: 0; }
+.gc-island__wk-t { display: block; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 20px; line-height: 1.1; color: var(--gc-live-ink); }
+.gc-island__wk-b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 1.35; color: var(--gc-text-2); margin-top: 3px; }
+.gc-island__wk-s { display: block; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 18px; color: var(--gc-text); margin-top: 2px; }
+
+/* four and six: the ball arcs along a dotted path, the number pops */
+.gc-island__sky { position: relative; flex: 1; min-height: 0; }
+.gc-island__sky svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gc-island__arcpath { fill: none; stroke: rgba(241, 238, 228, 0.4); stroke-width: 2.5; stroke-dasharray: 2 8; stroke-linecap: round; opacity: 0; animation: gc-arc-in 0.9s 0.2s forwards; }
+@keyframes gc-arc-in { to { opacity: 1; } }
+.gc-island__num { position: absolute; left: 2px; bottom: 0; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 52px; line-height: 1; transform: scale(0); transform-origin: left bottom; animation: gc-num-pop 0.6s cubic-bezier(0.3, 1.35, 0.5, 1) 1s forwards; }
+.gc-island__sky--six .gc-island__num { color: var(--gc-green); }
+.gc-island__sky--four .gc-island__num { color: var(--gc-ochre); }
+@keyframes gc-num-pop { to { transform: scale(1); } }
+.gc-island__foot { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-height: 18px; }
+.gc-island__foot-b { font-size: 12px; line-height: 1.3; color: var(--gc-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-island__foot-s { font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 17px; color: var(--gc-text); flex: none; }
+
+/* reminder countdown and live-now: crests, the pitch, the bouncing ball */
+.gc-island__cd { display: flex; align-items: center; gap: 12px; flex: 1; min-height: 0; }
+.gc-island__crest { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 700; font-size: 12px; color: var(--gc-bg); flex: none; }
+.gc-island__crest--chip { width: 22px; height: 22px; font-size: 9px; }
+.gc-island__cd-mid { flex: 1; text-align: center; min-width: 0; }
+.gc-island__clock { display: block; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 32px; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--gc-text); }
+.gc-island__pitch { position: relative; height: 18px; margin-top: 5px; border-bottom: 2px dashed rgba(241, 238, 228, 0.3); }
+.gc-island__pitch i { position: absolute; bottom: -1px; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--gc-live); animation: gc-pitch-x 1.6s linear infinite alternate, gc-pitch-y 0.45s cubic-bezier(0.3, 0.1, 0.6, 1) infinite alternate; }
+@keyframes gc-pitch-x { to { left: calc(100% - 12px); } }
+@keyframes gc-pitch-y { from { margin-bottom: 16px; } to { margin-bottom: 0; } }
+.gc-island__livenow { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 22px; line-height: 1.2; color: var(--gc-green-ink); }
+.gc-island__livenow .gc-live-dot { width: 9px; height: 9px; }
+.gc-island__cap { font-size: 12px; line-height: 1.3; color: var(--gc-text-3); margin-top: 6px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gc-island__cap--l { text-align: left; }
+
+/* result: the two bars race, the winner gets yellow and a Won tag */
+.gc-island__res { display: flex; flex-direction: column; gap: 9px; flex: 1; min-height: 0; justify-content: center; }
+.gc-island__rrow { display: grid; grid-template-columns: 26px 1fr auto; gap: 9px; align-items: center; position: relative; }
+.gc-island__rrow .gc-island__crest { width: 26px; height: 26px; font-size: 10px; }
+.gc-island__rname { min-width: 0; font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 600; font-size: 14px; color: var(--gc-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gc-island__rsc { font-family: var(--font-gc-display), "Barlow Condensed", sans-serif; font-weight: 800; font-size: 17px; color: var(--gc-text); }
+.gc-island__rbar { grid-column: 1 / -1; height: 5px; border-radius: 999px; background: rgba(241, 238, 228, 0.12); overflow: hidden; margin-top: -2px; }
+.gc-island__rbar i { display: block; height: 100%; border-radius: 999px; transform-origin: left; animation: gc-bar-race 1s cubic-bezier(0.3, 1.1, 0.4, 1) both; }
+@keyframes gc-bar-race { from { transform: scaleX(0); } }
+.gc-island__won { display: inline-block; vertical-align: 2px; margin-left: 7px; background: var(--gc-ochre); color: var(--gc-bg); font-size: 10.5px; font-weight: 700; padding: 1px 8px; border-radius: 999px; opacity: 0; transform: translateX(10px); animation: gc-won-in 0.5s cubic-bezier(0.3, 1.35, 0.5, 1) 1.4s forwards; }
+@keyframes gc-won-in { to { opacity: 1; transform: translateX(0); } }
+.gc-island__piece--s { font-size: 13px; }
+
+/* the island honours reduced motion: everything becomes a fade */
+@media (prefers-reduced-motion: reduce) {
+  .gc-island-wrap[data-shake="1"] { animation: none; }
+  .gc-island[data-phase="in"] { animation: gc-island-fade 240ms ease both; }
+  .gc-island[data-phase="out"] { animation: gc-island-fade-out 240ms ease both; }
+  .gc-island[data-state="full"] .gc-island__stumps .st,
+  .gc-island[data-state="full"] .gc-island__stumps .b1,
+  .gc-island[data-state="full"] .gc-island__stumps .b2,
+  .gc-island__arcpath, .gc-island__num, .gc-island__pitch i,
+  .gc-island__rbar i, .gc-island__won, .gc-island__livenow .gc-live-dot { animation: none; }
+  .gc-island__num { transform: scale(1); }
+  .gc-island__won { opacity: 1; transform: none; }
+  .gc-island__pitch i { left: calc(50% - 6px); }
+  .gc-island__arc-ball { display: none; }
 }
 
 /* ── in-app notification types: status strip, quick toast, undo snackbar ── */
