@@ -2,7 +2,6 @@
 import { useState, useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { sendVerificationEmail } from '@/lib/emailjs';
 import { Icon, Wordmark } from '@/components/Icon';
 import { Notice, PasswordStrength, Segmented } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
@@ -131,6 +130,12 @@ function AuthPageInner() {
     if (oauthErr) setError(decodeURIComponent(oauthErr));
   }, [searchParams]);
 
+  // Scorer invite emails carry ?email= so the right address is already typed.
+  useEffect(() => {
+    const invited = searchParams.get('email');
+    if (invited) setEmail(invited);
+  }, [searchParams]);
+
   const pwStrength = [password.length >= 8, /[A-Z]/.test(password), /[0-9]/.test(password)];
   const pwCount = pwStrength.filter(Boolean).length;
   const pwLabel = pwCount <= 1 ? 'Weak — add uppercase & number' : pwCount === 2 ? 'Medium — almost there' : 'Strong password';
@@ -145,11 +150,10 @@ function AuthPageInner() {
     setError(''); setInfo(''); setLoading(true);
     try {
       if (mode === 'signup') {
-        const { verifyUrl } = await apiFetch('/api/auth/register', {
+        await apiFetch('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ email, password, role: isAdmin ? 'admin' : 'viewer' }),
         });
-        try { await sendVerificationEmail(email, verifyUrl); } catch (e) { console.error('[emailjs]', e); }
         setInfo('Account created! Check your email to verify.');
       } else {
         const { token, user } = await apiFetch('/api/auth/login', {

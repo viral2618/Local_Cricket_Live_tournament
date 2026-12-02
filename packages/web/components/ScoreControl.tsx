@@ -18,6 +18,8 @@ const BALLS: Record<string, string> = {
   'W': 'bg-[var(--gc-live)] text-[var(--gc-text)]',
   'WD': 'bg-[var(--gc-ochre)] text-[var(--gc-bg)] text-xs',
   'NB': 'bg-[var(--gc-rust)] text-[var(--gc-text)] text-xs',
+  'B': 'bg-[var(--gc-raised)] text-[var(--gc-text-2)] text-xs',
+  'Lb': 'bg-[var(--gc-raised)] text-[var(--gc-text-2)] text-xs',
 };
 
 // Box Cricket: a no ball makes the next ball a free hit, and a free hit gives a one-run bonus
@@ -99,69 +101,6 @@ export function fmtClock(totalSec: number): string {
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
   return (h > 0 ? `${h}:` : '') + `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-// Highlight row shape as returned by highlight:get / highlight:list
-interface Clip { id: string; type: string; label: string; ytVideoId?: string; ytSeconds?: number; batter?: string; clipUrl?: string; created_at?: string; }
-const CLIP_TYPE_CLS: Record<string, string> = {
-  'W': 'bg-[var(--gc-live)] text-[var(--gc-text)]',
-  '6': 'bg-[var(--gc-ochre)] text-[var(--gc-text)]',
-  '4': 'bg-[var(--gc-green)] text-[var(--gc-text)]',
-  'NB': 'bg-[var(--gc-maroon-tint)] text-[var(--gc-maroon-ink)] border border-[var(--gc-maroon)]/40',
-  'WD': 'bg-[var(--gc-sunken)] text-[var(--gc-text-2)] border border-[var(--gc-border-strong)]/40',
-};
-
-// One captured clip in the editor: relabel, fix seconds, backfill video id, delete
-function ClipRow({ clip, videoId, onEdit, onRemove, onBackfill }: {
-  clip: Clip; videoId: string;
-  onEdit: (patch: { label?: string; yt_seconds?: number; yt_video_id?: string }) => void;
-  onRemove: () => void; onBackfill: () => void;
-}) {
-  const [label, setLabel] = useState(clip.label);
-  useEffect(() => { setLabel(clip.label); }, [clip.label]);
-  const [seconds, setSeconds] = useState(clip.ytSeconds ?? 0);
-  useEffect(() => { setSeconds(clip.ytSeconds ?? 0); }, [clip.ytSeconds]);
-  const typeCls = CLIP_TYPE_CLS[clip.type] || 'bg-[var(--gc-slate)] text-[var(--gc-text)]';
-  const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
-
-  return (
-  <div className="border border-[var(--gc-border)] rounded-xl p-2.5 flex flex-col gap-1.5">
-  <div className="flex items-center gap-2">
-  <span className={`w-7 h-7 rounded-full text-xs font-bold flex items-center justify-center flex-shrink-0 ${typeCls}`}>{clip.type}</span>
-  <input
-  value={label}
-  onChange={e => setLabel(e.target.value)}
-  onBlur={() => { if (label !== clip.label) onEdit({ label }); }}
-  className="flex-1 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] min-w-0"
-  />
-  <button onClick={onRemove} aria-label="Delete highlight"
-  className="w-7 h-7 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] flex items-center justify-center flex-shrink-0 transition-all">
-  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-  </button>
-  </div>
-  <div className="flex items-center gap-1.5 flex-wrap">
-  <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider w-10">{mmss(seconds)}</span>
-  <button onClick={() => { const n = Math.max(0, seconds - 5); setSeconds(n); onEdit({ yt_seconds: n }); }}
-  className="w-7 h-7 rounded-lg bg-[var(--gc-raised)] border border-[var(--gc-border)] text-[var(--gc-text-2)] text-xs font-bold hover:brightness-125">−5</button>
-  <input
-  type="number" min={0}
-  value={seconds}
-  onChange={e => setSeconds(Math.max(0, Math.floor(+e.target.value)))}
-  onBlur={() => { const n = Math.max(0, Math.floor(seconds || 0)); if (n !== clip.ytSeconds) onEdit({ yt_seconds: n }); }}
-  className="w-16 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-1.5 py-1 text-xs text-[var(--gc-text)] text-center outline-none focus:border-[var(--gc-green)]"
-  />
-  <button onClick={() => { const n = seconds + 5; setSeconds(n); onEdit({ yt_seconds: n }); }}
-  className="w-7 h-7 rounded-lg bg-[var(--gc-raised)] border border-[var(--gc-border)] text-[var(--gc-text-2)] text-xs font-bold hover:brightness-125">+5</button>
-  {!clip.ytVideoId && (
-  clip.clipUrl
-  ? <span className="text-[10px] text-[var(--gc-green-ink)]">✓ clip saved (live feed)</span>
-  : videoId
-  ? <button onClick={onBackfill} className="text-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] px-2 py-0.5 rounded-full">+ lagao video ID</button>
-  : <span className="text-[10px] text-[var(--gc-text-3)]">video ID missing — upar daalo</span>
-  )}
-  </div>
-  </div>
-  );
 }
 
 export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }: Props) {
@@ -272,26 +211,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   return () => { socket.off('highlight:summary', handler); };
   }, [socketRef.current]);
 
-  // ── Clip editor sync: DB-fresh list via highlight:get, live updates via highlight:list ──
-  const [clips, setClips] = useState<Clip[]>([]);
-  const [startWarn, setStartWarn] = useState(false);
-  useEffect(() => {
-  const socket = socketRef.current;
-  if (!socket) return;
-  const listHandler = (list: Clip[]) => setClips(Array.isArray(list) ? list : []);
-  const onConnect = () => socket.emit('highlight:get', { matchId });
-  socket.on('highlight:list', listHandler);
-  socket.on('connect', onConnect);
-  if (socket.connected) socket.emit('highlight:get', { matchId });
-  return () => {
-  socket.off('highlight:list', listHandler);
-  socket.off('connect', onConnect);
-  };
-  }, [socketRef.current, matchId]);
-
   // ── Stream epoch sync — persisted per-URL server-side (Redis) ──
   // Marking once per feed; a new match on the same feed never re-zeros it.
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
+  const [startWarn, setStartWarn] = useState(false);
   useEffect(() => {
   const socket = socketRef.current;
   if (!socket) return;
@@ -367,27 +290,47 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   });
   }
 
-  function push(updated: MatchScore) {
-  if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
-  console.error('ScoreControl push — invalid matchId:', matchId);
-  return;
-  }
-  socketRef.current?.emit('score:update', { matchId, score: updated });
+  const undoStack = useRef<MatchScore[]>([]);
+  const [undoCount, setUndoCount] = useState(0);
+
+  function push(updated: MatchScore, snapshot?: MatchScore) {
+    if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
+      console.error('ScoreControl push - invalid matchId:', matchId);
+      return;
+    }
+    if (snapshot) {
+      undoStack.current.push(structuredClone(snapshot));
+      if (undoStack.current.length > 60) undoStack.current.shift();
+      setUndoCount(undoStack.current.length);
+    }
+    socketRef.current?.emit('score:update', { matchId, score: updated });
   }
 
+  function undoLastBall() {
+    const prev = undoStack.current.pop();
+    if (!prev) return;
+    setUndoCount(undoStack.current.length);
+    setFreeHit(false);
+    setBatterPrompt(false);
+    setBowlerPrompt(false);
+    setMatchOver(false);
+    socketRef.current?.emit('score:update', { matchId, score: prev });
+  }
   function field(key: keyof MatchScore, value: any) {
   if (!score) return;
   push({ ...score, [key]: value });
   }
 
   function addBall(ball: string) {
-  if (!score || matchOver) return;
+    if (!score || matchOver) return;
+    if (bowlerPrompt) return;
 
-  // Scoring by the pure engine in lib/scoring.ts — single source of truth.
-  // Box Cricket: NB variants (foot/line/direct/net) → free hit; free hit → +1 bonus, no wicket.
-  const outcome = applyBall(score, ball, { box: isBoxCricket, freeHit });
+    const prev = structuredClone(score);
+    // Scoring by the pure engine in lib/scoring.ts — single source of truth.
+    // Box Cricket: NB variants (foot/line/direct/net) → free hit; free hit → +1 bonus, no wicket.
+    const outcome = applyBall(score, ball, { box: isBoxCricket, freeHit });
 
-  push(outcome.updated);
+    push(outcome.updated, prev);
 
   // A no ball makes the next ball a free hit (Box Cricket); engine bata deta hai
   setFreeHit(outcome.freeHitNext);
@@ -601,7 +544,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   {tossWinner && (
   <>
   <div className="flex flex-col gap-1">
-  <span className="text-[var(--gc-text-2)] text-sm">{tossWinner} ne choose kiya:</span>
+  <span className="text-[var(--gc-text-2)] text-sm">{tossWinner} chose:</span>
   </div>
   <div className="grid grid-cols-1 xs:grid-cols-2 gap-3">
   {['Batting', 'Bowling'].map(choice => (
@@ -658,7 +601,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4">
   <div className="flex flex-col gap-1">
   <span className="gc-h3 text-[var(--gc-text)]">Playing XI</span>
-  <span className="text-[var(--gc-text-3)] text-xs">Add as many players as you like. 4v4, 5v5, 6v6 and 11v11 all work. Separate with commas alag karo.</span>
+  <span className="text-[var(--gc-text-3)] text-xs">Add as many players as you like. 4v4, 5v5, 6v6 and 11v11 all work. Separate with commas </span>
   </div>
   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
   <div className="flex flex-col gap-1.5">
@@ -729,59 +672,36 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   return (
   <div className="flex flex-col gap-4">
 
-  {/* New Batter Modal — striker out hone pe */}
+  {/* New batter - inline */}
   {batterPrompt && score && (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80  p-4">
-  <div className="bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4 w-full max-w-sm shadow-2xl">
-  <div className="flex flex-col gap-1">
-  <span className="gc-h3 text-[var(--gc-text)]">🏏 Wicket!</span>
-  <span className="text-[var(--gc-text-2)] text-sm">Naya batsman kaun aayega?</span>
-  </div>
-  {/* Show squad list if available */}
-  {battingSquad.length > 0 ? (
-  <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
-  {battingSquad
-  .filter(p => !dismissedBatters.includes(p) && p !== score.batter2Name)
-  .map((player, i) => (
-  <button key={`batter-${i}-${player}`}
-  onClick={() => {
-  push({ ...score, batter1Name: player, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
-  setBatterPrompt(false);
-  }}
-  className="text-left px-4 py-2.5 rounded-xl bg-[var(--gc-glass-field)] hover:bg-[var(--gc-green-tint)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-green)] text-[var(--gc-text)] text-sm font-medium transition-all">
-  {player}
-  </button>
-  ))}
-  </div>
-  ) : (
-  <input
-  autoFocus
-  value={newBatterName}
-  onChange={e => setNewBatterName(e.target.value)}
-  onKeyDown={e => {
-  if (e.key === 'Enter' && newBatterName.trim()) {
-  push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
-  setNewBatterName(''); setBatterPrompt(false);
-  }
-  }}
-  placeholder="New batter name"
-  className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-4 py-2.5 text-[var(--gc-text)] text-sm outline-none focus:border-[var(--gc-live)] placeholder-[var(--gc-text-3)]"
-  />
-  )}
-  {battingSquad.length === 0 && (
-  <button
-  onClick={() => {
-  if (!newBatterName.trim()) return;
-  push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 });
-  setNewBatterName(''); setBatterPrompt(false);
-  }}
-  disabled={!newBatterName.trim()}
-  className="bg-[var(--gc-live)] hover:brightness-110 disabled:opacity-40 text-[var(--gc-text)] font-semibold py-2.5 rounded-xl text-sm transition-colors">
-  Confirm
-  </button>
-  )}
-  <button onClick={() => setBatterPrompt(false)} className="text-[var(--gc-text-3)] text-xs text-center hover:text-[var(--gc-text-2)]">Cancel</button>
-  </div>
+  <div className="bg-[var(--gc-surface)] border border-[var(--gc-live)]/40 rounded-2xl p-4 flex flex-col gap-3">
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[.08em] text-[var(--gc-live-ink)]">Wicket</p>
+        <p className="text-[var(--gc-text)] font-semibold text-sm">Next batter</p>
+      </div>
+      <button type="button" onClick={() => { setBatterPrompt(false); setNewBatterName(''); }} className="text-xs text-[var(--gc-text-3)] hover:text-[var(--gc-text)] px-2 py-1 rounded-lg">Cancel</button>
+    </div>
+    {battingSquad.length > 0 && (
+      <div className="flex flex-wrap gap-2">
+        {battingSquad.filter(p => !dismissedBatters.includes(p) && p !== score.batter2Name).map((player, i) => (
+          <button key={`batter-${i}-${player}`} type="button"
+            onClick={() => { push({ ...score, batter1Name: player, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setBatterPrompt(false); setNewBatterName(''); }}
+            className="px-3 py-2 rounded-xl bg-[var(--gc-raised)] hover:bg-[var(--gc-green-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-green)] text-[var(--gc-text)] text-sm font-medium transition-all">
+            {player}
+          </button>
+        ))}
+      </div>
+    )}
+    <div className="flex gap-2">
+      <input value={newBatterName} onChange={e => setNewBatterName(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && newBatterName.trim()) { push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setNewBatterName(''); setBatterPrompt(false); } }}
+        placeholder="Or type batter name"
+        className="flex-1 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-[var(--gc-text)] text-sm outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)]" />
+      <button type="button" disabled={!newBatterName.trim()}
+        onClick={() => { if (!newBatterName.trim()) return; push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setNewBatterName(''); setBatterPrompt(false); }}
+        className="px-4 py-2 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] disabled:opacity-40 text-[var(--gc-text)] text-sm font-semibold">Set</button>
+    </div>
   </div>
   )}
 
@@ -808,64 +728,36 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </div>
   )}
 
-  {/* Bowler Change Modal — over complete hone pe */}
+  {/* Bowler change - inline */}
   {bowlerPrompt && score && (
-  <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80  p-4">
-  <div className="bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4 w-full max-w-sm shadow-2xl">
-  <div className="flex flex-col gap-1">
-  <span className="gc-h3 text-[var(--gc-text)]">Over Complete!</span>
-  <span className="text-[var(--gc-text-2)] text-sm">Who is the new bowler?</span>
-  </div>
-  {/* Show bowling squad if available */}
-  {bowlingSquad.length > 0 ? (
-  <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
-  {bowlingSquad
-  .filter(p => p !== score.bowlerName)
-  .map((player, i) => (
-  <button key={`bowler-${i}-${player}`}
-  onClick={() => {
-  push({ ...score, bowlerName: player, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
-  setBowlerPrompt(false);
-  }}
-  className="text-left px-4 py-2.5 rounded-xl bg-[var(--gc-glass-field)] hover:bg-[var(--gc-slate-tint)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-slate)] text-[var(--gc-text)] text-sm font-medium transition-all">
-  {player}
-  </button>
-  ))}
-  </div>
-  ) : (
-  <input
-  autoFocus
-  value={newBowlerName}
-  onChange={e => setNewBowlerName(e.target.value)}
-  onKeyDown={e => {
-  if (e.key === 'Enter' && newBowlerName.trim()) {
-  push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
-  setNewBowlerName(''); setBowlerPrompt(false);
-  }
-  }}
-  placeholder="Bowler name"
-  className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-4 py-2.5 text-[var(--gc-text)] text-sm outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)]"
-  />
-  )}
-  <div className="flex gap-2">
-  {bowlingSquad.length === 0 && (
-  <button
-  onClick={() => {
-  if (!newBowlerName.trim()) return;
-  push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 });
-  setNewBowlerName(''); setBowlerPrompt(false);
-  }}
-  disabled={!newBowlerName.trim()}
-  className="flex-1 bg-[var(--gc-green)] hover:brightness-110 disabled:opacity-40 text-[var(--gc-text)] font-semibold py-2.5 rounded-xl text-sm transition-colors">
-  Confirm
-  </button>
-  )}
-  <button onClick={() => setBowlerPrompt(false)}
-  className="flex-1 px-4 py-2.5 rounded-xl bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-sm transition-colors">
-  Skip
-  </button>
-  </div>
-  </div>
+  <div className="bg-[var(--gc-surface)] border border-[var(--gc-brand)]/40 rounded-2xl p-4 flex flex-col gap-3">
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[.08em] text-[var(--gc-text-3)]">Over complete</p>
+        <p className="text-[var(--gc-text)] font-semibold text-sm">Next bowler</p>
+      </div>
+      <button type="button" onClick={() => { setBowlerPrompt(false); setNewBowlerName(''); }} className="text-xs text-[var(--gc-text-3)] hover:text-[var(--gc-text)] px-2 py-1 rounded-lg">Skip</button>
+    </div>
+    {bowlingSquad.length > 0 && (
+      <div className="flex flex-wrap gap-2">
+        {bowlingSquad.filter(p => p !== score.bowlerName).map((player, i) => (
+          <button key={`bowler-${i}-${player}`} type="button"
+            onClick={() => { push({ ...score, bowlerName: player, bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 }); setBowlerPrompt(false); setNewBowlerName(''); }}
+            className="px-3 py-2 rounded-xl bg-[var(--gc-raised)] hover:bg-[var(--gc-slate-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-slate)] text-[var(--gc-text)] text-sm font-medium transition-all">
+            {player}
+          </button>
+        ))}
+      </div>
+    )}
+    <div className="flex gap-2">
+      <input value={newBowlerName} onChange={e => setNewBowlerName(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && newBowlerName.trim()) { push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 }); setNewBowlerName(''); setBowlerPrompt(false); } }}
+        placeholder="Or type bowler name"
+        className="flex-1 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-[var(--gc-text)] text-sm outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)]" />
+      <button type="button" disabled={!newBowlerName.trim()}
+        onClick={() => { if (!newBowlerName.trim()) return; push({ ...score, bowlerName: newBowlerName.trim(), bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0 }); setNewBowlerName(''); setBowlerPrompt(false); }}
+        className="px-4 py-2 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] disabled:opacity-40 text-[var(--gc-text)] text-sm font-semibold">Set</button>
+    </div>
   </div>
   )}
 
@@ -983,27 +875,6 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </div>
   </div>
 
-  {/* Captured clip list — edit seconds / backfill video id / delete wrong captures */}
-  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-2.5">
-  <div className="flex items-center justify-between">
-  <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Captured Clips ({clips.length})</p>
-  <p className="text-[var(--gc-text-3)] text-[10px]">seconds fix karo ya galat clip delete</p>
-  </div>
-  {clips.length === 0 ? (
-  <p className="text-[var(--gc-text-3)] text-xs">Abhi koi clip nahi. 4/6/W dabate hi yahan dikhega.</p>
-  ) : (
-  <div className="flex flex-col gap-2">
-  {clips.map(c => (
-  <ClipRow key={c.id} clip={c}
-  videoId={parseYtVideoId(ytVideoId)}
-  onEdit={patch => socketRef.current?.emit('highlight:edit', { matchId, id: c.id, patch })}
-  onRemove={() => socketRef.current?.emit('highlight:remove', { matchId, id: c.id })}
-  onBackfill={() => socketRef.current?.emit('highlight:edit', { matchId, id: c.id, patch: { yt_video_id: parseYtVideoId(ytVideoId) } })}
-  />
-  ))}
-  </div>
-  )}
-  </div>
 
   {/* Live Preview */}
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl px-4 py-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:justify-between">
@@ -1023,31 +894,43 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </div>
 
   {/* Ball Buttons */}
-  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-2">
-  <div className="flex items-center justify-between">
-  <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Ball Result</p>
-  {isBoxCricket && freeHit && (
-  <span className="text-xs bg-[var(--gc-plum-tint)] border border-[var(--gc-plum)] text-[var(--gc-plum-ink)] px-2 py-0.5 rounded-full font-bold animate-pulse">
-  ⚡ FREE HIT — runs +1 bonus, no wicket
-  </span>
-  )}
-  {isBoxCricket && !freeHit && (
-  <span className="text-xs text-[var(--gc-text-3)]">Box Cricket Mode</span>
-  )}
-  </div>
+  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
+    <div className="flex items-center justify-between gap-3 flex-wrap">
+      <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Ball Result</p>
+      {isBoxCricket && freeHit && (
+        <span className="text-xs bg-[var(--gc-plum-tint)] border border-[var(--gc-plum)] text-[var(--gc-plum-ink)] px-2 py-0.5 rounded-full font-bold animate-pulse">
+          FREE HIT - runs +1 bonus, no wicket
+        </span>
+      )}
+      {isBoxCricket && !freeHit && <span className="text-xs text-[var(--gc-text-3)]">Box Cricket Mode</span>}
+    </div>
 
-  {/* Normal balls */}
-  {!isBoxCricket && (
-  <div className="grid grid-cols-5 sm:grid-cols-9 gap-2">
-  {Object.entries(BALLS).map(([ball, cls]) => (
-  <button key={ball} onClick={() => addBall(ball)}
-  disabled={matchOver}
-  className={`h-12 rounded-xl font-bold text-base transition-all active:scale-95 hover:brightness-125 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}>
-  {ball}
-  </button>
-  ))}
-  </div>
-  )}
+    {bowlerPrompt && (
+      <div className="text-sm rounded-xl border border-dashed border-[var(--gc-brand)]/40 bg-[var(--gc-brand-tint)] px-3 py-2 text-[var(--gc-text-2)]">
+        Over complete. Pick the next bowler first.
+      </div>
+    )}
+
+    {!isBoxCricket && (
+      <div className="grid grid-cols-4 gap-2">
+        {['0','1','2','3','4','6'].map((ball) => (
+          <button key={ball} onClick={() => addBall(ball)} disabled={matchOver}
+            className={`h-[68px] rounded-2xl font-bold text-2xl transition-all active:scale-95 hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed ${BALLS[ball] || ''} ${ball === '4' ? 'border border-[var(--gc-slate)]' : ''} ${ball === '6' ? 'border border-[var(--gc-green)]' : ''}`}>
+            {ball}
+          </button>
+        ))}
+        <button onClick={() => addBall('W')} disabled={matchOver}
+          className="h-[68px] rounded-2xl font-bold text-xl col-span-2 bg-[var(--gc-live)] text-white transition-all active:scale-95 hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed">
+          Wicket
+        </button>
+        {['WD','NB','B','Lb'].map((ball) => (
+          <button key={ball} onClick={() => addBall(ball)} disabled={matchOver}
+            className="h-12 rounded-xl font-semibold text-sm bg-[var(--gc-raised)] border border-[var(--gc-border)] text-[var(--gc-text-2)] transition-all active:scale-95 hover:border-[var(--gc-brand)] hover:text-[var(--gc-text)] disabled:opacity-30 disabled:cursor-not-allowed">
+            {ball === 'WD' ? 'Wide' : ball === 'NB' ? 'No ball' : ball === 'B' ? 'Bye' : 'Leg bye'}
+          </button>
+        ))}
+      </div>
+    )}
 
   {/* Box Cricket balls */}
   {isBoxCricket && !freeHit && (
@@ -1086,9 +969,22 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </button>
   ))}
   </div>
-  <p className="text-[var(--gc-text-3)] text-xs text-center">Free hit pe 6 dabao = 7 runs, 1 dabao = 2 runs</p>
+  <p className="text-[var(--gc-text-3)] text-xs text-center">Free hit: 6 = 7 runs, 1 = 2 runs</p>
   </div>
   )}
+    <div className="flex flex-wrap gap-2 pt-1">
+      <button onClick={undoLastBall} disabled={undoCount === 0}
+        className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] disabled:opacity-30 disabled:cursor-not-allowed">
+        Undo last ball
+      </button>
+      <button onClick={() => { if (!score) return; push({ ...score, batter1Name: score.batter2Name, batter1Runs: score.batter2Runs, batter1Balls: score.batter2Balls, batter1Fours: score.batter2Fours, batter1Sixes: score.batter2Sixes, batter2Name: score.batter1Name, batter2Runs: score.batter1Runs, batter2Balls: score.batter1Balls, batter2Fours: score.batter1Fours, batter2Sixes: score.batter1Sixes }, structuredClone(score)); }}
+        className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">
+        Swap strike
+      </button>
+      <button onClick={() => { setBowlerPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">End over</button>
+      <button onClick={() => { setNewBatterName(''); setBatterPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">Change batter</button>
+      <button onClick={() => { setNewBowlerName(''); setBowlerPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">Change bowler</button>
+    </div>
   </div>
 
   {/* All Fields */}

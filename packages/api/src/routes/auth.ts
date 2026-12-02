@@ -6,6 +6,8 @@ import { z } from 'zod';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
+import { sendEmail } from '../services/email';
+import { webBaseUrl } from '../services/webUrl';
 
 const router = Router();
 
@@ -44,6 +46,40 @@ function signToken(payload: object) {
   });
 }
 
+function verificationEmailHtml(verifyUrl: string): string {
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:0;background:#efece2;font-family:Arial,Helvetica,sans-serif;color:#1a2140;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#efece2;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid rgba(26,33,64,0.12);border-radius:16px;padding:32px;">
+        <tr><td style="font-size:20px;font-weight:700;letter-spacing:-0.02em;padding-bottom:24px;">Gullycast</td></tr>
+        <tr><td style="font-size:16px;line-height:1.6;padding-bottom:16px;">Confirm your email address to finish setting up your account.</td></tr>
+        <tr><td style="padding-bottom:24px;">
+          <a href="${verifyUrl}" style="display:inline-block;background:#2f9e63;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">Verify email</a>
+        </td></tr>
+        <tr><td style="font-size:13px;line-height:1.6;color:#6b7390;padding-bottom:8px;">This link is valid for 24 hours. If you did not create a Gullycast account, you can ignore this email.</td></tr>
+        <tr><td style="font-size:12px;line-height:1.6;color:#a9acc4;word-break:break-all;">${verifyUrl}</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+async function sendVerificationEmail(to: string, verifyUrl: string) {
+  const result = await sendEmail({
+    to,
+    subject: 'Verify your Gullycast email',
+    html: verificationEmailHtml(verifyUrl),
+    text: `Confirm your email address for Gullycast: ${verifyUrl}\n\nThis link is valid for 24 hours. If you did not create an account, you can ignore this email.`,
+  });
+  if (!result.ok) {
+    console.warn(`[Email] verification email to ${to} failed:`, result.error);
+  }
+  return result;
+}
+
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
   const parsed = authSchema.safeParse(req.body);
@@ -67,12 +103,14 @@ router.post('/register', async (req, res) => {
 
   if (error) return res.status(400).json({ error: error.message });
 
-  const verifyUrl = `${process.env.WEB_URL}/verify-email?token=${verification_token}`;
+  const verifyUrl = `${webBaseUrl(req)}/verify-email?token=${verification_token}`;
+  const emailResult = await sendVerificationEmail(email, verifyUrl);
 
   res.status(201).json({
     message: 'Registration successful. Please verify your email.',
     user: data,
     verifyUrl,
+    emailSent: emailResult.ok,
   });
 });
 
@@ -162,9 +200,14 @@ router.post('/resend-verification', async (req, res) => {
     .update({ verification_token, verification_expires })
     .eq('id', user.id);
 
-  const verifyUrl = `${process.env.WEB_URL}/verify-email?token=${verification_token}`;
+  const verifyUrl = `${webBaseUrl(req)}/verify-email?token=${verification_token}`;
+  const emailResult = await sendVerificationEmail(email, verifyUrl);
 
-  res.json({ message: 'If that email exists and is unverified, a new link has been sent.', verifyUrl });
+  res.json({
+    message: 'If that email exists and is unverified, a new link has been sent.',
+    verifyUrl,
+    emailSent: emailResult.ok,
+  });
 });
 
 // POST /api/auth/oauth/google  — exchange Supabase OAuth session

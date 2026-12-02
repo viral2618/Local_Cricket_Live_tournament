@@ -54,9 +54,6 @@ export async function checkLiveMatchStreams() {
 
   for (const s of streams) {
     if (!s.hls_url) continue;
-    // WebRTC rows use the literal "webrtc" placeholder, not a probeable URL.
-    // Probing it would mark the camera offline and deactivate it.
-    if (s.hls_url.trim().toLowerCase() === 'webrtc') continue;
     const { ok } = await probeStreamUrl(s.hls_url);
     const fails = ok ? 0 : (s.health_fails || 0) + 1;
     const state = ok ? 'ok' : fails >= MAX_FAILS_BEFORE_OFFLINE ? 'offline' : 'down';

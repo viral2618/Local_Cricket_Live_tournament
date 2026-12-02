@@ -1,139 +1,155 @@
-'use client';
-import { useRouter } from 'next/navigation';
-import { Wordmark } from '@/components/Icon';
+﻿'use client';
+
+import type { ReactNode } from 'react';
+import Link from 'next/link';
 
 type Tab = 'matches' | 'streams' | 'score' | 'setup' | 'advertise';
 
-const TABS: { key: Tab; label: string; icon: React.ReactNode }[] = [
+export const TABS: { key: Tab; label: string; hint: string; icon: ReactNode }[] = [
   {
-  key: 'matches', label: 'Matches',
-  icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M8 12l2 2 4-4"/></svg>,
+    key: 'matches', label: 'Matches', hint: 'Create & manage matches',
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>,
   },
   {
-  key: 'streams', label: 'Streams',
-  icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>,
+    key: 'streams', label: 'Streams', hint: 'YouTube / HLS camera URLs',
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>,
   },
   {
-  key: 'score', label: 'Score',
-  icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
+    key: 'score', label: 'Score', hint: 'Ball-by-ball scorer console',
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M3 3v18h18"/><path d="M7 16l4-4 4 4 5-6"/></svg>,
   },
   {
-  key: 'setup', label: 'Setup',
-  icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 4.93a10 10 0 0 0 0 14.14"/></svg>,
+    key: 'setup', label: 'Setup', hint: 'Go-live guide',
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .3 1.7 1.7 0 0 0-.82 1.46V21a2 2 0 0 1-4 0v-.09a1.7 1.7 0 0 0-.67-1.31 1.7 1.7 0 0 0-1-.3 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.3-1 1.7 1.7 0 0 0-1.46-.82H2.75a2 2 0 0 1 0-4h.09a1.7 1.7 0 0 0 1.31-.67 1.7 1.7 0 0 0 .3-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.3 1.7 1.7 0 0 0 .82-1.46V2.75a2 2 0 0 1 4 0v.09a1.7 1.7 0 0 0 .67 1.31 1.7 1.7 0 0 0 1 .3 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.14.31.22.65.22 1s-.08.69-.22 1z"/></svg>,
   },
   {
-  key: 'advertise', label: 'Ads',
-  icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-4 0v2"/></svg>,
+    key: 'advertise', label: 'Ads', hint: 'Sponsors & ad breaks',
+    icon: <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/></svg>,
   },
 ];
 
-interface NavProps { email: string; onHelp?: () => void; }
-export function AdminNavbar({ email, onHelp }: NavProps) {
-  const router = useRouter();
+export const PAGE_LINKS: { href: string; label: string }[] = [
+  { href: '/admin/teams', label: 'Teams & Players' },
+  { href: '/admin/scorers', label: 'Scorers & Roles' },
+  { href: '/admin/tournaments', label: 'Tournaments' },
+  { href: '/admin/notifications', label: 'Push Notifications' },
+  { href: '/admin/turfs', label: 'Turfs & Bookings' },
+  { href: '/admin/highlights', label: 'Highlights Library' },
+  { href: '/admin/reports', label: 'Reports & Numbers' },
+  { href: '/admin/moderation', label: 'Moderation' },
+  { href: '/admin/settings', label: 'Settings & Audit Log' },
+];
+
+export const inputCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3.5 py-2.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-ochre)]/60 focus:ring-2 focus:ring-[var(--gc-ochre)]/15 transition-all min-w-0";
+export const selectCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3.5 py-2.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]/60 transition-all min-w-0";
+export const btnPrimary = "flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed";
+export const btnGhost = "flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-sm transition-all hover:bg-[var(--gc-glass-lens)] hover:text-[var(--gc-text-2)]";
+
+interface SidebarProps { active: Tab; onChange: (t: Tab) => void; email: string; onHelp: () => void; liveCount: number; onHome: () => void; }
+export function AdminSidebar({ active, onChange, email, onHelp, liveCount, onHome }: SidebarProps) {
   return (
-  <nav className="gc-glass sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 border-b border-[var(--gc-glass-line)] flex-shrink-0">
-  <div className="flex items-center gap-3 min-w-0">
-  <button onClick={() => router.push('/home')}
-  className="w-8 h-8 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] flex items-center justify-center transition-all text-[var(--gc-text-3)] hover:text-[var(--gc-text)] flex-shrink-0">
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="m15 18-6-6 6-6"/></svg>
-  </button>
-  <div className="flex items-center gap-2.5">
-  {/* the admin wordmark carries its own tape "Admin" pill — no extra badge needed */}
-  <Wordmark admin height={30} priority className="flex-shrink-0" />
-  </div>
-  </div>
-  <div className="flex items-center gap-2">
-  {onHelp && (
-  <button
-  onClick={onHelp}
-  title="Admin Guide — match kaise broadcast karein"
-  aria-label="Open admin guide"
-  className="w-8 h-8 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] flex items-center justify-center transition-all text-[var(--gc-text-3)] hover:text-[var(--gc-ochre-ink)] flex-shrink-0 font-black text-sm"
-  >
-  ?
-  </button>
-  )}
-  <div className="hidden sm:flex items-center gap-2 bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)] rounded-xl px-2.5 py-1.5">
-  <div className="w-5 h-5 rounded-md bg-[var(--gc-ochre)] flex items-center justify-center text-[10px] font-black text-[var(--gc-bg)] flex-shrink-0">
-  {email[0]?.toUpperCase()}
-  </div>
-  <span className="text-[var(--gc-text-2)] text-xs truncate max-w-[120px]">{email.split('@')[0]}</span>
-  </div>
-  </div>
-  </nav>
+    <aside className="hidden lg:flex lg:flex-col lg:w-[252px] shrink-0 sticky top-0 h-screen border-r border-[var(--gc-border)] bg-[color-mix(in_oklab,var(--gc-bg)_92%,var(--gc-surface))]">
+      <div className="px-5 py-5 border-b border-[var(--gc-border)]">
+        <button onClick={onHome} className="flex items-center gap-3 text-left group">
+          <span className="w-9 h-9 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/25 grid place-items-center text-[var(--gc-ochre-ink)] font-black">G</span>
+          <div>
+            <div className="flex items-center gap-2"><span className="font-anton text-[20px] leading-none tracking-[0.01em] text-[var(--gc-text)]">gullycast</span><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--gc-ochre)] text-[var(--gc-bg)]">admin</span></div>
+            <p className="text-[11px] text-[var(--gc-text-3)] mt-0.5">Organiser desk</p>
+          </div>
+        </button>
+      </div>
+      <nav className="p-3 flex-1 overflow-y-auto flex flex-col gap-1" aria-label="Admin sections">
+        {TABS.map(t => {
+          const on = active === t.key;
+          return (
+            <button key={t.key} onClick={() => onChange(t.key)}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all border ${on ? 'bg-[var(--gc-raised)] border-[var(--gc-border-strong)] text-[var(--gc-text)]' : 'border-transparent text-[var(--gc-text-2)] hover:bg-[var(--gc-glass-field)] hover:text-[var(--gc-text)]'}`}>
+              <span className={`${on ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-text-3)]'}`}>{t.icon}</span>
+              <span className="min-w-0 flex-1"><span className="block text-[13.5px] font-semibold leading-tight">{t.label}</span><span className="block text-[11px] text-[var(--gc-text-3)]">{t.hint}</span></span>
+              {t.key === 'matches' && liveCount > 0 && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border border-[var(--gc-live)]/20">{liveCount} live</span>}
+              {on && <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)]" aria-hidden="true" />}
+            </button>
+          );
+        })}
+        <div className="mt-3 mb-1 px-3 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--gc-text-3)]">Organiser pages</div>
+        {PAGE_LINKS.map(p => (
+          <Link key={p.href} href={p.href}
+            className="w-full flex items-center gap-3 px-3 py-2 rounded-xl text-left transition-all border border-transparent text-[var(--gc-text-2)] hover:bg-[var(--gc-glass-field)] hover:text-[var(--gc-text)]">
+            <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)]/60 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 text-[13px] font-medium leading-tight truncate">{p.label}</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--gc-text-3)] shrink-0"><path d="m9 18 6-6-6-6"/></svg>
+          </Link>
+        ))}
+      </nav>
+      <div className="mt-auto p-4 border-t border-[var(--gc-border)] flex flex-col gap-3">
+        <button onClick={onHelp} className="w-full text-left px-3 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] transition-colors">
+          <div className="text-[13px] font-semibold text-[var(--gc-text)]">Admin guide</div>
+          <div className="text-[11px] text-[var(--gc-text-3)]">Broadcast flow, tips</div>
+        </button>
+        <div className="px-1">
+          <div className="text-[12px] text-[var(--gc-text-3)]">Signed in as</div>
+          <div className="text-[13px] font-medium text-[var(--gc-text)] truncate" title={email}>{email}</div>
+        </div>
+      </div>
+    </aside>
   );
 }
 
-interface TabsProps { active: Tab; onChange: (t: Tab) => void; }
-export function AdminTabs({ active, onChange }: TabsProps) {
+export function AdminMobileNav({ active, onChange, onHelp }: { active: Tab; onChange: (t: Tab) => void; onHelp: () => void }) {
   return (
-  <div className="sticky top-14 z-30 -mx-4 sm:-mx-5 px-4 sm:px-5 py-2.5 gc-glass border-b border-[var(--gc-border)]">
-  <div className="flex gap-1.5 overflow-x-auto no-scrollbar">
-  {TABS.map(({ key, label, icon }) => (
-  <button key={key} onClick={() => onChange(key)}
-  className={`flex items-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-full text-xs font-bold whitespace-nowrap flex-shrink-0 transition-all duration-200 border ${
-  active === key
-  ? 'bg-[var(--gc-ochre)] border-transparent text-[var(--gc-bg)]'
-  : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)]/50'
-  }`}>
-  {icon}
-  <span>{label}</span>
-  </button>
-  ))}
-  </div>
-  </div>
+    <div className="lg:hidden sticky top-0 z-30 bg-[color-mix(in_oklab,var(--gc-bg)_90%,transparent)] backdrop-blur-xl border-b border-[var(--gc-border)]">
+      <div className="px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2"><span className="font-anton text-[22px] leading-none text-[var(--gc-text)]">gullycast</span><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--gc-ochre)] text-[var(--gc-bg)]">admin</span></div>
+        <button onClick={onHelp} className="w-9 h-9 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] font-bold">?</button>
+      </div>
+      <div className="px-3 pb-3 flex gap-1.5 overflow-x-auto no-scrollbar">
+        {TABS.map(t => {
+          const on = active === t.key;
+          return <button key={t.key} onClick={() => onChange(t.key)} className={`shrink-0 px-3 py-2 rounded-full text-xs font-semibold border transition-all ${on ? 'bg-[var(--gc-ochre)] text-[var(--gc-bg)] border-transparent' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'}`}>{t.label}</button>;
+        })}
+      </div>
+      <div className="px-3 pb-3 -mt-1.5 flex gap-1.5 overflow-x-auto no-scrollbar">
+        {PAGE_LINKS.map(p => (
+          <Link key={p.href} href={p.href} className="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors">{p.label}</Link>
+        ))}
+      </div>
+    </div>
   );
+}
+
+export function AdminNavbar({ email, onHelp }: { email: string; onHelp?: () => void }) {
+  return <div className="hidden" data-email={email} data-help={!!onHelp} />;
+}
+export function AdminTabs({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
+  return <AdminMobileNav active={active} onChange={onChange} onHelp={() => {}} />;
 }
 
 interface AlertsProps { msg: string; err: string; onClearMsg: () => void; onClearErr: () => void; }
 export function AdminAlerts({ msg, err, onClearMsg, onClearErr }: AlertsProps) {
+  if (!msg && !err) return null;
   return (
-  <>
-  {msg && (
-  <div className="flex flex-wrap items-start justify-between gap-2 bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 rounded-xl px-4 py-3 animate-scale-in max-w-full">
-  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-  <svg className="mt-1 flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-green-ink)" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-  {/* long invite URLs / JWTs yahan aate hain — break-all zaroori hai warna mobile UI faat jaata hai */}
-  <span className="text-[var(--gc-green-ink)] text-sm break-all min-w-0">{msg}</span>
-  </div>
-  <button onClick={onClearMsg} className="text-[var(--gc-text-3)] hover:text-[var(--gc-green-ink)] transition-colors ml-auto flex-shrink-0">
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-  </button>
-  </div>
-  )}
-  {err && (
-  <div className="flex flex-wrap items-start justify-between gap-2 bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/25 rounded-xl px-4 py-3 animate-scale-in max-w-full">
-  <div className="flex items-start gap-2.5 min-w-0 flex-1">
-  <svg className="mt-1 flex-shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-maroon-ink)" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-  <span className="text-[var(--gc-maroon-ink)] text-sm break-all min-w-0">{err}</span>
-  </div>
-  <button onClick={onClearErr} className="text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] transition-colors ml-auto flex-shrink-0">
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-  </button>
-  </div>
-  )}
-  </>
+    <div className="flex flex-col gap-2">
+      {msg && <div className="flex items-start justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--gc-green)]/25 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] text-sm"><span className="break-all min-w-0">{msg}</span><button onClick={onClearMsg} className="shrink-0 opacity-70 hover:opacity-100">×</button></div>}
+      {err && <div className="flex items-start justify-between gap-3 px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm"><span className="break-all min-w-0">{err}</span><button onClick={onClearErr} className="shrink-0 opacity-70 hover:opacity-100">×</button></div>}
+    </div>
   );
 }
 
-// Shared input style
-export const inputCls = "w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 sm:px-4 py-2.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] transition-all min-w-0";
-export const selectCls = "w-full sm:w-auto bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] transition-all min-w-0";
-
-// Section card wrapper
-export function AdminCard({ title, action, delay, children }: { title?: string; action?: React.ReactNode; delay?: number; children: React.ReactNode }) {
+export function AdminCard({ title, action, delay, children, className = '' }: { title?: string; action?: ReactNode; delay?: number; children: ReactNode; className?: string }) {
   return (
-  <div
-  className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] hover:border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-4 transition-colors max-w-full"
-  style={{ animationDelay: `${delay ?? 0}ms`, animationFillMode: 'forwards' }}
-  >
-  {(title || action) && (
-  <div className="flex items-center justify-between gap-3">
-  {title && <h2 className="text-[var(--gc-text)] gc-h3">{title}</h2>}
-  {action}
-  </div>
-  )}
-  {children}
-  </div>
+    <section className={`bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-4 ${className}`} style={delay ? { animationDelay: `${delay}ms` } : undefined}>
+      {(title || action) && <div className="flex items-center justify-between gap-3 flex-wrap"><div>{title && <h2 className="text-[15px] font-semibold text-[var(--gc-text)] tracking-[-0.01em]">{title}</h2>}</div>{action}</div>}
+      {children}
+    </section>
   );
+}
+
+export function statusBadge(status: string) {
+  const style: Record<string, string> = {
+    live: 'border-[var(--gc-live)]/30 text-[var(--gc-live-ink)] bg-[var(--gc-live-tint)]',
+    upcoming: 'border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] bg-[var(--gc-ochre-tint)]',
+    completed: 'border-[var(--gc-border)] text-[var(--gc-text-2)] bg-[var(--gc-glass-field)]',
+  };
+  const label = { live: 'Live', upcoming: 'Upcoming', completed: 'Completed' }[status] || status;
+  return <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${style[status] || style.upcoming}`}>{label}</span>;
 }

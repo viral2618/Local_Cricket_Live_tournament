@@ -114,8 +114,7 @@ export default function AdminGuide() {
 
           <p className="text-[11.5px] text-[var(--gc-text-3)] px-2 pt-1 leading-relaxed">
             Tip: AI Commentary Score tab ke andar on/off hota hai, ad breaks Advertise tab se chalte hain, aur
-            Setup tab pe sirf 2 tareeka hain — <b>WebRTC</b> (apna mobile camera Go Live) ya <b>YouTube URL</b>
-            paste. Iss guide ko wapas
+            Setup tab pe <b>YouTube/HLS stream URL</b> add karo. Iss guide ko wapas
             kholne ke liye navbar ke <span className="text-[var(--gc-ochre-ink)] font-bold">?</span> button use karo.
           </p>
         </div>

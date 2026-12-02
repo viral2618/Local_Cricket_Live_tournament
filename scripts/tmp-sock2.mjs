@@ -1,0 +1,12 @@
+﻿import { io } from 'socket.io-client';
+import jwt from 'jsonwebtoken';
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
+dotenv.config({path:path.resolve('packages/api/.env')});
+const API='http://localhost:4000';
+const token=jwt.sign({id:'00000000-0000-0000-0000-000000000001',email:'audit@admin.com',role:'admin'}, process.env.JWT_SECRET, {algorithm:'HS256',issuer:'cricket-live',audience:'cricket-live-client'});
+const s=io(API,{transports:['websocket'],auth:{token}});
+s.on('connect',()=>{ console.log('c'); s.emit('join:match','00000000-0000-0000-0000-000000000000'); setTimeout(()=>process.exit(0),1200); });
+s.on('score',(p)=>console.log('score',p?.runs));
+s.on('connect_error',e=>{console.error(e.message); process.exit(1);});

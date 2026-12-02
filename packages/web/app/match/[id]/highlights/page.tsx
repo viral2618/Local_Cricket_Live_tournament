@@ -18,7 +18,6 @@ interface Highlight {
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
-  clipUrl?: string;
   created_at: string;
 }
 

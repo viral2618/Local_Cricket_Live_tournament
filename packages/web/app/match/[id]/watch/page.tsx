@@ -111,7 +111,7 @@ export default function WatchPage() {
     const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
     const socket = appSocket(API);
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    // Realtime stream/camera changes (add, activate, delete, WebRTC live) —
+    // Realtime stream/camera changes (add, activate, delete) —
     // debounce so a burst of events still means one fetch.
     const queueRefresh = () => {
       if (refreshTimer) return;
@@ -127,9 +127,6 @@ export default function WatchPage() {
     });
     socket.on('streams:update', ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
-    });
-    socket.on('webrtc:publisher', ({ matchId }: { matchId?: string }) => {
-      if (matchId === id) queueRefresh();
     });
     socket.on('stream:reload', () => setStreamReloadKey(k => k + 1));
     socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {

@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import Hls from 'hls.js';
-import WebRTCPlayer from './WebRTCPlayer';
 import { Wordmark } from '@/components/Icon';
 
 export interface Stream {
@@ -27,9 +26,8 @@ function resolveUrl(url: string): string {
   return url;
 }
 
-function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' | 'webrtc' {
+function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' {
   if (!url) return 'hls';
-  if (url === 'webrtc' || url.startsWith('webrtc:')) return 'webrtc';
   if (url.includes('youtube.com') || url.includes('youtu.be')) return 'youtube';
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.m3u8') || clean.endsWith('.ts')) return 'hls';
@@ -89,7 +87,6 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
 
   const isMjpeg = streamType === 'mjpeg';
   const isYT = streamType === 'youtube';
-  const isWebRTC = streamType === 'webrtc';
   const activeUrl = activeStream?.hls_url ?? '';
 
   // Stream list can change live (admin adds/removes a camera). Keep the
@@ -103,7 +100,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }, [streams, activeCam]);
 
   const load = useCallback(() => {
-  if (!activeUrl || !videoRef.current || isMjpeg || isYT || isWebRTC) return;
+  if (!activeUrl || !videoRef.current || isMjpeg || isYT) return;
   setStatus('loading');
   setStreamEnded(false);
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -145,7 +142,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   } else {
   setStatus('error');
   }
-  }, [activeUrl, resolvedUrl, isMjpeg, isYT, isWebRTC]); // eslint-disable-line
+  }, [activeUrl, resolvedUrl, isMjpeg, isYT]); // eslint-disable-line
 
   const retryMjpeg = useCallback(() => {
   if (!imgRef.current || !resolvedUrl) return;
@@ -154,7 +151,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }, [resolvedUrl]);
 
   useEffect(() => {
-  if (isMjpeg || isYT || isWebRTC) { setStatus('playing'); setStreamEnded(false); return; }
+  if (isMjpeg || isYT) { setStatus('playing'); setStreamEnded(false); return; }
   load();
   return () => {
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -313,19 +310,6 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   </>
   )}
 
-  {/* WebRTC — gully mode (P2P mesh, signaling via server) */}
-  {isWebRTC && (
-    <>
-      {matchId ? (
-        <WebRTCPlayer matchId={matchId} cameraKey={activeStream?.cameraKey} label={activeStream?.label} />
-      ) : (
-        <div className="absolute inset-0 grid place-items-center bg-black/70">
-          <p className="text-white/60 text-sm">WebRTC feed needs a match id</p>
-        </div>
-      )}
-    </>
-  )}
-
   {/* MJPEG */}
   {isMjpeg && (
   <img ref={imgRef} src={resolvedUrl} className="w-full h-full object-cover"
@@ -336,12 +320,12 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   )}
 
   {/* HLS video */}
-  {!isMjpeg && !isWebRTC && (
+  {!isMjpeg && (
   <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted={muted} playsInline />
   )}
 
   {/* HLS unmute button */}
-  {!isYT && !isMjpeg && !isWebRTC && muted && showUnmute && status === 'playing' && (
+  {!isYT && !isMjpeg && muted && showUnmute && status === 'playing' && (
   <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
   <button
   style={{ pointerEvents: 'auto' }}
@@ -354,11 +338,11 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   </div>
   )}
 
-  {/* Gradient overlays — sirf non-YT/webrtc */}
-  {!isYT && !isWebRTC && <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 pointer-events-none" style={{ zIndex: 2 }} />}
+  {/* Gradient overlays — sirf non-YT */}
+  {!isYT && <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 pointer-events-none" style={{ zIndex: 2 }} />}
 
-  {/* Loading state — sirf non-YT/webrtc */}
-  {status === 'loading' && !streamEnded && !isYT && !isWebRTC && (
+  {/* Loading state — sirf non-YT */}
+  {status === 'loading' && !streamEnded && !isYT && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 ">
   <div className="relative w-16 h-16">
   <div className="absolute inset-0 rounded-full border-4 border-[var(--gc-border)]" />
@@ -372,8 +356,8 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   </div>
   )}
 
-  {/* Error state — sirf non-YT/webrtc */}
-  {status === 'error' && !streamEnded && !isYT && !isWebRTC && (
+  {/* Error state — sirf non-YT */}
+  {status === 'error' && !streamEnded && !isYT && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/80">
   <div className="w-16 h-16 rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-border)] flex items-center justify-center">
   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-live-ink)' }}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
@@ -389,7 +373,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   )}
 
   {/* Stream ended */}
-  {streamEnded && !isWebRTC && (
+  {streamEnded && (
   <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/90">
   <div className="w-16 h-16 rounded-full bg-[var(--gc-raised)] border border-[var(--gc-border)] flex items-center justify-center">
   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-text-3)' }}><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
@@ -410,7 +394,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   )}
 
   {/* Controls overlay — HLS/MJPEG */}
-  {!isYT && !isWebRTC && (
+  {!isYT && (
   <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
 
   {/* Bottom controls bar */}

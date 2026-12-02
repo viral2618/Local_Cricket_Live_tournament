@@ -8,7 +8,6 @@ interface Highlight {
   ytVideoId: string;
   ytSeconds: number;
   batter: string;
-  clipUrl?: string;
 }
 
 interface Props {

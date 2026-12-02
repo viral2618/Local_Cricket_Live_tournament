@@ -6,6 +6,7 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import AppManual from '@/components/AppManual';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
+import ScorerAssignmentBanner from '@/components/ScorerAssignments';
 import { Photo, photoFor } from '@/components/Photo';
 import { Icon } from '@/components/Icon';
 import {
@@ -424,6 +425,7 @@ const CLIP_BG: Record<string, string> = {
 type Clip = { ytVideoId: string; ytSeconds: number; type: string; label: string; batter: string; matchId: string };
 
 function HighlightTile({ clip, i }: { clip: Clip; i: number }) {
+  const [imgOk, setImgOk] = useState(true);
   return (
     <Link
       href={`/match/${clip.matchId}/highlights`}
@@ -435,7 +437,25 @@ function HighlightTile({ clip, i }: { clip: Clip; i: number }) {
         background: CLIP_BG[clip.type] || 'var(--gc-surface)',
       }}
     >
-      <span className="gc-truncate">{clip.label}</span>
+      {clip.ytVideoId && imgOk && (
+        <img
+          src={`https://img.youtube.com/vi/${clip.ytVideoId}/hqdefault.jpg`}
+          alt=""
+          loading="lazy"
+          className="absolute inset-0 w-full h-full object-cover"
+          onError={(e) => {
+            const img = e.currentTarget;
+            if (!img.dataset.fallback) {
+              img.dataset.fallback = '1';
+              img.src = `https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`;
+            } else {
+              setImgOk(false);
+            }
+          }}
+        />
+      )}
+      <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" aria-hidden="true" />
+      <span className="gc-truncate relative z-[1]">{clip.label}</span>
     </Link>
   );
 }
@@ -575,6 +595,9 @@ export default function Home() {
       <div className="relative">
 
         <main className="relative mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-6 flex flex-col gap-6">
+
+          {/* the scorer's own matches, when an organiser has assigned one */}
+          <ScorerAssignmentBanner />
 
           {/* loading — skeletons shaped like the page they stand in for */}
           {loading && (

@@ -163,9 +163,10 @@ function CompletedCard({ match, index, onNavigate }: { match: Match; index: numb
   {/* Thumbnail */}
   <div className="relative w-28 h-16 rounded-xl overflow-hidden border border-[var(--gc-border)] group-hover/clip:border-[var(--gc-border-strong)] transition-all">
   <img
-  src={`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`}
+  src={`https://img.youtube.com/vi/${clip.ytVideoId}/hqdefault.jpg`}
   alt={clip.label} className="w-full h-full object-cover"
   loading="lazy"
+  onError={(e)=>{ const img=e.currentTarget; if(!img.dataset.fallback){ img.dataset.fallback='1'; img.src=`https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`; } }}
   />
   {/* Play overlay */}
   <div className="absolute inset-0 bg-black/50 flex items-center justify-center opacity-0 group-hover/clip:opacity-100 transition-opacity">

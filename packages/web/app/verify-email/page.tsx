@@ -2,10 +2,35 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
-import { sendVerificationEmail } from '@/lib/emailjs';
-import { Wordmark } from '@/components/Icon';
+import { Icon, Wordmark } from '@/components/Icon';
+import { Button, Notice } from '@/components/Ui';
+import { anim } from '@/lib/motion';
 
 type Status = 'idle' | 'verifying' | 'success' | 'error' | 'resent';
+
+const STRIP: Record<Status, string> = {
+  idle: 'vc-strip',
+  verifying: 'vc-strip vc-strip--ochre',
+  success: 'vc-strip vc-strip--green',
+  resent: 'vc-strip vc-strip--green',
+  error: 'vc-strip vc-strip--red',
+};
+
+function Seal({ tone, children }: { tone: 'ochre' | 'green' | 'red' | 'plain'; children: React.ReactNode }) {
+  return (
+    <div className={`vc-seal ${tone === 'plain' ? '' : `vc-seal--${tone}`}`} aria-hidden="true">
+      {children}
+    </div>
+  );
+}
+
+function SpinningBall() {
+  return (
+    <div className="vc-ball" aria-hidden="true">
+      <span className="vc-seam" />
+    </div>
+  );
+}
 
 function VerifyEmailContent() {
   const searchParams = useSearchParams();
@@ -17,172 +42,201 @@ function VerifyEmailContent() {
   const [message, setMessage] = useState('');
   const [resendEmail, setResendEmail] = useState(email);
   const [loading, setLoading] = useState(false);
+  const [resendError, setResendError] = useState('');
 
   useEffect(() => {
-  if (!token) return;
-  apiFetch(`/api/auth/verify-email?token=${token}`)
-  .then((data) => { setStatus('success'); setMessage(data.message); })
-  .catch((err) => { setStatus('error'); setMessage(err.message); });
+    if (!token) return;
+    apiFetch(`/api/auth/verify-email?token=${token}`)
+      .then((data) => { setStatus('success'); setMessage(data.message); })
+      .catch((err) => { setStatus('error'); setMessage(err.message); });
   }, [token]);
 
   async function handleResend(e: React.FormEvent) {
-  e.preventDefault();
-  setLoading(true);
-  try {
-  const { verifyUrl } = await apiFetch('/api/auth/resend-verification', {
-  method: 'POST',
-  body: JSON.stringify({ email: resendEmail }),
-  });
-  if (verifyUrl) await sendVerificationEmail(resendEmail, verifyUrl);
-  setStatus('resent');
-  } catch (err: unknown) {
-  setMessage(err instanceof Error ? err.message : 'Failed to resend');
-  setStatus('error');
-  } finally {
-  setLoading(false);
+    e.preventDefault();
+    setLoading(true);
+    setResendError('');
+    try {
+      const data = await apiFetch('/api/auth/resend-verification', {
+        method: 'POST',
+        body: JSON.stringify({ email: resendEmail }),
+      });
+      if (data?.emailSent === false) {
+        setResendError('Email could not be sent right now. Try again in a minute.');
+        return;
+      }
+      setStatus('resent');
+    } catch (err: unknown) {
+      setResendError(err instanceof Error ? err.message : "Couldn't send the link. Try again.");
+    } finally {
+      setLoading(false);
+    }
   }
+
+  function toIdle() {
+    setMessage('');
+    setStatus('idle');
   }
 
   return (
-  <div className="min-h-screen bg-[var(--gc-bg)] flex items-center justify-center p-6">
-  <div className="w-full max-w-md flex flex-col gap-6">
+    <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
 
-  {/* Logo */}
-  <div className="flex items-center justify-center">
-    <Wordmark height={40} priority />
-  </div>
+      <header className="flex items-center justify-center px-5 pt-7 pb-2">
+        <Wordmark height={34} priority />
+      </header>
 
-  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-8 flex flex-col gap-6 text-center">
+      <main className="flex-1 flex items-center justify-center px-5 py-10">
+        <div className="w-full max-w-[420px]">
 
-  {status === 'verifying' && (
-  <>
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 flex items-center justify-center mx-auto">
-  <svg className="animate-spin text-[var(--gc-green-ink)]" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-  <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-  </svg>
-  </div>
-  <div>
-  <h2 className="text-[var(--gc-text)] font-semibold text-lg">Verifying your email</h2>
-  <p className="text-[var(--gc-text-3)] text-sm mt-1">Please wait a moment...</p>
-  </div>
-  </>
-  )}
+          <div className="relative overflow-hidden rounded-[20px] border border-[var(--gc-border)] bg-[var(--gc-surface)]">
+            <span className={STRIP[status]} aria-hidden="true" />
 
-  {status === 'success' && (
-  <>
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/30 flex items-center justify-center mx-auto">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--gc-green-ink)" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg>
-  </div>
-  <div>
-  <h2 className="text-[var(--gc-text)] font-semibold text-lg">Email Verified!</h2>
-  <p className="text-[var(--gc-text-2)] text-sm mt-1">{message}</p>
-  </div>
-  <button
-  onClick={() => router.push('/login')}
-  className="w-full py-3 rounded-xl bg-[var(--gc-green)] text-[var(--gc-bg)] font-semibold text-sm hover:opacity-85 transition-all "
-  >
-  Go to Sign In
-  </button>
-  </>
-  )}
+            <div key={status} aria-live="polite" className="p-7 sm:p-8 opacity-0 animate-float-up" style={anim(0)}>
 
-  {status === 'error' && (
-  <>
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/25 flex items-center justify-center mx-auto">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--gc-maroon-ink)" strokeWidth="2.5"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
-  </div>
-  <div>
-  <h2 className="text-[var(--gc-text)] font-semibold text-lg">Verification Failed</h2>
-  <p className="text-[var(--gc-maroon-ink)] text-sm mt-1">{message}</p>
-  </div>
-  <button
-  onClick={() => setStatus('idle')}
-   className="w-full py-3 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] text-[var(--gc-text)] text-sm font-medium hover:bg-[var(--gc-glass-lens)] transition-all"
-  >
-  Resend Verification Email
-  </button>
-  <button onClick={() => router.push('/login')} className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-text)] transition-colors">
-  Back to Sign In
-  </button>
-  </>
-  )}
+              {status === 'verifying' && (
+                <div className="flex flex-col items-center gap-5 text-center">
+                  <Seal tone="ochre"><SpinningBall /></Seal>
+                  <div className="flex flex-col gap-1.5">
+                    <h1 className="gc-h1 text-[26px]">Checking your link</h1>
+                    <p className="text-[13.5px] text-[var(--gc-text-2)]">One moment while we confirm it&apos;s you.</p>
+                  </div>
+                </div>
+              )}
 
-  {status === 'resent' && (
-  <>
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/25 flex items-center justify-center mx-auto">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--gc-green-ink)" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-  </div>
-  <div>
-  <h2 className="text-[var(--gc-text)] font-semibold text-lg">Check your inbox</h2>
-  <p className="text-[var(--gc-text-2)] text-sm mt-1">
-  If that email is registered and unverified, a new verification link has been sent.
-  </p>
-  </div>
-  <button
-  onClick={() => router.push('/login')}
-  className="w-full py-3 rounded-xl bg-[var(--gc-green)] text-[var(--gc-bg)] font-semibold text-sm hover:opacity-85 transition-all "
-  >
-  Back to Sign In
-  </button>
-  </>
-  )}
+              {status === 'success' && (
+                <div className="flex flex-col items-center gap-5 text-center">
+                  <Seal tone="green">
+                    <svg className="gc-draw" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                  </Seal>
+                  <div className="flex flex-col gap-1.5">
+                    <h1 className="gc-h1 text-[26px]">Email verified</h1>
+                    <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                      {message || 'You can sign in now.'}
+                    </p>
+                  </div>
+                  <Button variant="primary" className="w-full" onClick={() => router.push('/login')}>
+                    Go to sign in
+                  </Button>
+                </div>
+              )}
 
-  {status === 'idle' && (
-  <>
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] flex items-center justify-center mx-auto">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-  </div>
-  <div>
-  <h2 className="text-[var(--gc-text)] font-semibold text-lg">Verify your email</h2>
-  <p className="text-[var(--gc-text-2)] text-sm mt-1">
-  Enter your email address and we&apos;ll send you a new verification link.
-  </p>
-  </div>
+              {status === 'error' && (
+                <div className="flex flex-col items-center gap-5 text-center">
+                  <Seal tone="red">
+                    <Icon name="alert" size={30} />
+                  </Seal>
+                  <div className="flex flex-col gap-1.5">
+                    <h1 className="gc-h1 text-[26px]">That link didn&apos;t work</h1>
+                    <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                      {message || 'The link may have expired. Send yourself a new one.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-center gap-3 w-full">
+                    <Button variant="primary" className="w-full" onClick={toIdle}>
+                      Send a new link
+                    </Button>
+                    <button
+                      onClick={() => router.push('/login')}
+                      className="text-[12.5px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"
+                    >
+                      Back to sign in
+                    </button>
+                  </div>
+                </div>
+              )}
 
-  <form onSubmit={handleResend} className="flex flex-col gap-3 text-left">
-  <div className="relative">
-  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)]">
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-  </span>
-  <input
-  type="email"
-  placeholder="you@example.com"
-  value={resendEmail}
-  onChange={(e) => setResendEmail(e.target.value)}
-  required
-   className="w-full pl-10 pr-4 py-3 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] text-[var(--gc-text)] placeholder-[var(--gc-text-3)] text-base sm:text-sm outline-none focus:border-[var(--gc-green)] transition-all"
-  />
-  </div>
-  <button
-  type="submit"
-  disabled={loading}
-  className="w-full py-3 rounded-xl bg-[var(--gc-green)] text-[var(--gc-bg)] font-semibold text-sm hover:opacity-85 disabled:opacity-50 transition-all "
-  >
-  {loading ? 'Sending...' : 'Send Verification Email'}
-  </button>
-  </form>
+              {status === 'resent' && (
+                <div className="flex flex-col items-center gap-5 text-center">
+                  <Seal tone="green"><Icon name="mail" size={30} /></Seal>
+                  <div className="flex flex-col gap-1.5">
+                    <h1 className="gc-h1 text-[26px]">Check your inbox</h1>
+                    <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                      If that email is registered and unverified, a new link is on its way. Give it a minute.
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-center gap-3 w-full">
+                    <Button variant="primary" className="w-full" onClick={() => router.push('/login')}>
+                      Back to sign in
+                    </Button>
+                    <button
+                      onClick={toIdle}
+                      className="text-[12.5px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"
+                    >
+                      Send to a different email
+                    </button>
+                  </div>
+                </div>
+              )}
 
-  <button onClick={() => router.push('/login')} className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-text)] transition-colors">
-  Back to Sign In
-  </button>
-  </>
-  )}
-  </div>
-  </div>
-  </div>
+              {status === 'idle' && (
+                <div className="flex flex-col gap-5">
+                  <div className="flex flex-col items-center gap-4 text-center">
+                    <Seal tone="plain"><Icon name="mail" size={30} /></Seal>
+                    <div className="flex flex-col gap-1.5">
+                      <h1 className="gc-h1 text-[26px]">Verify your email</h1>
+                      <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                        Enter your email and we&apos;ll send a fresh verification link.
+                      </p>
+                    </div>
+                  </div>
+
+                  {resendError && <Notice tone="red" icon="alert">{resendError}</Notice>}
+
+                  <form onSubmit={handleResend} className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="verify-email" className="gc-label">Email</label>
+                      <div className="relative gc-fwrap">
+                        <span className="gc-ficon absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                          <Icon name="mail" size={15} />
+                        </span>
+                        <input
+                          id="verify-email"
+                          type="email"
+                          placeholder="you@example.com"
+                          autoComplete="email"
+                          value={resendEmail}
+                          onChange={(e) => setResendEmail(e.target.value)}
+                          required
+                          className="gc-input pl-9!"
+                        />
+                      </div>
+                    </div>
+                    <Button type="submit" variant="primary" className="w-full" loading={loading}>
+                      Send link
+                    </Button>
+                  </form>
+
+                  <button
+                    onClick={() => router.push('/login')}
+                    className="text-[12.5px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors mx-auto"
+                  >
+                    Back to sign in
+                  </button>
+                </div>
+              )}
+
+            </div>
+          </div>
+
+          <p className="mt-4 text-center text-[12px] text-[var(--gc-text-3)]">
+            Verification links expire after 24 hours.
+          </p>
+
+        </div>
+      </main>
+    </div>
   );
 }
 
 export default function VerifyEmailPage() {
   return (
-  <Suspense fallback={
-  <div className="min-h-screen bg-[var(--gc-bg)] flex items-center justify-center">
-  <svg className="animate-spin text-[var(--gc-green-ink)]" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-  <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
-  </svg>
-  </div>
-  }>
-  <VerifyEmailContent />
-  </Suspense>
+    <Suspense fallback={
+      <div className="min-h-screen bg-[var(--gc-bg)] flex items-center justify-center">
+        <span className="gc-spin text-[var(--gc-green-ink)]" aria-label="Loading" />
+      </div>
+    }>
+      <VerifyEmailContent />
+    </Suspense>
   );
 }

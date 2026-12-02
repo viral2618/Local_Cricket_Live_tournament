@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 interface Highlight {
   id: string; type: '4' | '6' | 'W' | 'NB' | 'WD'; label: string;
-  ytVideoId: string; ytSeconds: number; batter: string; clipUrl?: string; created_at: string;
+  ytVideoId: string; ytSeconds: number; batter: string; created_at: string;
 }
 
 /* Poster tint map — home HighlightsGrid jaisa (FOUR=green, SIX=ochre, WICKET=live) */
@@ -19,29 +19,22 @@ function fmtTime(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-function DownloadBtn({ ytVideoId, ytSeconds, label, clipUrl }: { ytVideoId: string; ytSeconds: number; label: string; clipUrl?: string }) {
+function DownloadBtn({ ytVideoId, ytSeconds, label, type }: { ytVideoId: string; ytSeconds: number; label: string; type: string }) {
   const [loading, setLoading] = useState(false);
   async function go(e: React.MouseEvent) {
   e.stopPropagation();
   if (loading) return;
   setLoading(true);
   try {
-  if (clipUrl) {
-  const a = document.createElement('a');
-  a.href = clipUrl; a.download = `${label.replace(/[^a-z0-9]/gi, '_')}.${clipUrl.split('.').pop() || 'webm'}`;
-  a.target = '_blank';
-  document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  return;
-  }
   const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
   const res = await fetch(`${API}/api/reel/compile`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ clips: [{ ytVideoId, ytSeconds, label, type: 'clip' }], matchTitle: label, clipDuration: 15 }),
+  body: JSON.stringify({ clips: [{ ytVideoId, ytSeconds, label, type }], matchTitle: label, clipDuration: 15 }),
   });
   if (!res.ok) throw new Error();
   const { url } = await res.json();
   window.open(url, '_blank');
-  } catch { if (!clipUrl) window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
+  } catch { window.open(`https://www.youtube.com/watch?v=${ytVideoId}&t=${ytSeconds}`, '_blank'); }
   finally { setLoading(false); }
   }
   return (
@@ -58,23 +51,16 @@ function DownloadBtn({ ytVideoId, ytSeconds, label, clipUrl }: { ytVideoId: stri
 
 function ClipModal({ h, onClose }: { h: Highlight; onClose: () => void }) {
   const cfg = TYPE_CFG[h.type];
-  const isClip = !h.ytVideoId && !!h.clipUrl;
   return (
   <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-5 bg-black/80" onClick={onClose}>
   <div className="w-full max-w-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-3xl overflow-hidden shadow-2xl shadow-black/80 flex flex-col opacity-0 animate-float-up"
   style={{ animationFillMode: 'forwards' }} onClick={e => e.stopPropagation()}>
-  <div className="relative w-full" style={{ aspectRatio: '16/9' }}>
-  {isClip ? (
-  <video src={h.clipUrl} className="absolute inset-0 w-full h-full bg-black" controls autoPlay playsInline />
-  ) : (
-  <iframe
+  <div className="relative w-full" style={{ aspectRatio: '16/9' }}>`n  <iframe
   src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${h.ytSeconds}&rel=0&modestbranding=1&controls=1&playsinline=1`}
   className="absolute inset-0 w-full h-full"
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
   allowFullScreen style={{ border: 'none' }}
-  />
-  )}
-  <div
+  />`n  <div
   className="absolute top-3 left-3 text-[10px] px-2 py-1 rounded-[4px] border"
   style={{ background: 'var(--gc-bg)', color: cfg.color, borderColor: cfg.border, fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700, letterSpacing: '.06em' }}
   >
@@ -93,7 +79,7 @@ function ClipModal({ h, onClose }: { h: Highlight; onClose: () => void }) {
   </div>
   </div>
   <div className="flex items-center gap-2 flex-shrink-0">
-  <DownloadBtn ytVideoId={h.ytVideoId} ytSeconds={h.ytSeconds} label={h.label} clipUrl={h.clipUrl} />
+  <DownloadBtn ytVideoId={h.ytVideoId} ytSeconds={h.ytSeconds} label={h.label} type={h.type} />
   <button onClick={onClose}
   className="w-8 h-8 rounded-xl bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-glass-line)] flex items-center justify-center transition-all text-[var(--gc-text)]">
   <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -182,9 +168,9 @@ export default function SummaryHighlightsFeed({ highlights, foursCount, sixesCou
   const cfg = TYPE_CFG[h.type];
   return (
   <div key={h.id}
-  onClick={() => (h.ytVideoId || h.clipUrl) && setActiveClip(h)}
+  onClick={() => h.ytVideoId && setActiveClip(h)}
   className={`group flex items-center gap-3.5 rounded-2xl px-4 py-3.5 border border-[var(--gc-border)] transition-all duration-200 opacity-0 animate-float-up ${
-  (h.ytVideoId || h.clipUrl) ? 'cursor-pointer hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]' : 'cursor-default'
+  h.ytVideoId ? 'cursor-pointer hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]' : 'cursor-default'
   }`}
   style={{
   background: 'var(--gc-surface)',
@@ -214,11 +200,11 @@ export default function SummaryHighlightsFeed({ highlights, foursCount, sixesCou
   {cfg.label}
   </span>
   {h.ytVideoId && <span className="text-[var(--gc-text-3)] text-xs tabular-nums">YT {fmtTime(h.ytSeconds)}</span>}
-  {!h.ytVideoId && h.clipUrl && <span className="text-[var(--gc-green-ink)] text-xs tabular-nums">⏺ clip</span>}
+  
   </div>
   </div>
 
-  {(h.ytVideoId || h.clipUrl) && (
+  {h.ytVideoId && (
   <div className="w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 transition-all group-hover:scale-110 bg-[var(--gc-glass-field)] border border-[var(--gc-glass-line)]">
   <svg width="11" height="11" viewBox="0 0 24 24" fill="var(--gc-text-3)" style={{ marginLeft: 2 }}>
   <polygon points="5 3 19 12 5 21 5 3"/>

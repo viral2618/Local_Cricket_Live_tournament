@@ -121,6 +121,8 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
 
   const isWide = actualBall === 'WD';
   const isNoBall = isNoBallBall(actualBall);
+  const isBye = actualBall === 'B';
+  const isLegBye = actualBall === 'Lb';
   const isExtra = isWide || isNoBall;
   const isWicket = actualBall === 'W' && !freeHit;      // free hit pe wicket nahi
   const baseRuns = runsOfBall(ball);
@@ -140,17 +142,18 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
 
   const newLastBalls = [...score.lastBalls.slice(-5), ball];
 
-  // Batter stats — WD pe batter ball face nahi karta, NB pe bhi nahi (extra kate)
-  const b1Runs = score.batter1Runs + runs;
+  // Batter stats — WD/NB/B/Lb pe batter ko run/credit nahi milta
+  const batterGetsRun = !isWide && !isNoBall && !isBye && !isLegBye;
+  const b1Runs = score.batter1Runs + (batterGetsRun ? runs : 0);
   const b1Balls = (isWide || isNoBall) ? score.batter1Balls : score.batter1Balls + 1;
-  const b1Fours = (actualBall === '4') ? score.batter1Fours + 1 : score.batter1Fours;
-  const b1Sixes = (actualBall === '6') ? score.batter1Sixes + 1 : score.batter1Sixes;
+  const b1Fours = (batterGetsRun && actualBall === '4') ? score.batter1Fours + 1 : score.batter1Fours;
+  const b1Sixes = (batterGetsRun && actualBall === '6') ? score.batter1Sixes + 1 : score.batter1Sixes;
 
-  // Strike rotates on odd batter runs (extras without batter runs → no, wicket → no)
-  const strikeRotate = !isWide && !isWicket && runs % 2 !== 0;
+  // Strike rotates on odd batter runs; bye/leg bye swap strike (reference scorer logic)
+  const strikeRotate = !isWide && !isWicket && (runs % 2 !== 0 || isBye || isLegBye);
 
-  // Is ball pe total: batter ka run + extra
-  const totalRunsThisBall = runs + (isExtra ? 1 : 0);
+  // Is ball pe total: batter ka run + extra (wide/no ball/bye/leg bye = +1)
+  const totalRunsThisBall = runs + (isExtra || isBye || isLegBye ? 1 : 0);
 
   let updated: MatchScore = {
     ...score,

@@ -4093,3 +4093,76 @@ body {
   .gc-landing .gcl-sheet { animation: none; }
   .gc-landing .gcl-faq-a { transition: none; }
 }
+
+/* ============================================================================
+   VERIFY EMAIL - a scorer's slip: one coloured strip, one seal, one moving ball
+   ========================================================================= */
+
+.vc-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: var(--gc-border-strong);
+  transition: background var(--gc-t-base) var(--gc-ease);
+}
+.vc-strip--ochre { background: var(--gc-brand); }
+.vc-strip--green { background: var(--gc-green); }
+.vc-strip--red { background: var(--gc-live); }
+
+.vc-seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 1px solid var(--gc-border);
+  background: var(--gc-glass-field);
+  color: var(--gc-text-3);
+  margin-inline: auto;
+}
+.vc-seal--ochre { background: var(--gc-brand-tint); border-color: var(--gc-brand); color: var(--gc-brand); }
+.vc-seal--green { background: var(--gc-green-tint); border-color: var(--gc-green); color: var(--gc-green-ink); }
+.vc-seal--red { background: var(--gc-live-tint); border-color: var(--gc-live); color: var(--gc-live-ink); }
+
+/* success: one ring leaves the seal, then it stays still */
+.vc-seal--green::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 50%;
+  border: 1px solid var(--gc-green);
+  opacity: 0;
+  animation: vc-seal-ring 700ms var(--gc-ease) 160ms forwards;
+}
+@keyframes vc-seal-ring {
+  0% { opacity: 0.55; transform: scale(0.9); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+
+/* the check is chalked in, not popped */
+.vc-seal .gc-draw path {
+  stroke-dasharray: 26;
+  stroke-dashoffset: 26;
+  animation: gc-stroke-draw 420ms var(--gc-ease) 120ms forwards;
+}
+
+/* the ball that rolls while the link is checked */
+.vc-ball {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--gc-live);
+  animation: gc-spin 1.4s linear infinite;
+}
+.vc-seam {
+  position: absolute;
+  left: 50%;
+  top: 7%;
+  width: 2px;
+  height: 86%;
+  transform: translateX(-50%);
+  border-radius: 2px;
+  background: repeating-linear-gradient(to bottom, #f1eee4 0 3px, transparent 3px 8px);
+}

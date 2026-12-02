@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -52,7 +52,7 @@ const TABS: { key: WatchTab; label: string; icon: IconName }[] = [
   { key: 'report',  label: 'Report',    icon: 'trophy' },
 ];
 
-/* ── the big scoreboard line ──
+/* -- the big scoreboard line --
    Two giant scores like a painted board: the finished first innings and the
    chase in progress, with "need X off Y" between them while there is a
    contest on. One number only while the first innings is being played. */
@@ -213,7 +213,7 @@ export default function WatchVideoSection(props: Props) {
   return (
     <div className="flex flex-col w-full min-w-0">
 
-      {/* ── match head: crumb, big title, actions ── */}
+      {/* -- match head: crumb, big title, actions -- */}
       <div className="max-w-[1080px] w-full mx-auto px-4 sm:px-6">
 
         <p className="pt-4 pb-3 text-[13px] text-[var(--gc-text-3)] flex items-center gap-2 min-w-0">
@@ -349,83 +349,70 @@ export default function WatchVideoSection(props: Props) {
 
         {/* live: commentary list at the left, live pitch info in a side column */}
         {activeTab === 'score' && (
-          <div className="lg:grid lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:gap-12 xl:gap-16">
-
-            <section className="min-w-0">
-              <div className="flex items-baseline justify-between gap-3 mb-3">
-                <h2 className="gc-chalk gc-h3">Ball by ball</h2>
-                {score && (
-                  <span className="text-[12.5px] text-[var(--gc-text-2)] tabular-nums">
-                    Partnership {score.partnership} ({score.partnershipBalls})
-                  </span>
-                )}
+          <div className="flex flex-col gap-4">
+            <div className="gc-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+              <div className="flex-1 min-w-0">
+                <p className="gc-h3 text-[var(--gc-text)]">Highlights & clips</p>
+                <p className="text-[13px] text-[var(--gc-text-3)] mt-0.5">4s, 6s, wickets - captured from live stream timing.</p>
               </div>
-              <ScoreHistory matchId={matchId} />
-            </section>
-
-            <aside className="mt-10 lg:mt-9 lg:sticky lg:top-[58px] self-start grid gap-4">
-              <Box label="At the crease">
-                {batters.length ? (
-                  <div>
-                    {batters.map((b, i) => (
-                      <div
-                        key={b.name ?? i}
-                        className={`flex items-baseline justify-between gap-3 py-2 ${i < batters.length - 1 ? 'border-b border-[var(--gc-border)]' : ''}`}
-                      >
-                        <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">
-                          {b.name}
-                          {b.strike && (
-                            <i
-                              className="ml-1.5 inline-block w-[6px] h-[6px] rounded-full align-middle"
-                              style={{ background: 'var(--gc-ochre)' }}
-                              title="On strike"
-                            />
-                          )}
-                        </span>
-                        <span className="text-[13.5px] tabular-nums shrink-0">
-                          <b className="text-[var(--gc-text)]">{b.runs}</b>
-                          <span className="text-[var(--gc-text-3)]"> ({b.balls}b, {b.fours}x4, {b.sixes}x6)</span>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[13px] text-[var(--gc-text-3)] pt-2">No batters in.</p>
-                )}
-              </Box>
-
-              {score?.bowlerName && (
-                <Box label="Bowling">
-                  <div className="flex items-baseline justify-between gap-3 py-2">
-                    <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">{score.bowlerName}</span>
-                    <span className="text-[13.5px] tabular-nums shrink-0">
-                      <b className="text-[var(--gc-text)]">{score.bowlerOvers}-{score.bowlerRuns}-{score.bowlerWickets}</b>
-                      <span className="text-[var(--gc-text-3)]">, econ {economy.toFixed(2)}</span>
+              <button onClick={() => router.push(`/match/${matchId}/highlights`)} className="gc-btn gc-btn--secondary shrink-0" style={{ minHeight: 42 }}>
+                <Icon name="play" size={15} /> View highlights
+              </button>
+            </div>
+            <div className="lg:grid lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:gap-12 xl:gap-16">
+              <section className="min-w-0">
+                <div className="flex items-baseline justify-between gap-3 mb-3">
+                  <h2 className="gc-chalk gc-h3">Ball by ball</h2>
+                  {score && (
+                    <span className="text-[12.5px] text-[var(--gc-text-2)] tabular-nums">
+                      Partnership {score.partnership} ({score.partnershipBalls})
                     </span>
-                  </div>
+                  )}
+                </div>
+                <ScoreHistory matchId={matchId} />
+              </section>
+              <aside className="mt-10 lg:mt-9 lg:sticky lg:top-[58px] self-start grid gap-4">
+                <Box label="At the crease">
+                  {batters.length ? (
+                    <div>
+                      {batters.map((b, i) => (
+                        <div key={b.name ?? i} className={`flex items-baseline justify-between gap-3 py-2 ${i < batters.length - 1 ? 'border-b border-[var(--gc-border)]' : ''}`}>
+                          <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">
+                            {b.name}
+                            {b.strike && <i className="ml-1.5 inline-block w-[6px] h-[6px] rounded-full align-middle" style={{ background: 'var(--gc-ochre)' }} title="On strike" />}
+                          </span>
+                          <span className="text-[13.5px] tabular-nums shrink-0">
+                            <b className="text-[var(--gc-text)]">{b.runs}</b>
+                            <span className="text-[var(--gc-text-3)]"> ({b.balls}b, {b.fours}x4, {b.sixes}x6)</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p className="text-[13px] text-[var(--gc-text-3)] pt-2">No batters in.</p>}
                 </Box>
-              )}
-
-              <Box label="This over">
-                {score && score.lastBalls.length > 0 ? (
-                  <div className="flex items-center gap-1.5 flex-wrap pt-2.5">
-                    {score.lastBalls.slice(-6).map((b, i) => (
-                      <BallChip key={i} code={b} size="sm" />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[13px] text-[var(--gc-text-3)] pt-2">The over has not started.</p>
+                {score?.bowlerName && (
+                  <Box label="Bowling">
+                    <div className="flex items-baseline justify-between gap-3 py-2">
+                      <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">{score.bowlerName}</span>
+                      <span className="text-[13.5px] tabular-nums shrink-0">
+                        <b className="text-[var(--gc-text)]">{score.bowlerOvers}-{score.bowlerRuns}-{score.bowlerWickets}</b>
+                        <span className="text-[var(--gc-text-3)]">, econ {economy.toFixed(2)}</span>
+                      </span>
+                    </div>
+                  </Box>
                 )}
-                {score && score.lastWicket && (
-                  <p className="text-[12px] text-[var(--gc-text-3)] mt-3 truncate" title={score.lastWicket}>
-                    Last wicket, {score.lastWicket}
-                  </p>
-                )}
-              </Box>
-            </aside>
+                <Box label="This over">
+                  {score && score.lastBalls.length > 0 ? (
+                    <div className="flex items-center gap-1.5 flex-wrap pt-2.5">
+                      {score.lastBalls.slice(-6).map((b, i) => <BallChip key={i} code={b} size="sm" />)}
+                    </div>
+                  ) : <p className="text-[13px] text-[var(--gc-text-3)] pt-2">The over has not started.</p>}
+                  {score?.lastWicket && <p className="text-[12px] text-[var(--gc-text-3)] mt-3 truncate" title={score.lastWicket}>Last wicket, {score.lastWicket}</p>}
+                </Box>
+              </aside>
+            </div>
           </div>
         )}
-
         {activeTab === 'history' && (
           <div className="flex flex-col gap-5">
             <h2 className="gc-chalk gc-h3">Full scorecard</h2>

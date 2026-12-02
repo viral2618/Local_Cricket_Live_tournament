@@ -18,6 +18,16 @@ import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
+import teamRoutes from './routes/teams';
+import scorerRoutes from './routes/scorers';
+import myScorerRoutes from './routes/myScorers';
+import tournamentRoutes from './routes/tournaments';
+import adminNotificationRoutes from './routes/adminNotifications';
+import adminHighlightRoutes from './routes/adminHighlights';
+import reportRoutes from './routes/reports';
+import moderationRoutes from './routes/moderation';
+import auditLogRoutes from './routes/auditLogs';
+import adminSettingsRoutes from './routes/adminSettings';
 import { supabase } from './services/supabase';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
@@ -126,6 +136,16 @@ app.use('/api/reel', reelRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/admin/teams', teamRoutes);
+app.use('/api/scorers', myScorerRoutes);
+app.use('/api/admin/scorers', scorerRoutes);
+app.use('/api/admin/tournaments', tournamentRoutes);
+app.use('/api/admin/notifications', adminNotificationRoutes);
+app.use('/api/admin/highlights', adminHighlightRoutes);
+app.use('/api/admin/reports', reportRoutes);
+app.use('/api/admin/moderation', moderationRoutes);
+app.use('/api/admin/audit-logs', auditLogRoutes);
+app.use('/api/admin/settings', adminSettingsRoutes);
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
@@ -245,13 +265,9 @@ export interface Highlight {
   ytSeconds: number;
   batter: string;
   /** WebRTC highlight clip ka public URL (Supabase storage highlight-clips bucket) */
-  clipUrl?: string;
   created_at: string;
 }
 
-// WebRTC highlight clips — highlight mark hone par chosen publisher apnea local
-// stream se itna time record karke Supabase storage pe upload karta hai.
-const HIGHLIGHT_CLIP_MS = 12_000;
 
 export interface MatchSummary {
   matchId: string;
@@ -417,6 +433,25 @@ io.on('connection', (socket) => {
     return ok;
   };
 
+  // Assigned scorer access — lets an invited scorer control score for their match.
+  const scorerChecked = new Set<string>();
+  const canScoreMatch = async (matchId: string): Promise<boolean> => {
+    if (isAdmin(socket) && (await ownsMatch(matchId))) return true;
+    if (scorerChecked.has(matchId)) return true;
+    const email = String(socket.data.user?.email || '').toLowerCase();
+    if (!email) return false;
+    const { data } = await supabase
+      .from('scorers')
+      .select('id')
+      .eq('match_id', matchId)
+      .eq('is_active', true)
+      .ilike('email', email)
+      .limit(1);
+    const ok = Array.isArray(data) && data.length > 0;
+    if (ok) scorerChecked.add(matchId);
+    return ok;
+  };
+
   const getActiveStreamUrl = async (matchId: string): Promise<string> => {
     if (!matchId) return '';
     const { data } = await supabase
@@ -496,10 +531,10 @@ io.on('connection', (socket) => {
     }).then(({ error }) => { if (error) console.error('chat:send persist error:', error.message); });
   });
 
-  // Admin — full score update (role + match ownership required)
+  // Admin or assigned scorer — full score update
   socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
-    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('score:update rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+    if (!(await canScoreMatch(matchId))) {
+      console.warn('score:update rejected — not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -660,6 +695,7 @@ io.on('connection', (socket) => {
   });
 
   // Admin — add highlight (save to DB + broadcast; role + ownership required)
+  const highlightAddTimes = new Map<string, number[]>();
   socket.on('highlight:add', async ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
       console.warn('highlight:add rejected — not an authorised admin:', slog(socket.id), slog(matchId));
@@ -675,8 +711,13 @@ io.on('connection', (socket) => {
     // refreshes) AND re-zeroing per match breaks a continuous feed — the epoch
     // (marked once per stream URL) always wins when it exists.
     let ytSeconds = highlight.ytSeconds || 0;
+    let ytVideoId = (highlight.ytVideoId || '').trim();
     const streamUrl = await getActiveStreamUrl(matchId);
     if (streamUrl) {
+      if (!ytVideoId) {
+        const m = streamUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        if (m) ytVideoId = m[1];
+      }
       const epoch = await getStreamEpoch(streamUrl);
       if (epoch) ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
     }
@@ -685,7 +726,7 @@ io.on('connection', (socket) => {
       match_id: matchId,
       type: highlight.type,
       label: highlight.label,
-      yt_video_id: highlight.ytVideoId || '',
+      yt_video_id: ytVideoId,
       yt_seconds: ytSeconds,
       batter: highlight.batter || '',
     }).select().single();
@@ -693,35 +734,12 @@ io.on('connection', (socket) => {
     const saved: Highlight = data ? {
       id: data.id, type: data.type, label: data.label,
       ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
-      batter: data.batter, clipUrl: data.clip_url || '', created_at: data.created_at,
+      batter: data.batter, created_at: data.created_at,
     } : { ...highlight };
     const list = getHighlights(matchId);
     list.push(saved);
     if (list.length > 100) list.shift();
     io.to(`match:${matchId}`).emit('highlight:list', list);
-
-    // Highlight clip trigger — is match ke live WebRTC publishers ko bhejo.
-    // Sab cameras record karte to bandwidth pe is 10 tbx cams ka dump aata,
-    // isliye ek deterministic camera pick: alphabetically pehli live camera.
-    // (koi publisher live nahi → koi clip trigger nahi, YT backfill path theek)
-    const livePubKeys = [...webrtcPublishers.keys()]
-      .filter((k) => k.startsWith(`${matchId}|`))
-      .sort();
-    if (livePubKeys.length > 0) {
-      const chosenKey = livePubKeys[0];
-      const chosenCam = chosenKey.split('|')[1];
-      const chosenPub = webrtcPublishers.get(chosenKey)!;
-      io.to(chosenPub).emit('highlight:clip:trigger', {
-        matchId,
-        highlightId: saved.id,
-        cameraKey: chosenCam,
-        type: highlight.type,
-        label: saved.label,
-        batter: saved.batter,
-        durationMs: HIGHLIGHT_CLIP_MS,
-      });
-      console.log(`[HLIP] clip trigger matchId=${slog(matchId)} highlight=${saved.id} cam=${slog(chosenCam)}`);
-    }
   });
 
   // Admin — edit a saved highlight (fix seconds / backfill videoId / relabel)
@@ -744,13 +762,13 @@ io.on('connection', (socket) => {
     await supabase.from('highlights').update(updates).eq('id', id).eq('match_id', matchId);
     const { data } = await supabase
       .from('highlights')
-      .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
+      .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
     const list: Highlight[] = (data || []).map((h: any) => ({
       id: h.id, type: h.type, label: h.label,
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-      batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
+      batter: h.batter, created_at: h.created_at,
     }));
     matchHighlights.set(matchId, list);
     io.to(`match:${matchId}`).emit('highlight:list', list);
@@ -777,13 +795,13 @@ io.on('connection', (socket) => {
     // Always fetch from DB — ensures fresh data after score:reset
     const { data } = await supabase
       .from('highlights')
-      .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
+      .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
       .eq('match_id', matchId)
       .order('created_at', { ascending: true });
     const dbHighlights: Highlight[] = (data || []).map((h: any) => ({
       id: h.id, type: h.type, label: h.label,
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-      batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
+      batter: h.batter, created_at: h.created_at,
     }));
     // Always sync in-memory with DB — prevents stale cache after reset
     matchHighlights.set(matchId, dbHighlights);
@@ -851,8 +869,8 @@ io.on('connection', (socket) => {
   // Admin — reset score for match (saves summary snapshot first; role +
   // ownership required; auto-marks the match completed per lifecycle)
   socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
-    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('score:reset rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+    if (!(await canScoreMatch(matchId))) {
+      console.warn('score:reset rejected — not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     // Validate UUID before any DB operation
@@ -868,14 +886,14 @@ io.on('connection', (socket) => {
     if (currentHighlights.length === 0) {
       const { data } = await supabase
         .from('highlights')
-        .select('id, type, label, yt_video_id, yt_seconds, batter, clip_url, created_at')
+        .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
         .eq('match_id', matchId)
         .order('created_at', { ascending: true });
       if (data && data.length > 0) {
         currentHighlights = data.map((h: any) => ({
           id: h.id, type: h.type, label: h.label,
           ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-          batter: h.batter, clipUrl: h.clip_url || '', created_at: h.created_at,
+          batter: h.batter, created_at: h.created_at,
         }));
       }
     }
@@ -973,10 +991,10 @@ io.on('connection', (socket) => {
     if (isActive) {
       const { data } = await supabase
         .from('advertisements')
-        .select('id, title, image_url, link_url')
+        .select('id, title, image_url, link_url, payment_status')
         .eq('is_active', true)
         .order('display_order', { ascending: true });
-      adList = data || [];
+      adList = (data || []).filter((a: any) => a.payment_status === 'paid').map(({ payment_status: _ps, ...rest }: any) => rest);
     }
     io.to(`match:${matchId}`).emit('ad:break', { isActive, ads: adList });
   });

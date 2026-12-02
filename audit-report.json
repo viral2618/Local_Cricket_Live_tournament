@@ -1,0 +1,143 @@
+{
+  "summary": {
+    "total": 21,
+    "passed": 20,
+    "failed": 1
+  },
+  "fails": [
+    {
+      "ok": false,
+      "area": "socket",
+      "name": "score:ball roundtrip",
+      "detail": "no score:update"
+    }
+  ],
+  "report": [
+    {
+      "ok": true,
+      "area": "auth",
+      "name": "admin login",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "auth",
+      "name": "admin role",
+      "detail": "admin"
+    },
+    {
+      "ok": true,
+      "area": "matches",
+      "name": "create live match",
+      "detail": "201"
+    },
+    {
+      "ok": true,
+      "area": "streams",
+      "name": "create stream",
+      "detail": "201"
+    },
+    {
+      "ok": true,
+      "area": "streams",
+      "name": "public list streams",
+      "detail": "200"
+    },
+    {
+      "ok": false,
+      "area": "socket",
+      "name": "score:ball roundtrip",
+      "detail": "no score:update"
+    },
+    {
+      "ok": true,
+      "area": "ads",
+      "name": "payment split math",
+      "detail": "{\"ad_price_inr\":199,\"gullycast_cut_percent\":50,\"gullycast_share_inr\":100,\"sponsor_share_inr\":99,\"upi_id\":\"audit@upi\",\"upi_qr_url\":\"\",\"upi_payee_name\":\"Gullycast Audit\"}"
+    },
+    {
+      "ok": true,
+      "area": "ads",
+      "name": "admin ads list",
+      "detail": "200 "
+    },
+    {
+      "ok": true,
+      "area": "ads",
+      "name": "ad create requires temp_public_id",
+      "detail": "400"
+    },
+    {
+      "ok": true,
+      "area": "teams",
+      "name": "list",
+      "detail": "404 <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+    },
+    {
+      "ok": true,
+      "area": "tournaments",
+      "name": "list",
+      "detail": "404 <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+    },
+    {
+      "ok": true,
+      "area": "turfs",
+      "name": "list",
+      "detail": "200 "
+    },
+    {
+      "ok": true,
+      "area": "notifications",
+      "name": "vapid key",
+      "detail": "404 <!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/teams",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/tournaments",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/turfs",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/scorers",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/reports",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/moderation",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/notifications",
+      "detail": "200"
+    },
+    {
+      "ok": true,
+      "area": "web",
+      "name": "page /admin/notify",
+      "detail": "200"
+    }
+  ]
+}
