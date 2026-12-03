@@ -67,6 +67,8 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   const [hasInteracted, setHasInteracted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const fullScreen = isFullscreen || pseudoFullscreen;
   const [showControls, setShowControls] = useState(true);
   const [retryCount, setRetryCount] = useState(0);
   const [streamEnded, setStreamEnded] = useState(false);
@@ -182,7 +184,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
     const handler = () => {
       const fs = !!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement);
       setIsFullscreen(fs);
-      if (fs) { try { (screen.orientation as any)?.lock?.('landscape').catch?.(() => {}); } catch {} }
+      if (fs) { setPseudoFullscreen(false); try { (screen.orientation as any)?.lock?.('landscape').catch?.(() => {}); } catch {} }
       else { try { (screen.orientation as any)?.unlock?.(); } catch {} }
     };
     document.addEventListener('fullscreenchange', handler);
@@ -194,6 +196,15 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
       document.removeEventListener('MSFullscreenChange', handler as EventListener);
     };
   }, []);
+
+  useEffect(() => {
+    if (!pseudoFullscreen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPseudoFullscreen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); };
+  }, [pseudoFullscreen]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [ytPaused, setYtPaused] = useState(false);
@@ -245,6 +256,11 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
     const doc = document as any;
     const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement;
     try {
+      if (pseudoFullscreen) {
+        setPseudoFullscreen(false);
+        try { (screen.orientation as any)?.unlock?.(); } catch {}
+        return;
+      }
       if (!fsEl) {
         const req =
           el?.requestFullscreen?.bind(el) ||
@@ -257,11 +273,12 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
         if (req) {
           try { await req({ navigationUI: 'hide' }); }
           catch { await req(); }
-        } else if (video?.webkitEnterFullscreen) {
-          video.webkitEnterFullscreen();
-        } else if (video?.webkitEnterFullScreen) {
-          video.webkitEnterFullScreen();
+          try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
+          return;
         }
+        if (video?.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
+        if (video?.webkitEnterFullScreen) { video.webkitEnterFullScreen(); return; }
+        setPseudoFullscreen(true);
         try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
       } else {
         if (doc.exitFullscreen) await doc.exitFullscreen();
@@ -270,7 +287,9 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
         else if (doc.msExitFullscreen) await doc.msExitFullscreen();
         try { (screen.orientation as any)?.unlock?.(); } catch {}
       }
-    } catch {}
+    } catch {
+      if (!fsEl) setPseudoFullscreen((v) => !v);
+    }
   }
 
   const isPlaying = status === 'playing';
@@ -281,8 +300,8 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   {/* ── Main Player ── */}
   <div
   ref={containerRef}
-  className={`relative w-full bg-black overflow-hidden ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : 'aspect-video max-h-[78svh] [@media(orientation:landscape)_and_(max-height:560px)]:max-h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:aspect-auto'}`}
-  style={isFullscreen ? { width: '100vw', height: '100dvh' } : undefined}
+  className={`relative bg-black overflow-hidden ${fullScreen ? 'fixed inset-0 z-[120] w-[100vw] h-[100dvh] max-h-[100dvh]' : 'w-full aspect-video max-h-[78svh] [@media(orientation:landscape)_and_(max-height:560px)]:max-h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:aspect-auto'}`}
+  style={fullScreen ? { width: '100vw', height: '100dvh' } : undefined}
   onMouseMove={showCtrl}
   onMouseEnter={showCtrl}
   onMouseLeave={() => setShowControls(false)}
@@ -545,9 +564,9 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   <button
   onClick={toggleFullscreen}
   className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors "
-  title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+  title={fullScreen ? 'Exit Fullscreen' : 'Fullscreen'}
   >
-  {isFullscreen ? (
+  {fullScreen ? (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
   ) : (
   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
@@ -616,9 +635,9 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   <button
   onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
   className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
-  title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+  title={fullScreen ? 'Exit fullscreen' : 'Fullscreen'}
   >
-  {isFullscreen ? (
+  {fullScreen ? (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
   ) : (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
