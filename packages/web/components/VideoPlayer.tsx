@@ -178,11 +178,13 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }, [volume, muted]);
 
   useEffect(() => {
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element | null;
-      msFullscreenElement?: Element | null;
+    const doc = document as any;
+    const handler = () => {
+      const fs = !!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement);
+      setIsFullscreen(fs);
+      if (fs) { try { (screen.orientation as any)?.lock?.('landscape').catch?.(() => {}); } catch {} }
+      else { try { (screen.orientation as any)?.unlock?.(); } catch {} }
     };
-    const handler = () => setIsFullscreen(!!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement));
     document.addEventListener('fullscreenchange', handler);
     document.addEventListener('webkitfullscreenchange', handler as EventListener);
     document.addEventListener('MSFullscreenChange', handler as EventListener);
@@ -237,27 +239,36 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }
 
   async function toggleFullscreen() {
-    const el = containerRef.current as (HTMLDivElement & {
-      webkitRequestFullscreen?: () => Promise<void> | void;
-      msRequestFullscreen?: () => Promise<void> | void;
-    }) | null;
-    if (!el) return;
-    const doc = document as Document & {
-      webkitExitFullscreen?: () => Promise<void> | void;
-      webkitFullscreenElement?: Element | null;
-      msExitFullscreen?: () => Promise<void> | void;
-      msFullscreenElement?: Element | null;
-    };
+    const el = containerRef.current as any;
+    const video = videoRef.current as any;
+    const iframe = iframeRef.current as any;
+    const doc = document as any;
     const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement;
     try {
       if (!fsEl) {
-        if (el.requestFullscreen) await el.requestFullscreen();
-        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
-        else if (el.msRequestFullscreen) await el.msRequestFullscreen();
+        const req =
+          el?.requestFullscreen?.bind(el) ||
+          el?.webkitRequestFullscreen?.bind(el) ||
+          el?.webkitRequestFullScreen?.bind(el) ||
+          el?.msRequestFullscreen?.bind(el) ||
+          iframe?.requestFullscreen?.bind(iframe) ||
+          iframe?.webkitRequestFullscreen?.bind(iframe) ||
+          iframe?.webkitRequestFullScreen?.bind(iframe);
+        if (req) {
+          try { await req({ navigationUI: 'hide' }); }
+          catch { await req(); }
+        } else if (video?.webkitEnterFullscreen) {
+          video.webkitEnterFullscreen();
+        } else if (video?.webkitEnterFullScreen) {
+          video.webkitEnterFullScreen();
+        }
+        try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
       } else {
         if (doc.exitFullscreen) await doc.exitFullscreen();
         else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+        else if (doc.webkitCancelFullScreen) await doc.webkitCancelFullScreen();
         else if (doc.msExitFullscreen) await doc.msExitFullscreen();
+        try { (screen.orientation as any)?.unlock?.(); } catch {}
       }
     } catch {}
   }
@@ -270,8 +281,8 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   {/* ── Main Player ── */}
   <div
   ref={containerRef}
-  className="relative w-full bg-black overflow-hidden"
-  style={{ aspectRatio: '16/9' }}
+  className={`relative w-full bg-black overflow-hidden ${isFullscreen ? 'h-[100dvh] max-h-[100dvh]' : 'aspect-video max-h-[78svh] [@media(orientation:landscape)_and_(max-height:560px)]:max-h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:aspect-auto'}`}
+  style={isFullscreen ? { width: '100vw', height: '100dvh' } : undefined}
   onMouseMove={showCtrl}
   onMouseEnter={showCtrl}
   onMouseLeave={() => setShowControls(false)}
