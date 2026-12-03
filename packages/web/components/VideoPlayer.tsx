@@ -64,6 +64,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
   const [muted, setMuted] = useState(true);
   const [showUnmute, setShowUnmute] = useState(true);
+  const [hasInteracted, setHasInteracted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showControls, setShowControls] = useState(true);
@@ -177,9 +178,19 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }, [volume, muted]);
 
   useEffect(() => {
-  const handler = () => setIsFullscreen(!!document.fullscreenElement);
-  document.addEventListener('fullscreenchange', handler);
-  return () => document.removeEventListener('fullscreenchange', handler);
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      msFullscreenElement?: Element | null;
+    };
+    const handler = () => setIsFullscreen(!!(doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement));
+    document.addEventListener('fullscreenchange', handler);
+    document.addEventListener('webkitfullscreenchange', handler as EventListener);
+    document.addEventListener('MSFullscreenChange', handler as EventListener);
+    return () => {
+      document.removeEventListener('fullscreenchange', handler);
+      document.removeEventListener('webkitfullscreenchange', handler as EventListener);
+      document.removeEventListener('MSFullscreenChange', handler as EventListener);
+    };
   }, []);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -187,22 +198,30 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   const [ytMuted, setYtMuted] = useState(true);
 
   function toggleYTPause() {
-  if (!iframeRef.current?.contentWindow) return;
-  if (ytPaused) {
-  iframeRef.current.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
-  setYtPaused(false);
-  } else {
-  iframeRef.current.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
-  setYtPaused(true);
+    if (!iframeRef.current?.contentWindow) return;
+    if (ytPaused) {
+      iframeRef.current.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
+      setYtPaused(false);
+    } else {
+      iframeRef.current.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
+      setYtPaused(true);
+    }
   }
+
+  function muteYT() {
+    if (!iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"mute","args":""}', '*');
+    setYtMuted(true);
+    setShowUnmute(true);
   }
 
   function unmuteYT() {
-  if (!iframeRef.current?.contentWindow) return;
-  iframeRef.current.contentWindow.postMessage('{"event":"command","func":"unMute","args":""}', '*');
-  iframeRef.current.contentWindow.postMessage('{"event":"command","func":"setVolume","args":[100]}', '*');
-  setYtMuted(false);
-  setShowUnmute(false);
+    if (!iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"unMute","args":""}', '*');
+    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"setVolume","args":[100]}', '*');
+    setYtMuted(false);
+    setShowUnmute(false);
+    setHasInteracted(true);
   }
 
   function togglePlay() {
@@ -218,20 +237,40 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }
 
   async function toggleFullscreen() {
-  if (!containerRef.current) return;
-  if (!document.fullscreenElement) await containerRef.current.requestFullscreen();
-  else await document.exitFullscreen();
+    const el = containerRef.current as (HTMLDivElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+      msRequestFullscreen?: () => Promise<void> | void;
+    }) | null;
+    if (!el) return;
+    const doc = document as Document & {
+      webkitExitFullscreen?: () => Promise<void> | void;
+      webkitFullscreenElement?: Element | null;
+      msExitFullscreen?: () => Promise<void> | void;
+      msFullscreenElement?: Element | null;
+    };
+    const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement;
+    try {
+      if (!fsEl) {
+        if (el.requestFullscreen) await el.requestFullscreen();
+        else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+        else if (el.msRequestFullscreen) await el.msRequestFullscreen();
+      } else {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+        else if (doc.msExitFullscreen) await doc.msExitFullscreen();
+      }
+    } catch {}
   }
 
   const isPlaying = status === 'playing';
 
   return (
-  <div className="flex flex-col gap-0 w-full rounded-2xl overflow-hidden shadow-2xl shadow-black/60">
+  <div className="flex flex-col gap-0 w-full overflow-hidden bg-black sm:rounded-2xl sm:border sm:border-white/10 sm:shadow-2xl sm:shadow-black/50">
 
   {/* ── Main Player ── */}
   <div
   ref={containerRef}
-  className="relative w-full bg-black"
+  className="relative w-full bg-black overflow-hidden"
   style={{ aspectRatio: '16/9' }}
   onMouseMove={showCtrl}
   onMouseEnter={showCtrl}
@@ -239,71 +278,72 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   onTouchStart={showCtrl}
   onClick={() => { if (isPlaying && !isYT) { togglePlay(); } showCtrl(); }}
   >
-  {/* YouTube iframe — controls=0 so our custom UI shows */}
+  {/* YouTube iframe — rendered as background, all YouTube chrome masked */}
   {isYT && (
   <>
   <iframe
   ref={iframeRef}
   src={ytEmbedUrl}
   className="absolute inset-0 w-full h-full"
-  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
   allowFullScreen
-  style={{ border: 'none', zIndex: 1 }}
+  tabIndex={-1}
+  aria-hidden="true"
+  style={{ border: 'none', zIndex: 1, pointerEvents: 'none' }}
   />
-  {/* Click overlay for pause/play */}
+  {/* Click overlay: first tap unmutes, then toggles play/pause */}
   <div
   className="absolute inset-0 cursor-pointer"
   style={{ zIndex: 2 }}
-  onClick={toggleYTPause}
+  onClick={() => {
+    if (ytMuted && !hasInteracted) { unmuteYT(); return; }
+    toggleYTPause();
+  }}
   >
   {ytPaused && (
-  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-  <div className="w-16 h-16 rounded-full bg-black/60 flex items-center justify-center">
+  <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/60 border border-white/15 flex items-center justify-center">
   <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
   </div>
   </div>
   )}
   </div>
-  {/* Cover YT title + show match info */}
-  <div className="absolute top-0 left-0 right-0 h-9 flex items-center justify-center gap-2 bg-black" style={{ zIndex: 3 }}>
-  <div className="flex items-center gap-1 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px]">
-  <span className="w-1 h-1 rounded-full bg-[var(--gc-text)] animate-pulse" />
-  <span className="text-[var(--gc-text)] text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
+  {/* Top mask: hides YouTube title/channel chrome */}
+  <div className="absolute top-0 left-0 right-0 h-14 sm:h-16 bg-gradient-to-b from-black via-black/95 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
+  <div className="absolute top-0 left-0 right-0 h-12 sm:h-14 flex items-center justify-between px-3 sm:px-4" style={{ zIndex: 4, pointerEvents: 'none' }}>
+  <div className="flex items-center gap-2 min-w-0">
+  <div className="flex items-center gap-1.5 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px] shrink-0">
+  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+  <span className="text-white text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
   </div>
-  <span className="text-white text-[11px] font-medium truncate max-w-[60%]">{activeStream?.label}</span>
+  <span className="text-white/90 text-[12px] sm:text-[13px] font-medium truncate">{activeStream?.label}</span>
   </div>
-  {/* Cover the YouTube watermark and put our own mark in its place, so a
-      YouTube-sourced stream still reads as a Gullycast broadcast. */}
-  <div
-    className="absolute bottom-0 right-0 flex items-stretch"
-    style={{ zIndex: 3, background: 'var(--gc-bg)', borderTop: '1px solid var(--gc-border)', borderLeft: '1px solid var(--gc-border)' }}
-  >
-    <span
-      className="flex items-center gap-1.5 pl-2.5 pr-2"
-    >
-      {/* the real wordmark, not typed text — the file switches colour-way with the theme */}
-      <Wordmark height={16} />
-      <span className="gc-live-dot" style={{ marginLeft: 2 }} />
-      <span
-        style={{
-          fontSize: 9.5, letterSpacing: '.12em', textTransform: 'uppercase',
-          color: 'var(--gc-live-ink)', fontWeight: 600, marginLeft: -2,
-        }}
-      >
-        Live
-      </span>
-    </span>
   </div>
-  {/* Unmute button */}
+  {/* Bottom masks: hide YouTube watermark/logo/copy-link chrome */}
+  <div className="absolute bottom-0 left-0 right-0 h-20 sm:h-24 bg-gradient-to-t from-black/90 via-black/45 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
+  <div className="absolute bottom-0 right-0 flex items-end" style={{ zIndex: 4, pointerEvents: 'none' }}>
+  <div className="flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 bg-black/80 backdrop-blur-sm border-t border-l border-white/10 rounded-tl-xl">
+  <Wordmark height={15} />
+  <span className="gc-live-dot" style={{ marginLeft: 2 }} />
+  <span style={{ fontSize: 9, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--gc-live-ink)', fontWeight: 700 }}>Live</span>
+  </div>
+  </div>
+  <div className="absolute bottom-0 left-0 w-28 sm:w-36 h-12 sm:h-14 bg-black/80" style={{ zIndex: 3, pointerEvents: 'none' }} />
+  {/* Unmute prompt — obvious at start, stays until user unmutes */}
   {ytMuted && showUnmute && (
   <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
   <button
   style={{ pointerEvents: 'auto' }}
   onClick={(e) => { e.stopPropagation(); unmuteYT(); }}
-  className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-black/70 border border-white/20 text-white text-sm font-semibold  hover:bg-black/90 transition-all"
+  className="flex items-center gap-2.5 px-5 sm:px-6 py-3 rounded-full bg-black/75 border border-white/20 text-white text-sm sm:text-[15px] font-semibold hover:bg-black/90 transition-all shadow-lg shadow-black/30"
   >
+  <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[var(--gc-live)]/90">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  Tap to Unmute
+  </span>
+  <span className="flex flex-col items-start leading-tight">
+  <span>Tap to unmute</span>
+  <span className="text-[11px] text-white/60 font-normal">Stream starts muted</span>
+  </span>
   </button>
   </div>
   )}
@@ -329,11 +369,16 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
   <button
   style={{ pointerEvents: 'auto' }}
-  onClick={(e) => { e.stopPropagation(); setMuted(false); setShowUnmute(false); }}
-  className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-black/70 border border-white/20 text-white text-sm font-semibold  hover:bg-black/90 transition-all"
+  onClick={(e) => { e.stopPropagation(); setMuted(false); setShowUnmute(false); setHasInteracted(true); }}
+  className="flex items-center gap-2.5 px-5 sm:px-6 py-3 rounded-full bg-black/75 border border-white/20 text-white text-sm sm:text-[15px] font-semibold hover:bg-black/90 transition-all shadow-lg shadow-black/30"
   >
+  <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[var(--gc-live)]/90">
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  Tap to Unmute
+  </span>
+  <span className="flex flex-col items-start leading-tight">
+  <span>Tap to unmute</span>
+  <span className="text-[11px] text-white/60 font-normal">Stream starts muted</span>
+  </span>
   </button>
   </div>
   )}
@@ -503,23 +548,64 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   </div>
   )}
 
-  {/* Controls overlay — YouTube: fullscreen + Go Live */}
+  {/* Controls overlay — YouTube: clean custom controls, no YouTube branding */}
   {isYT && (
-  <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
-  <div className="pointer-events-auto px-4 pb-4 flex items-center justify-end gap-2">
-  {/* Go Live — reload iframe */}
+  <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || ytPaused ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
+  <div className="pointer-events-auto px-3 sm:px-4 pb-3 sm:pb-4 pt-10 bg-gradient-to-t from-black/75 via-black/20 to-transparent">
+  <div className="flex items-center gap-2 sm:gap-3">
   <button
-  onClick={(e) => { e.stopPropagation(); if (iframeRef.current) { const src = iframeRef.current.src; iframeRef.current.src = ''; setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 300); } }}
-  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-xs font-bold transition-colors "
+  onClick={(e) => { e.stopPropagation(); toggleYTPause(); }}
+  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
+  title={ytPaused ? 'Play' : 'Pause'}
+  >
+  {ytPaused ? (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+  ) : (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+  )}
+  </button>
+
+  <button
+  onClick={(e) => { e.stopPropagation(); ytMuted ? unmuteYT() : muteYT(); }}
+  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
+  title={ytMuted ? 'Unmute' : 'Mute'}
+  >
+  {ytMuted ? (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+  ) : (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+  )}
+  </button>
+
+  <div className="flex-1 flex items-center gap-2 min-w-0">
+  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse shrink-0" />
+  <span className="text-white/75 text-[11px] sm:text-xs font-medium truncate">Live broadcast</span>
+  </div>
+
+  <button
+  onClick={(e) => {
+    e.stopPropagation();
+    if (iframeRef.current) {
+      const src = iframeRef.current.src;
+      iframeRef.current.src = '';
+      setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 300);
+    }
+    setYtPaused(false);
+    setYtMuted(true);
+    setShowUnmute(true);
+    setHasInteracted(false);
+  }}
+  className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-semibold transition-colors shrink-0"
+  title="Go live"
   >
   <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" />
-  Go Live
+  Go live
   </button>
-  {/* Fullscreen */}
+
   <button
-  onClick={toggleFullscreen}
-  className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors "
-  title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+  onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
+  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
+  title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
   >
   {isFullscreen ? (
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
@@ -527,6 +613,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
   )}
   </button>
+  </div>
   </div>
   </div>
   )}
