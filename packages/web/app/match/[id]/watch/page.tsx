@@ -147,7 +147,7 @@ export default function WatchPage() {
     };
   }, [id, adKey, refreshStreams]);
 
-  const score = useLiveScore(id);
+  const score = useLiveScore(id, { syncToVideo: hasRealStream && !adBreak });
   const { messages: chatMessages, connected: chatConnected, sendMessage: sendChatMessage } = useChatMessages(id, setViewerCount);
   const teamA = match?.title?.split(' vs ')[0] || 'Team A';
   const teamB = match?.title?.split(' vs ')[1] || 'Team B';

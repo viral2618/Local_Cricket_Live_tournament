@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+﻿import dotenv from 'dotenv';
 dotenv.config();
 
 import http from 'http';
@@ -33,14 +33,14 @@ import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
 import { startStreamHealthChecker } from './services/streamHealth';
-import { setStreamEpoch, getStreamEpoch, clearStreamEpoch } from './services/streamEpoch';
+import { setStreamEpoch, getStreamEpoch, clearStreamEpoch, isYouTubeUrl } from './services/streamEpoch';
 import { setSocketServer } from './services/socketHub';
 import { spawnSync } from 'child_process';
 
 initFirebase();
 initNotificationQueue();
 
-// CWE-117: sanitize any value before logging — strips newline/CR chars
+// CWE-117: sanitize any value before logging â€” strips newline/CR chars
 const slog = (v: unknown): string => String(v ?? '').replace(/[\r\n]/g, '');
 
 cloudinary.config({
@@ -72,7 +72,7 @@ const io = new Server(server, {
 });
 setSocketServer(io);
 
-// ── Socket auth (P0) ────────────────────────────────────────────────
+// â”€â”€ Socket auth (P0) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Connections may carry a JWT in handshake.auth.token. Verified sockets
 // get socket.data.user; anonymous connections stay as plain viewers.
 // Admin-only socket events check the role + match ownership below.
@@ -151,7 +151,7 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Commentary audio endpoint — serves latest MP3 for a match
+// Commentary audio endpoint â€” serves latest MP3 for a match
 // Optional ?voice= param lets users fetch audio in their preferred voice
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
@@ -180,7 +180,7 @@ app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   res.end(buf);
 });
 
-// ── Full IPL-style score structure ──
+// â”€â”€ Full IPL-style score structure â”€â”€
 export interface MatchScore {
   battingTeam: string;
   bowlingTeam: string;
@@ -226,16 +226,18 @@ const defaultScore = (): MatchScore => ({
 });
 
 const matchScores = new Map<string, MatchScore>();
+// Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
+const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
-// Commentary state — per match
+// Commentary state â€” per match
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
 const commentaryVoice = new Map<string, string>(); // per-match selected voice
 
-// Commentary audio cache — store latest audio buffer per match, served via HTTP
+// Commentary audio cache â€” store latest audio buffer per match, served via HTTP
 const commentaryAudioCache = new Map<string, Buffer>();
-// Commentary text cache — store latest commentary text per match for user voice re-render
+// Commentary text cache â€” store latest commentary text per match for user voice re-render
 const commentaryTextCache = new Map<string, string>();
 
 async function loadChatHistory(matchId: string) {
@@ -253,7 +255,7 @@ async function loadChatHistory(matchId: string) {
   }
 }
 
-// ── Challenge Chat (global room) ──
+// â”€â”€ Challenge Chat (global room) â”€â”€
 interface ChallengeMsg { id: string; username: string; teamName: string; location: string; lat: number | null; lng: number | null; message: string; type: 'challenge' | 'chat'; created_at: string; }
 const challengeHistory: ChallengeMsg[] = [];
 
@@ -311,13 +313,13 @@ function removeViewer(matchId: string, socketId: string) {
   matchViewers.get(matchId)?.delete(socketId);
 }
 
-// ── WebRTC gully mode (P2P mesh, server is signaling-only) ──
-// Media flows admin/co-streamer phones ↔ viewers directly; Railway relays
-// only SDP/ICE. Mesh hard-cap protects the publisher's upload (≈2 Mbps/viewer).
+// â”€â”€ WebRTC gully mode (P2P mesh, server is signaling-only) â”€â”€
+// Media flows admin/co-streamer phones â†” viewers directly; Railway relays
+// only SDP/ICE. Mesh hard-cap protects the publisher's upload (â‰ˆ2 Mbps/viewer).
 const WEBRTC_MAX_VIEWERS = 8;
-// composite key `matchId|cameraKey` → publisher socketId (one publisher per camera)
+// composite key `matchId|cameraKey` â†’ publisher socketId (one publisher per camera)
 const webrtcPublishers = new Map<string, string>();
-// composite key → Set of attached viewer socketIds (negotiated or waiting)
+// composite key â†’ Set of attached viewer socketIds (negotiated or waiting)
 const webrtcAttached = new Map<string, Set<string>>();
 
 function webrtcPubKey(matchId: string, cameraKey: unknown): string {
@@ -339,9 +341,9 @@ function removeAttachedViewer(pubKey: string, socketId: string) {
   if (webrtcAttached.get(pubKey)?.size === 0) webrtcAttached.delete(pubKey);
 }
 
-// ── Special moment detection ──
+// â”€â”€ Special moment detection â”€â”€
 // Returns a notification payload only when something genuinely special happens.
-// Returns null for ordinary balls — no notification sent.
+// Returns null for ordinary balls â€” no notification sent.
 function detectSpecialMoment(
   score: MatchScore,
   prev: MatchScore,
@@ -350,50 +352,50 @@ function detectSpecialMoment(
   const batter = score.batter1Name || score.batter2Name || 'Batter';
   const last3 = score.lastBalls.slice(-3);
 
-  // ─ SIXES ─
+  // â”€ SIXES â”€
   // Hat-trick of sixes: last 3 balls are all 6
   if (ball === '6' && last3.length === 3 && last3.every((b) => b === '6'))
-    return { title: `💥💥💥 HAT-TRICK OF SIXES!`, body: `${batter} hits 3 sixes in a row! ${score.battingTeam} on fire!` };
+    return { title: `ðŸ’¥ðŸ’¥ðŸ’¥ HAT-TRICK OF SIXES!`, body: `${batter} hits 3 sixes in a row! ${score.battingTeam} on fire!` };
 
-  // ─ FOURS ─
+  // â”€ FOURS â”€
   // Boundary burst: 3+ fours in last 5 balls
   if (ball === '4') {
     const foursInLast5 = score.lastBalls.slice(-5).filter((b) => b === '4').length;
     if (foursInLast5 >= 3)
-      return { title: `🔥 Boundary Burst!`, body: `${foursInLast5} fours in 5 balls by ${batter}!` };
+      return { title: `ðŸ”¥ Boundary Burst!`, body: `${foursInLast5} fours in 5 balls by ${batter}!` };
   }
 
-  // ─ WICKETS ─
+  // â”€ WICKETS â”€
   if (ball === 'W') {
     const w = score.wickets;
     // Hat-trick: 3 wickets in last 3 balls
     if (last3.every((b) => b === 'W'))
-      return { title: `🎓🎓🎓 HAT-TRICK!`, body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls!` };
+      return { title: `ðŸŽ“ðŸŽ“ðŸŽ“ HAT-TRICK!`, body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls!` };
     // 5-wicket haul
     if (score.bowlerWickets === 5)
-      return { title: `🌟 5-Wicket Haul!`, body: `${score.bowlerName || 'Bowler'} takes 5 wickets!` };
+      return { title: `ðŸŒŸ 5-Wicket Haul!`, body: `${score.bowlerName || 'Bowler'} takes 5 wickets!` };
     // Tail-end collapse: 8th, 9th, 10th wicket
     if (w >= 8)
-      return { title: `⚡ Wicket #${w}!`, body: `${score.battingTeam} in deep trouble at ${score.runs}/${w}` };
+      return { title: `âš¡ Wicket #${w}!`, body: `${score.battingTeam} in deep trouble at ${score.runs}/${w}` };
   }
 
-  // ─ RUN MILESTONES ─
+  // â”€ RUN MILESTONES â”€
   // Team century / 150 / 200
   const prevRuns = prev.runs;
   const currRuns = score.runs;
   for (const milestone of [50, 100, 150, 200, 250]) {
     if (prevRuns < milestone && currRuns >= milestone)
-      return { title: `🎉 ${score.battingTeam} ${milestone}!`, body: `${score.battingTeam} reach ${milestone} runs in ${score.overs} overs` };
+      return { title: `ðŸŽ‰ ${score.battingTeam} ${milestone}!`, body: `${score.battingTeam} reach ${milestone} runs in ${score.overs} overs` };
   }
 
   // Halfway point in T20 (10 overs)
   if (score.matchType === 'T20' && prev.overs < 10 && score.overs >= 10)
-    return { title: `⏱️ Halfway!`, body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs` };
+    return { title: `â±ï¸ Halfway!`, body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs` };
 
   return null;
 }
 
-// ── Live score persistence (P2) ─────────────────────────────────────
+// â”€â”€ Live score persistence (P2) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Persists the in-memory MatchScore into matches.live_score on every
 // score:update, and re-seeds the RAM map from live matches at boot so a
 // restart mid-innings no longer wipes the scoreboard.
@@ -423,7 +425,7 @@ io.on('connection', (socket) => {
 
   const joinedMatches = new Set<string>();
 
-  // Admin match ownership — verified once per (socket, matchId), cached after
+  // Admin match ownership â€” verified once per (socket, matchId), cached after
   const ownChecked = new Set<string>();
   const ownsMatch = async (matchId: string): Promise<boolean> => {
     if (ownChecked.has(matchId)) return true;
@@ -433,7 +435,7 @@ io.on('connection', (socket) => {
     return ok;
   };
 
-  // Assigned scorer access — lets an invited scorer control score for their match.
+  // Assigned scorer access â€” lets an invited scorer control score for their match.
   const scorerChecked = new Set<string>();
   const canScoreMatch = async (matchId: string): Promise<boolean> => {
     if (isAdmin(socket) && (await ownsMatch(matchId))) return true;
@@ -465,8 +467,27 @@ io.on('connection', (socket) => {
 
   socket.on('join:match', async (matchId: string) => {
     socket.join(`match:${matchId}`);
+    // YT-sync mode: don't blast the live score (would flash ahead of video).
+    // Send timeline + epoch so client renders score at the player's position.
+    let ytSyncMode = false;
+    try {
+      const sUrl = await getActiveStreamUrl(matchId);
+      if (sUrl && isYouTubeUrl(sUrl)) {
+        ytSyncMode = true;
+        let ep = await getStreamEpoch(sUrl);
+        if (!ep) {
+          // auto-seed epoch so sync works with zero manual action
+          ep = Date.now() - 25000;
+          await setStreamEpoch(sUrl, ep);
+        }
+        const tl = matchScoreTimeline.get(matchId) || [];
+        socket.emit('score:sync-mode', { matchId, mode: 'yt' });
+        socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null });
+      }
+    } catch {}
+    // Always send current score (watch page in sync-mode will buffer it; others show it live)
     socket.emit('score', getScore(matchId));
-    // Only send chat history once per socket per match — prevents duplicate on reconnect
+    // Only send chat history once per socket per match - prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
       await loadChatHistory(matchId);
@@ -492,7 +513,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Separate viewer tracking — sirf watch page se call hoga
+  // Separate viewer tracking â€” sirf watch page se call hoga
   socket.on('viewer:join', (matchId: string) => {
     if (currentMatchId && currentMatchId !== matchId) {
       removeViewer(currentMatchId, socket.id);
@@ -509,7 +530,7 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
   });
 
-  // Rate limiting — max 1 message per second per socket
+  // Rate limiting â€” max 1 message per second per socket
   let lastMsgTime = 0;
   socket.on('chat:send', async ({ matchId, message, username }: { matchId: string; message: string; username: string }) => {
     if (!message?.trim() || !matchId) return;
@@ -531,20 +552,20 @@ io.on('connection', (socket) => {
     }).then(({ error }) => { if (error) console.error('chat:send persist error:', error.message); });
   });
 
-  // Admin or assigned scorer — full score update
+  // Admin or assigned scorer â€” full score update
   socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
     if (!(await canScoreMatch(matchId))) {
-      console.warn('score:update rejected — not authorised:', slog(socket.id), slog(matchId));
+      console.warn('score:update rejected â€” not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('score:update — invalid matchId:', matchId);
+      console.error('score:update â€” invalid matchId:', matchId);
       return;
     }
     const current = getScore(matchId);
     const updated = { ...current, ...score };
-    // Increment seq if lastBalls changed — triggers overlay on clients
+    // Increment seq if lastBalls changed â€” triggers overlay on clients
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       updated.seq = (current.seq ?? 0) + 1;
     }
@@ -557,8 +578,38 @@ io.on('connection', (socket) => {
       updated.rrr = ballsLeft > 0 ? parseFloat(((runsNeeded / ballsLeft) * 6).toFixed(2)) : 0;
     }
     matchScores.set(matchId, updated);
+    // Auto YT sync: tag score with YT stream second so viewers see it at the
+    // same moment as the video (handles YouTube's 15-45s live latency). Fully automatic.
+    let scoreEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
+    let isYtMatch = false;
+    try {
+      const streamUrl = await getActiveStreamUrl(matchId);
+      if (streamUrl && isYouTubeUrl(streamUrl)) {
+        isYtMatch = true;
+        let epoch = await getStreamEpoch(streamUrl);
+        if (!epoch) {
+          // Auto-mark: assume ~25s typical YT live latency so first sync is reasonable.
+          // Will be refined automatically when a viewer reports real player time.
+          epoch = Date.now() - 25000;
+          await setStreamEpoch(streamUrl, epoch);
+          console.log('[ScoreSync] auto-set epoch for', slog(matchId));
+        }
+        const ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
+        scoreEvent = { ytSeconds, scoredAt: Date.now(), score: { ...updated } };
+        const arr = matchScoreTimeline.get(matchId) || [];
+        arr.push(scoreEvent);
+        if (arr.length > 400) arr.splice(0, arr.length - 400);
+        matchScoreTimeline.set(matchId, arr);
+      }
+    } catch (e) {
+      console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
+    }
+    // Always emit live score (scorer panel + non-YT clients rely on it).
+    // Also emit a tagged score:event for YT-synced viewers (they buffer by player time).
     io.to(`match:${matchId}`).emit('score', updated);
-    // Durability: persist the whole live score so a restart can re-seed
+    if (isYtMatch) io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
+    if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
+        // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
 
     // Lifecycle: first scoring activity after create/end auto re-lives the match
@@ -593,7 +644,7 @@ io.on('connection', (socket) => {
           batter2_runs: updated.batter2Runs || 0,
         }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
 
-        // AI Commentary on score:update too — triggered when lastBalls changes
+        // AI Commentary on score:update too â€” triggered when lastBalls changes
         console.log(`[CMT] score:update ball=${slog(newBall)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
         if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
           commentaryBusy.set(matchId, true);
@@ -632,7 +683,7 @@ io.on('connection', (socket) => {
       }
     }
 
-    // Notify on wicket — only special wicket moments
+    // Notify on wicket â€” only special wicket moments
     if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
       const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
       const title = matchData.data?.title || 'Match';
@@ -641,12 +692,12 @@ io.on('connection', (socket) => {
       if (moment) {
         enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
       } else {
-        // Always notify on any wicket — it's a high-value event
+        // Always notify on any wicket â€” it's a high-value event
         enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
       }
     }
 
-    // Notify parity: six/four + special moments on boundaries — the real
+    // Notify parity: six/four + special moments on boundaries â€” the real
     // score:update path now matches what the dead score:ball path did
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       const newBall = updated.lastBalls[updated.lastBalls.length - 1];
@@ -664,10 +715,10 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Admin — toggle AI commentary on/off for a match (role + ownership required)
+  // Admin â€” toggle AI commentary on/off for a match (role + ownership required)
   socket.on('commentary:toggle', async ({ matchId, enabled }: { matchId: string; enabled: boolean }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('commentary:toggle rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('commentary:toggle rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     commentaryEnabled.set(matchId, enabled);
@@ -685,7 +736,7 @@ io.on('connection', (socket) => {
 
   socket.on('commentary:voice:set', async ({ matchId, voice }: { matchId: string; voice: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('commentary:voice:set rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('commentary:voice:set rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     if (!TTS_VOICES[voice]) return;
@@ -694,21 +745,21 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('commentary:state', { enabled: commentaryEnabled.get(matchId) ?? false, voice, voices: TTS_VOICES });
   });
 
-  // Admin — add highlight (save to DB + broadcast; role + ownership required)
+  // Admin â€” add highlight (save to DB + broadcast; role + ownership required)
   const highlightAddTimes = new Map<string, number[]>();
   socket.on('highlight:add', async ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('highlight:add rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('highlight:add rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('highlight:add — invalid matchId:', matchId);
+      console.error('highlight:add â€” invalid matchId:', matchId);
       return;
     }
     // Server-side absolute yt seconds from the persisted stream epoch.
     // The admin's local clock is stale/unreliable (device drift, second tabs,
-    // refreshes) AND re-zeroing per match breaks a continuous feed — the epoch
+    // refreshes) AND re-zeroing per match breaks a continuous feed â€” the epoch
     // (marked once per stream URL) always wins when it exists.
     let ytSeconds = highlight.ytSeconds || 0;
     let ytVideoId = (highlight.ytVideoId || '').trim();
@@ -742,15 +793,15 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
 
-  // Admin — edit a saved highlight (fix seconds / backfill videoId / relabel)
+  // Admin â€” edit a saved highlight (fix seconds / backfill videoId / relabel)
   socket.on('highlight:edit', async ({ matchId, id, patch }: { matchId: string; id: string; patch: { label?: string; yt_video_id?: string; yt_seconds?: number; batter?: string } }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('highlight:edit rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('highlight:edit rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId) || !id || !patch) {
-      console.error('highlight:edit — invalid payload');
+      console.error('highlight:edit â€” invalid payload');
       return;
     }
     const updates: Record<string, unknown> = {};
@@ -774,15 +825,15 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
 
-  // Admin — delete a wrongly captured highlight
+  // Admin â€” delete a wrongly captured highlight
   socket.on('highlight:remove', async ({ matchId, id }: { matchId: string; id: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('highlight:remove rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('highlight:remove rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId) || !id) {
-      console.error('highlight:remove — invalid payload');
+      console.error('highlight:remove â€” invalid payload');
       return;
     }
     await supabase.from('highlights').delete().eq('id', id).eq('match_id', matchId);
@@ -792,7 +843,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
-    // Always fetch from DB — ensures fresh data after score:reset
+    // Always fetch from DB â€” ensures fresh data after score:reset
     const { data } = await supabase
       .from('highlights')
       .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
@@ -803,21 +854,21 @@ io.on('connection', (socket) => {
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
       batter: h.batter, created_at: h.created_at,
     }));
-    // Always sync in-memory with DB — prevents stale cache after reset
+    // Always sync in-memory with DB â€” prevents stale cache after reset
     matchHighlights.set(matchId, dbHighlights);
     socket.emit('highlight:list', dbHighlights);
   });
 
-  // ── Stream epoch — one continuous YT feed, many back-to-back matches ──
+  // â”€â”€ Stream epoch â€” one continuous YT feed, many back-to-back matches â”€â”€
   // Mark ONCE per stream URL (stored server-side in Redis, not the admin's
   // tab): match 2 on the same feed must NOT re-zero, its highlights continue
   // at absolute timestamps right after match 1 ended.
 
-  // Admin — mark the epoch. Idempotent per URL: if an epoch already runs for
+  // Admin â€” mark the epoch. Idempotent per URL: if an epoch already runs for
   // this feed it is returned unchanged (never re-zeroed).
   socket.on('stream:mark-start', async ({ matchId }: { matchId: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('stream:mark-start rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('stream:mark-start rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
@@ -840,10 +891,10 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0 });
   });
 
-  // Admin — explicit re-mark (physical feed restart: new recording, new VOD 0:00)
+  // Admin â€” explicit re-mark (physical feed restart: new recording, new VOD 0:00)
   socket.on('stream:epoch:clear', async ({ matchId }: { matchId: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('stream:epoch:clear rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('stream:epoch:clear rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
@@ -853,7 +904,32 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: null, url, cleared: true });
   });
 
-  // Anyone — current epoch + live clock for this match's active stream
+  // Anyone â€” current epoch + live clock for this match's active stream
+  // Viewer reports real YouTube player time (seconds). We use the median of
+  // recent samples to refine the stream epoch automatically (no manual input).
+  const epochSamples = (global as any).__gcEpochSamples || ((global as any).__gcEpochSamples = new Map<string, number[]>());
+  socket.on('stream:time:report', async ({ matchId, ytSeconds, url: clientUrl }: { matchId: string; ytSeconds: number; url?: string }) => {
+    try {
+      if (!matchId || typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0) return;
+      const url = clientUrl || await getActiveStreamUrl(matchId);
+      if (!url || !isYouTubeUrl(url)) return;
+      const implied = Date.now() - Math.floor(ytSeconds * 1000);
+      const arr = epochSamples.get(url) || [];
+      arr.push(implied);
+      if (arr.length > 21) arr.shift();
+      epochSamples.set(url, arr);
+      if (arr.length < 5) return;
+      const sorted = arr.slice().sort((a:number,b:number)=>a-b);
+      const median = sorted[Math.floor(sorted.length/2)];
+      const existing = await getStreamEpoch(url);
+      if (!existing || Math.abs(existing - median) > 4000) {
+        await setStreamEpoch(url, median);
+        const epochSeconds = Math.floor((Date.now() - median) / 1000);
+        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, epochSeconds, auto: true });
+      }
+    } catch {}
+  });
+
   socket.on('stream:epoch:get', async ({ matchId }: { matchId: string }) => {
     const url = await getActiveStreamUrl(matchId);
     if (!url) {
@@ -866,17 +942,17 @@ io.on('connection', (socket) => {
       : { epochMs: null, url });
   });
 
-  // Admin — reset score for match (saves summary snapshot first; role +
+  // Admin â€” reset score for match (saves summary snapshot first; role +
   // ownership required; auto-marks the match completed per lifecycle)
   socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
     if (!(await canScoreMatch(matchId))) {
-      console.warn('score:reset rejected — not authorised:', slog(socket.id), slog(matchId));
+      console.warn('score:reset rejected â€” not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     // Validate UUID before any DB operation
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('score:reset — invalid matchId:', matchId);
+      console.error('score:reset â€” invalid matchId:', matchId);
       return;
     }
     const currentScore = getScore(matchId);
@@ -937,7 +1013,7 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('score', getScore(matchId));
     io.to(`match:${matchId}`).emit('highlight:list', []);
 
-    // Lifecycle: end match → status completed + one match_ended notification,
+    // Lifecycle: end match â†’ status completed + one match_ended notification,
     // so users stop seeing a ghost "live" match after a reset. The next
     // score:update auto re-lives the match (see score:update handler).
     const resetTitle = matchTitle || (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title || 'Match';
@@ -971,20 +1047,20 @@ io.on('connection', (socket) => {
     socket.emit('highlight:summary:list', list);
   });
 
-  // Admin — force reload stream for all viewers (role + ownership required)
+  // Admin â€” force reload stream for all viewers (role + ownership required)
   socket.on('stream:reload', async ({ matchId }: { matchId: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('stream:reload rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('stream:reload rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     io.to(`match:${matchId}`).emit('stream:reload');
   });
 
-  // Admin — ad break toggle (broadcast active ads to all viewers; role +
+  // Admin â€” ad break toggle (broadcast active ads to all viewers; role +
   // ownership required)
   socket.on('ad:break', async ({ matchId, isActive }: { matchId: string; isActive: boolean }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('ad:break rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('ad:break rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     let adList: any[] = [];
@@ -999,7 +1075,7 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('ad:break', { isActive, ads: adList });
   });
 
-  // ── WebRTC signaling — server only routes, media is P2P ──
+  // â”€â”€ WebRTC signaling â€” server only routes, media is P2P â”€â”€
 
   // Admin (match owner) or invited co-streamer phone becomes the publisher
   // for one camera slot of this match. Several cameras can publish in parallel.
@@ -1013,17 +1089,17 @@ io.on('connection', (socket) => {
       && u.matchId === matchId
       && (u.cameraKey === cam || (u.cameraKey || '') === '');
     if (!ownerOk && !inviteOk) {
-      console.warn('webrtc:publish rejected — not an authorised publisher:', slog(socket.id), slog(matchId), slog(cam));
+      console.warn('webrtc:publish rejected â€” not an authorised publisher:', slog(socket.id), slog(matchId), slog(cam));
       socket.emit('webrtc:error', { code: 'forbidden' });
       return;
     }
-    // A camera slot has exactly one publisher — ek doosre ke upar overwrite
+    // A camera slot has exactly one publisher â€” ek doosre ke upar overwrite
     // nahi hota, warna pehle broadcaster ka feed chupchap mar jaata hai.
-    // Alag socket ka live publisher slot pe hai → clear error bhejo.
-    // Stale entry (socket disconnect ho chuka, cleanup pending) → takeover ok.
+    // Alag socket ka live publisher slot pe hai â†’ clear error bhejo.
+    // Stale entry (socket disconnect ho chuka, cleanup pending) â†’ takeover ok.
     const current = webrtcPublishers.get(pubKey);
     if (current && current !== socket.id && io.sockets.sockets.has(current)) {
-      console.warn('webrtc:publish rejected — slot_taken:', slog(socket.id), slog(matchId), slog(cam));
+      console.warn('webrtc:publish rejected â€” slot_taken:', slog(socket.id), slog(matchId), slog(cam));
       socket.emit('webrtc:error', { code: 'slot_taken', message: 'Is camera slot pe already koi broadcaster live hai' });
       return;
     }
@@ -1044,7 +1120,7 @@ io.on('connection', (socket) => {
       socket.emit('webrtc:publisher', { matchId, cameraKey: cam, online: false });
       return;
     }
-    // Cap mesh size — publisher phone upload is the bottleneck
+    // Cap mesh size â€” publisher phone upload is the bottleneck
     if (!webrtcAttached.get(pubKey)?.has(socket.id) && getAttachedCount(pubKey) >= WEBRTC_MAX_VIEWERS + 1) {
       socket.emit('webrtc:error', { code: 'room_full', max: WEBRTC_MAX_VIEWERS });
       return;
@@ -1057,7 +1133,7 @@ io.on('connection', (socket) => {
   });
 
   // SDP / ICE routing between a camera's publisher and a specific viewer.
-  // The sender's webrtc:* room uniquely identifies the camera — no arg needed.
+  // The sender's webrtc:* room uniquely identifies the camera â€” no arg needed.
   socket.on('webrtc:signal', ({ to, kind, payload }: { matchId?: string; cameraKey?: string; to: string; kind: string; payload: unknown }) => {
     if (!['offer', 'answer', 'ice', 'bye', 'quality'].includes(kind)) return;
     const room = [...socket.rooms].find((r) => r.startsWith('webrtc:'));
@@ -1078,7 +1154,7 @@ io.on('connection', (socket) => {
     }
   });
 
-  // ── Challenge Chat ──
+  // â”€â”€ Challenge Chat â”€â”€
   socket.on('challenge:join', async () => {
     socket.join('challenge:global');
     // Try DB first, fall back to in-memory challengeHistory
@@ -1097,7 +1173,7 @@ io.on('connection', (socket) => {
       challengeHistory.push(...msgs);
       socket.emit('challenge:history', msgs);
     } else {
-      // DB unavailable or empty — send in-memory history
+      // DB unavailable or empty â€” send in-memory history
       socket.emit('challenge:history', challengeHistory.slice(-100));
     }
   });
@@ -1119,7 +1195,7 @@ io.on('connection', (socket) => {
     challengeHistory.push(msg);
     if (challengeHistory.length > 200) challengeHistory.shift();
     io.to('challenge:global').emit('challenge:message', msg);
-    // Persist in background — failure won't affect delivery
+    // Persist in background â€” failure won't affect delivery
     supabase.from('challenge_messages').insert({
       username: msg.username,
       team_name: msg.teamName,
@@ -1138,8 +1214,8 @@ io.on('connection', (socket) => {
       removeViewer(currentMatchId, socket.id);
       io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
     }
-    // WebRTC cleanup — detour through every camera slot of this socket:
-    // publisher drop → viewers must see offline state; viewer drop → slot free
+    // WebRTC cleanup â€” detour through every camera slot of this socket:
+    // publisher drop â†’ viewers must see offline state; viewer drop â†’ slot free
     for (const [pubKey, sid] of [...webrtcPublishers.entries()]) {
       if (sid !== socket.id) continue;
       const [mid, cam] = pubKey.split('|');
@@ -1158,7 +1234,7 @@ io.on('connection', (socket) => {
   });
 });
 
-// ── Cron: Delete temp images every 24 hours ──
+// â”€â”€ Cron: Delete temp images every 24 hours â”€â”€
 async function cleanTempFolders() {
   const folders = ['cricket-live/advertisements/temp', 'cricket-live/team-logos/temp'];
   for (const folder of folders) {
@@ -1178,19 +1254,19 @@ async function cleanTempFolders() {
 const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
 setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 
-// ── Global error handler (P0) — must be last middleware, AFTER all routes ──
-// Any unhandled route error → JSON response instead of raw HTML crash page
+// â”€â”€ Global error handler (P0) â€” must be last middleware, AFTER all routes â”€â”€
+// Any unhandled route error â†’ JSON response instead of raw HTML crash page
 app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} — ${err?.stack || err}`);
+  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} â€” ${err?.stack || err}`);
   if (res.headersSent) return res.end();
   res.status(err?.status || err?.statusCode || 500).json({ error: err?.message || 'Internal server error' });
 });
 
-// unhandledRejection — log instead of crash (live match ke beech process mat maro)
+// unhandledRejection â€” log instead of crash (live match ke beech process mat maro)
 process.on('unhandledRejection', (reason) => {
   console.error('[unhandledRejection]', reason);
 });
-// uncaughtException — yahi day ka surface hai: keep-alive for event-testing day
+// uncaughtException â€” yahi day ka surface hai: keep-alive for event-testing day
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err?.stack || err);
 });
@@ -1200,15 +1276,16 @@ server.listen(PORT, () => {
   seedLiveScoresFromDb();
   startStreamHealthChecker();
 
-  // Edge case #8 — deployment check: yt-dlp must be on PATH for reel compile
+  // Edge case #8 â€” deployment check: yt-dlp must be on PATH for reel compile
   try {
     const yt = spawnSync('yt-dlp', ['--version'], { encoding: 'utf8', timeout: 10_000 });
     if (yt.status === 0) {
-      console.log(`Reel compile ready — yt-dlp ${(yt.stdout || '').trim()}`);
+      console.log(`Reel compile ready â€” yt-dlp ${(yt.stdout || '').trim()}`);
     } else {
-      console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH — /api/reel/compile will fail');
+      console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH â€” /api/reel/compile will fail');
     }
   } catch {
-    console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH — /api/reel/compile will fail');
+    console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH â€” /api/reel/compile will fail');
   }
 });
+

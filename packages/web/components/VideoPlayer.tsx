@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { setYtCurrentTime, getYtCurrentTime } from '@/lib/ytSync';
+import { appSocket } from '@/lib/appSocket';
 import Hls from 'hls.js';
 import { Wordmark } from '@/components/Icon';
 
@@ -207,6 +209,71 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   }, [pseudoFullscreen]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  // --- YT <-> score auto-sync ---
+  // Listen to YouTube iframe postMessage for real currentTime (no API key, no manual input).
+  useEffect(() => {
+    if (!isYT || !matchId) return;
+    const onMsg = (e: MessageEvent) => {
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
+      let d: any = e.data;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+      if (!d || typeof d !== 'object') return;
+      // YouTube iframe API posts infoDelivery messages with currentTime
+      const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
+      const t = info?.currentTime ?? (d.event === 'infoDelivery' && d.info?.currentTime);
+      if (typeof t === 'number' && isFinite(t) && t >= 0) {
+        setYtCurrentTime(matchId, t);
+      }
+      // yt player also sometimes sends currentTime at top-level in some builds
+      if (typeof d.currentTime === 'number' && isFinite(d.currentTime)) {
+        setYtCurrentTime(matchId, d.currentTime);
+      }
+    };
+    window.addEventListener('message', onMsg);
+    // Subscribe to YT iframe events + poll current time
+    const send = (func: string, args: any = '') => {
+      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
+    };
+    const listen = () => {
+      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
+      // also try the widget API 'listening' handshake used by YT
+      try { iframeRef.current?.contentWindow?.postMessage('{"event":"listening"}', '*'); } catch {}
+    };
+    listen();
+    const t1 = setTimeout(listen, 500);
+    const t2 = setTimeout(listen, 1500);
+    const poll = setInterval(() => {
+      // request current time via getCurrentTime / getDuration messages
+      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
+      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*'); } catch {}
+      // Widget API style
+      try { iframeRef.current?.contentWindow?.postMessage('{"event":"listening","id":"gc","channel":"widget"}', '*'); } catch {}
+      try { iframeRef.current?.contentWindow?.postMessage('{"event":"command","func":"addEventListener","args":["onStateChange"]}', '*'); } catch {}
+    }, 1000);
+    return () => { window.removeEventListener('message', onMsg); clearTimeout(t1); clearTimeout(t2); clearInterval(poll); };
+  }, [isYT, matchId]);
+
+  // Report player time to server so it can auto-calibrate the epoch (no manual mark).
+  useEffect(() => {
+    if (!isYT || !matchId) return;
+    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const s = appSocket(API);
+    let lastSent = -1;
+    const report = () => {
+      try {
+        const t = getYtCurrentTime(matchId);
+        if (typeof t === 'number' && isFinite(t) && t > 0 && Math.abs(t - lastSent) >= 1) {
+          lastSent = t;
+          s.emit('stream:time:report', { matchId, ytSeconds: t, url: activeUrl });
+        }
+      } catch {}
+    };
+    const iv = setInterval(report, 5000);
+    const t0 = setTimeout(report, 2000);
+    return () => { clearInterval(iv); clearTimeout(t0); };
+  }, [isYT, matchId, activeUrl]);
+
   const [ytPaused, setYtPaused] = useState(false);
   const [ytMuted, setYtMuted] = useState(true);
 

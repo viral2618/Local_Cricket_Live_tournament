@@ -1,4 +1,4 @@
-import { getRedis } from '../notifications/redis';
+﻿import { getRedis } from '../notifications/redis';
 
 const EPOCH_PREFIX = 'stream:epoch:';
 const EPOCH_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
@@ -40,4 +40,8 @@ export async function clearStreamEpoch(url: string): Promise<void> {
   try {
     await redis.del(`${EPOCH_PREFIX}${hashUrl(url)}`);
   } catch {}
+}
+
+export function isYouTubeUrl(url: string): boolean {
+  return /(?:youtube\.com|youtu\.be)\//i.test(url || '');
 }

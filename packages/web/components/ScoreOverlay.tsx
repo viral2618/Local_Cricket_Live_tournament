@@ -3,7 +3,7 @@
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { useEffect, useRef, useState } from 'react';
 
-interface Props { matchId: string; teamA?: string; teamB?: string; }
+interface Props { matchId: string; teamA?: string; teamB?: string; syncToVideo?: boolean; }
 type EventType = 'SIX' | 'WICKET' | 'WIDE' | 'WIN' | null;
 
 const DURATION = 2000; /* flat broadcast graphics: short, about two seconds */
@@ -147,8 +147,8 @@ function Band({
   );
 }
 
-export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B' }: Props) {
-  const score = useLiveScore(matchId);
+export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B', syncToVideo }: Props) {
+  const score = useLiveScore(matchId, { syncToVideo: syncToVideo ?? true });
   const prevSeq = useRef<number>(-1);
   const [event, setEvent] = useState<EventType>(null);
   const [winnerName, setWinnerName] = useState('');
