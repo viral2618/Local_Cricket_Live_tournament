@@ -276,8 +276,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
           try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
           return;
         }
-        if (video?.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
-        if (video?.webkitEnterFullScreen) { video.webkitEnterFullScreen(); return; }
+        // Only use native video fullscreen for real video streams (HLS/MJPEG video element).
+        // For YouTube we render an iframe; fullscreening the hidden/empty <video> shows a blank screen on iOS.
+        if (!isYT && !isMjpeg && video?.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
+        if (!isYT && !isMjpeg && video?.webkitEnterFullScreen) { video.webkitEnterFullScreen(); return; }
         setPseudoFullscreen(true);
         try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
       } else {
