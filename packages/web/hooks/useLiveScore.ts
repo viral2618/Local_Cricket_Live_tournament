@@ -51,13 +51,19 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     let epochMs: number | null = null;
     let latestLive: MatchScore | null = null;
 
+    const currentPlayhead = () => {
+      const realT = getYtCurrentTime(matchId);
+      if (realT !== null) return realT;
+      if (epochMs) return Math.max(0, (Date.now() - epochMs) / 1000);
+      return null;
+    };
+
     const apply = () => {
       if (!syncMode) {
         if (latestLive) setScore(latestLive);
         return;
       }
-      const realT = getYtCurrentTime(matchId);
-      const t = realT !== null ? realT : (epochMs ? Math.max(0, (Date.now() - epochMs) / 1000) : null);
+      const t = currentPlayhead();
       if (t === null) { if (latestLive) setScore(latestLive); return; }
       const synced = resolveSyncedScoreAt(matchId, t);
       if (synced) setScore(synced);
@@ -101,22 +107,16 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     if (socket.connected) socket.emit('join:match', matchId);
 
     const unsub = subscribeYtSync(matchId, () => {
-      if (syncMode) {
-        const realT = getYtCurrentTime(matchId);
-        const t = realT !== null ? realT : (epochMs ? Math.max(0, (Date.now() - epochMs) / 1000) : null);
-        if (t === null) return;
-        const synced = resolveSyncedScoreAt(matchId, t);
-        if (synced) setScore(synced);
-      }
+      if (syncMode) apply();
     });
 
-    // keep estimated time ticking until real player time arrives
+    // Tick to advance estimated playhead until real player time arrives.
+    // Do NOT write fake time into ytSync store (VideoPlayer reports that to server).
     const iv = setInterval(() => {
       if (syncMode && epochMs && getYtCurrentTime(matchId) === null) {
-        const est = Math.max(0, (Date.now() - epochMs) / 1000);
-        setYtCurrentTime(matchId, est);
+        apply();
       }
-    }, 2000);
+    }, 1000);
 
     return () => {
       socket.off('score', onScore);

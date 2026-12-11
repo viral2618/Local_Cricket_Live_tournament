@@ -86,6 +86,9 @@ router.post('/register', async (req, res) => {
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
   const { email, password, role } = parsed.data;
+  if (!checkRateLimit(`register:${email}`, 5, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many attempts. Try again later.' });
+  }
 
   // Check duplicate
   const { data: existing } = await supabase.from('users').select('id').eq('email', email).single();
@@ -109,7 +112,6 @@ router.post('/register', async (req, res) => {
   res.status(201).json({
     message: 'Registration successful. Please verify your email.',
     user: data,
-    verifyUrl,
     emailSent: emailResult.ok,
   });
 });
@@ -180,6 +182,9 @@ router.get('/verify-email', async (req, res) => {
 router.post('/resend-verification', async (req, res) => {
   const { email } = req.body;
   if (!email) return res.status(400).json({ error: 'Email required' });
+  if (!checkRateLimit(`resend:${String(email).toLowerCase()}`, 5, 15 * 60 * 1000)) {
+    return res.status(200).json({ message: 'If that email exists and is unverified, a new link has been sent.' });
+  }
 
   const { data: user } = await supabase
     .from('users')
@@ -205,7 +210,6 @@ router.post('/resend-verification', async (req, res) => {
 
   res.json({
     message: 'If that email exists and is unverified, a new link has been sent.',
-    verifyUrl,
     emailSent: emailResult.ok,
   });
 });

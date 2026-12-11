@@ -16,7 +16,10 @@
     "test:api": "playwright test tests/api.spec.ts --project=api",
     "test:app": "playwright test tests/app.spec.ts --project=e2e",
     "test:ui": "playwright test --ui",
-    "test:report": "playwright show-report"
+    "test:report": "playwright show-report",
+    "test:scoring": "npx -y tsx tests/scoring.run.mjs",
+    "test:full": "playwright test tests/full-system.spec.ts --project=full --reporter=list",
+    "test:prelive": "powershell -ExecutionPolicy Bypass -File scripts/pre-live-test.ps1"
   },
   "overrides": {
     "react": "19.1.0",
@@ -28,3 +31,4 @@
     "socket.io-client": "^4.8.3"
   }
 }
+

@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -78,7 +78,7 @@ function ScoreLine({ score }: { score: MatchScore }) {
 
   return (
     <div className="border-y border-[var(--gc-border)]">
-      <div className="flex items-end gap-6 sm:gap-10 flex-wrap py-5">
+      <div className="flex items-end gap-4 sm:gap-10 flex-wrap py-5 min-w-0">
 
         {/* first innings, shown once it is in the book */}
         {score.inning === 2 && target !== null && (
@@ -96,7 +96,7 @@ function ScoreLine({ score }: { score: MatchScore }) {
           </div>
         )}
 
-        {/* the innings being played — the biggest thing on the screen */}
+        {/* the innings being played â€” the biggest thing on the screen */}
         <div className="min-w-0">
           <p className="text-[13px] text-[var(--gc-text-2)] font-semibold truncate max-w-[240px]">
             {score.battingTeam} batting
@@ -187,14 +187,14 @@ export default function WatchVideoSection(props: Props) {
   const shareMatch = async () => {
     const url = typeof window !== 'undefined' ? window.location.href : '';
     if (typeof navigator !== 'undefined' && navigator.share) {
-      try { await navigator.share({ title: matchTitle, url }); return; } catch { /* share dismissed — fall through */ }
+      try { await navigator.share({ title: matchTitle, url }); return; } catch { /* share dismissed â€” fall through */ }
     }
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
       quickNote('Match link copied');
       setTimeout(() => setCopied(false), 2000);
-    } catch { /* clipboard unavailable — nothing to do */ }
+    } catch { /* clipboard unavailable â€” nothing to do */ }
   };
 
   /* live pitch info for the side column */
@@ -291,7 +291,7 @@ export default function WatchVideoSection(props: Props) {
               streams={streams}
               reloadKey={streamReloadKey}
               matchId={matchId}
-              scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} />}
+              scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} score={score} />}
             />
             {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
           </>
@@ -467,3 +467,5 @@ export default function WatchVideoSection(props: Props) {
     </div>
   );
 }
+
+

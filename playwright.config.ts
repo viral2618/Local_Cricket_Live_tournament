@@ -20,27 +20,34 @@ export default defineConfig({
 
   projects: [
     {
-      // Auth + API tests — no browser, sirf HTTP requests
+      // Auth + API tests �?" no browser, sirf HTTP requests
       name: 'api',
-      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts', '**/oauth.spec.ts', '**/webrtc.spec.ts'],
+      testMatch: ['**/auth.spec.ts', '**/api.spec.ts', '**/stream.spec.ts', '**/load.spec.ts', '**/oauth.spec.ts', '**/webrtc.spec.ts', '**/scoring.spec.ts'],
       use: { browserName: 'chromium' },
     },
     {
-      // Notification system tests — 5 workers, API + socket
+      // Notification system tests �?" 5 workers, API + socket
       name: 'notifications',
       testMatch: ['**/notification.spec.ts'],
       use: { browserName: 'chromium' },
       timeout: 60000,
     },
     {
-      // Frontend E2E tests — browser chahiye
+      // Frontend E2E tests �?" browser chahiye
       name: 'e2e',
-      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts', '**/oauth-e2e.spec.ts', '**/admin-flow.spec.ts'],
+      testMatch: ['**/app.spec.ts', '**/admin.spec.ts', '**/score.spec.ts', '**/score-flow.spec.ts', '**/oauth-e2e.spec.ts', '**/admin-flow.spec.ts', '**/ui-comprehensive.spec.ts'],
       use: { browserName: 'chromium' },
       timeout: 60000,
     },
     {
-      // Desktop background notification test — headed browser, real FCM token
+      // Full pre-live smoke (API + UI + stream/score alignment)
+      name: 'full',
+      testMatch: ['**/full-system.spec.ts'],
+      use: { browserName: 'chromium' },
+      timeout: 90000,
+    },
+    {
+      // Desktop background notification test �?" headed browser, real FCM token
       name: 'desktop-notif',
       testMatch: ['**/desktop-notification.spec.ts'],
       use: { browserName: 'chromium', headless: false, permissions: ['notifications'] },

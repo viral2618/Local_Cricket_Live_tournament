@@ -303,7 +303,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (undoStack.current.length > 60) undoStack.current.shift();
       setUndoCount(undoStack.current.length);
     }
-    socketRef.current?.emit('score:update', { matchId, score: updated });
+    const clientEventId = (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    socketRef.current?.emit('score:update', { matchId, score: { ...updated, clientEventId } });
   }
 
   function undoLastBall() {

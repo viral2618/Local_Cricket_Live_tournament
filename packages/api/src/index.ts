@@ -399,9 +399,19 @@ function detectSpecialMoment(
 // Persists the in-memory MatchScore into matches.live_score on every
 // score:update, and re-seeds the RAM map from live matches at boot so a
 // restart mid-innings no longer wipes the scoreboard.
-async function persistLiveScore(matchId: string, score: MatchScore) {
-  supabase.from('matches').update({ live_score: score }).eq('id', matchId)
-    .then(({ error }) => { if (error) console.error('live_score persist error:', error.message); });
+async function persistLiveScore(matchId: string, score: MatchScore, opts?: { await?: boolean }) {
+  const q = supabase.from('matches').update({ live_score: score }).eq('id', matchId);
+  if (opts?.await) {
+    const { error } = await q;
+    if (error) console.error('live_score persist error:', error.message);
+    return;
+  }
+  void q.then(({ error }) => { if (error) console.error('live_score persist error:', error.message); });
+}
+async function flushLiveScores(reason: string) {
+  const entries = Array.from(matchScores.entries());
+  console.log(`[Shutdown] flushing ${entries.length} live scores (${reason})`);
+  await Promise.allSettled(entries.map(([id, score]) => persistLiveScore(id, score, { await: true })));
 }
 async function seedLiveScoresFromDb() {
   const { data, error } = await supabase
@@ -532,6 +542,8 @@ io.on('connection', (socket) => {
 
   // Rate limiting â€” max 1 message per second per socket
   let lastMsgTime = 0;
+  let lastScoreTime = 0;
+  const seenScoreEvents = new Map<string, number>();
   socket.on('chat:send', async ({ matchId, message, username }: { matchId: string; message: string; username: string }) => {
     if (!message?.trim() || !matchId) return;
     const now = Date.now();
@@ -553,18 +565,81 @@ io.on('connection', (socket) => {
   });
 
   // Admin or assigned scorer â€” full score update
-  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> }) => {
+  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string } }) => {
+    const nowScoreTs = Date.now();
+    if (nowScoreTs - lastScoreTime < 120) return;
+    lastScoreTime = nowScoreTs;
+    const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
+    if (clientEventId) {
+      const seenKey = matchId + ':' + clientEventId;
+      const prevSeen = seenScoreEvents.get(seenKey);
+      if (prevSeen && nowScoreTs - prevSeen < 10 * 60 * 1000) return;
+      seenScoreEvents.set(seenKey, nowScoreTs);
+      if (seenScoreEvents.size > 5000) {
+        for (const [k, ts] of seenScoreEvents) { if (nowScoreTs - ts > 10 * 60 * 1000) seenScoreEvents.delete(k); }
+      }
+    }
     if (!(await canScoreMatch(matchId))) {
-      console.warn('score:update rejected â€” not authorised:', slog(socket.id), slog(matchId));
+      console.warn('score:update rejected �?" not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('score:update â€” invalid matchId:', matchId);
+      console.error('score:update �?" invalid matchId:', matchId);
       return;
     }
+    if (!score || typeof score !== 'object' || Array.isArray(score)) return;
     const current = getScore(matchId);
-    const updated = { ...current, ...score };
+    const allowed: (keyof MatchScore)[] = [
+      'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
+      'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes',
+      'batter2Name','batter2Runs','batter2Balls','batter2Fours','batter2Sixes',
+      'bowlerName','bowlerOvers','bowlerRuns','bowlerWickets',
+      'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo'
+    ];
+    const incoming: Partial<MatchScore> = {};
+    for (const k of allowed) {
+      if ((score as any)[k] !== undefined) (incoming as any)[k] = (score as any)[k];
+    }
+    const num = (v: any, def: number, min: number, max: number) => {
+      const n = typeof v === 'number' ? v : Number(v);
+      if (!Number.isFinite(n)) return def;
+      return Math.min(max, Math.max(min, n));
+    };
+    const str = (v: any, def: string, max = 60) => typeof v === 'string' ? v.slice(0, max) : def;
+    const updated: MatchScore = { ...current, ...incoming };
+    updated.battingTeam = str(updated.battingTeam, current.battingTeam, 60);
+    updated.bowlingTeam = str(updated.bowlingTeam, current.bowlingTeam, 60);
+    updated.matchType = str(updated.matchType, current.matchType, 30);
+    updated.batter1Name = str(updated.batter1Name, current.batter1Name, 60);
+    updated.batter2Name = str(updated.batter2Name, current.batter2Name, 60);
+    updated.bowlerName = str(updated.bowlerName, current.bowlerName, 60);
+    updated.lastWicket = str(updated.lastWicket, current.lastWicket, 120);
+    updated.tossInfo = str(updated.tossInfo, current.tossInfo, 160);
+    updated.runs = num(updated.runs, current.runs, 0, 9999);
+    updated.wickets = Math.floor(num(updated.wickets, current.wickets, 0, 10));
+    updated.totalOvers = num(updated.totalOvers, current.totalOvers, 1, 99);
+    updated.overs = num(updated.overs, current.overs, 0, 99);
+    updated.inning = (updated.inning === 2 ? 2 : 1);
+    updated.target = updated.target == null ? null : Math.floor(num(updated.target, current.target ?? 0, 1, 99999));
+    updated.batter1Runs = Math.floor(num(updated.batter1Runs, current.batter1Runs, 0, 9999));
+    updated.batter1Balls = Math.floor(num(updated.batter1Balls, current.batter1Balls, 0, 9999));
+    updated.batter1Fours = Math.floor(num(updated.batter1Fours, current.batter1Fours, 0, 999));
+    updated.batter1Sixes = Math.floor(num(updated.batter1Sixes, current.batter1Sixes, 0, 999));
+    updated.batter2Runs = Math.floor(num(updated.batter2Runs, current.batter2Runs, 0, 9999));
+    updated.batter2Balls = Math.floor(num(updated.batter2Balls, current.batter2Balls, 0, 9999));
+    updated.batter2Fours = Math.floor(num(updated.batter2Fours, current.batter2Fours, 0, 999));
+    updated.batter2Sixes = Math.floor(num(updated.batter2Sixes, current.batter2Sixes, 0, 999));
+    updated.bowlerOvers = num(updated.bowlerOvers, current.bowlerOvers, 0, 99);
+    updated.bowlerRuns = Math.floor(num(updated.bowlerRuns, current.bowlerRuns, 0, 9999));
+    updated.bowlerWickets = Math.floor(num(updated.bowlerWickets, current.bowlerWickets, 0, 10));
+    updated.partnership = Math.floor(num(updated.partnership, current.partnership, 0, 9999));
+    updated.partnershipBalls = Math.floor(num(updated.partnershipBalls, current.partnershipBalls, 0, 9999));
+    updated.last5OversRuns = Math.floor(num(updated.last5OversRuns, current.last5OversRuns, 0, 9999));
+    updated.crr = num(updated.crr, current.crr, 0, 999);
+    updated.rrr = num(updated.rrr, current.rrr, 0, 999);
+    if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-20).map((b: any) => String(b).slice(0, 8));
+    else updated.lastBalls = current.lastBalls;
     // Increment seq if lastBalls changed â€” triggers overlay on clients
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       updated.seq = (current.seq ?? 0) + 1;
@@ -634,6 +709,7 @@ io.on('connection', (socket) => {
         const overLabel = Math.floor(updated.overs) + 1;
         supabase.from('ball_history').insert({
           match_id: matchId,
+          client_event_id: clientEventId || null,
           inning: updated.inning,
           over_label: overLabel,
           ball: newBall,
@@ -1271,6 +1347,19 @@ process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err?.stack || err);
 });
 
+
+let shuttingDown = false;
+async function gracefulShutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`[Shutdown] received ${signal}`);
+  try { await flushLiveScores(signal); } catch (e) { console.error('[Shutdown] flush failed', e); }
+  try { io.close(); } catch {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
 server.listen(PORT, () => {
   console.log(`API server running on http://localhost:${PORT}`);
   seedLiveScoresFromDb();

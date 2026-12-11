@@ -58,7 +58,7 @@ router.post('/unsubscribe', async (req, res) => {
 });
 
 // GET /api/notifications/debug
-router.get('/debug', async (req, res) => {
+router.get('/debug', authMiddleware, adminOnly, async (req, res) => {
   const matchId = req.query.matchId as string | undefined;
   const matchTokens = matchId ? await getTokensForMatch(matchId) : [];
   res.json({

@@ -116,6 +116,20 @@ export interface BallOutcome {
 export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts): BallOutcome {
   const { box, freeHit } = opts;
 
+  const chaseAlreadyWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
+  const inningsAlreadyOver = score.wickets >= WICKET_CAP || score.overs >= score.totalOvers || chaseAlreadyWon;
+  if (inningsAlreadyOver) {
+    return {
+      updated: score,
+      wicketFell: false,
+      dismissedName: '',
+      overComplete: false,
+      inningSwitched: false,
+      matchOver: score.inning === 2,
+      freeHitNext: false,
+    };
+  }
+
   const isFH = isFreeHitBall(ball);
   const actualBall = releaseFreeHit(ball);
 

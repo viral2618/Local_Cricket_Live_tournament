@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = 'https://hxatiilgwttgpmkhbust.supabase.co';
-const SUPABASE_SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imh4YXRpaWxnd3R0Z3Bta2hidXN0Iiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3NTg2MjkzNiwiZXhwIjoyMDkxNDM4OTM2fQ.j58v1Hnzw3_ocdLAu8E_p8eqvVifBLjWa3jFMIVRlow';
+const SUPABASE_URL = process.env.SUPABASE_URL!;
+const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY!;
+if (!SUPABASE_URL || !SUPABASE_SERVICE_KEY) { console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_KEY'); process.exit(1); }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
@@ -103,7 +104,7 @@ const matches = [
 ];
 
 async function seed() {
-  console.log('🌱 Seeding matches and streams...\n');
+  console.log('ðŸŒ± Seeding matches and streams...\n');
 
   for (const m of matches) {
     // Insert match
@@ -120,11 +121,11 @@ async function seed() {
       .single();
 
     if (mErr) {
-      console.error(`❌ Failed to insert match "${m.title}":`, mErr.message);
+      console.error(`âŒ Failed to insert match "${m.title}":`, mErr.message);
       continue;
     }
 
-    console.log(`✅ Match: ${match.title} [${match.status}] → ${match.id}`);
+    console.log(`âœ… Match: ${match.title} [${match.status}] â†’ ${match.id}`);
 
     // Insert streams for this match
     for (const s of m.streams) {
@@ -139,14 +140,15 @@ async function seed() {
       });
 
       if (sErr) {
-        console.error(`  ❌ Stream "${s.camera_name}":`, sErr.message);
+        console.error(`  âŒ Stream "${s.camera_name}":`, sErr.message);
       } else {
-        console.log(`  📹 Stream: ${s.camera_name} (${s.is_active ? 'active' : 'inactive'})`);
+        console.log(`  ðŸ“¹ Stream: ${s.camera_name} (${s.is_active ? 'active' : 'inactive'})`);
       }
     }
   }
 
-  console.log('\n✅ Seed complete!');
+  console.log('\nâœ… Seed complete!');
 }
 
 seed().catch(console.error);
+

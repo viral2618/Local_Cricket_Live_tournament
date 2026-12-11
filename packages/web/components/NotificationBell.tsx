@@ -74,6 +74,14 @@ export default function NotificationBell({ matchId }: Props) {
         read: false,
       };
       setItems((prev) => {
+        const dup = prev.some((n) =>
+          n.type === newItem.type &&
+          n.title === newItem.title &&
+          n.body === newItem.body &&
+          n.url === newItem.url &&
+          Math.abs(n.ts - newItem.ts) < 30000
+        );
+        if (dup) return prev;
         const updated = [newItem, ...prev].slice(0, MAX);
         save(updated);
         return updated;

@@ -163,13 +163,13 @@ export default function WatchPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden" style={{ background: 'var(--gc-bg)' }}>
+    <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden overflow-x-hidden" style={{ background: 'var(--gc-bg)' }}>
       {/* One header only: WatchVideoSection draws the match header, so the
           old WatchNavbar is not rendered here. */}
-      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0">
+      <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 min-w-0">
 
         {/* Left �?" video + content */}
-        <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto">
+        <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto overflow-x-hidden">
           <WatchVideoSection
             matchId={id}
             matchTitle={match?.title || 'Live Match'}

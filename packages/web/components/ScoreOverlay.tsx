@@ -1,9 +1,10 @@
 'use client';
 
 import { useLiveScore } from '@/hooks/useLiveScore';
+import type { MatchScore } from '@/hooks/useLiveScore';
 import { useEffect, useRef, useState } from 'react';
 
-interface Props { matchId: string; teamA?: string; teamB?: string; syncToVideo?: boolean; }
+interface Props { matchId: string; teamA?: string; teamB?: string; syncToVideo?: boolean; score?: MatchScore | null; }
 type EventType = 'SIX' | 'WICKET' | 'WIDE' | 'WIN' | null;
 
 const DURATION = 2000; /* flat broadcast graphics: short, about two seconds */
@@ -147,8 +148,9 @@ function Band({
   );
 }
 
-export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B', syncToVideo }: Props) {
-  const score = useLiveScore(matchId, { syncToVideo: syncToVideo ?? true });
+export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B', syncToVideo, score: scoreProp }: Props) {
+  const liveScore = useLiveScore(matchId, { syncToVideo: syncToVideo ?? false });
+  const score = scoreProp !== undefined ? scoreProp : liveScore;
   const prevSeq = useRef<number>(-1);
   const [event, setEvent] = useState<EventType>(null);
   const [winnerName, setWinnerName] = useState('');
