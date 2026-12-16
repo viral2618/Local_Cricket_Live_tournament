@@ -13,6 +13,13 @@ export function emitToMatch(matchId: string, event: string, ...args: any[]) {
 
 export type StreamChangeReason = 'created' | 'updated' | 'deleted' | 'health';
 
+const streamUrlInvalidators = new Set<(matchId: string) => void>();
+
+export function onStreamCacheInvalidate(fn: (matchId: string) => void) {
+  streamUrlInvalidators.add(fn);
+}
+
 export function emitStreamsChanged(matchId: string, reason: StreamChangeReason = 'updated') {
+  streamUrlInvalidators.forEach((fn) => fn(matchId));
   emitToMatch(matchId, 'streams:update', { matchId, reason });
 }

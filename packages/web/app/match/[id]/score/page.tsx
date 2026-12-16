@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import ScoreControl from '@/components/ScoreControl';
-import { EmptyState, Notice } from '@/components/Ui';
+import { EmptyState, Notice, PitchLoader } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { useMyAssignments } from '@/components/ScorerAssignments';
@@ -63,7 +63,9 @@ export default function ScorerScorePage() {
         {error && <Notice tone="red" icon="alert">{error}</Notice>}
 
         {loading || assignmentsLoading ? (
-          <div className="gc-card p-6 text-[13px] text-[var(--gc-text-2)]">Loading scorer panel...</div>
+          <div className="gc-card p-10 flex justify-center">
+            <PitchLoader sm text="Loading scorer panel…" sub="Verifying scorer credentials & match controls" />
+          </div>
         ) : !assignment ? (
           <div className="gc-card">
             <EmptyState art="shield" title="No scorer access" text="This match is not assigned to your account. Ask the organiser to add you with this same email." />

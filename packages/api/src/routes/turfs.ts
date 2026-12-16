@@ -3,16 +3,27 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 
 const router = Router();
+let turfsCache: { data: any[]; ts: number } | null = null;
+const TURFS_CACHE_TTL_MS = 60_000;
 
-// GET /api/turfs — public
+export function invalidateTurfsCache() {
+  turfsCache = null;
+}
+
+// GET /api/turfs — public (cached 60s)
 router.get('/', async (_req, res) => {
+  if (turfsCache && Date.now() - turfsCache.ts < TURFS_CACHE_TTL_MS) {
+    return res.json(turfsCache.data);
+  }
   const { data, error } = await supabase
     .from('turfs')
     .select('*')
     .eq('is_active', true)
     .order('name');
   if (error) return res.status(500).json({ error: error.message });
-  res.json(data || []);
+  const rows = data || [];
+  turfsCache = { data: rows, ts: Date.now() };
+  res.json(rows);
 });
 
 // POST /api/turfs — admin only
@@ -25,6 +36,7 @@ router.post('/', authMiddleware, async (req, res) => {
     amenities: amenities || [], lat, lng, image_url,
   }).select().single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateTurfsCache();
   res.status(201).json(data);
 });
 
@@ -33,6 +45,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { error } = await supabase.from('turfs').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateTurfsCache();
   res.json({ success: true });
 });
 

@@ -1,8 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { useLiveScore } from '@/hooks/useLiveScore';
+import { useLiveScore, useScoreSocket } from '@/hooks/useLiveScore';
 import { Icon } from '@/components/Icon';
-import { appSocket } from '@/lib/appSocket';
 
 interface BallEntry {
   ball: string;
@@ -41,6 +40,7 @@ function ballRuns(b: string): number {
 
 export default function ScoreHistory({ matchId }: { matchId: string }) {
   const score = useLiveScore(matchId);
+  const socketRef = useScoreSocket(matchId);
   const prevBallsStr = useRef<string>('');
   const prevInning = useRef<number>(1);
   const prevOvers = useRef<number>(0);
@@ -49,25 +49,25 @@ export default function ScoreHistory({ matchId }: { matchId: string }) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const seededRef = useRef(false);
 
-  // Seed full history from DB when user joins mid-match
+  // Seed full history from DB when user joins mid-match via shared socket
   useEffect(() => {
     if (seededRef.current) return;
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const socket = appSocket(API);
-    socket.on('connect', () => socket.emit('join:match', matchId));
-    socket.on('score:history', (entries: BallEntry[]) => {
+    const socket = socketRef.current;
+    if (!socket) return;
+    const onHistory = (entries: BallEntry[]) => {
       if (seededRef.current || entries.length === 0) return;
       seededRef.current = true;
       setHistory(entries);
-      // Sync refs to last entry so live updates continue correctly
       const last = entries[entries.length - 1];
       prevInning.current = last.inning;
       currentOverLabel.current = last.overLabel;
       setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
-    });
-    return () => { socket.disconnect(); };
+    };
+    socket.on('score:history', onHistory);
+    if (socket.connected) socket.emit('join:match', matchId);
+    return () => { socket.off('score:history', onHistory); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId]);
+  }, [matchId, socketRef.current]);
 
   useEffect(() => {
     if (!score) return;

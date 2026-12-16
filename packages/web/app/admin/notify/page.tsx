@@ -1,11 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { AdminNavbar, inputCls, selectCls } from '@/components/AdminShared';
+import { AdminSubHeader, inputCls, selectCls, useAdminGuard } from '@/components/AdminShared';
 import { Button } from '@/components/Ui';
 import Watermark from '@/components/Watermark';
 
@@ -25,8 +22,7 @@ const EVENT_LABELS: { type: EventType; label: string; needsBatter?: boolean; nee
 interface MatchOption { id: string; title: string; status: string }
 
 export default function AdminNotifyPage() {
-  const { user, token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
 
   const [email, setEmail] = useState('');
   const [type, setType] = useState<EventType>('match_started');
@@ -41,12 +37,9 @@ export default function AdminNotifyPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
-    if (user?.role !== 'admin') { router.replace('/home'); return; }
+    if (!isAdmin) return;
     apiFetch('/api/matches').then((r) => setMatches(Array.isArray(r) ? r : [])).catch(() => setMatches([]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [_hasHydrated]);
+  }, [isAdmin]);
 
   const event = EVENT_LABELS.find((e) => e.type === type)!;
   const matchTitle = matches.find((m) => m.id === matchId)?.title || '';
@@ -94,29 +87,20 @@ export default function AdminNotifyPage() {
     }
   }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated() || user?.role !== 'admin') return null;
+  if (!isAdmin) return null;
 
   return (
     <>
       <Watermark />
       <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] font-sans">
         <div className="relative flex flex-col min-h-screen">
-          <AdminNavbar email={user.email} />
+          <main className="relative max-w-[1180px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+            <AdminSubHeader
+              title="Test Alert"
+              subtitle="Send one test alert to one member, by email. Their phone or web island shows exactly what a real event would."
+            />
 
-          <main className="relative max-w-2xl w-full mx-auto px-4 sm:px-5 py-6 flex flex-col gap-5">
-
-            <header className="flex flex-wrap items-end justify-between gap-3 border-b border-[var(--gc-border)] pb-4">
-              <div className="min-w-0">
-                <h1 className="font-anton text-[clamp(30px,4.5vw,44px)] leading-none tracking-[0.01em]">Notify</h1>
-                <p className="text-[13.5px] text-[var(--gc-text-2)] mt-2">Send one test alert to one member, by email. Their phone or web island shows exactly what a real event would.</p>
-              </div>
-              <Link href="/admin" className="inline-flex items-center gap-1.5 rounded-full border border-[var(--gc-border)] px-2.5 py-1 text-[12px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:border-[var(--gc-strong-border)] transition-colors shrink-0">
-                Organiser console
-              </Link>
-            </header>
-
-            <form onSubmit={send} className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] rounded-2xl p-4 sm:p-5 flex flex-col gap-5" style={{ animationFillMode: 'forwards' }}>
+            <form onSubmit={send} className="max-w-2xl bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] rounded-2xl p-4 sm:p-5 flex flex-col gap-5">
 
               {/* who */}
               <div className="flex flex-col gap-2">

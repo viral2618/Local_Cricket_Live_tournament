@@ -1,8 +1,8 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useParams, useSearchParams } from 'next/navigation';
 import { Stream } from '@/components/VideoPlayer';
-import { useLiveScore } from '@/hooks/useLiveScore';
+import { useLiveScore, type MatchScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -12,6 +12,7 @@ import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
 import { TrialGateOverlay } from '@/components/TrialBanner';
+import { PitchLoader } from '@/components/Ui';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
 interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
@@ -32,20 +33,51 @@ function mapStreams(data: any[]): Stream[] {
 
 export type WatchTab = 'score' | 'chat' | 'history' | 'report';
 
-export default function WatchPage() {
+function parseTab(raw: string | null): WatchTab {
+  if (raw === 'history' || raw === 'report' || raw === 'score') return raw;
+  if (raw === 'chat') {
+    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) return 'score';
+    return 'chat';
+  }
+  return 'score';
+}
+
+function WatchPageContent() {
   const { id } = useParams<{ id: string }>();
-  const { user, _hasHydrated } = useAuthStore();
+  const searchParams = useSearchParams();
+  const { _hasHydrated } = useAuthStore();
 
   const [streams, setStreams] = useState<Stream[]>([]);
   const [match, setMatch] = useState<Match | null>(null);
+  const [summaryScore, setSummaryScore] = useState<MatchScore | null>(null);
   const [loading, setLoading] = useState(true);
   const [viewerCount, setViewerCount] = useState<number | null>(null);
   const [hasRealStream, setHasRealStream] = useState(false);
   const [chatReady, setChatReady] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
-  const [activeTab, setActiveTab] = useState<WatchTab>('score');
+  const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
   const streamReqRef = useRef(0);
   const streamAppliedRef = useRef(0);
+
+  // Sync URL ?tab= changes (e.g. from Scorecard / Report links)
+  useEffect(() => {
+    const t = searchParams.get('tab');
+    if (t) setActiveTab(parseTab(t));
+  }, [searchParams]);
+
+  // Keep only ONE chat active: on desktop (>=1024px) force off 'chat' tab onto 'score'
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const syncDesktopTab = () => {
+      if (mq.matches) {
+        setActiveTab((prev) => (prev === 'chat' ? 'score' : prev));
+      }
+    };
+    syncDesktopTab();
+    mq.addEventListener('change', syncDesktopTab);
+    return () => mq.removeEventListener('change', syncDesktopTab);
+  }, []);
 
   const adKey = `ad_break_${id}`;
   const [adBreak, setAdBreak] = useState(() => {
@@ -92,6 +124,13 @@ export default function WatchPage() {
       if (cancelled) return;
       applyLatestStreams(streamData, req);
       setMatch(matchData);
+      if (matchData?.status === 'completed') {
+        apiFetch(`/api/summaries/${id}`).then((list) => {
+          if (cancelled || !Array.isArray(list) || list.length === 0) return;
+          const last = list[list.length - 1];
+          if (last?.score) setSummaryScore(last.score);
+        }).catch(() => {});
+      }
     }).finally(() => {
       if (cancelled) return;
       setLoading(false);
@@ -108,11 +147,9 @@ export default function WatchPage() {
   }, [id, applyLatestStreams]);
 
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     const socket = appSocket(API);
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    // Realtime stream/camera changes (add, activate, delete) —
-    // debounce so a burst of events still means one fetch.
     const queueRefresh = () => {
       if (refreshTimer) return;
       refreshTimer = setTimeout(() => {
@@ -122,7 +159,6 @@ export default function WatchPage() {
     };
     socket.on('connect', () => {
       socket.emit('join:match', id);
-      // Recover anything missed while the socket was reconnecting.
       queueRefresh();
     });
     socket.on('streams:update', ({ matchId }: { matchId?: string }) => {
@@ -147,13 +183,18 @@ export default function WatchPage() {
     };
   }, [id, adKey, refreshStreams]);
 
-  const score = useLiveScore(id, { syncToVideo: hasRealStream && !adBreak });
+  const liveScore = useLiveScore(id, { syncToVideo: hasRealStream && !adBreak });
+  const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
+    ? liveScore
+    : (summaryScore || liveScore);
   const { messages: chatMessages, connected: chatConnected, sendMessage: sendChatMessage } = useChatMessages(id, setViewerCount);
   const teamA = match?.title?.split(' vs ')[0] || 'Team A';
   const teamB = match?.title?.split(' vs ')[1] || 'Team B';
 
-  const matchEnded = score?.inning === 2 && score?.target !== null && (
-    score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
+  const matchEnded = match?.status === 'completed' || (
+    !!score && score.inning === 2 && score.target !== null && (
+      score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
+    )
   );
 
   /* soft trial gate: free pass over and not signed in -> wall instead of the player */
@@ -164,11 +205,9 @@ export default function WatchPage() {
 
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden overflow-x-hidden" style={{ background: 'var(--gc-bg)' }}>
-      {/* One header only: WatchVideoSection draws the match header, so the
-          old WatchNavbar is not rendered here. */}
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 min-w-0">
 
-        {/* Left �?" video + content */}
+        {/* Left — video + content */}
         <div className="flex-1 flex flex-col min-w-0 lg:overflow-y-auto overflow-x-hidden">
           <WatchVideoSection
             matchId={id}
@@ -196,9 +235,9 @@ export default function WatchPage() {
           />
         </div>
 
-        <CommentaryOverlay matchId={id} />
+        <CommentaryOverlay matchId={id} hasRightRail />
 
-      {/* right rail chat, desktop only */}
+        {/* Right rail chat — desktop/laptop only (single chat per viewport) */}
         <div className="hidden lg:flex flex-col w-[320px] xl:w-[340px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-bg)] min-h-0">
           <WatchChatSection
             chatMessages={chatMessages}
@@ -208,5 +247,17 @@ export default function WatchPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function WatchPage() {
+  return (
+    <Suspense fallback={
+      <div className="min-h-[100dvh] flex items-center justify-center" style={{ background: 'var(--gc-bg)' }}>
+        <PitchLoader text="Connecting to broadcast…" sub="Syncing cameras, live audio & scoreboard" />
+      </div>
+    }>
+      <WatchPageContent />
+    </Suspense>
   );
 }

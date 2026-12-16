@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import bcrypt from 'bcrypt';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { z } from 'zod';
@@ -219,9 +219,12 @@ router.post('/oauth/google', async (req, res) => {
   const { access_token } = req.body;
   if (!access_token) return res.status(400).json({ error: 'access_token required' });
 
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY) {
+    return res.status(503).json({ error: 'OAuth is not configured on the server' });
+  }
   // Use anon client to verify user token (service role client can't verify user JWTs)
   const { createClient: create } = await import('@supabase/supabase-js');
-  const anonClient = create(process.env.SUPABASE_URL!, process.env.SUPABASE_ANON_KEY!);
+  const anonClient = create(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
   const { data: { user: sbUser }, error } = await anonClient.auth.getUser(access_token);
   if (error || !sbUser) return res.status(401).json({ error: 'Invalid OAuth token' });
 

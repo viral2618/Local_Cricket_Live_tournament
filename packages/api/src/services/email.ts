@@ -1,6 +1,3 @@
-import { Resend } from 'resend';
-import nodemailer from 'nodemailer';
-
 export interface SendEmailInput {
   to: string;
   subject: string;
@@ -10,15 +7,13 @@ export interface SendEmailInput {
 
 export interface SendEmailResult {
   ok: boolean;
-  provider?: 'resend' | 'brevo' | 'smtp';
+  provider?: 'brevo';
   error?: string;
 }
 
 export function isEmailConfigured(): boolean {
-  return !!(process.env.RESEND_API_KEY || process.env.BREVO_API_KEY || process.env.SMTP_HOST);
+  return !!process.env.BREVO_API_KEY;
 }
-
-const DEFAULT_FROM = 'Gullycast <onboarding@resend.dev>';
 
 function parseSender(raw: string | undefined): { name?: string; email: string } {
   const value = (raw || '').trim();
@@ -27,26 +22,8 @@ function parseSender(raw: string | undefined): { name?: string; email: string } 
   return { email: value };
 }
 
-async function sendWithResend(input: SendEmailInput): Promise<SendEmailResult> {
-  try {
-    const resend = new Resend(process.env.RESEND_API_KEY);
-    const { error } = await resend.emails.send({
-      from: process.env.EMAIL_FROM || DEFAULT_FROM,
-      to: input.to,
-      subject: input.subject,
-      html: input.html,
-      text: input.text,
-    });
-    if (error) return { ok: false, provider: 'resend', error: error.message };
-    return { ok: true, provider: 'resend' };
-  } catch (e: any) {
-    return { ok: false, provider: 'resend', error: e?.message || 'Resend send failed' };
-  }
-}
-
 // Brevo's HTTP API works over HTTPS, so it sends even where the host blocks
-// SMTP ports (Render free, Railway Hobby). Sender email must be verified in
-// Brevo; a Gmail address is enough when you don't own a domain.
+// SMTP ports. Sender email must be verified in Brevo.
 async function sendWithBrevo(input: SendEmailInput): Promise<SendEmailResult> {
   const sender = parseSender(process.env.EMAIL_FROM);
   if (!sender.email) {
@@ -78,35 +55,9 @@ async function sendWithBrevo(input: SendEmailInput): Promise<SendEmailResult> {
   }
 }
 
-async function sendWithSmtp(input: SendEmailInput): Promise<SendEmailResult> {
-  try {
-    const port = Number(process.env.SMTP_PORT || 587);
-    const transport = nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port,
-      secure: process.env.SMTP_SECURE === 'true' || port === 465,
-      auth: process.env.SMTP_USER
-        ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
-        : undefined,
-    });
-    await transport.sendMail({
-      from: process.env.SMTP_FROM || process.env.EMAIL_FROM || DEFAULT_FROM,
-      to: input.to,
-      subject: input.subject,
-      html: input.html,
-      text: input.text,
-    });
-    return { ok: true, provider: 'smtp' };
-  } catch (e: any) {
-    return { ok: false, provider: 'smtp', error: e?.message || 'SMTP send failed' };
-  }
-}
-
-// HTTPS APIs first (work on every host), SMTP last. If nothing is configured
-// the caller gets email_not_configured so the admin UI can show a copyable invite.
 export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
-  if (process.env.RESEND_API_KEY) return sendWithResend(input);
-  if (process.env.BREVO_API_KEY) return sendWithBrevo(input);
-  if (process.env.SMTP_HOST) return sendWithSmtp(input);
-  return { ok: false, error: 'email_not_configured' };
+  if (!process.env.BREVO_API_KEY) {
+    return { ok: false, error: 'email_not_configured' };
+  }
+  return sendWithBrevo(input);
 }

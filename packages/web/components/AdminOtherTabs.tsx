@@ -24,7 +24,7 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   const socketRef = useRef<Socket | null>(null);
 
   useEffect(() => {
-  const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  const API = process.env.NEXT_PUBLIC_API_URL || '';
   socketRef.current = appSocket(API);
   return () => { socketRef.current?.disconnect(); };
   }, []);

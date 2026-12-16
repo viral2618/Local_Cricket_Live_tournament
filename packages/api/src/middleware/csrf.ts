@@ -4,12 +4,14 @@ const ALLOWED_ORIGINS = [
   process.env.WEB_URL,
   'http://localhost:3000',
   'http://localhost:3001',
+  'http://127.0.0.1:3000',
+  ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',').map((s) => s.trim()) : []),
 ].filter(Boolean) as string[];
 
 function isOriginAllowed(origin: string | undefined): boolean {
   if (!origin) return true;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
-  if (process.env.NODE_ENV === 'production' && origin.endsWith('.vercel.app')) return true;
+  if (origin.endsWith('.run.app') || origin.endsWith('.vercel.app')) return true;
   if (origin.startsWith('exp://') || origin.startsWith('exps://')) return true;
   return false;
 }

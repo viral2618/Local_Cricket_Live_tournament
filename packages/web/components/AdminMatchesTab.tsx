@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, inputCls, selectCls, statusBadge } from './AdminShared';
 import { teamColor, teamInitials } from './Photo';
+import { PitchLoader } from './Ui';
 
 interface Match {
   id: string; title: string; venue: string; status: string;
@@ -72,7 +73,7 @@ export default function AdminMatchesTab({
 
   async function uploadTeamLogo(matchId: string, side: 'home' | 'away', file: File) {
     setLogoUploads(prev => ({ ...prev, [matchId]: { ...prev[matchId], uploading: true } }));
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     try {
       const form = new FormData(); form.append('logo', file);
       const res = await fetch(`${API}/api/matches/upload-team-logo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
@@ -93,7 +94,7 @@ export default function AdminMatchesTab({
   async function createMatch(e: React.FormEvent) {
     e.preventDefault(); setMLoading(true); setErr(''); setMsg('');
     try {
-      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const API = process.env.NEXT_PUBLIC_API_URL || '';
       let homeTemp = ''; let awayTemp = '';
       if (mLogoHomeFile) {
         const form = new FormData(); form.append('logo', mLogoHomeFile);
@@ -192,7 +193,7 @@ export default function AdminMatchesTab({
 
         {loading ? (
           <div className="flex justify-center py-12">
-            <div className="w-8 h-8 border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] rounded-full animate-spin" />
+            <PitchLoader sm text="Loading matches…" />
           </div>
         ) : matches.length === 0 ? (
           <div className="text-center py-12 text-[var(--gc-text-3)] text-sm">No matches yet. Create one above.</div>

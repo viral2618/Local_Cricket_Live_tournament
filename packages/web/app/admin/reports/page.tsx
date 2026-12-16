@@ -1,28 +1,25 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { AdminCard, inputCls } from '@/components/AdminShared';
+import { AdminCard, AdminSubHeader, useAdminGuard } from '@/components/AdminShared';
 
 interface ReportStats { total_matches: number; live_matches: number; total_viewers: number; ad_views: number; ad_taps: number; new_users: number; }
 
 interface RecentMatch { id: string; title: string; viewers: number; peak_minute: number; ad_views: number; ad_taps: number; }
 
 export default function ReportsPage() {
-  const { token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
   const [stats, setStats] = useState<ReportStats | null>(null);
   const [recent, setRecent] = useState<RecentMatch[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
+    if (!isAdmin) return;
     loadData();
-  }, [_hasHydrated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
 
   async function loadData() {
     setLoading(true);
@@ -37,21 +34,14 @@ export default function ReportsPage() {
     finally { setLoading(false); }
   }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
+  if (!isAdmin) return null;
 
   return (
     <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-        <div className="min-w-0">
-          <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">Reports & Numbers</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">Viewers per match, peak minute, ad views and taps, new users per day. One page, no charts you do not need.</p>
-        </div>
-        <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90" onClick={() => router.push('/admin')}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-          Back to admin
-        </button>
-      </header>
+      <AdminSubHeader
+        title="Reports & Numbers"
+        subtitle="Viewers per match, peak minute, ad views and taps, new users per day. One page, no charts you do not need."
+      />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 

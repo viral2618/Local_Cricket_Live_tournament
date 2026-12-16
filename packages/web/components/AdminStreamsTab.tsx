@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
+import { PitchLoader } from './Ui';
 
 interface Match { id: string; title: string; }
 interface Stream {
@@ -110,7 +111,7 @@ export default function AdminStreamsTab({
 
         {loading ? (
           <div className="flex justify-center py-12">
-            <div className="w-8 h-8 border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] rounded-full animate-spin" />
+            <PitchLoader sm text="Loading streams…" />
           </div>
         ) : streams.length === 0 ? (
           <div className="text-center py-12 text-[var(--gc-text-3)] text-sm">No streams yet. Add one above.</div>

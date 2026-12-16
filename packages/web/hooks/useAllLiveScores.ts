@@ -9,32 +9,34 @@ export function useAllLiveScores(matchIds: string[]) {
   const key = matchIds.join(',');
 
   useEffect(() => {
-    if (matchIds.length === 0) { setReady(true); return; }
-    setScores({});
-    setReady(false);
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const received = new Set<string>();
-    let socks: ReturnType<typeof appSocket>[] = [];
-    let timer: ReturnType<typeof setTimeout>;
+    if (matchIds.length === 0) {
+      setScores({});
+      setReady(true);
+      return;
+    }
 
-    timer = setTimeout(() => setReady(true), 1500);
-    socks = matchIds.map((id) => {
-      const s = appSocket(API);
-      s.on('connect', () => s.emit('join:match', id));
-      s.on('score', (score: MatchScore) => {
-        received.add(id);
-        setScores((prev) => ({ ...prev, [id]: score }));
-        if (received.size === matchIds.length) {
-          clearTimeout(timer);
-          setReady(true);
-        }
-      });
-      return s;
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
+    const socket = appSocket(API);
+    const timer = setTimeout(() => setReady(true), 800);
+
+    const subscribe = () => socket.emit('subscribe:scores', matchIds);
+    socket.on('connect', subscribe);
+    if (socket.connected) subscribe();
+
+    socket.on('scores:batch', (batch: Record<string, MatchScore>) => {
+      clearTimeout(timer);
+      setScores(batch || {});
+      setReady(true);
+    });
+
+    socket.on('score:match', ({ matchId, score }: { matchId: string; score: MatchScore }) => {
+      if (!matchId || !score) return;
+      setScores((prev) => ({ ...prev, [matchId]: score }));
     });
 
     return () => {
       clearTimeout(timer);
-      socks.forEach((s) => s.disconnect());
+      socket.disconnect();
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);

@@ -4,6 +4,7 @@ import { setYtCurrentTime, getYtCurrentTime } from '@/lib/ytSync';
 import { appSocket } from '@/lib/appSocket';
 import Hls from 'hls.js';
 import { Wordmark } from '@/components/Icon';
+import { PitchLoader } from '@/components/Ui';
 
 export interface Stream {
   key: string;
@@ -19,7 +20,7 @@ interface Props {
   matchId?: string;
 }
 
-const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const API = process.env.NEXT_PUBLIC_API_URL || '';
 
 function resolveUrl(url: string): string {
   if (!url) return url;
@@ -210,6 +211,14 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
+  const sendYtHandshake = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try { win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
+    try { win.postMessage('{"event":"listening"}', '*'); } catch {}
+    try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
+  }, []);
+
   // --- YT <-> score auto-sync ---
   // Listen to YouTube iframe postMessage for real currentTime (no API key, no manual input).
   useEffect(() => {
@@ -219,46 +228,31 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
       let d: any = e.data;
       if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
       if (!d || typeof d !== 'object') return;
-      // YouTube iframe API posts infoDelivery messages with currentTime
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
       const t = info?.currentTime ?? (d.event === 'infoDelivery' && d.info?.currentTime);
       if (typeof t === 'number' && isFinite(t) && t >= 0) {
         setYtCurrentTime(matchId, t);
       }
-      // yt player also sometimes sends currentTime at top-level in some builds
       if (typeof d.currentTime === 'number' && isFinite(d.currentTime)) {
         setYtCurrentTime(matchId, d.currentTime);
       }
     };
     window.addEventListener('message', onMsg);
-    // Subscribe to YT iframe events + poll current time
-    const send = (func: string, args: any = '') => {
-      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*'); } catch {}
-    };
-    const listen = () => {
-      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
-      // also try the widget API 'listening' handshake used by YT
-      try { iframeRef.current?.contentWindow?.postMessage('{"event":"listening"}', '*'); } catch {}
-    };
-    listen();
-    const t1 = setTimeout(listen, 500);
-    const t2 = setTimeout(listen, 1500);
+    sendYtHandshake();
+    const t1 = setTimeout(sendYtHandshake, 400);
+    const t2 = setTimeout(sendYtHandshake, 1200);
     const poll = setInterval(() => {
-      // request current time via getCurrentTime / getDuration messages
       try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
-      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: 1 }), '*'); } catch {}
-      // Widget API style
-      try { iframeRef.current?.contentWindow?.postMessage('{"event":"listening","id":"gc","channel":"widget"}', '*'); } catch {}
-      try { iframeRef.current?.contentWindow?.postMessage('{"event":"command","func":"addEventListener","args":["onStateChange"]}', '*'); } catch {}
-    }, 1000);
+      sendYtHandshake();
+    }, 500);
     return () => { window.removeEventListener('message', onMsg); clearTimeout(t1); clearTimeout(t2); clearInterval(poll); };
-  }, [isYT, matchId]);
+  }, [isYT, matchId, ytEmbedUrl, sendYtHandshake]);
 
   // Report player time to server so it can auto-calibrate the epoch (no manual mark).
   useEffect(() => {
     if (!isYT || !matchId) return;
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
-    const s = appSocket(API);
+    const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
+    const s = appSocket(API_URL);
     let lastSent = -1;
     const report = () => {
       try {
@@ -269,9 +263,13 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
         }
       } catch {}
     };
-    const iv = setInterval(report, 5000);
-    const t0 = setTimeout(report, 2000);
-    return () => { clearInterval(iv); clearTimeout(t0); };
+    const iv = setInterval(report, 2500);
+    const t0 = setTimeout(report, 1200);
+    return () => {
+      clearInterval(iv);
+      clearTimeout(t0);
+      s.disconnect();
+    };
   }, [isYT, matchId, activeUrl]);
 
   const [ytPaused, setYtPaused] = useState(false);
@@ -383,6 +381,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   <iframe
   ref={iframeRef}
   src={ytEmbedUrl}
+  onLoad={sendYtHandshake}
   className="absolute inset-0 w-full h-full"
   allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
   allowFullScreen
@@ -487,16 +486,8 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
 
   {/* Loading state — sirf non-YT */}
   {status === 'loading' && !streamEnded && !isYT && (
-  <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 ">
-  <div className="relative w-16 h-16">
-  <div className="absolute inset-0 rounded-full border-4 border-[var(--gc-border)]" />
-  <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-[var(--gc-brand)] animate-spin" />
-  <div className="absolute inset-2 rounded-full border-4 border-transparent border-t-[var(--gc-ochre)] animate-spin" style={{ animationDuration: '0.7s', animationDirection: 'reverse' }} />
-  </div>
-  <div className="flex flex-col items-center gap-1">
-  <p className="text-white font-semibold text-sm">Loading Stream...</p>
-  <p className="text-white/40 text-xs">Please wait</p>
-  </div>
+  <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/75 z-10">
+    <PitchLoader sm text="Connecting broadcast…" sub="Buffering high-framerate camera feed" />
   </div>
   )}
 

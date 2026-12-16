@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  allowedDevOrigins: [
+    'ais-dev-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
+    'ais-pre-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
+  ],
   async headers() {
     return [
       {

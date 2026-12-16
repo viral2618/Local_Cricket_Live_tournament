@@ -33,8 +33,18 @@ async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
 
 const router = Router();
 
-// GET /api/matches — public, returns all matches
+let matchesListCache: { data: any[]; ts: number } | null = null;
+const MATCHES_CACHE_TTL_MS = 5000;
+
+export function invalidateMatchesCache() {
+  matchesListCache = null;
+}
+
+// GET /api/matches — public, returns all matches (5s cached to avoid remote DB roundtrip bursts)
 router.get('/', async (_req, res) => {
+  if (matchesListCache && Date.now() - matchesListCache.ts < MATCHES_CACHE_TTL_MS) {
+    return res.json(matchesListCache.data);
+  }
   const { data, error } = await supabase
     .from('matches')
     .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
@@ -45,6 +55,7 @@ router.get('/', async (_req, res) => {
     const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
     return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
   });
+  matchesListCache = { data: enriched, ts: Date.now() };
   res.json(enriched);
 });
 
@@ -86,6 +97,7 @@ router.patch('/:id/squad', authMiddleware, async (req, res) => {
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateMatchesCache();
   res.json({ success: true });
 });
 
@@ -119,7 +131,7 @@ router.post('/', authMiddleware, async (req, res) => {
     team_away: teams?.[2]?.trim() || '',
   };
   // Only notify "match started" when the admin explicitly goes live at
-  // creation — default (upcoming) creates stay quiet
+  invalidateMatchesCache();
   if ((status || 'upcoming') === 'live') {
     enqueueNotification({ type: 'match_started', matchId: data.id, matchTitle: title });
   }
@@ -163,6 +175,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateMatchesCache();
   // Notify when match status changes
   if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
   if (status === 'completed') enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
@@ -178,6 +191,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateMatchesCache();
   res.json({ success: true });
 });
 

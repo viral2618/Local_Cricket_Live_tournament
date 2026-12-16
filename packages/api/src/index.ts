@@ -1,5 +1,7 @@
-﻿import dotenv from 'dotenv';
+import path from 'path';
+import dotenv from 'dotenv';
 dotenv.config();
+dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 
 import http from 'http';
 import express from 'express';
@@ -11,9 +13,9 @@ import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
 import { v2 as cloudinary } from 'cloudinary';
 import authRoutes from './routes/auth';
-import streamRoutes from './routes/stream';
-import matchRoutes from './routes/matches';
-import highlightRoutes from './routes/highlights';
+import streamRoutes, { invalidateStreamsCache } from './routes/stream';
+import matchRoutes, { invalidateMatchesCache } from './routes/matches';
+import highlightRoutes, { invalidateHighlightsCache } from './routes/highlights';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import advertisementRoutes from './routes/advertisements';
@@ -33,8 +35,12 @@ import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
 import { startStreamHealthChecker } from './services/streamHealth';
-import { setStreamEpoch, getStreamEpoch, clearStreamEpoch, isYouTubeUrl } from './services/streamEpoch';
-import { setSocketServer } from './services/socketHub';
+import {
+  setStreamEpoch, getStreamEpoch, clearStreamEpoch, isYouTubeUrl,
+  isManualStreamEpoch, setStreamSyncDelay, getStreamSyncDelay,
+  DEFAULT_YT_SYNC_DELAY_SEC,
+} from './services/streamEpoch';
+import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
 import { spawnSync } from 'child_process';
 
 initFirebase();
@@ -57,12 +63,20 @@ const ALLOWED_ORIGINS = [
   process.env.WEB_URL,
   'http://localhost:3000',
   'http://localhost:3001',
-  ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',') : []),
+  'http://127.0.0.1:3000',
+  ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',').map((s) => s.trim()) : []),
 ].filter(Boolean) as string[];
 
-const io = new Server(server, {
+const isOriginAllowed = (origin: string | undefined): boolean => {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.includes(origin)) return true;
+  if (origin.endsWith('.run.app') || origin.endsWith('.vercel.app')) return true;
+  return false;
+};
+
+const io = new Server({
   cors: {
-    origin: ALLOWED_ORIGINS,
+    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -101,8 +115,7 @@ const isAdmin = (socket: { data: { user?: SocketUser | null } }) =>
 
 app.use(cors({
   origin: (origin, cb) => {
-    // allow no-origin (curl, mobile apps) and allowed origins
-    if (!origin || ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
+    if (isOriginAllowed(origin)) return cb(null, true);
     cb(new Error('Not allowed by CORS'));
   },
   credentials: true,
@@ -427,6 +440,28 @@ async function seedLiveScoresFromDb() {
   }
 }
 
+const activeStreamUrlCache = new Map<string, { url: string; ts: number }>();
+const STREAM_URL_CACHE_TTL_MS = 15_000;
+onStreamCacheInvalidate((matchId) => {
+  activeStreamUrlCache.delete(matchId);
+  invalidateStreamsCache(matchId);
+});
+
+async function getActiveStreamUrl(matchId: string): Promise<string> {
+  if (!matchId) return '';
+  const hit = activeStreamUrlCache.get(matchId);
+  if (hit && Date.now() - hit.ts < STREAM_URL_CACHE_TTL_MS) return hit.url;
+  const { data } = await supabase
+    .from('streams')
+    .select('hls_url')
+    .eq('match_id', matchId)
+    .eq('is_active', true)
+    .limit(1);
+  const url = data?.[0]?.hls_url || '';
+  activeStreamUrlCache.set(matchId, { url, ts: Date.now() });
+  return url;
+}
+
 io.on('connection', (socket) => {
   if (process.env.NODE_ENV !== 'production') console.log('Client connected:', slog(socket.id));
 
@@ -435,7 +470,7 @@ io.on('connection', (socket) => {
 
   const joinedMatches = new Set<string>();
 
-  // Admin match ownership â€” verified once per (socket, matchId), cached after
+  // Admin match ownership — verified once per (socket, matchId), cached after
   const ownChecked = new Set<string>();
   const ownsMatch = async (matchId: string): Promise<boolean> => {
     if (ownChecked.has(matchId)) return true;
@@ -445,7 +480,7 @@ io.on('connection', (socket) => {
     return ok;
   };
 
-  // Assigned scorer access â€” lets an invited scorer control score for their match.
+  // Assigned scorer access — lets an invited scorer control score for their match.
   const scorerChecked = new Set<string>();
   const canScoreMatch = async (matchId: string): Promise<boolean> => {
     if (isAdmin(socket) && (await ownsMatch(matchId))) return true;
@@ -464,38 +499,37 @@ io.on('connection', (socket) => {
     return ok;
   };
 
-  const getActiveStreamUrl = async (matchId: string): Promise<string> => {
-    if (!matchId) return '';
-    const { data } = await supabase
-      .from('streams')
-      .select('hls_url')
-      .eq('match_id', matchId)
-      .eq('is_active', true)
-      .limit(1);
-    return data?.[0]?.hls_url || '';
-  };
+  // Lightweight multi-match score subscription (1 socket, 0 DB queries) for /home and /matches
+  socket.on('subscribe:scores', (matchIds: string[]) => {
+    if (!Array.isArray(matchIds)) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const batch: Record<string, MatchScore> = {};
+    for (const rawId of matchIds.slice(0, 50)) {
+      if (typeof rawId !== 'string' || !uuidRegex.test(rawId)) continue;
+      socket.join(`scores:${rawId}`);
+      batch[rawId] = getScore(rawId);
+    }
+    socket.emit('scores:batch', batch);
+  });
 
   socket.on('join:match', async (matchId: string) => {
     socket.join(`match:${matchId}`);
-    // YT-sync mode: don't blast the live score (would flash ahead of video).
-    // Send timeline + epoch so client renders score at the player's position.
-    let ytSyncMode = false;
+    // YT-sync mode: send timeline + epoch + delaySec so client renders score at the video's playhead.
     try {
       const sUrl = await getActiveStreamUrl(matchId);
       if (sUrl && isYouTubeUrl(sUrl)) {
-        ytSyncMode = true;
+        const delaySec = await getStreamSyncDelay(sUrl);
         let ep = await getStreamEpoch(sUrl);
         if (!ep) {
-          // auto-seed epoch so sync works with zero manual action
-          ep = Date.now() - 25000;
-          await setStreamEpoch(sUrl, ep);
+          ep = Date.now() - delaySec * 1000;
+          await setStreamEpoch(sUrl, ep, { manual: false });
         }
         const tl = matchScoreTimeline.get(matchId) || [];
         socket.emit('score:sync-mode', { matchId, mode: 'yt' });
-        socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null });
+        socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null, delaySec });
       }
     } catch {}
-    // Always send current score (watch page in sync-mode will buffer it; others show it live)
+    // Always send current score (watch page in sync-mode buffers it; others show it live)
     socket.emit('score', getScore(matchId));
     // Only send chat history once per socket per match - prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
@@ -654,24 +688,29 @@ io.on('connection', (socket) => {
     }
     matchScores.set(matchId, updated);
     // Auto YT sync: tag score with YT stream second so viewers see it at the
-    // same moment as the video (handles YouTube's 15-45s live latency). Fully automatic.
+    // same moment as the video (handles YouTube's live broadcast latency).
     let scoreEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
+    let baselineEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let isYtMatch = false;
     try {
       const streamUrl = await getActiveStreamUrl(matchId);
       if (streamUrl && isYouTubeUrl(streamUrl)) {
         isYtMatch = true;
+        const delaySec = await getStreamSyncDelay(streamUrl);
         let epoch = await getStreamEpoch(streamUrl);
         if (!epoch) {
-          // Auto-mark: assume ~25s typical YT live latency so first sync is reasonable.
-          // Will be refined automatically when a viewer reports real player time.
-          epoch = Date.now() - 25000;
-          await setStreamEpoch(streamUrl, epoch);
+          epoch = Date.now() - delaySec * 1000;
+          await setStreamEpoch(streamUrl, epoch, { manual: false });
           console.log('[ScoreSync] auto-set epoch for', slog(matchId));
         }
         const ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
-        scoreEvent = { ytSeconds, scoredAt: Date.now(), score: { ...updated } };
         const arr = matchScoreTimeline.get(matchId) || [];
+        if (arr.length === 0) {
+          // Record pre-ball snapshot 1s earlier so viewers waiting for ytSeconds never see a spoiler or blank gap.
+          baselineEvent = { ytSeconds: Math.max(0, ytSeconds - 1), scoredAt: Date.now() - 1000, score: { ...current } };
+          arr.push(baselineEvent);
+        }
+        scoreEvent = { ytSeconds, scoredAt: Date.now(), score: { ...updated } };
         arr.push(scoreEvent);
         if (arr.length > 400) arr.splice(0, arr.length - 400);
         matchScoreTimeline.set(matchId, arr);
@@ -679,12 +718,13 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
-    // Always emit live score (scorer panel + non-YT clients rely on it).
-    // Also emit a tagged score:event for YT-synced viewers (they buffer by player time).
+    // Always emit live score (scorer panel + non-YT clients rely on it) and notify list subscribers.
     io.to(`match:${matchId}`).emit('score', updated);
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
     if (isYtMatch) io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
+    if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
     if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
-        // Durability: persist the whole live score so a restart can re-seed
+    // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
 
     // Lifecycle: first scoring activity after create/end auto re-lives the match
@@ -697,6 +737,7 @@ io.on('connection', (socket) => {
       const matchTitle = matchRow?.title || 'Match';
       if (matchRow && matchRow.status !== 'live') {
         await supabase.from('matches').update({ status: 'live' }).eq('id', matchId);
+        invalidateMatchesCache();
         enqueueNotification({ type: 'match_started', matchId, matchTitle });
         console.log(`[Lifecycle] match ${slog(matchId)} auto re-lived`);
       }
@@ -863,6 +904,7 @@ io.on('connection', (socket) => {
       ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
       batter: data.batter, created_at: data.created_at,
     } : { ...highlight };
+    invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId);
     list.push(saved);
     if (list.length > 100) list.shift();
@@ -897,6 +939,7 @@ io.on('connection', (socket) => {
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
       batter: h.batter, created_at: h.created_at,
     }));
+    invalidateHighlightsCache(matchId);
     matchHighlights.set(matchId, list);
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
@@ -913,6 +956,7 @@ io.on('connection', (socket) => {
       return;
     }
     await supabase.from('highlights').delete().eq('id', id).eq('match_id', matchId);
+    invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId).filter((h) => h.id !== id);
     matchHighlights.set(matchId, list);
     io.to(`match:${matchId}`).emit('highlight:list', list);
@@ -940,11 +984,11 @@ io.on('connection', (socket) => {
   // tab): match 2 on the same feed must NOT re-zero, its highlights continue
   // at absolute timestamps right after match 1 ended.
 
-  // Admin â€” mark the epoch. Idempotent per URL: if an epoch already runs for
+  // Admin — mark the epoch. Idempotent per URL: if an epoch already runs for
   // this feed it is returned unchanged (never re-zeroed).
   socket.on('stream:mark-start', async ({ matchId }: { matchId: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('stream:mark-start rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('stream:mark-start rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
@@ -952,25 +996,50 @@ io.on('connection', (socket) => {
       socket.emit('stream:epoch', { epochMs: null, url: '', error: 'no_active_stream' });
       return;
     }
+    const delaySec = await getStreamSyncDelay(url);
     const existing = await getStreamEpoch(url);
-    if (existing) {
+    const manual = await isManualStreamEpoch(url);
+    if (existing && manual) {
       socket.emit('stream:epoch', {
-        epochMs: existing, url, alreadyRunning: true,
+        epochMs: existing, url, alreadyRunning: true, delaySec,
         epochSeconds: Math.floor((Date.now() - existing) / 1000),
       });
       return;
     }
     const epoch = Date.now();
-    await setStreamEpoch(url, epoch);
+    await setStreamEpoch(url, epoch, { manual: true });
     console.log(`[StreamEpoch] marked match=${slog(matchId)} epoch=${epoch}`);
-    socket.emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0 });
-    io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0 });
+    socket.emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0, delaySec });
+    io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0, delaySec });
   });
 
-  // Admin â€” explicit re-mark (physical feed restart: new recording, new VOD 0:00)
+  // Admin or scorer — set YouTube live stream broadcast delay (0-60s)
+  socket.on('stream:sync-delay:set', async ({ matchId, delaySec }: { matchId: string; delaySec: number }) => {
+    if (!(await canScoreMatch(matchId))) return;
+    const url = await getActiveStreamUrl(matchId);
+    if (!url) return;
+    const prevDelay = await getStreamSyncDelay(url);
+    const nextDelay = await setStreamSyncDelay(url, Number(delaySec));
+    const epoch = await getStreamEpoch(url);
+    const manual = await isManualStreamEpoch(url);
+    let updatedEpoch = epoch;
+    if (epoch && !manual && prevDelay !== nextDelay) {
+      // Shift auto-calibrated epoch by the delta in assumed broadcast latency
+      updatedEpoch = epoch - (nextDelay - prevDelay) * 1000;
+      await setStreamEpoch(url, updatedEpoch, { manual: false });
+    }
+    io.to(`match:${matchId}`).emit('stream:epoch', {
+      epochMs: updatedEpoch,
+      url,
+      delaySec: nextDelay,
+      epochSeconds: updatedEpoch ? Math.floor((Date.now() - updatedEpoch) / 1000) : 0,
+    });
+  });
+
+  // Admin — explicit re-mark (physical feed restart: new recording, new VOD 0:00)
   socket.on('stream:epoch:clear', async ({ matchId }: { matchId: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('stream:epoch:clear rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('stream:epoch:clear rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
@@ -980,28 +1049,30 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: null, url, cleared: true });
   });
 
-  // Anyone â€” current epoch + live clock for this match's active stream
-  // Viewer reports real YouTube player time (seconds). We use the median of
-  // recent samples to refine the stream epoch automatically (no manual input).
+  // Viewer reports real YouTube player time (seconds). Refine epoch automatically
+  // using implied = Date.now() - (ytSeconds + delaySec) * 1000 so scored balls wait
+  // for the delayed video playhead to catch up instead of spoiling ahead.
   const epochSamples = (global as any).__gcEpochSamples || ((global as any).__gcEpochSamples = new Map<string, number[]>());
   socket.on('stream:time:report', async ({ matchId, ytSeconds, url: clientUrl }: { matchId: string; ytSeconds: number; url?: string }) => {
     try {
       if (!matchId || typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0) return;
       const url = clientUrl || await getActiveStreamUrl(matchId);
       if (!url || !isYouTubeUrl(url)) return;
-      const implied = Date.now() - Math.floor(ytSeconds * 1000);
+      if (await isManualStreamEpoch(url)) return; // never clobber an explicit admin epoch
+      const delaySec = await getStreamSyncDelay(url);
+      const implied = Date.now() - Math.floor((ytSeconds + delaySec) * 1000);
       const arr = epochSamples.get(url) || [];
       arr.push(implied);
-      if (arr.length > 21) arr.shift();
+      if (arr.length > 15) arr.shift();
       epochSamples.set(url, arr);
-      if (arr.length < 5) return;
-      const sorted = arr.slice().sort((a:number,b:number)=>a-b);
-      const median = sorted[Math.floor(sorted.length/2)];
+      if (arr.length < 2) return;
+      const sorted = arr.slice().sort((a: number, b: number) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
       const existing = await getStreamEpoch(url);
-      if (!existing || Math.abs(existing - median) > 4000) {
-        await setStreamEpoch(url, median);
+      if (!existing || Math.abs(existing - median) > 3000) {
+        await setStreamEpoch(url, median, { manual: false });
         const epochSeconds = Math.floor((Date.now() - median) / 1000);
-        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, epochSeconds, auto: true });
+        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, epochSeconds, delaySec, auto: true });
       }
     } catch {}
   });
@@ -1009,13 +1080,13 @@ io.on('connection', (socket) => {
   socket.on('stream:epoch:get', async ({ matchId }: { matchId: string }) => {
     const url = await getActiveStreamUrl(matchId);
     if (!url) {
-      socket.emit('stream:epoch', { epochMs: null, url: '' });
+      socket.emit('stream:epoch', { epochMs: null, url: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC });
       return;
     }
-    const epoch = await getStreamEpoch(url);
+    const [epoch, delaySec] = await Promise.all([getStreamEpoch(url), getStreamSyncDelay(url)]);
     socket.emit('stream:epoch', epoch
-      ? { epochMs: epoch, url, epochSeconds: Math.floor((Date.now() - epoch) / 1000) }
-      : { epochMs: null, url });
+      ? { epochMs: epoch, url, delaySec, epochSeconds: Math.floor((Date.now() - epoch) / 1000) }
+      : { epochMs: null, url, delaySec });
   });
 
   // Admin â€” reset score for match (saves summary snapshot first; role +
@@ -1087,13 +1158,15 @@ io.on('connection', (socket) => {
     matchHighlights.set(matchId, []);
     matchScores.set(matchId, defaultScore());
     io.to(`match:${matchId}`).emit('score', getScore(matchId));
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: getScore(matchId) });
     io.to(`match:${matchId}`).emit('highlight:list', []);
 
-    // Lifecycle: end match â†’ status completed + one match_ended notification,
+    // Lifecycle: end match → status completed + one match_ended notification,
     // so users stop seeing a ghost "live" match after a reset. The next
     // score:update auto re-lives the match (see score:update handler).
     const resetTitle = matchTitle || (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title || 'Match';
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
+    invalidateMatchesCache();
     enqueueNotification({ type: 'match_ended', matchId, matchTitle: resetTitle });
     console.log(`[Lifecycle] match ${slog(matchId)} completed on score:reset`);
   });
@@ -1348,20 +1421,7 @@ process.on('uncaughtException', (err) => {
 });
 
 
-let shuttingDown = false;
-async function gracefulShutdown(signal: string) {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.log(`[Shutdown] received ${signal}`);
-  try { await flushLiveScores(signal); } catch (e) { console.error('[Shutdown] flush failed', e); }
-  try { io.close(); } catch {}
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 10000).unref();
-}
-process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
-process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
-server.listen(PORT, () => {
-  console.log(`API server running on http://localhost:${PORT}`);
+export function startApiRuntime() {
   seedLiveScoresFromDb();
   startStreamHealthChecker();
 
@@ -1374,7 +1434,29 @@ server.listen(PORT, () => {
       console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH â€” /api/reel/compile will fail');
     }
   } catch {
-    console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH â€” /api/reel/compile will fail');
+    console.warn('Reel compile UNAVAILABLE: yt-dlp not found on PATH — /api/reel/compile will fail');
   }
-});
+}
+
+export { app, server, io, flushLiveScores };
+
+if (require.main === module) {
+  let shuttingDown = false;
+  async function gracefulShutdown(signal: string) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] received ${signal}`);
+    try { await flushLiveScores(signal); } catch (e) { console.error('[Shutdown] flush failed', e); }
+    try { io.close(); } catch {}
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(1), 10000).unref();
+  }
+  process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM'); });
+  process.on('SIGINT', () => { void gracefulShutdown('SIGINT'); });
+  io.attach(server);
+  server.listen(Number(PORT), '0.0.0.0', () => {
+    console.log(`API server running on http://0.0.0.0:${PORT}`);
+    startApiRuntime();
+  });
+}
 

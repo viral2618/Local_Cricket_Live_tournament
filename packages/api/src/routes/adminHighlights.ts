@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { invalidateHighlightsCache } from './highlights';
 
 const router = Router();
 
@@ -37,13 +38,16 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
   if (typeof req.body.pinned !== 'boolean') return res.status(400).json({ error: 'pinned (boolean) required' });
   const { data, error } = await supabase.from('highlights').update({ pinned: req.body.pinned }).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateHighlightsCache(data?.match_id);
   res.json(data);
 });
 
 // DELETE /api/admin/highlights/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+  const { data } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).single();
   const { error } = await supabase.from('highlights').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateHighlightsCache(data?.match_id);
   res.json({ success: true });
 });
 

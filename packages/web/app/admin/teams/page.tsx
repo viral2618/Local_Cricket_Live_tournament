@@ -1,21 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { AdminCard, inputCls, selectCls } from '@/components/AdminShared';
+import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
 
 interface Team { id: string; name: string; captain: string; logo_url?: string; squad: string[]; created_at: string; }
 
 export default function TeamsPage() {
-  const { token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
   const [teams, setTeams] = useState<Team[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
 
-  // Create team form
   const [name, setName] = useState('');
   const [captain, setCaptain] = useState('');
   const [logoFile, setLogoFile] = useState<File | null>(null);
@@ -25,10 +21,10 @@ export default function TeamsPage() {
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
+    if (!isAdmin) return;
     loadTeams();
-  }, [_hasHydrated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
 
   async function loadTeams() {
     setLoading(true);
@@ -42,7 +38,7 @@ export default function TeamsPage() {
   async function createTeam(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setCreating(true);
     try {
-      const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+      const API = process.env.NEXT_PUBLIC_API_URL || '';
       let logoUrl = '';
       if (logoFile) {
         const form = new FormData(); form.append('logo', logoFile);
@@ -64,21 +60,14 @@ export default function TeamsPage() {
   }
   function removeSquadPlayer(p: string) { setSquad(squad.filter(x => x !== p)); }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
+  if (!isAdmin) return null;
 
   return (
     <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-        <div className="min-w-0">
-          <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">Teams & Players</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">Add teams once with logo, captain and squad. Pick them while creating a match instead of typing names every time.</p>
-        </div>
-        <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90" onClick={() => router.push('/admin')}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-          Back to admin
-        </button>
-      </header>
+      <AdminSubHeader
+        title="Teams & Players"
+        subtitle="Add teams once with logo, captain and squad. Pick them while creating a match instead of typing names every time."
+      />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
@@ -90,7 +79,7 @@ export default function TeamsPage() {
             <input className={inputCls} placeholder="Captain name" value={captain} onChange={e => setCaptain(e.target.value)} />
             <label className="flex items-center gap-2 cursor-pointer group">
               <div className="w-12 h-12 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] group-hover:border-[var(--gc-ochre)]/50 overflow-hidden flex items-center justify-center flex-shrink-0 transition-all">
-                {logoPreview ? <img src={logoPreview} alt="logo" className="w-full h-full object-contain p-1" /> : <span className="text-[10px] text-[var(--gc-text-3)]">🏏</span>}
+                {logoPreview ? <img src={logoPreview} alt="logo" className="w-full h-full object-contain p-1" /> : <span className="text-[10px] text-[var(--gc-text-3)]">Logo</span>}
               </div>
               <span className="text-[var(--gc-text-3)] text-xs group-hover:text-[var(--gc-text)]">Team logo</span>
               <input type="file" accept="image/*" className="hidden" onChange={e => {
@@ -104,8 +93,14 @@ export default function TeamsPage() {
             <div className="flex flex-col gap-2">
               <label className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Squad players</label>
               <div className="flex gap-2">
-                <input className={inputCls} placeholder="Player name" value={squadInput} onChange={e => setSquadInput(e.target.value)} onKeyDown={e => e.key === 'Enter' && addSquadPlayer()} />
-                <button type="button" onClick={addSquadPlayer} className="px-3 py-2.5 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-medium transition-all hover:bg-[var(--gc-raised)]">Add</button>
+                <input
+                  className={inputCls}
+                  placeholder="Player name"
+                  value={squadInput}
+                  onChange={e => setSquadInput(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addSquadPlayer(); } }}
+                />
+                <button type="button" onClick={addSquadPlayer} className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-medium transition-all hover:bg-[var(--gc-raised)]">Add</button>
               </div>
               <div className="flex flex-wrap gap-2">
                 {squad.map((p, i) => (

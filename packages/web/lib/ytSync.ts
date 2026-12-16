@@ -15,7 +15,12 @@ export function getYtCurrentTime(matchId: string): number | null {
 }
 
 export function setTimeline(matchId: string, events: YtSyncEvent[]) {
-  timelines.set(matchId, (events || []).filter((e) => typeof e?.ytSeconds === 'number').sort((a, b) => a.ytSeconds - b.ytSeconds));
+  timelines.set(
+    matchId,
+    (events || [])
+      .filter((e) => typeof e?.ytSeconds === 'number')
+      .sort((a, b) => a.ytSeconds - b.ytSeconds),
+  );
   notify(matchId);
 }
 
@@ -29,6 +34,11 @@ export function pushTimelineEvent(matchId: string, ev: YtSyncEvent) {
   notify(matchId);
 }
 
+export function hasTimeline(matchId: string): boolean {
+  const arr = timelines.get(matchId);
+  return !!arr && arr.length > 0;
+}
+
 export function clearTimeline(matchId: string) {
   timelines.delete(matchId);
   currentTime.delete(matchId);
@@ -40,7 +50,7 @@ export function resolveSyncedScoreAt(matchId: string, t: number): any | null {
   let lo = 0, hi = arr.length - 1, ans = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (arr[mid].ytSeconds <= t + 0.75) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
+    if (arr[mid].ytSeconds <= t + 0.5) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
   }
   if (ans < 0) return null;
   return arr[ans].score;

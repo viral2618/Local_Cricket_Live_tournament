@@ -1,19 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { AdminCard, inputCls, selectCls } from '@/components/AdminShared';
+import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
 
 interface Turf { id: string; name: string; address: string; price_per_hour: number; opening_time: string; closing_time: string; lat?: number; lng?: number; created_at: string; }
 
 export default function TurfsPage() {
-  const { token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
   const [turfs, setTurfs] = useState<Turf[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
+  const [confirmId, setConfirmId] = useState('');
 
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -25,10 +23,10 @@ export default function TurfsPage() {
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
+    if (!isAdmin) return;
     loadTurfs();
-  }, [_hasHydrated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
 
   async function loadTurfs() {
     setLoading(true);
@@ -50,31 +48,25 @@ export default function TurfsPage() {
   }
 
   async function deleteTurf(id: string) {
-    if (!confirm('Delete this turf?')) return;
+    if (confirmId !== id) { setConfirmId(id); return; }
+    setConfirmId('');
     try {
       await apiFetch(`/api/turfs/${id}`, { method: 'DELETE' }, token || undefined);
       loadTurfs();
     } catch (e: any) { setErr(e.message); }
   }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
+  if (!isAdmin) return null;
 
   const now = new Date();
   const curMin = now.getHours() * 60 + now.getMinutes();
 
   return (
     <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-        <div className="min-w-0">
-          <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">Turfs & Bookings</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">List turfs with price per hour, photos and opening hours. Later, take bookings and show free slots.</p>
-        </div>
-        <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90" onClick={() => router.push('/admin')}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-          Back to admin
-        </button>
-      </header>
+      <AdminSubHeader
+        title="Turfs & Bookings"
+        subtitle="List turfs with price per hour, photos and opening hours. Later, take bookings and show free slots."
+      />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
@@ -84,12 +76,12 @@ export default function TurfsPage() {
           <form onSubmit={createTurf} className="flex flex-col gap-3">
             <input className={inputCls} placeholder="Turf name (e.g. MBA Road Turf, Andheri)" value={name} onChange={e => setName(e.target.value)} />
             <input className={inputCls} placeholder="Address" value={address} onChange={e => setAddress(e.target.value)} />
-            <div className="grid grid-cols-3 gap-3">
-              <input className={inputCls} type="number" placeholder="₹ per hour" value={price} onChange={e => setPrice(e.target.value)} />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input className={inputCls} type="number" placeholder="Price per hour (INR)" value={price} onChange={e => setPrice(e.target.value)} />
               <input className={inputCls} type="time" placeholder="Open" value={open} onChange={e => setOpen(e.target.value)} />
               <input className={inputCls} type="time" placeholder="Close" value={close} onChange={e => setClose(e.target.value)} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input className={inputCls} type="number" step="any" placeholder="Latitude (e.g. 19.0760)" value={lat} onChange={e => setLat(e.target.value)} />
               <input className={inputCls} type="number" step="any" placeholder="Longitude (e.g. 72.8777)" value={lng} onChange={e => setLng(e.target.value)} />
             </div>
@@ -119,7 +111,7 @@ export default function TurfsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {turfs.map((t, i) => {
+                  {turfs.map((t) => {
                     const o = toMin(t.opening_time);
                     const c = toMin(t.closing_time);
                     const openNow = o != null && c != null ? (c > o ? curMin >= o && curMin < c : curMin >= o || curMin < c) : null;
@@ -135,7 +127,13 @@ export default function TurfsPage() {
                           </span>
                         </td>
                         <td className="py-3 text-right">
-                          <button onClick={() => deleteTurf(t.id)} className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-live-ink)]">Delete</button>
+                          <button
+                            onClick={() => deleteTurf(t.id)}
+                            onBlur={() => setConfirmId('')}
+                            className={`text-xs font-medium transition-colors ${confirmId === t.id ? 'text-[var(--gc-live-ink)] underline' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)]'}`}
+                          >
+                            {confirmId === t.id ? 'Confirm?' : 'Delete'}
+                          </button>
                         </td>
                       </tr>
                     );

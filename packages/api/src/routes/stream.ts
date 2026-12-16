@@ -9,6 +9,13 @@ import { emitStreamsChanged } from '../services/socketHub';
 import ytdl from '@distube/ytdl-core';
 
 const router = Router();
+const streamsCache = new Map<string, { data: any[]; ts: number }>();
+const STREAMS_CACHE_TTL_MS = 5_000;
+
+export function invalidateStreamsCache(matchId?: string) {
+  if (matchId) streamsCache.delete(matchId);
+  else streamsCache.clear();
+}
 
 async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
   if (!matchId || !userId) return false;
@@ -70,6 +77,24 @@ async function assertSafeOutboundUrl(raw: string, opts?: { allowPrivate?: boolea
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
 
+// GET /api/streams/mine — batched streams for all matches owned by logged-in admin (kills N+1)
+router.get('/mine', authMiddleware, async (req, res) => {
+  const userId = (req as any).user?.id;
+  if (!userId || (req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { data: myMatches, error: mErr } = await supabase
+    .from('matches')
+    .select('id')
+    .eq('created_by', userId);
+  if (mErr) return res.status(500).json({ error: mErr.message });
+  const ids = (myMatches || []).map((m: any) => m.id).filter(Boolean);
+  if (ids.length === 0) return res.json([]);
+  const { data, error } = await supabase
+    .from('streams')
+    .select('id, match_id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+    .in('match_id', ids);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data ?? []);
+});
 
 // GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL
 router.get('/yt-proxy', async (req, res) => {
@@ -155,6 +180,10 @@ router.get('/proxy', async (req, res) => {
 // GET /api/streams/:matchId  — all streams for a match (active only, with valid hls_url)
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
+  const cached = streamsCache.get(matchId);
+  if (cached && Date.now() - cached.ts < STREAMS_CACHE_TTL_MS) {
+    return res.json(cached.data);
+  }
   const { data, error } = await supabase
     .from('streams')
     .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
@@ -164,7 +193,9 @@ router.get('/:matchId', async (req, res) => {
     .neq('hls_url', '')
     .neq('hls_url', 'webrtc');
   if (error) return res.status(500).json({ error: error.message });
-  res.json(data ?? []);
+  const rows = data ?? [];
+  streamsCache.set(matchId, { data: rows, ts: Date.now() });
+  res.json(rows);
 });
 
 // POST /api/streams  — admin only
@@ -185,6 +216,7 @@ router.post('/', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateStreamsCache(match_id);
   emitStreamsChanged(match_id, 'created');
   res.status(201).json(data);
 });
@@ -209,7 +241,10 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  if (data?.match_id) emitStreamsChanged(data.match_id, 'updated');
+  if (data?.match_id) {
+    invalidateStreamsCache(data.match_id);
+    emitStreamsChanged(data.match_id, 'updated');
+  }
   res.json(data);
 });
 
@@ -224,7 +259,10 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .select('match_id')
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  if (data?.match_id) emitStreamsChanged(data.match_id, 'deleted');
+  if (data?.match_id) {
+    invalidateStreamsCache(data.match_id);
+    emitStreamsChanged(data.match_id, 'deleted');
+  }
   res.json({ success: true });
 });
 

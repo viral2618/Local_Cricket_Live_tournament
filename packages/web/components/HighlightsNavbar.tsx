@@ -55,13 +55,13 @@ export default function HighlightsNavbar({ matchId, matchTitle, matchEnded, isLi
   )}
   {mounted && matchEnded && (
   <button
-  onClick={() => router.push(`/match/${matchId}/summary`)}
+  onClick={() => router.push(`/match/${matchId}/watch?tab=report`)}
   className="flex items-center gap-1.5 bg-[var(--gc-green-tint)] hover:bg-[var(--gc-green-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-green)] px-2.5 py-1.5 rounded-full transition-all group/sum"
   >
   <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" className="text-[var(--gc-green-ink)]">
   <polygon points="5 3 19 12 5 21 5 3"/>
   </svg>
-  <span className="text-[var(--gc-green-ink)] text-xs font-bold group-hover/sum:text-[var(--gc-text)] transition-colors">Summary</span>
+  <span className="text-[var(--gc-green-ink)] text-xs font-bold group-hover/sum:text-[var(--gc-text)] transition-colors">Report</span>
   </button>
   )}
   </div>

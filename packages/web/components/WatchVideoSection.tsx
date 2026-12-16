@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
@@ -78,16 +78,16 @@ function ScoreLine({ score }: { score: MatchScore }) {
 
   return (
     <div className="border-y border-[var(--gc-border)]">
-      <div className="flex items-end gap-4 sm:gap-10 flex-wrap py-5 min-w-0">
+      <div className="flex items-end gap-4 sm:gap-8 flex-wrap py-3.5 min-w-0">
 
         {/* first innings, shown once it is in the book */}
         {score.inning === 2 && target !== null && (
           <div className="min-w-0">
-            <p className="text-[13px] text-[var(--gc-text-3)] truncate max-w-[220px]">{score.bowlingTeam}</p>
+            <p className="text-[12px] text-[var(--gc-text-3)] truncate max-w-[200px]">{score.bowlingTeam}</p>
             <div className="flex items-baseline gap-2">
               <span
                 className="gc-score text-[var(--gc-text-2)]"
-                style={{ fontSize: 'clamp(44px, 7vw, 76px)', letterSpacing: '-.02em', lineHeight: 0.95 }}
+                style={{ fontSize: 'clamp(34px, 4.2vw, 54px)', letterSpacing: '-.02em', lineHeight: 0.95 }}
               >
                 {target - 1}
               </span>
@@ -96,15 +96,15 @@ function ScoreLine({ score }: { score: MatchScore }) {
           </div>
         )}
 
-        {/* the innings being played â€” the biggest thing on the screen */}
+        {/* the innings being played — the biggest thing on the screen */}
         <div className="min-w-0">
-          <p className="text-[13px] text-[var(--gc-text-2)] font-semibold truncate max-w-[240px]">
+          <p className="text-[12.5px] text-[var(--gc-text-2)] font-semibold truncate max-w-[240px]">
             {score.battingTeam} batting
           </p>
           <div className="flex items-baseline gap-2">
             <span
               className="gc-score text-[var(--gc-text)]"
-              style={{ fontSize: 'clamp(56px, 9vw, 92px)', letterSpacing: '-.03em', lineHeight: 0.95 }}
+              style={{ fontSize: 'clamp(42px, 5.2vw, 72px)', letterSpacing: '-.03em', lineHeight: 0.95 }}
             >
               {score.runs}/{score.wickets}
             </span>
@@ -216,7 +216,7 @@ export default function WatchVideoSection(props: Props) {
       {/* -- match head: crumb, big title, actions -- */}
       <div className="max-w-[1080px] w-full mx-auto px-4 sm:px-6">
 
-        <p className="pt-4 pb-3 text-[13px] text-[var(--gc-text-3)] flex items-center gap-2 min-w-0">
+        <p className="pt-3 pb-2 text-[13px] text-[var(--gc-text-3)] flex items-center gap-2 min-w-0">
           <button
             onClick={() => router.push('/matches')}
             className="inline-flex items-center gap-1 h-8 px-2.5 -ml-1 rounded-[8px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors shrink-0"
@@ -228,7 +228,7 @@ export default function WatchVideoSection(props: Props) {
           <span className="truncate">{matchTitle}</span>
         </p>
 
-        <div className="flex items-end justify-between gap-4 pb-5 flex-wrap">
+        <div className="flex items-end justify-between gap-4 pb-3.5 flex-wrap">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5 min-h-[22px]">
               {!matchEnded ? (
@@ -283,28 +283,30 @@ export default function WatchVideoSection(props: Props) {
         {score && !adBreak && <ScoreLine score={score} />}
       </div>
 
-      {/* player */}
+      {/* player — centered stage keeps 16:9 pure and keeps laptop tabs reachable */}
       <div className="relative w-full bg-black">
-        {streamingEnabled && hasStreams ? (
-          <>
-            <VideoPlayer
-              streams={streams}
-              reloadKey={streamReloadKey}
-              matchId={matchId}
-              scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} score={score} />}
-            />
-            {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
-          </>
-        ) : streamOff ? (
-          <StreamOffScreen matchTitle={matchTitle} matchId={matchId} />
-        ) : (
-          <div className="w-full aspect-video bg-[var(--gc-sunken)] grid place-items-center">
-            <div className="flex flex-col items-center gap-3">
-              <div className="gc-skel" style={{ width: 120, height: 8, borderRadius: 4 }} />
-              <p className="text-[13px] text-[var(--gc-text-3)]">Loading the stream</p>
+        <div className="w-full max-w-[900px] mx-auto">
+          {streamingEnabled && hasStreams ? (
+            <>
+              <VideoPlayer
+                streams={streams}
+                reloadKey={streamReloadKey}
+                matchId={matchId}
+                scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} score={score} />}
+              />
+              {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
+            </>
+          ) : streamOff ? (
+            <StreamOffScreen matchTitle={matchTitle} matchId={matchId} />
+          ) : (
+            <div className="w-full aspect-video bg-[var(--gc-sunken)] grid place-items-center">
+              <div className="flex flex-col items-center gap-3">
+                <div className="gc-skel" style={{ width: 120, height: 8, borderRadius: 4 }} />
+                <p className="text-[13px] text-[var(--gc-text-3)]">Loading the stream</p>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* tab strip */}
@@ -321,6 +323,8 @@ export default function WatchVideoSection(props: Props) {
                 onClick={() => onTabChange(t.key)}
                 aria-current={on ? 'page' : undefined}
                 className={`relative shrink-0 inline-flex items-center gap-2 min-h-[46px] px-3 sm:px-4 transition-colors ${
+                  t.key === 'chat' ? 'lg:hidden ' : ''
+                }${
                   on ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
                 }`}
                 style={{
@@ -359,7 +363,7 @@ export default function WatchVideoSection(props: Props) {
                 <Icon name="play" size={15} /> View highlights
               </button>
             </div>
-            <div className="lg:grid lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)] lg:gap-12 xl:gap-16">
+            <div className="xl:grid xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-10">
               <section className="min-w-0">
                 <div className="flex items-baseline justify-between gap-3 mb-3">
                   <h2 className="gc-chalk gc-h3">Ball by ball</h2>
@@ -371,7 +375,7 @@ export default function WatchVideoSection(props: Props) {
                 </div>
                 <ScoreHistory matchId={matchId} />
               </section>
-              <aside className="mt-10 lg:mt-9 lg:sticky lg:top-[58px] self-start grid gap-4">
+              <aside className="mt-8 xl:mt-9 xl:sticky xl:top-[58px] self-start grid gap-4">
                 <Box label="At the crease">
                   {batters.length ? (
                     <div>
@@ -424,7 +428,7 @@ export default function WatchVideoSection(props: Props) {
         )}
 
         {activeTab === 'chat' && (
-          <div className="flex flex-col gap-4">
+          <div className="lg:hidden flex flex-col gap-4">
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="gc-chalk gc-h3">Match chat</h2>
               <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--gc-text-3)]">

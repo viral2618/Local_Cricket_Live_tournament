@@ -33,7 +33,7 @@ function SneekPeek({ h, onClose }: { h: Highlight; onClose: () => void }) {
   if (downloading) return;
   setDownloading(true);
   try {
-  const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  const API = process.env.NEXT_PUBLIC_API_URL || '';
   const res = await fetch(`${API}/api/reel/compile`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ clips: [{ ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds, label: h.label, type: h.type }], matchTitle: h.label, clipDuration: 15 }),

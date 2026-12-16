@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import { Icon, type IconName } from '@/components/Icon';
-import { Button, Chip, EmptyState, SkeletonCard, Stitch } from '@/components/Ui';
+import { Button, Chip, EmptyState, PitchLoader, SkeletonCard, Stitch } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
 
 type Kind = 'start' | 'end' | 'remind';
@@ -83,10 +84,21 @@ function AlertRow({ a, unread, onOpen }: { a: Alert; unread: boolean; onOpen: ()
 }
 
 export default function AlertsPage() {
+  const router = useRouter();
   const [tab, setTab] = useState<'all' | 'match'>('all');
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
-  const [readIds, setReadIds] = useState<Set<string>>(new Set());
+  const [readIds, setReadIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set();
+    try {
+      const raw = localStorage.getItem('gc-alerts-read');
+      return raw ? new Set(JSON.parse(raw)) : new Set();
+    } catch { return new Set(); }
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('gc-alerts-read', JSON.stringify(Array.from(readIds))); } catch {}
+  }, [readIds]);
 
   useEffect(() => {
     apiFetch('/api/matches')
@@ -128,7 +140,7 @@ export default function AlertsPage() {
 
   const open = (a: Alert) => {
     setReadIds((s) => new Set(s).add(a.id));
-    if (a.matchId) window.location.href = `/match/${a.matchId}/watch`;
+    if (a.matchId) router.push(`/match/${a.matchId}/watch`);
   };
 
   return (
@@ -155,12 +167,15 @@ export default function AlertsPage() {
 
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           <Chip on={tab === 'all'} count={alerts.length} onClick={() => setTab('all')}>All</Chip>
-          <Chip on={tab === 'match'} icon="radio" count={alerts.length} onClick={() => setTab('match')}>Matches</Chip>
+          <Chip on={tab === 'match'} icon="radio" count={alerts.filter((a) => a.kind !== 'end').length} onClick={() => setTab('match')}>Matches</Chip>
         </div>
 
         {loading ? (
-          <div className="flex flex-col gap-3">
-            <SkeletonCard /><SkeletonCard /><SkeletonCard />
+          <div className="flex flex-col items-center justify-center py-10 gap-6">
+            <PitchLoader sm text="Checking notifications…" sub="Syncing match alerts and reminders" />
+            <div className="w-full flex flex-col gap-3">
+              <SkeletonCard /><SkeletonCard /><SkeletonCard />
+            </div>
           </div>
         ) : filtered.length === 0 ? (
           <div className="gc-card">

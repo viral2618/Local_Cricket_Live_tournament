@@ -304,7 +304,8 @@ export default function NotificationToast() {
 
   /* foreground push → queue up; ?alerts=demo plays the six designs once */
   useEffect(() => {
-    const off = onForegroundMessage((payload) => {
+    let cleanup: (() => void) | undefined;
+    onForegroundMessage((payload) => {
       const data = (payload.data || {}) as Record<string, string>;
       const type = (data.type as EventType) || 'match_started';
       setQueue((prev) => [
@@ -318,16 +319,20 @@ export default function NotificationToast() {
           startsAt: startsAtFrom(data),
         },
       ].slice(-QUEUE_MAX));
-    });
+    }).then((fn) => { cleanup = fn; });
+
     let demoTimer: number | undefined;
     try {
-      if (new URLSearchParams(window.location.search).get('alerts') === 'demo') {
+      if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('alerts') === 'demo') {
         idRef.current = 2000;
         demoTimer = window.setTimeout(() => setQueue(demoNotices()), 900);
       }
-    } catch { /* no URL — skip the demo */
-    }
-    return () => { off(); if (demoTimer) window.clearTimeout(demoTimer); };
+    } catch { /* no URL — skip the demo */ }
+
+    return () => {
+      cleanup?.();
+      if (demoTimer) window.clearTimeout(demoTimer);
+    };
   }, []);
 
   const next = useCallback((n: Notice) => {

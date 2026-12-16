@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getMessaging, getToken, onMessage, Messaging } from 'firebase/messaging';
+import { getMessaging, getToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -16,11 +16,29 @@ function getFirebaseApp() {
 }
 
 let messaging: Messaging | null = null;
+let supportedChecked = false;
+let isBrowserSupported = false;
 
-export function getFirebaseMessaging(): Messaging | null {
+export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === 'undefined') return null;
   if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY) return null;
-  if (!messaging) messaging = getMessaging(getFirebaseApp());
+  if (!supportedChecked) {
+    supportedChecked = true;
+    try {
+      isBrowserSupported = await isSupported();
+    } catch {
+      isBrowserSupported = false;
+    }
+  }
+  if (!isBrowserSupported) return null;
+  if (!messaging) {
+    try {
+      messaging = getMessaging(getFirebaseApp());
+    } catch (e) {
+      console.warn('[FCM] getMessaging not supported in this browser/environment');
+      messaging = null;
+    }
+  }
   return messaging;
 }
 
@@ -39,9 +57,9 @@ async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefi
 }
 
 export async function requestNotificationPermission(matchId?: string, authToken?: string): Promise<string | null> {
-  const msg = getFirebaseMessaging();
+  const msg = await getFirebaseMessaging();
   if (!msg) {
-    console.error('[FCM] Messaging not initialized — check NEXT_PUBLIC_FIREBASE_API_KEY');
+    console.log('[FCM] Messaging not supported or initialized in this environment');
     return null;
   }
 
@@ -88,8 +106,8 @@ export async function requestNotificationPermission(matchId?: string, authToken?
   }
 }
 
-export function onForegroundMessage(callback: (payload: any) => void) {
-  const msg = getFirebaseMessaging();
+export async function onForegroundMessage(callback: (payload: any) => void) {
+  const msg = await getFirebaseMessaging();
   if (!msg) return () => {};
   return onMessage(msg, (payload) => {
     console.log('[FCM] Foreground message received:', payload.notification?.title);
@@ -99,7 +117,7 @@ export function onForegroundMessage(callback: (payload: any) => void) {
 
 export async function deleteNotificationToken(authToken: string): Promise<void> {
   try {
-    const msg = getFirebaseMessaging();
+    const msg = await getFirebaseMessaging();
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
     // Get current token if available
     if (msg) {

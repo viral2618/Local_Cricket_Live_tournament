@@ -187,7 +187,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   if (downloading) return;
   setDownloading(true);
   try {
-  const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+  const API = process.env.NEXT_PUBLIC_API_URL || '';
   const res = await fetch(`${API}/api/reel/compile`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },

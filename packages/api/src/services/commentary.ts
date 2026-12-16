@@ -1,6 +1,11 @@
 import Groq from 'groq-sdk';
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+let groqClient: Groq | null = null;
+function getGroq(): Groq | null {
+  if (!process.env.GROQ_API_KEY) return null;
+  if (!groqClient) groqClient = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  return groqClient;
+}
 
 interface ScoreContext {
   ball: string;
@@ -25,6 +30,9 @@ function sanitizeForPrompt(value: string, maxLen = 50): string {
 }
 
 export async function generateCommentary(ctx: ScoreContext): Promise<string> {
+  const groq = getGroq();
+  if (!groq) return '';
+
   const ballDesc: Record<string, string> = {
     '0': 'dot ball — no run',
     '1': 'single run',

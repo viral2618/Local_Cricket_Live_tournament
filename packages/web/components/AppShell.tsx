@@ -1,5 +1,6 @@
-﻿'use client';
+'use client';
 
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
@@ -179,26 +180,25 @@ export default function AppShell({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  /* ── the sliding pill: one element per row, measured under whichever link
-     is active, width and position easing between them ── */
+  /* ── desktop sliding pill only (mobile dock uses instant CSS indicator) ── */
   const deskSliderRef = useRef<HTMLSpanElement>(null);
-  const dockSliderRef = useRef<HTMLSpanElement>(null);
   const linkNodes = useRef(new Map<string, HTMLAnchorElement>());
   const [sliderReady, setSliderReady] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+
+  useEffect(() => { setPendingKey(null); }, [pathname]);
 
   const place = useCallback(() => {
-    [
-      { slider: deskSliderRef.current, group: 'desk', keys: desktopNav.map((n) => n.key) },
-      { slider: dockSliderRef.current, group: 'dock', keys: NAV.map((n) => n.key) },
-    ].forEach(({ slider, group, keys }) => {
-      if (!slider) return;
-      const i = keys.indexOf(activeKey);
-      const link = i >= 0 ? linkNodes.current.get(`${group}:${keys[i]}`) : null;
-      if (!link) { slider.style.opacity = '0'; return; }
-      slider.style.opacity = '';
-      slider.style.width = `${link.offsetWidth}px`;
-      slider.style.transform = `translateX(${link.offsetLeft}px)`;
-    });
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) return;
+    const slider = deskSliderRef.current;
+    if (!slider) return;
+    const keys = desktopNav.map((n) => n.key);
+    const i = keys.indexOf(activeKey);
+    const link = i >= 0 ? linkNodes.current.get(`desk:${keys[i]}`) : null;
+    if (!link) { slider.style.opacity = '0'; return; }
+    slider.style.opacity = '';
+    slider.style.width = `${link.offsetWidth}px`;
+    slider.style.transform = `translateX(${link.offsetLeft}px)`;
   }, [activeKey, desktopNav]);
 
   useEffect(() => {
@@ -224,14 +224,14 @@ export default function AppShell({
       {/* ── desktop: notch capsule hugging the top edge — on scroll it tucks
          into a floating pill ── */}
       <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'}>
-        <a href="/home" aria-label="GullyCast home" className="shrink-0 pl-2"><Wordmark size="sm" /></a>
+        <Link href="/home" aria-label="GullyCast home" className="shrink-0 pl-2"><Wordmark size="sm" /></Link>
 
         <nav aria-label="Main" className="gc-linkrow">
           <span className="gc-islider" ref={deskSliderRef} aria-hidden="true" />
           {desktopNav.map((item) => {
             const on = item.key === activeKey;
             return (
-              <a
+              <Link
                 key={item.key}
                 href={item.href}
                 aria-current={on ? 'page' : undefined}
@@ -250,17 +250,17 @@ export default function AppShell({
                     {unreadCount > 99 ? '99+' : unreadCount}
                   </span>
                 )}
-              </a>
+              </Link>
             );
           })}
         </nav>
 
         {liveCount > 0 && (
-          <a href="/matches" className="gc-notch__live" aria-label={`${liveCount} matches live right now`}>
+          <Link href="/matches" className="gc-notch__live" aria-label={`${liveCount} matches live right now`}>
             <i className="gc-live-dot" aria-hidden="true" />
             <b>{liveCount}</b>
             live
-          </a>
+          </Link>
         )}
 
         {/* search stays in the capsule; ⌘K / Ctrl+K lands here */}
@@ -323,13 +323,13 @@ export default function AppShell({
           )}
         </div>
 
-        <button
-          onClick={() => router.push('/profile')}
+        <Link
+          href="/profile"
           aria-label="Your profile"
           className="shrink-0 transition-transform active:scale-95 mr-0.5"
         >
           <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
-        </button>
+        </Link>
       </header>
 
       {/* the notch floats free of the flow, so desktop content starts below it */}
@@ -337,32 +337,34 @@ export default function AppShell({
 
       <TrialBanner />
 
-      {/* room for the floating glass dock on phones */}
-      <div className="min-w-0 pt-6 pb-[calc(104px+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
+      {/* room for the solid speed dock on phones */}
+      <div className="min-w-0 pt-5 pb-[calc(74px+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
         {children}
       </div>
 
-      {/* ── mobile: floating glass dock at the bottom edge ── */}
-      <nav aria-label="Main" className="gc-dock" data-ready={sliderReady ? '1' : '0'}>
+      {/* ── mobile: crisp solid bottom dock — 1-tap instant response ── */}
+      <nav aria-label="Main" className="gc-dock">
         <div className="gc-linkrow">
-          <span className="gc-islider" ref={dockSliderRef} aria-hidden="true" />
           {NAV.map((item) => {
             const on = item.key === activeKey;
+            const pending = pendingKey === item.key;
             return (
-              <a
+              <Link
                 key={item.key}
                 href={item.href}
+                prefetch={true}
+                onPointerDown={() => setPendingKey(item.key)}
                 aria-current={on ? 'page' : undefined}
+                data-pending={pending ? '1' : undefined}
                 className="gc-dock__link"
-                ref={setLinkRef('dock', item.key)}
               >
                 <span className="relative">
                   <Icon name={item.icon} size={22} strokeWidth={2} />
                   {item.badge === 'live' && liveCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
                   {item.badge === 'count' && unreadCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
                 </span>
-                {item.label}
-              </a>
+                <span className="whitespace-nowrap">{item.label}</span>
+              </Link>
             );
           })}
         </div>

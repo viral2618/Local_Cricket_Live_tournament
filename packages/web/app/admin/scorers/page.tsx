@@ -1,10 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
-import { AdminCard, inputCls, selectCls } from '@/components/AdminShared';
+import { AdminCard, AdminSubHeader, inputCls, selectCls, useAdminGuard } from '@/components/AdminShared';
 
 interface Scorer { id: string; name: string; email: string; role: 'scorer' | 'camera'; match_id?: string; match_title?: string; created_at: string; is_active: boolean; }
 
@@ -12,14 +10,14 @@ interface EmailStatus { sent: boolean; reason?: string; provider?: string }
 interface InviteNotice { tone: 'ok' | 'warn'; text: string; copy?: string }
 
 export default function ScorersPage() {
-  const { token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
   const [scorers, setScorers] = useState<Scorer[]>([]);
   const [matches, setMatches] = useState<{ id: string; title: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [notice, setNotice] = useState<InviteNotice | null>(null);
   const [copied, setCopied] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState('');
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -30,10 +28,10 @@ export default function ScorersPage() {
   const [savingMatchId, setSavingMatchId] = useState('');
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
+    if (!isAdmin) return;
     loadData();
-  }, [_hasHydrated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
 
   async function loadData() {
     setLoading(true);
@@ -49,9 +47,9 @@ export default function ScorersPage() {
   }
 
   function inviteText(s: { name: string; email: string; role: 'scorer' | 'camera' }, matchTitle: string) {
-    const role = s.role === 'camera' ? 'camera operator' : 'scorer';
+    const roleLabel = s.role === 'camera' ? 'camera operator' : 'scorer';
     return [
-      `You are assigned as the ${role} for ${matchTitle} on Gullycast.`,
+      `You are assigned as the ${roleLabel} for ${matchTitle} on Gullycast.`,
       `Log in with ${s.email} to see the match.`,
       `${process.env.NEXT_PUBLIC_WEB_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://gullycast.com'}/login?email=${encodeURIComponent(s.email)}`,
     ].join('\n');
@@ -137,28 +135,22 @@ export default function ScorersPage() {
   }
 
   async function removeScorer(id: string) {
-    if (!confirm('Remove this scorer?')) return;
+    if (confirmRemoveId !== id) { setConfirmRemoveId(id); return; }
+    setConfirmRemoveId('');
     try {
       await apiFetch(`/api/admin/scorers/${id}`, { method: 'DELETE' }, token || undefined);
       loadData();
     } catch (e: any) { setErr(e.message); }
   }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
+  if (!isAdmin) return null;
 
   return (
     <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-        <div className="min-w-0">
-          <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">Scorers & Roles</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">Invite friends as scorers or camera operators for one match. They get an email with the match details and see it on their home screen after logging in.</p>
-        </div>
-        <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90" onClick={() => router.push('/admin')}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-          Back to admin
-        </button>
-      </header>
+      <AdminSubHeader
+        title="Scorers & Roles"
+        subtitle="Invite friends as scorers or camera operators for one match. They get an email with the match details and see it on their home screen after logging in."
+      />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
@@ -259,7 +251,13 @@ export default function ScorersPage() {
                         >
                           {resendingId === s.id ? 'Sending...' : 'Resend email'}
                         </button>
-                        <button onClick={() => removeScorer(s.id)} className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-live-ink)]">Remove</button>
+                        <button
+                          onClick={() => removeScorer(s.id)}
+                          onBlur={() => setConfirmRemoveId('')}
+                          className={`text-xs font-medium transition-colors ${confirmRemoveId === s.id ? 'text-[var(--gc-live-ink)] underline' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)]'}`}
+                        >
+                          {confirmRemoveId === s.id ? 'Confirm?' : 'Remove'}
+                        </button>
                       </td>
                     </tr>
                   ))}

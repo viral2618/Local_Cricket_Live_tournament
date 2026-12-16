@@ -1,4 +1,4 @@
-﻿import { Router } from 'express';
+import { Router } from 'express';
 import multer from 'multer';
 import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
@@ -13,6 +13,9 @@ cloudinary.config({
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+let publicAdsCache: { data: any[]; ts: number } | null = null;
+const ADS_CACHE_TTL_MS = 15_000;
+const invalidateAdsCache = () => { publicAdsCache = null; };
 
 function adminOnly(req: any, res: any) {
   if (req.user?.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return false; }
@@ -110,6 +113,9 @@ router.post('/', authMiddleware, async (req, res) => {
 });
 
 router.get('/', async (_req, res) => {
+  if (publicAdsCache && Date.now() - publicAdsCache.ts < ADS_CACHE_TTL_MS) {
+    return res.json(publicAdsCache.data);
+  }
   const { data, error } = await supabase
     .from('advertisements')
     .select('id, title, image_url, link_url, display_order, sponsor_name, match_id, tournament_id, amount_inr, gullycast_share_inr, sponsor_share_inr, payment_status')
@@ -117,7 +123,9 @@ router.get('/', async (_req, res) => {
     .order('display_order', { ascending: true });
   if (error) return res.status(500).json({ error: error.message });
   // Only paid ads are shown to users
-  res.json((data || []).filter((a: any) => a.payment_status === 'paid').map(normalizeAd));
+  const rows = (data || []).filter((a: any) => a.payment_status === 'paid').map(normalizeAd);
+  publicAdsCache = { data: rows, ts: Date.now() };
+  res.json(rows);
 });
 
 router.get('/all', authMiddleware, async (req, res) => {
@@ -174,6 +182,7 @@ router.post('/:id/verify-payment', authMiddleware, async (req, res) => {
     .eq('created_by', (req as any).user.id)
     .select().single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateAdsCache();
   res.json(normalizeAd(data));
 });
 
@@ -196,6 +205,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase.from('advertisements').update(updates).eq('id', req.params.id).eq('created_by', (req as any).user.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateAdsCache();
   res.json(normalizeAd(data));
 });
 
@@ -205,6 +215,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   if (data?.cloudinary_public_id) await cloudinary.uploader.destroy(data.cloudinary_public_id).catch(() => {});
   const { error } = await supabase.from('advertisements').delete().eq('id', req.params.id).eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateAdsCache();
   res.json({ success: true });
 });
 

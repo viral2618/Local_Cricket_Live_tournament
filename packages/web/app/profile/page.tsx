@@ -1,6 +1,7 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import { TeamAvatar } from '@/components/Photo';
@@ -42,6 +43,7 @@ function Row({ icon, title, sub, end, danger, onClick, href }: {
     </>
   );
   const cls = 'flex items-center gap-3 min-h-[52px] px-4 hover:bg-[var(--gc-raised)] transition-colors cursor-pointer w-full';
+  if (href?.startsWith('/')) return <Link href={href} className={cls}>{inner}</Link>;
   if (href) return <a href={href} className={cls}>{inner}</a>;
   return <button type="button" onClick={onClick} className={cls}>{inner}</button>;
 }
@@ -117,7 +119,10 @@ export default function ProfilePage() {
     setCommentator(readCommentatorId());
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(COMMENTATOR_KEY, commentator); } catch { /* private mode */ }
+    try {
+      localStorage.setItem(COMMENTATOR_KEY, commentator);
+      window.dispatchEvent(new Event('gc-commentator-change'));
+    } catch { /* private mode */ }
   }, [commentator]);
 
   useEffect(() => {
@@ -225,22 +230,20 @@ export default function ProfilePage() {
                       type="button"
                       onClick={() => setCommentator(id)}
                       aria-pressed={on}
-                      className={`flex flex-col items-center gap-2 p-3 rounded-[12px] border transition-colors text-left ${
+                      className={`flex flex-col items-center gap-1.5 p-3 rounded-[12px] border transition-colors text-center min-h-[140px] ${
                         on
                           ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
                           : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] hover:border-[var(--gc-border-strong)]'
                       }`}
                     >
-                      <CommentatorBust id={id} size={72} />
-                      <span className="block font-semibold text-[14px] leading-tight mt-1">{c.name}</span>
-                      <span className="block text-[11.5px] text-[var(--gc-text-3)] leading-tight">{c.tag}</span>
+                      <CommentatorBust id={id} size={64} speaking={on} />
+                      <span className="block font-semibold text-[14px] leading-tight mt-1 text-[var(--gc-text)]">{c.name}</span>
+                      <span className="block text-[11.5px] text-[var(--gc-text-3)] leading-tight">{c.role} · {c.tag}</span>
                       <span
-                        className="text-[9px] font-bold uppercase tracking-[0.08em] rounded-full px-2 py-0.5"
-                        style={on
-                          ? { background: 'var(--gc-brand)', color: 'var(--gc-text)' }
-                          : { background: 'var(--gc-raised)', color: 'var(--gc-text-3)' }}
+                        className="text-[11px] font-bold mt-auto pt-1"
+                        style={{ color: on ? 'var(--gc-ochre-ink)' : 'var(--gc-text-3)' }}
                       >
-                        {on ? 'Selected' : 'Tap to pick'}
+                        {on ? 'Active' : 'Select'}
                       </span>
                     </button>
                   );

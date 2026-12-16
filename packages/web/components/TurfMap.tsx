@@ -163,10 +163,10 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     userMarkerRef.current = new maplibregl.Marker({ element: el })
       .setLngLat([lng, lat])
       .addTo(map);
-    const ring: GeoJSON.Feature = {
-      type: 'Feature',
+    const ring = {
+      type: 'Feature' as const,
       properties: {},
-      geometry: { type: 'Polygon', coordinates: [circlePolygon(lat, lng, radiusKm)] },
+      geometry: { type: 'Polygon' as const, coordinates: [circlePolygon(lat, lng, radiusKm)] },
     };
     if (map.getSource('radar')) {
       (map.getSource('radar') as maplibregl.GeoJSONSource).setData(ring);
@@ -333,10 +333,10 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
       }
       if (!coords.length) { setRouteError(true); setLoadingRoute(false); return; }
       const modeInfo = MODES.find(m => m.key === travelMode)!;
-      const line: GeoJSON.Feature = {
-        type: 'Feature',
+      const line = {
+        type: 'Feature' as const,
         properties: {},
-        geometry: { type: 'LineString', coordinates: coords.map(([lat, lng]) => [lng, lat]) },
+        geometry: { type: 'LineString' as const, coordinates: coords.map(([lat, lng]) => [lng, lat]) },
       };
       if (map.getSource('route')) {
         (map.getSource('route') as maplibregl.GeoJSONSource).setData(line);

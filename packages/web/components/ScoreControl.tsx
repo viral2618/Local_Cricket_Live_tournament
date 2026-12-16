@@ -161,7 +161,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   // Load squads from DB on mount — bypass cache
   // If squads already exist in DB, skip playing11 step entirely
   useEffect(() => {
-  fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/api/matches/${matchId}`)
+  fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/matches/${matchId}`)
   .then(r => r.json())
   .then((m: any) => {
   if (m.home_squad?.length) {
@@ -215,10 +215,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   // Marking once per feed; a new match on the same feed never re-zeros it.
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
   const [startWarn, setStartWarn] = useState(false);
+  const [syncDelaySec, setSyncDelaySec] = useState(20);
   useEffect(() => {
   const socket = socketRef.current;
   if (!socket) return;
-  const epochHandler = (e: { epochMs?: number | null; url?: string; alreadyRunning?: boolean }) => {
+  const epochHandler = (e: { epochMs?: number | null; url?: string; alreadyRunning?: boolean; delaySec?: number }) => {
+  if (typeof e?.delaySec === 'number') setSyncDelaySec(e.delaySec);
   if (e && typeof e.epochMs === 'number') {
   streamStartRef.current = e.epochMs;
   setStreamStartSet(true);
@@ -815,13 +817,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <div className="flex items-center gap-2">
   {summaryReady && (
   <a
-  href={`/match/${matchId}/summary`}
+  href={`/match/${matchId}/watch?tab=report`}
   target="_blank"
   rel="noreferrer"
   className="text-xs text-[var(--gc-green-ink)] border border-[var(--gc-green)] px-3 py-1.5 rounded-lg hover:bg-[var(--gc-green-tint)] transition-colors flex items-center gap-1"
   >
   <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-  Summary
+  Report
   </a>
   )}
   <button
@@ -873,6 +875,28 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   {startWarn && !streamStartSet && (
   <p className="text-[var(--gc-live-ink)] text-xs">⚠️ Stream epoch mark nahi hai — highlight user ke device se offset le lega. Mark Stream Start dabao, ya Captured Clips me seconds theek karo.</p>
   )}
+  <div className="pt-2 mt-1 border-t border-[var(--gc-border)] flex flex-col gap-1.5">
+    <div className="flex items-center justify-between text-xs">
+      <span className="text-[var(--gc-text-2)] font-medium">YouTube Score Sync Delay</span>
+      <span className="tabular-nums font-bold text-[var(--gc-ochre-ink)]">{syncDelaySec}s</span>
+    </div>
+    <input
+      type="range"
+      min={0}
+      max={45}
+      step={1}
+      value={syncDelaySec}
+      onChange={(e) => {
+        const val = Number(e.target.value);
+        setSyncDelaySec(val);
+        socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: val });
+      }}
+      className="w-full accent-[var(--gc-brand)] cursor-pointer"
+    />
+    <p className="text-[10px] text-[var(--gc-text-3)]">
+      Viewers hold new scores for ~{syncDelaySec}s so scoreboard updates match YouTube live video timing.
+    </p>
+  </div>
   </div>
   </div>
 

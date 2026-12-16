@@ -1,9 +1,31 @@
-﻿'use client';
+'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useAuthStore } from '@/store/authStore';
 
 type Tab = 'matches' | 'streams' | 'score' | 'setup' | 'advertise';
+
+export function useAdminGuard() {
+  const { user, token, isAuthenticated, _hasHydrated } = useAuthStore();
+  const router = useRouter();
+  const authed = _hasHydrated && isAuthenticated();
+  const isAdmin = authed && user?.role === 'admin';
+
+  useEffect(() => {
+    if (!_hasHydrated) return;
+    if (!isAuthenticated()) {
+      router.replace('/login');
+      return;
+    }
+    if (user?.role !== 'admin') {
+      router.replace('/home');
+    }
+  }, [_hasHydrated, user?.role, isAuthenticated, router]);
+
+  return { user, token, _hasHydrated, isAdmin };
+}
 
 export const TABS: { key: Tab; label: string; hint: string; icon: ReactNode }[] = [
   {
@@ -33,6 +55,7 @@ export const PAGE_LINKS: { href: string; label: string }[] = [
   { href: '/admin/scorers', label: 'Scorers & Roles' },
   { href: '/admin/tournaments', label: 'Tournaments' },
   { href: '/admin/notifications', label: 'Push Notifications' },
+  { href: '/admin/notify', label: 'Test Alert' },
   { href: '/admin/turfs', label: 'Turfs & Bookings' },
   { href: '/admin/highlights', label: 'Highlights Library' },
   { href: '/admin/reports', label: 'Reports & Numbers' },
@@ -97,22 +120,64 @@ export function AdminSidebar({ active, onChange, email, onHelp, liveCount, onHom
 
 export function AdminMobileNav({ active, onChange, onHelp }: { active: Tab; onChange: (t: Tab) => void; onHelp: () => void }) {
   return (
-    <div className="lg:hidden sticky top-0 z-30 bg-[color-mix(in_oklab,var(--gc-bg)_90%,transparent)] backdrop-blur-xl border-b border-[var(--gc-border)]">
-      <div className="px-4 py-3 flex items-center justify-between gap-3">
+    <div className="lg:hidden sticky top-0 z-30 bg-[var(--gc-surface)] border-b border-[var(--gc-border)]">
+      <div className="px-4 py-2.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2"><span className="font-anton text-[22px] leading-none text-[var(--gc-text)]">gullycast</span><span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--gc-ochre)] text-[var(--gc-bg)]">admin</span></div>
-        <button onClick={onHelp} className="w-9 h-9 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] font-bold">?</button>
+        <button onClick={onHelp} aria-label="Admin guide" className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] font-bold">?</button>
       </div>
-      <div className="px-3 pb-3 flex gap-1.5 overflow-x-auto no-scrollbar">
+      <div className="px-3 pb-2.5 flex gap-1.5 overflow-x-auto no-scrollbar">
         {TABS.map(t => {
           const on = active === t.key;
-          return <button key={t.key} onClick={() => onChange(t.key)} className={`shrink-0 px-3 py-2 rounded-full text-xs font-semibold border transition-all ${on ? 'bg-[var(--gc-ochre)] text-[var(--gc-bg)] border-transparent' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'}`}>{t.label}</button>;
+          return <button key={t.key} onClick={() => onChange(t.key)} className={`shrink-0 min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${on ? 'bg-[var(--gc-ochre)] text-[var(--gc-bg)] border-transparent' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'}`}>{t.label}</button>;
         })}
       </div>
-      <div className="px-3 pb-3 -mt-1.5 flex gap-1.5 overflow-x-auto no-scrollbar">
+      <div className="px-3 pb-2.5 -mt-0.5 flex gap-1.5 overflow-x-auto no-scrollbar">
         {PAGE_LINKS.map(p => (
-          <Link key={p.href} href={p.href} className="shrink-0 px-3 py-1.5 rounded-full text-[11px] font-medium border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors">{p.label}</Link>
+          <Link key={p.href} href={p.href} className="shrink-0 min-h-[36px] inline-flex items-center px-3 py-1.5 rounded-xl text-[11px] font-medium border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors">{p.label}</Link>
         ))}
       </div>
+    </div>
+  );
+}
+
+export function AdminSubHeader({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
+  const pathname = usePathname();
+  return (
+    <div className="flex flex-col gap-3">
+      <header className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[var(--gc-border)]">
+        <div className="min-w-0">
+          <h1 className="font-anton text-[clamp(30px,4.8vw,46px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">{title}</h1>
+          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">{subtitle}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {action}
+          <Link
+            href="/admin"
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-opacity hover:opacity-90"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
+            Back to admin
+          </Link>
+        </div>
+      </header>
+      <nav aria-label="Organiser pages" className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+        {PAGE_LINKS.map(p => {
+          const active = pathname === p.href;
+          return (
+            <Link
+              key={p.href}
+              href={p.href}
+              className={`shrink-0 min-h-[36px] inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                active
+                  ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/40 text-[var(--gc-ochre-ink)] font-semibold'
+                  : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+              }`}
+            >
+              {p.label}
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }

@@ -10,7 +10,7 @@ import ScorerAssignmentBanner from '@/components/ScorerAssignments';
 import { Photo, photoFor } from '@/components/Photo';
 import { Icon } from '@/components/Icon';
 import {
-  Button, EmptyState, MatchCard, Skeleton, SkeletonCard, Stitch,
+  Button, EmptyState, MatchCard, PitchLoader, Skeleton, SkeletonCard, Stitch,
   type MatchCardData, type Status,
 } from '@/components/Ui';
 import type { MatchScore } from '@/hooks/useLiveScore';
@@ -538,7 +538,7 @@ function ChallengeBoard() {
 
 /* --------------------------------------------------------------- Home */
 export default function Home() {
-  const { token, _hasHydrated } = useAuthStore();
+  const { token } = useAuthStore();
   const router = useRouter();
 
   const [matches, setMatches] = useState<Match[]>([]);
@@ -550,13 +550,10 @@ export default function Home() {
 
   useEffect(() => {
     setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
-  }, []);
-
-  useEffect(() => {
-    if (!_hasHydrated) return;
     apiFetch('/api/matches', {}, token || undefined).then(setMatches).catch(() => setMatches([])).finally(() => setLoading(false));
     apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
-  }, [_hasHydrated]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const q = searchQuery.trim().toLowerCase();
   const searching = q.length > 0;
@@ -583,10 +580,8 @@ export default function Home() {
     .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id })));
 
   const watch = (id: string) => router.push(`/match/${id}/watch`);
-  const summary = (id: string) => router.push(`/match/${id}/summary`);
+  const summary = (id: string) => router.push(`/match/${id}/watch?tab=history`);
   const toggleRemind = (id: string) => setReminded((r) => ({ ...r, [id]: !r[id] }));
-
-  if (!_hasHydrated) return null;
 
   const showEmpty = !loading && matches.length === 0;
 
@@ -599,9 +594,12 @@ export default function Home() {
           {/* the scorer's own matches, when an organiser has assigned one */}
           <ScorerAssignmentBanner />
 
-          {/* loading — skeletons shaped like the page they stand in for */}
+          {/* loading — animated bowl-out pitch loader + skeletons */}
           {loading && (
-            <section className="flex flex-col gap-10">
+            <section className="flex flex-col gap-8">
+              <div className="flex justify-center py-6">
+                <PitchLoader text="Setting up the crease…" sub="Fetching live tournaments, matches & local turfs" />
+              </div>
               <Skeleton style={{ width: '100%', height: 372, borderRadius: 12 }} />
               <div className="flex flex-col gap-4">
                 <Skeleton style={{ width: 220, height: 24 }} />
@@ -650,7 +648,7 @@ export default function Home() {
                         >
                           <MatchCard
                             match={toCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
-                            href={m.status === 'completed' ? `/match/${m.id}/summary`
+                            href={m.status === 'completed' ? `/match/${m.id}/watch?tab=report`
                               : m.status === 'live' ? `/match/${m.id}/watch`
                               : `/match/${m.id}`}
                           />
@@ -773,7 +771,7 @@ export default function Home() {
                           >
                             <MatchCard
                               match={toCard(m, null)}
-                              href={`/match/${m.id}/summary`}
+                              href={`/match/${m.id}/watch?tab=report`}
                               action="Scorecard"
                             />
                           </div>

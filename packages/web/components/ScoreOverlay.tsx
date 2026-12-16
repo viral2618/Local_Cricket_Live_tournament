@@ -148,9 +148,19 @@ function Band({
   );
 }
 
-export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team B', syncToVideo, score: scoreProp }: Props) {
-  const liveScore = useLiveScore(matchId, { syncToVideo: syncToVideo ?? false });
-  const score = scoreProp !== undefined ? scoreProp : liveScore;
+export default function ScoreOverlay(props: Props) {
+  if (props.score !== undefined) {
+    return <ScoreOverlayInner {...props} score={props.score} />;
+  }
+  return <ScoreOverlayLive {...props} />;
+}
+
+function ScoreOverlayLive(props: Props) {
+  const liveScore = useLiveScore(props.matchId, { syncToVideo: props.syncToVideo ?? false });
+  return <ScoreOverlayInner {...props} score={liveScore} />;
+}
+
+function ScoreOverlayInner({ teamA = 'Team A', teamB = 'Team B', score }: Props & { score: MatchScore | null }) {
   const prevSeq = useRef<number>(-1);
   const [event, setEvent] = useState<EventType>(null);
   const [winnerName, setWinnerName] = useState('');
@@ -204,8 +214,8 @@ export default function ScoreOverlay({ matchId, teamA = 'Team A', teamB = 'Team 
 
   return (
     <div className="absolute inset-0 pointer-events-none">
-      {/* ── broadcast score pill, top left. Solid plate, 1px border ── */}
-      <div className="absolute top-3 left-3 hidden sm:flex items-center gap-3 px-3 py-2 rounded-[10px] bg-[rgba(21,18,16,.86)] border border-[rgba(243,236,224,.18)] animate-score-pill">
+      {/* ── broadcast score pill, top right so it never overlaps the top-left LIVE badge ── */}
+      <div className="absolute top-3 right-3 hidden sm:flex items-center gap-3 px-3 py-2 rounded-[10px] bg-[rgba(21,18,16,.86)] border border-[rgba(243,236,224,.18)] animate-score-pill">
         <div className="flex flex-col gap-0.5">
           <span className="text-[#f3ece0] text-xs font-semibold leading-none">{teamA}</span>
           <span className="text-[#8b8073] text-[10px]">vs {teamB}</span>

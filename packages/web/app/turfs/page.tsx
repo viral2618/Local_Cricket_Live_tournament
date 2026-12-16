@@ -4,14 +4,13 @@ import dynamic from 'next/dynamic';
 import { apiFetch } from '@/lib/api';
 import AppShell from '@/components/AppShell';
 
+import { PitchLoader } from '@/components/Ui';
+
 const TurfMap = dynamic(() => import('@/components/TurfMap'), {
   ssr: false,
   loading: () => (
     <div className="flex items-center justify-center h-full bg-[var(--gc-bg)]">
-      <div className="flex flex-col items-center gap-3">
-        <div className="w-7 h-7 border-2 border-[var(--gc-border-strong)] border-t-[var(--gc-brand)] rounded-full animate-spin" />
-        <p className="text-[var(--gc-text-3)] text-sm">Loading map…</p>
-      </div>
+      <PitchLoader text="Loading map…" sub="Mapping turf grounds near you" />
     </div>
   ),
 });
@@ -33,15 +32,11 @@ export default function TurfsPage() {
 
   return (
     <AppShell>
-      {/* negative margin cancels the tab-bar padding so the map runs under
-          the floating glass tab bar — the Apple Maps immersive look */}
-      <div className="relative h-[calc(100dvh-52px)] -mb-[calc(92px+env(safe-area-inset-bottom))] lg:mb-0 overflow-hidden bg-[var(--gc-bg)]">
+      {/* fit cleanly above the solid mobile dock so map drawers/controls stay clickable */}
+      <div className="relative h-[calc(100dvh-58px-env(safe-area-inset-bottom))] lg:h-[calc(100dvh-64px)] -mt-5 lg:mt-0 -mb-[calc(74px+env(safe-area-inset-bottom))] lg:mb-0 overflow-hidden bg-[var(--gc-bg)]">
         {loading ? (
-          <div className="flex items-center justify-center h-full">
-            <div className="flex flex-col items-center gap-3">
-              <div className="w-7 h-7 border-2 border-[var(--gc-border-strong)] border-t-[var(--gc-brand)] rounded-full animate-spin" />
-              <p className="text-[var(--gc-text-3)] text-sm">Finding turfs…</p>
-            </div>
+          <div className="flex items-center justify-center h-full bg-[var(--gc-bg)]">
+            <PitchLoader text="Finding local turfs…" sub="Locating box cricket pitches and turf grounds near you" />
           </div>
         ) : error ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 px-6 text-center">

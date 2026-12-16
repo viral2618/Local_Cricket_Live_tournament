@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
@@ -55,7 +55,7 @@ export default function AdminPage() {
   const [selectedMatchForScore, setSelectedMatchForScore] = useState('');
 
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     socketRef.current = appSocket(API);
     return () => { socketRef.current?.disconnect(); };
   }, []);
@@ -70,10 +70,12 @@ export default function AdminPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const m = await apiFetch('/api/matches/mine', {}, token || undefined);
-      setMatches(m);
-      const streamLists = await Promise.all(m.map((match: Match) => apiFetch(`/api/streams/${match.id}`, {}, token || undefined).catch(() => [])));
-      setStreams(streamLists.flat());
+      const [m, s] = await Promise.all([
+        apiFetch('/api/matches/mine', { cache: 'no-store' }, token || undefined),
+        apiFetch('/api/streams/mine', { cache: 'no-store' }, token || undefined).catch(() => []),
+      ]);
+      setMatches(Array.isArray(m) ? m : []);
+      setStreams(Array.isArray(s) ? s : []);
     } catch { setErr('Failed to load data'); }
     finally { setLoading(false); }
   }
@@ -140,7 +142,7 @@ export default function AdminPage() {
     setAdSlots(picked.map(file => ({ file, preview: URL.createObjectURL(file), title: '', link: '', sponsor: '', matchId: adMatchId || '', tempId: '', uploading: false, saved: false })));
   }
   async function uploadAllSlots() {
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     await Promise.all(adSlots.map(async (slot, i) => {
       if (slot.tempId || slot.saved) return;
       setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, uploading: true } : s));

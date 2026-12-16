@@ -1,50 +1,127 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const BASE = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? '' : 'http://127.0.0.1:3000');
 
-// Simple in-memory cache — TTL based
+// Memory cache + localStorage persistent cache + in-flight request deduplication
 const cache = new Map<string, { data: any; ts: number }>();
+const inflight = new Map<string, Promise<any>>();
+
 const CACHE_TTL: Record<string, number> = {
-  '/api/matches': 10_000,      // 10s — matches list
-  '/api/matches/': 15_000,     // 15s — single match
-  '/api/highlights/': 5_000,   // 5s — highlights
-  '/api/streams/': 8_000,      // 8s — streams
+  '/api/matches/': 30_000,     // 30s — single match
+  '/api/matches': 20_000,      // 20s — matches list
+  '/api/highlights/': 20_000,  // 20s — highlights
+  '/api/streams/': 15_000,     // 15s — streams
+  '/api/turfs': 120_000,       // 120s — turf catalog
+  '/api/summaries/': 60_000,   // 60s — completed match summary
+  '/api/advertisements': 30_000,
 };
 
 function getTTL(path: string): number {
   for (const [key, ttl] of Object.entries(CACHE_TTL)) {
-    if (path.startsWith(key)) return ttl;
+    if (path === key || path.startsWith(key)) return ttl;
   }
-  return 0;
+  return 10_000; // default TTL for get requests
+}
+
+function getStoredCache(key: string): any {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`gc_cache_${key}`);
+    if (!raw) return null;
+    const { data, ts } = JSON.parse(raw);
+    if (Date.now() - ts < 300_000) { // 5 min max storage fallback
+      return data;
+    }
+  } catch {}
+  return null;
+}
+
+function setStoredCache(key: string, data: any) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(`gc_cache_${key}`, JSON.stringify({ data, ts: Date.now() }));
+  } catch {}
 }
 
 export function invalidateCache(path: string) {
   for (const key of cache.keys()) {
     if (key.startsWith(path)) cache.delete(key);
   }
+  if (typeof window !== 'undefined') {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(`gc_cache_${path}`)) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {}
+  }
 }
 
 export async function apiFetch(path: string, options: RequestInit = {}, token?: string) {
-  const isGet = !options.method || options.method === 'GET';
+  const method = (options.method || 'GET').toUpperCase();
+  const isGet = method === 'GET';
   const ttl = isGet ? getTTL(path) : 0;
   const cacheKey = path;
-  // Realtime events need a fresh read even if the 8s in-memory cache is warm.
   const bypassCache = options.cache === 'no-store';
 
-  if (ttl > 0 && !token && !bypassCache) {
+  if (isGet && !token && !bypassCache) {
+    // 1. Check memory cache
     const cached = cache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < ttl) return cached.data;
+    if (cached && (Date.now() - cached.ts < ttl || ttl === 0)) {
+      return cached.data;
+    }
+    // 2. Check localStorage cache for instant zero-lag load
+    const stored = getStoredCache(cacheKey);
+    if (stored) {
+      // Warm memory cache and return immediately (Stale-While-Revalidate)
+      cache.set(cacheKey, { data: stored, ts: Date.now() });
+      // Background fetch to update
+      fetchData(path, options, token).catch(() => {});
+      return stored;
+    }
   }
 
-  const res = await fetch(`${BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return fetchData(path, options, token);
+}
 
-  if (ttl > 0 && !token && !bypassCache) cache.set(cacheKey, { data, ts: Date.now() });
-  return data;
+async function fetchData(path: string, options: RequestInit = {}, token?: string) {
+  const method = (options.method || 'GET').toUpperCase();
+  const isGet = method === 'GET';
+  const ttl = isGet ? getTTL(path) : 0;
+  const cacheKey = path;
+  const bypassCache = options.cache === 'no-store';
+
+  const dedupeKey = isGet && !bypassCache ? `${cacheKey}:${token ? 'auth' : 'pub'}` : '';
+  if (dedupeKey && inflight.has(dedupeKey)) {
+    return inflight.get(dedupeKey)!;
+  }
+
+  const reqPromise = (async () => {
+    const res = await fetch(`${BASE}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...options.headers,
+      },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Request failed');
+
+    if (isGet && !token && !bypassCache) {
+      cache.set(cacheKey, { data, ts: Date.now() });
+      setStoredCache(cacheKey, data);
+    } else if (!isGet) {
+      const prefix = path.split('/').slice(0, 3).join('/');
+      if (prefix) invalidateCache(prefix);
+    }
+    return data;
+  })();
+
+  if (dedupeKey) {
+    inflight.set(dedupeKey, reqPromise);
+    reqPromise.finally(() => inflight.delete(dedupeKey)).catch(() => {});
+  }
+
+  return reqPromise;
 }

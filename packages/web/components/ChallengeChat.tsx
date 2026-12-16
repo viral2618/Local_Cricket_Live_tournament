@@ -34,7 +34,7 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
 }
 
 const NEARBY_KM = 25;
-const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+const SOCKET_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
 // Icons
 function IconSword({ size = 16 }: { size?: number }) {

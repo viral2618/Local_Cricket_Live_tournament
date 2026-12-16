@@ -38,7 +38,7 @@ export default function HighlightsPage() {
 
   // REST fetch — initial load
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     fetch(`${API}/api/highlights/${id}`)
       .then(r => r.json())
       .then(data => {
@@ -50,7 +50,7 @@ export default function HighlightsPage() {
 
   // Socket — live updates
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     const socket = appSocket(API);
     socket.on('connect', () => {
       socket.emit('join:match', id);
@@ -119,10 +119,10 @@ export default function HighlightsPage() {
                 </div>
               </div>
               <button
-                onClick={() => router.push(`/match/${id}/summary`)}
+                onClick={() => router.push(`/match/${id}/watch?tab=report`)}
                 className="flex-shrink-0 flex items-center gap-1.5 bg-[var(--gc-green)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-xs px-3.5 py-2 rounded-xl transition-all active:scale-95"
               >
-                Summary
+                Report
                 <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                   <path d="m9 18 6-6-6-6"/>
                 </svg>

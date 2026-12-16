@@ -109,7 +109,7 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
 }
 
 export default function MatchesPage() {
-  const { token, _hasHydrated } = useAuthStore();
+  const { token } = useAuthStore();
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>('all');
@@ -117,12 +117,12 @@ export default function MatchesPage() {
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    if (!_hasHydrated) return;
     apiFetch('/api/matches', {}, token || undefined)
       .then(setMatches)
       .catch(() => setMatches([]))
       .finally(() => setLoading(false));
-  }, [_hasHydrated]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* live boards ride the socket so the cards breathe with the game */
   const liveIds = useMemo(
@@ -153,12 +153,10 @@ export default function MatchesPage() {
   const hrefFor = (m: Match) => {
     const st = statusOf(m);
     return st === 'live' ? `/match/${m.id}/watch`
-      : st === 'done' ? `/match/${m.id}/summary`
+      : st === 'done' ? `/match/${m.id}/watch?tab=report`
       : `/match/${m.id}`;
   };
   const toggleRemind = (id: string) => setReminded((r) => ({ ...r, [id]: !r[id] }));
-
-  if (!_hasHydrated) return null;
 
   const liveRows = visible.filter((m) => statusOf(m) === 'live');
   const soonRows = visible.filter((m) => statusOf(m) === 'upcoming');
@@ -201,11 +199,9 @@ export default function MatchesPage() {
           </div>
 
           {loading && (
-            <div className="flex flex-col gap-6">
-              <div className="flex justify-center" aria-hidden="true">
-                <PitchLoader sm />
-              </div>
-              <div className="gc-mcgrid">
+            <div className="flex flex-col items-center justify-center py-10 gap-8">
+              <PitchLoader text="Loading matches…" sub="Fetching live tournaments & ground fixtures" />
+              <div className="gc-mcgrid w-full">
                 <SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard /><SkeletonCard />
               </div>
             </div>
@@ -244,7 +240,7 @@ export default function MatchesPage() {
                               href={hrefFor(m)}
                               wide={i === 0}
                               action="Watch live"
-                              secondary={{ label: 'Scorecard', href: `/match/${m.id}/summary` }}
+                              secondary={{ label: 'Scorecard', href: `/match/${m.id}/watch?tab=history` }}
                             />
                           </div>
                         ))}
@@ -306,7 +302,7 @@ export default function MatchesPage() {
                           href={hrefFor(m)}
                           wide={filter === 'live' && i === 0}
                           action={filter === 'live' ? 'Watch live' : filter === 'done' ? 'Scorecard' : undefined}
-                          secondary={filter === 'live' && i === 0 ? { label: 'Scorecard', href: `/match/${m.id}/summary` } : undefined}
+                          secondary={filter === 'live' && i === 0 ? { label: 'Scorecard', href: `/match/${m.id}/watch?tab=history` } : undefined}
                           onRemind={filter === 'upcoming' ? () => toggleRemind(m.id) : undefined}
                           remindOn={!!reminded[m.id]}
                         />

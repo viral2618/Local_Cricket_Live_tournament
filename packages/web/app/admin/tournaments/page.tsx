@@ -1,16 +1,14 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
+import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
-import { AdminCard, inputCls, selectCls } from '@/components/AdminShared';
+import { AdminCard, AdminSubHeader, inputCls, selectCls, useAdminGuard } from '@/components/AdminShared';
 
 interface Tournament { id: string; name: string; sponsor?: string; status: string; match_count: number; created_at: string; }
 
 export default function TournamentsPage() {
-  const { token, isAuthenticated, _hasHydrated } = useAuthStore();
-  const router = useRouter();
+  const { token, isAdmin } = useAdminGuard();
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
@@ -21,10 +19,10 @@ export default function TournamentsPage() {
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
-    if (!_hasHydrated) return;
-    if (!isAuthenticated()) { router.replace('/login'); return; }
+    if (!isAdmin) return;
     loadTournaments();
-  }, [_hasHydrated]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
 
   async function loadTournaments() {
     setLoading(true);
@@ -52,21 +50,14 @@ export default function TournamentsPage() {
     } catch (e: any) { setErr(e.message); }
   }
 
-  if (!_hasHydrated) return null;
-  if (!isAuthenticated()) return null;
+  if (!isAdmin) return null;
 
   return (
     <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-      <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-        <div className="min-w-0">
-          <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">Tournaments</h1>
-          <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">Group matches into a tournament with points table, fixtures, sponsor. Ads can be linked to a whole tournament.</p>
-        </div>
-        <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] text-[var(--gc-bg)] font-semibold text-sm transition-all hover:opacity-90" onClick={() => router.push('/admin')}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m15 18-6-6 6-6"/></svg>
-          Back to admin
-        </button>
-      </header>
+      <AdminSubHeader
+        title="Tournaments"
+        subtitle="Group matches into a tournament with points table, fixtures, sponsor. Ads can be linked to a whole tournament."
+      />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
@@ -106,7 +97,7 @@ export default function TournamentsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {tournaments.map((t, i) => (
+                  {tournaments.map((t) => (
                     <tr key={t.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
                       <td className="py-3 text-[var(--gc-text)] font-medium">{t.name}</td>
                       <td className="py-3 text-[var(--gc-text-2)] text-sm">{t.sponsor || '—'}</td>
@@ -117,7 +108,7 @@ export default function TournamentsPage() {
                       </td>
                       <td className="py-3 text-[var(--gc-text-2)] text-sm tabular-nums">{t.match_count}</td>
                       <td className="py-3 text-right">
-                        <button className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-ochre-ink)]">Fixtures</button>
+                        <Link href="/matches" className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-ochre-ink)]">Fixtures</Link>
                       </td>
                     </tr>
                   ))}

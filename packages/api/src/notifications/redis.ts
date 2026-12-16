@@ -1,9 +1,19 @@
-import IORedis from 'ioredis';
 import { supabase } from '../services/supabase';
 
-let redisClient: IORedis | null = null;
+// MOCKED — in-memory Redis replacement, data lost on container sleep
+interface MockRedisClient {
+  get: (k: string) => Promise<string | null>;
+  set: (k: string, v: string, ...args: any[]) => Promise<'OK' | null>;
+  del: (k: string) => Promise<number>;
+  sadd: (k: string, ...members: string[]) => Promise<number>;
+  srem: (k: string, ...members: string[]) => Promise<number>;
+  smembers: (k: string) => Promise<string[]>;
+  sscan: (k: string, cursor: string, ...args: any[]) => Promise<[string, string[]]>;
+  expire: (k: string, seconds: number, ...args: any[]) => Promise<number>;
+  pipeline: () => any;
+}
 
-// In-memory fallback token store — used when Redis is unavailable
+const kvStore = new Map<string, string>();
 const memTokens = new Map<string, Set<string>>();
 
 function memSave(key: string, token: string) {
@@ -11,57 +21,72 @@ function memSave(key: string, token: string) {
   memTokens.get(key)!.add(token);
 }
 
-export function getRedis(): IORedis | null {
-  if (redisClient) return redisClient;
-  const url = process.env.REDIS_URL;
-  if (!url) {
-    console.warn('[Redis] REDIS_URL not set — using in-memory token store');
-    return null;
-  }
-  redisClient = new IORedis(url, {
-    maxRetriesPerRequest: null,
-    enableReadyCheck: false,
-    connectTimeout: 10000,
-    tls: url.startsWith('rediss://') ? { rejectUnauthorized: false } : undefined,
-    retryStrategy: (times) => {
-      if (times > 3) return null;
-      return Math.min(times * 500, 2000);
-    },
-  });
-  redisClient.on('connect', () => console.log('[Redis] Connected'));
-  redisClient.on('error', (e) => console.error('[Redis] Error:', e.message));
-  return redisClient;
+const mockRedis: MockRedisClient = {
+  get: async (k: string) => kvStore.get(k) ?? null,
+  set: async (k: string, v: string, ...args: any[]) => {
+    const hasNX = args.includes('NX');
+    if (hasNX && kvStore.has(k)) return null;
+    kvStore.set(k, v);
+    return 'OK';
+  },
+  del: async (k: string) => (kvStore.delete(k) ? 1 : 0),
+  sadd: async (k: string, ...members: string[]) => {
+    if (!memTokens.has(k)) memTokens.set(k, new Set());
+    const set = memTokens.get(k)!;
+    let added = 0;
+    for (const m of members) {
+      if (!set.has(m)) {
+        set.add(m);
+        added++;
+      }
+    }
+    return added;
+  },
+  srem: async (k: string, ...members: string[]) => {
+    const set = memTokens.get(k);
+    if (!set) return 0;
+    let removed = 0;
+    for (const m of members) {
+      if (set.delete(m)) removed++;
+    }
+    return removed;
+  },
+  smembers: async (k: string) => Array.from(memTokens.get(k) || []),
+  sscan: async (k: string) => ['0', Array.from(memTokens.get(k) || [])],
+  expire: async () => 1,
+  pipeline: () => {
+    const ops: (() => Promise<any>)[] = [];
+    const pipe: any = {
+      sadd: (k: string, ...m: string[]) => { ops.push(() => mockRedis.sadd(k, ...m)); return pipe; },
+      srem: (k: string, ...m: string[]) => { ops.push(() => mockRedis.srem(k, ...m)); return pipe; },
+      expire: (k: string, s: number, ...a: any[]) => { ops.push(() => mockRedis.expire(k, s, ...a)); return pipe; },
+      exec: async () => Promise.all(ops.map((fn) => fn().then((r) => [null, r]))),
+    };
+    return pipe;
+  },
+};
+
+export function getRedis(): MockRedisClient | null {
+  return mockRedis;
 }
 
 const TOKEN_PREFIX = 'fcm:tokens:';
 const THROTTLE_PREFIX = 'notif:throttle:';
-const SCAN_PAGE_SIZE = 500; // tokens per SSCAN page — matches FCM chunk size
+const SCAN_PAGE_SIZE = 500;
 
 export async function saveToken(matchId: string, token: string, userId?: string): Promise<void> {
   memSave(matchId, token);
   memSave('all', token);
 
   if (userId) {
-    // Store NULL for global ('all') subscriptions to avoid FK constraint violations
     const dbMatchId = matchId === 'all' ? null : matchId;
     supabase.from('fcm_tokens')
       .upsert({ user_id: userId, token, match_id: dbMatchId }, { onConflict: 'user_id,token' })
-      .then(({ error }) => { if (error) console.warn('[FCM DB] saveToken failed:', error.message); });
+      .then(({ error }: any) => { if (error) console.warn('[FCM DB] saveToken failed:', error.message); });
   }
 
-  const redis = getRedis();
-  if (!redis) return;
-  try {
-    const pipeline = redis.pipeline();
-    pipeline.sadd(`${TOKEN_PREFIX}${matchId}`, token);
-    pipeline.sadd(`${TOKEN_PREFIX}all`, token);
-    // Only set expire if key is new (EXPIRE NX — Redis 7+), fallback: set once per day max
-    pipeline.expire(`${TOKEN_PREFIX}${matchId}`, 60 * 60 * 24 * 30, 'NX');
-    pipeline.expire(`${TOKEN_PREFIX}all`, 60 * 60 * 24 * 30, 'NX');
-    await pipeline.exec();
-  } catch (e: any) {
-    console.warn('[Redis] saveToken failed, using in-memory only:', e.message);
-  }
+  await mockRedis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
+  await mockRedis.sadd(`${TOKEN_PREFIX}all`, token);
 }
 
 export async function removeToken(matchId: string, token: string, userId?: string): Promise<void> {
@@ -69,33 +94,20 @@ export async function removeToken(matchId: string, token: string, userId?: strin
 
   if (userId) {
     supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token)
-      .then(({ error }) => { if (error) console.warn('[FCM DB] removeToken failed:', error.message); });
+      .then(({ error }: any) => { if (error) console.warn('[FCM DB] removeToken failed:', error.message); });
   }
 
-  const redis = getRedis();
-  if (!redis) return;
-  try {
-    await redis.srem(`${TOKEN_PREFIX}${matchId}`, token);
-  } catch {}
+  await mockRedis.srem(`${TOKEN_PREFIX}${matchId}`, token);
 }
 
 export async function removeAllTokensForUser(userId: string): Promise<void> {
   const { data } = await supabase.from('fcm_tokens').select('token, match_id').eq('user_id', userId);
   if (data && data.length > 0) {
-    for (const row of data) {
+    for (const row of data as any[]) {
       memTokens.get(row.match_id)?.delete(row.token);
       memTokens.get('all')?.delete(row.token);
-    }
-    const redis = getRedis();
-    if (redis) {
-      try {
-        const userTokens = data.map((r) => r.token);
-        const matchIds = [...new Set(data.map((r) => r.match_id).filter(Boolean))];
-        const pipeline = redis.pipeline();
-        pipeline.srem(`${TOKEN_PREFIX}all`, ...userTokens);
-        for (const mid of matchIds) pipeline.srem(`${TOKEN_PREFIX}${mid}`, ...userTokens);
-        await pipeline.exec();
-      } catch {}
+      await mockRedis.srem(`${TOKEN_PREFIX}all`, row.token);
+      if (row.match_id) await mockRedis.srem(`${TOKEN_PREFIX}${row.match_id}`, row.token);
     }
     await supabase.from('fcm_tokens').delete().eq('user_id', userId);
   }
@@ -104,29 +116,13 @@ export async function removeAllTokensForUser(userId: string): Promise<void> {
 export async function removeStaleTokens(tokens: string[]): Promise<void> {
   if (tokens.length === 0) return;
   for (const [, set] of memTokens) tokens.forEach((t) => set.delete(t));
-  const redis = getRedis();
-  if (!redis) return;
-  try {
-    // Only remove from 'all' set — avoids expensive KEYS scan
-    const pipeline = redis.pipeline();
-    pipeline.srem(`${TOKEN_PREFIX}all`, ...tokens);
-    await pipeline.exec();
-  } catch {}
+  await mockRedis.srem(`${TOKEN_PREFIX}all`, ...tokens);
 }
 
 export async function getTokensForMatch(matchId: string): Promise<string[]> {
-  const redis = getRedis();
-  if (redis) {
-    try {
-      // Match-specific sets are smaller (users watching one match), smembers is fine here
-      return await redis.smembers(`${TOKEN_PREFIX}${matchId}`);
-    } catch {}
-  }
-  return Array.from(memTokens.get(matchId) || []);
+  return await mockRedis.smembers(`${TOKEN_PREFIX}${matchId}`);
 }
 
-// All tokens one user has saved (their devices). These live in the
-// fcm_tokens table — Redis only indexes tokens per match, never per user.
 export async function getTokensForUser(userId: string): Promise<string[]> {
   try {
     const { data } = await supabase.from('fcm_tokens').select('token').eq('user_id', userId);
@@ -136,64 +132,23 @@ export async function getTokensForUser(userId: string): Promise<string[]> {
   }
 }
 
-// ── Streaming token reader using SSCAN ──
-// Yields pages of SCAN_PAGE_SIZE tokens — never loads all 1M into RAM at once.
-// Use this for global sends (match_started, match_ended).
 export async function* streamAllTokens(): AsyncGenerator<string[]> {
-  const redis = getRedis();
-  if (!redis) {
-    // In-memory fallback — chunk the set manually
-    const all = Array.from(memTokens.get('all') || []);
-    for (let i = 0; i < all.length; i += SCAN_PAGE_SIZE) {
-      yield all.slice(i, i + SCAN_PAGE_SIZE);
-    }
-    return;
+  const all = await mockRedis.smembers(`${TOKEN_PREFIX}all`);
+  for (let i = 0; i < all.length; i += SCAN_PAGE_SIZE) {
+    yield all.slice(i, i + SCAN_PAGE_SIZE);
   }
-
-  let cursor = '0';
-  do {
-    try {
-      const [nextCursor, tokens] = await redis.sscan(
-        `${TOKEN_PREFIX}all`,
-        cursor,
-        'COUNT',
-        SCAN_PAGE_SIZE
-      );
-      cursor = nextCursor;
-      if (tokens.length > 0) yield tokens;
-    } catch (e: any) {
-      console.error('[Redis] SSCAN error:', e.message);
-      break;
-    }
-  } while (cursor !== '0');
 }
 
-// Legacy — kept for match-specific sends where token count is manageable
 export async function getAllTokens(): Promise<string[]> {
-  const redis = getRedis();
-  if (redis) {
-    try {
-      return await redis.smembers(`${TOKEN_PREFIX}all`);
-    } catch {}
-  }
-  return Array.from(memTokens.get('all') || []);
+  return await mockRedis.smembers(`${TOKEN_PREFIX}all`);
 }
 
-// ── Redis-based throttle — works across multiple server instances ──
-// Returns true if the event is throttled (should be skipped).
-// Uses SET NX EX — atomic, no race conditions.
 export async function checkAndSetThrottle(key: string, ttlSeconds: number): Promise<boolean> {
-  const redis = getRedis();
-  if (!redis) {
-    // No Redis — throttle is best-effort in-memory (single instance only)
-    return false;
+  const fullKey = `${THROTTLE_PREFIX}${key}`;
+  const existing = kvStore.get(fullKey);
+  if (existing && Number(existing) > Date.now()) {
+    return true;
   }
-  try {
-    // SET key 1 NX EX ttl — sets only if key doesn't exist, returns OK or null
-    const result = await redis.set(`${THROTTLE_PREFIX}${key}`, '1', 'EX', ttlSeconds, 'NX');
-    // result === 'OK' means we just set it (not throttled), null means key existed (throttled)
-    return result === null;
-  } catch {
-    return false; // Redis error — allow the send
-  }
+  kvStore.set(fullKey, String(Date.now() + ttlSeconds * 1000));
+  return false;
 }

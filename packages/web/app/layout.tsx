@@ -1,6 +1,6 @@
-﻿import { SpeedInsights } from "@vercel/speed-insights/next";
-import { Analytics } from "@vercel/analytics/next";
 import type { Metadata } from "next";
+const SpeedInsights = () => null;
+const Analytics = () => null;
 import NotificationToast from '../components/NotificationToast';
 import Feedback from '../components/Feedback';
 import PageLoader from '../components/PageLoader';

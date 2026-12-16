@@ -7,6 +7,13 @@ interface AuthedReq extends Request {
 }
 
 const router = Router();
+const highlightsCache = new Map<string, { data: any[]; ts: number }>();
+const HIGHLIGHTS_CACHE_TTL_MS = 10_000;
+
+export function invalidateHighlightsCache(matchId?: string) {
+  if (matchId) highlightsCache.delete(matchId);
+  else highlightsCache.clear();
+}
 
 // ── WebRTC highlight clip upload ──
 // Publisher phone records 12s of its local stream when an event fires and
@@ -33,14 +40,19 @@ async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
 
 // GET /api/highlights/:matchId
 router.get('/:matchId', async (req, res) => {
+  const { matchId } = req.params;
+  const cached = highlightsCache.get(matchId);
+  if (cached && Date.now() - cached.ts < HIGHLIGHTS_CACHE_TTL_MS) {
+    return res.json(cached.data);
+  }
   const { data, error } = await supabase
     .from('highlights')
     .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
-    .eq('match_id', req.params.matchId)
+    .eq('match_id', matchId)
     .order('created_at', { ascending: true });
   if (error) return res.status(500).json({ error: error.message });
   // Map snake_case to camelCase for frontend
-  res.json((data || []).map((h: any) => ({
+  const rows = (data || []).map((h: any) => ({
     id: h.id,
     type: h.type,
     label: h.label,
@@ -48,7 +60,9 @@ router.get('/:matchId', async (req, res) => {
     ytSeconds: h.yt_seconds,
     batter: h.batter,
     created_at: h.created_at,
-  })));
+  }));
+  highlightsCache.set(matchId, { data: rows, ts: Date.now() });
+  res.json(rows);
 });
 
 // POST /api/highlights/:matchId — admin only
@@ -69,6 +83,7 @@ router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, n
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  invalidateHighlightsCache(req.params.matchId);
   res.status(201).json({
     id: data.id,
     type: data.type,
