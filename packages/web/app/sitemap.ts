@@ -1,30 +1,53 @@
 import type { MetadataRoute } from 'next';
-
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+import { getSiteUrl } from '@/lib/seo';
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  const baseUrl = getSiteUrl();
+  const now = new Date();
+
   const staticRoutes: MetadataRoute.Sitemap = [
-    { url: BASE_URL, lastModified: new Date(), changeFrequency: 'hourly', priority: 1 },
-    { url: `${BASE_URL}/login`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.3 },
+    { url: baseUrl, lastModified: now, changeFrequency: 'daily', priority: 1.0 },
+    { url: `${baseUrl}/home`, lastModified: now, changeFrequency: 'always', priority: 0.95 },
+    { url: `${baseUrl}/matches`, lastModified: now, changeFrequency: 'hourly', priority: 0.95 },
+    { url: `${baseUrl}/turfs`, lastModified: now, changeFrequency: 'daily', priority: 0.9 },
+    { url: `${baseUrl}/chat`, lastModified: now, changeFrequency: 'hourly', priority: 0.7 },
+    { url: `${baseUrl}/alerts`, lastModified: now, changeFrequency: 'hourly', priority: 0.6 },
   ];
 
-  if (process.env.NEXT_PUBLIC_API_URL) {
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+  if (apiUrl) {
     try {
-      const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/matches`, {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 3000);
+      const res = await fetch(`${apiUrl.replace(/\/+$/, '')}/api/matches`, {
         next: { revalidate: 3600 },
+        signal: controller.signal,
       });
+      clearTimeout(timer);
       if (res.ok) {
-        const matches: { id: string; match_date?: string }[] = await res.json();
-        const matchRoutes: MetadataRoute.Sitemap = matches.map((m) => ({
-          url: `${BASE_URL}/match/${m.id}/watch`,
-          lastModified: m.match_date ? new Date(m.match_date) : new Date(),
-          changeFrequency: 'hourly',
-          priority: 0.8,
-        }));
+        const matches: { id: string; match_date?: string; status?: string }[] = await res.json();
+        const matchRoutes: MetadataRoute.Sitemap = matches.flatMap((m) => {
+          const lastModified = m.match_date ? new Date(m.match_date) : now;
+          const isLive = m.status === 'live';
+          return [
+            {
+              url: `${baseUrl}/match/${m.id}/watch`,
+              lastModified,
+              changeFrequency: isLive ? 'always' : 'daily',
+              priority: isLive ? 0.9 : 0.8,
+            },
+            {
+              url: `${baseUrl}/match/${m.id}/highlights`,
+              lastModified,
+              changeFrequency: 'daily',
+              priority: 0.75,
+            },
+          ];
+        });
         return [...staticRoutes, ...matchRoutes];
       }
     } catch {
-      // fall through to static only
+      // fall through to static routes only
     }
   }
 

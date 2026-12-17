@@ -1,14 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { execFile } from 'child_process';
-import { createClient } from '@supabase/supabase-js';
+import { supabase } from '../services/supabase';
 import crypto from 'crypto';
 import https from 'https';
 import http from 'http';
-
-const supabase = createClient(
-  process.env.SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_KEY!
-);
 
 const router = Router();
 

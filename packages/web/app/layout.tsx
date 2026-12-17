@@ -10,15 +10,59 @@ import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans
 import Script from "next/script";
 import "./globals.css";
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+import {
+  SITE_NAME,
+  DEFAULT_TITLE,
+  DEFAULT_DESCRIPTION,
+  getSiteUrl,
+  buildRootJsonLd,
+} from "../lib/seo";
+
+const BASE_URL = getSiteUrl();
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
-  title: { default: 'Gullycast', template: '%s | Gullycast' },
-  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match', 'gullycast'],
+  applicationName: SITE_NAME,
+  title: {
+    default: DEFAULT_TITLE,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: DEFAULT_DESCRIPTION,
+  keywords: [
+    'gullycast',
+    'live cricket streaming',
+    'local cricket live',
+    'gully cricket broadcast',
+    'box cricket live score',
+    'ball by ball cricket scoring app',
+    'local cricket tournament streaming',
+    'cricket turf booking near me',
+    'free live cricket matches',
+    'cricket highlights reel',
+    'AI cricket commentary',
+  ],
+  authors: [{ name: SITE_NAME, url: BASE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  category: 'sports',
+  formatDetection: {
+    email: false,
+    address: false,
+    telephone: false,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: '32x32', type: 'image/x-icon' },
@@ -29,37 +73,23 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: 'website',
+    locale: 'en_IN',
     url: BASE_URL,
-    siteName: 'Gullycast',
-    title: 'Gullycast â€” Watch Cricket Live & Free',
-    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: [{ url: '/logos/gullycast-wordmark-user-dark.svg', width: 512, height: 130, alt: 'Gullycast' }],
+    siteName: SITE_NAME,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Gullycast â€” Watch Cricket Live & Free',
-    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: ['/logos/gullycast-wordmark-user-dark.svg'],
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
   },
-  alternates: { canonical: BASE_URL },
-  other: {
-    'Cache-Control': 'no-store, no-cache, must-revalidate',
-    'Pragma': 'no-cache',
+  alternates: {
+    canonical: BASE_URL,
   },
 };
 
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'WebSite',
-  name: 'Gullycast',
-  url: BASE_URL,
-  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-  potentialAction: {
-    '@type': 'SearchAction',
-    target: { '@type': 'EntryPoint', urlTemplate: `${BASE_URL}/?q={search_term_string}` },
-    'query-input': 'required name=search_term_string',
-  },
-};
+const jsonLd = buildRootJsonLd();
 
 export const viewport: Viewport = {
   themeColor: '#04060b',

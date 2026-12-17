@@ -4,8 +4,9 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
   allowedDevOrigins: [
-    'ais-dev-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
-    'ais-pre-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
+    '*.run.app',
+    'ais-dev-gvngotzeaiwvu7fslcoo56-230779955647.asia-northeast1.run.app',
+    'ais-pre-gvngotzeaiwvu7fslcoo56-230779955647.asia-northeast1.run.app',
   ],
   async headers() {
     return [

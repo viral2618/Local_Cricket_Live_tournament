@@ -1,7 +1,8 @@
 {
-  "name": "Gullycast",
+  "name": "Gullycast – Live Local Cricket Streaming & Scores",
   "short_name": "Gullycast",
-  "description": "Live cricket streaming with real-time ball-by-ball scores",
+  "description": "Watch local & gully cricket live free with ball-by-ball scores, multi-camera streams, AI commentary, highlights, and nearby turf booking.",
+  "categories": ["sports", "entertainment", "social"],
   "start_url": "/",
   "display": "standalone",
   "background_color": "#04060b",

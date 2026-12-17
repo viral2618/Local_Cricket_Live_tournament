@@ -138,17 +138,23 @@ export default function ChampionsLanding() {
     >
       {/* ── Main Canvas Container ── */}
       <div className="max-w-[1380px] mx-auto px-2.5 sm:px-5 lg:px-7 pt-2.5 sm:pt-4">
+        <main>
 
         {/* ════════════════════════════════════════════════════════════════════
             SECTION 1: HERO ("Play Like Champions" / Full-Width "gullycast")
            ════════════════════════════════════════════════════════════════════ */}
-        <section className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between">
+        <section
+          aria-label="Gullycast live local cricket streaming hero"
+          className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between"
+        >
 
           {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone */}
           <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
             <img
               src="/assets/aistudio/hero_pink_clean.png"
-              alt="Play Like Champions"
+              alt="Gullycast local cricket live broadcast – Play Like Champions"
+              fetchPriority="high"
+              decoding="async"
               className="w-full h-full object-cover object-[center_20%] scale-[1.02]"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
@@ -159,7 +165,9 @@ export default function ChampionsLanding() {
           <div className="block md:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
             <img
               src="/assets/aistudio/image_de5c5bc1.png"
-              alt="Play Like Champions Mobile"
+              alt="Gullycast live local cricket broadcast mobile hero"
+              fetchPriority="high"
+              decoding="async"
               className="w-full h-full object-cover object-[center_12%]"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
@@ -167,7 +175,7 @@ export default function ChampionsLanding() {
           </div>
 
           {/* ── TOP HEADER ROW (PlayStation-style "LET'S GO CHAMP" Badge) ── */}
-          <div className="relative z-30 px-4 sm:px-9 lg:px-12 pt-4 sm:pt-7 flex items-start justify-between gap-4">
+          <header className="relative z-30 px-4 sm:px-9 lg:px-12 pt-4 sm:pt-7 flex items-start justify-between gap-4">
             <Link
               href="/home"
               aria-label="Let's Go Champ — Enter Live Arena"
@@ -195,7 +203,7 @@ export default function ChampionsLanding() {
                 Gullycast Offers More Than Just A Scoreboard &mdash; It&rsquo;s A Broadcast.
               </p>
             </Link>
-          </div>
+          </header>
 
           {/* ── HERO CENTER CONTENT ── */}
           <div className="relative z-20 px-4 sm:px-9 lg:px-12 pt-8 sm:pt-10 pb-[96px] sm:pb-[160px] lg:pb-[210px] flex-1 flex flex-col justify-end md:justify-center">
@@ -396,7 +404,9 @@ export default function ChampionsLanding() {
                       <div className="mt-2 rounded-[10px] overflow-hidden aspect-[16/10] bg-[#161c36] border border-slate-200/60 flex items-center justify-center">
                         <img
                           src={card.img}
-                          alt={`${card.title} UI Preview`}
+                          alt={`Gullycast ${card.title} – ${card.subtitle}`}
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
                         />
                       </div>
@@ -497,7 +507,9 @@ export default function ChampionsLanding() {
               >
                 <img
                   src="/assets/aistudio/stadium_upright.png"
-                  alt="Mountain Stadium Arena"
+                  alt="Local cricket stadium arena and nearby turf discovery on Gullycast"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-transparent to-black/20 pointer-events-none" />
@@ -519,7 +531,9 @@ export default function ChampionsLanding() {
             >
               <img
                 src="/assets/aistudio/batting_clean.png"
-                alt="Match Batting Action"
+                alt="Local cricket match batting action streamed live on Gullycast"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
             </Link>
@@ -530,7 +544,9 @@ export default function ChampionsLanding() {
             >
               <img
                 src="/assets/aistudio/champions_upright.png"
-                alt="Champions Victory Celebration"
+                alt="Local cricket tournament champions celebrating victory on Gullycast"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
             </Link>
@@ -541,12 +557,15 @@ export default function ChampionsLanding() {
             >
               <img
                 src="/assets/aistudio/ronaldo_upright.png"
-                alt="Athletic Training"
+                alt="Cricket players training at a local turf arena found on Gullycast"
+                loading="lazy"
+                decoding="async"
                 className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
               />
             </Link>
           </div>
         </section>
+        </main>
 
 
         {/* ── MINIMAL CLEAN FOOTER ── */}

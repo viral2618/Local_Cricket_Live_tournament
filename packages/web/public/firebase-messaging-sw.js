@@ -10,39 +10,43 @@ const EVENT_TEMPLATES = {
   upcoming_reminder: { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'reminder', vibrate: [100, 100, 100] },
 };
 
-// Config hardcode karo — SW background mein chalta hai, page se postMessage nahi milta
-firebase.initializeApp({
-  apiKey: 'AIzaSyAVDHmhTCUIwAzqYQ9wtoNyBXDzDHNibRw',
-  authDomain: 'gullycast-97bde.firebaseapp.com',
-  projectId: 'gullycast-97bde',
-  storageBucket: 'gullycast-97bde.firebasestorage.app',
-  messagingSenderId: '645359627586',
-  appId: '1:645359627586:web:42278f4df5bfbe5a46ecdb',
-});
+// Read Firebase config from SW registration query params if provided
+const swParams = new URL(self.location.href).searchParams;
+const swConfig = {
+  apiKey: swParams.get('apiKey') || '',
+  authDomain: swParams.get('authDomain') || '',
+  projectId: swParams.get('projectId') || '',
+  storageBucket: swParams.get('storageBucket') || '',
+  messagingSenderId: swParams.get('messagingSenderId') || '',
+  appId: swParams.get('appId') || '',
+};
 
-const messaging = firebase.messaging();
+if (swConfig.apiKey && swConfig.projectId) {
+  firebase.initializeApp(swConfig);
+  const messaging = firebase.messaging();
 
-messaging.onBackgroundMessage((payload) => {
-  console.log('[FCM SW] Background message received:', payload.notification?.title);
-  const { title, body } = payload.notification || {};
-  const data = payload.data || {};
-  const type = data.type || 'match_started';
-  const tpl = EVENT_TEMPLATES[type] || EVENT_TEMPLATES.match_started;
+  messaging.onBackgroundMessage((payload) => {
+    console.log('[FCM SW] Background message received:', payload.notification?.title);
+    const { title, body } = payload.notification || {};
+    const data = payload.data || {};
+    const type = data.type || 'match_started';
+    const tpl = EVENT_TEMPLATES[type] || EVENT_TEMPLATES.match_started;
 
-  self.registration.showNotification(title || 'GullyCast', {
-    body: body || '',
-    icon: tpl.icon,
-    badge: tpl.badge,
-    tag: tpl.tag,
-    vibrate: tpl.vibrate,
-    data: { url: data.url || '/' },
-    requireInteraction: type === 'match_started' || type === 'match_ended',
-    actions: [
-      { action: 'open', title: '\u25b6 Watch Live' },
-      { action: 'dismiss', title: 'Dismiss' },
-    ],
+    self.registration.showNotification(title || 'GullyCast', {
+      body: body || '',
+      icon: tpl.icon,
+      badge: tpl.badge,
+      tag: tpl.tag,
+      vibrate: tpl.vibrate,
+      data: { url: data.url || '/' },
+      requireInteraction: type === 'match_started' || type === 'match_ended',
+      actions: [
+        { action: 'open', title: '\u25b6 Watch Live' },
+        { action: 'dismiss', title: 'Dismiss' },
+      ],
+    });
   });
-});
+}
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
