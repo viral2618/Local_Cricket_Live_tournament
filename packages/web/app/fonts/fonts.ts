@@ -1,5 +1,5 @@
 import localFont from 'next/font/local';
-import { Bricolage_Grotesque, Figtree } from 'next/font/google';
+import { Bricolage_Grotesque, Figtree, Plus_Jakarta_Sans } from 'next/font/google';
 
 /* Home feed reference-scope fonts — "dusk cricket": Bricolage Grotesque
    display + Figtree body. Routes other than /home keep Barlow/DM Sans. */
@@ -13,6 +13,13 @@ export const gclDisplay = Bricolage_Grotesque({
 export const gclBody = Figtree({
   subsets: ['latin'],
   variable: '--font-gcl-body',
+  display: 'swap',
+});
+
+export const landingSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  variable: '--font-landing-sans',
   display: 'swap',
 });
 

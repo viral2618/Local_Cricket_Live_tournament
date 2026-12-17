@@ -1,443 +1,569 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { Icon } from '@/components/Icon';
+
+interface ShowcaseCard {
+  id: string;
+  num: string;
+  tag: string;
+  title: string;
+  subtitle: string;
+  img: string;
+  imgPosition?: string;
+  tiltClass: string;
+  lgOffsetClass: string;
+  href: string;
+}
+
+const SHOWCASE_CARDS: ShowcaseCard[] = [
+  {
+    id: 'broadcast',
+    num: '#01',
+    tag: 'LIVE · BROADCAST',
+    title: 'Live Scoreboard',
+    subtitle: 'Real-Time Match Center',
+    img: '/assets/aistudio/image_f2e27023.png',
+    tiltClass: 'lg:-rotate-[2.2deg]',
+    lgOffsetClass: 'lg:mt-[4px]',
+    href: '/home',
+  },
+  {
+    id: 'turfs',
+    num: '#02',
+    tag: 'MAP · DISCOVERY',
+    title: 'Nearby Turfs',
+    subtitle: '3D Globe Arena Finder',
+    img: '/assets/aistudio/image_6565ea25.png',
+    tiltClass: 'lg:rotate-[1.6deg]',
+    lgOffsetClass: 'lg:mt-[40px]',
+    href: '/turfs',
+  },
+  {
+    id: 'commentator',
+    num: '#03',
+    tag: 'VOICE · COMMENTARY',
+    title: 'AI Commentator',
+    subtitle: 'Live Match Voices',
+    img: '/assets/aistudio/image_d478b0c9.png',
+    tiltClass: 'lg:-rotate-[1.2deg]',
+    lgOffsetClass: 'lg:mt-[16px]',
+    href: '/profile',
+  },
+  {
+    id: 'arena',
+    num: '#04',
+    tag: 'CLUB · ARENA',
+    title: 'Champions Hub',
+    subtitle: 'Play Like Champions',
+    img: '/assets/aistudio/image_3bbee0bd.png',
+    tiltClass: 'lg:rotate-[1.8deg]',
+    lgOffsetClass: 'lg:mt-[30px]',
+    href: '/matches',
+  },
+];
+
+const LANDING_SANS: React.CSSProperties = {
+  fontFamily: 'var(--font-landing-sans), "Helvetica Neue", Helvetica, Arial, sans-serif',
+};
+
+function PlayStationChampBadge() {
+  return (
+    <svg
+      viewBox="0 0 360 116"
+      className="w-[152px] sm:w-[196px] lg:w-[222px] h-auto drop-shadow-[0_12px_28px_rgba(0,0,0,0.48)]"
+      role="img"
+      aria-label="Let's Go Champ"
+    >
+      {/* Single Cream-Bordered Rounded Black Badge */}
+      <rect
+        x="3"
+        y="3"
+        width="354"
+        height="110"
+        rx="14"
+        fill="#080808"
+        stroke="#f3edd3"
+        strokeWidth="3.2"
+      />
+
+      {/* ── TOP ROW: "LET'S" in cream modular blocks ── */}
+      <g fill="#f3edd3">
+        <path d="M20 15 H34 V43 H56 V53 H20 Z" />
+        <path d="M63 15 H100 V24 H77 V29 H94 V38 H77 V44 H100 V53 H63 Z" />
+        <path d="M107 15 H147 V24 H107 Z M120 27 H134 V53 H120 Z" />
+        <path d="M153 15 H161 L157 26 H151 Z" />
+        <path d="M167 15 H205 V24 H181 V29 H205 V53 H167 V44 H191 V38 H167 Z" />
+      </g>
+
+      {/* ── TOP-RIGHT: "GO" IN COLORFUL PLAYSTATION RAINBOW BANDS ── */}
+      <g>
+        <path d="M222 15 H276 V25 H222 Z" fill="#e61e2a" />
+        <path d="M222 25 H237 V43 H222 Z" fill="#0070d1" />
+        <path d="M250 30 H276 V43 H262 V38 H250 Z" fill="#00a651" />
+        <path d="M222 43 H276 V53 H222 Z" fill="#f7b500" />
+        <path d="M222 25 H276 M222 43 H276" stroke="#080808" strokeWidth="1.4" />
+
+        <path d="M286 15 H340 V25 H286 Z" fill="#e61e2a" />
+        <path d="M286 25 H302 V43 H286 Z" fill="#0070d1" />
+        <path d="M324 25 H340 V43 H324 Z" fill="#00a651" />
+        <path d="M286 43 H340 V53 H286 Z" fill="#f7b500" />
+        <path d="M286 25 H340 M286 43 H340" stroke="#080808" strokeWidth="1.4" />
+      </g>
+
+      {/* ── BOTTOM ROW: "CHAMP" spanning full width ── */}
+      <g fill="#f3edd3">
+        <path d="M20 62 H76 V73 H35 V90 H76 V101 H20 Z" />
+        <path d="M84 62 H99 V76 H127 V62 H142 V101 H127 V87 H99 V101 H84 Z" />
+        <path
+          fillRule="evenodd"
+          d="M150 62 H208 V101 H193 V87 H168 L164 101 H150 Z M168 72 V78 H193 V72 Z"
+        />
+        <path d="M167 78 L160 101" stroke="#080808" strokeWidth="2.5" />
+        <path d="M216 62 H276 V101 H262 V74 H253 V101 H239 V74 H230 V101 H216 Z" />
+        <path
+          fillRule="evenodd"
+          d="M284 62 H340 V88 H299 V101 H284 Z M299 72 V78 H326 V72 Z"
+        />
+      </g>
+    </svg>
+  );
+}
 
 export default function ChampionsLanding() {
-  const router = useRouter();
-  const [searchVal, setSearchVal] = useState('');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-
-  const handleSearchSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (searchVal.trim()) {
-      router.push(`/home?q=${encodeURIComponent(searchVal.trim())}`);
-    } else {
-      router.push('/home');
-    }
-  };
-
   return (
-    <div className="min-h-screen bg-[#eaebed] text-[#0f1424] font-sans antialiased selection:bg-[#0f1424] selection:text-white pb-16">
-      {/* ── Main Canvas Wrapper ── */}
-      <div className="max-w-[1400px] mx-auto px-2.5 sm:px-5 lg:px-7 pt-2.5 sm:pt-4">
+    <div
+      className="min-h-screen bg-[#e5e5e7] text-[#111318] antialiased selection:bg-[#111318] selection:text-white pb-10 sm:pb-14"
+      style={LANDING_SANS}
+    >
+      {/* ── Main Canvas Container ── */}
+      <div className="max-w-[1380px] mx-auto px-2.5 sm:px-5 lg:px-7 pt-2.5 sm:pt-4">
 
-        {/* ── HERO CONTAINER ("Train Like Champions") ── */}
-        <section className="relative rounded-[28px] sm:rounded-[40px] lg:rounded-[48px] overflow-hidden bg-[#0c101a] text-white shadow-2xl border border-black/15 min-h-[640px] sm:min-h-[720px] lg:min-h-[780px] flex flex-col justify-between">
-          
-          {/* Background Image: The pink image requested by the user */}
-          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+        {/* ════════════════════════════════════════════════════════════════════
+            SECTION 1: HERO ("Play Like Champions" / Full-Width "gullycast")
+           ════════════════════════════════════════════════════════════════════ */}
+        <section className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between">
+
+          {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone */}
+          <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
             <img
-              src="/assets/aistudio/hero_pink_upright.png"
-              alt="Train Like Champions"
-              className="w-full h-full object-cover object-center scale-[1.03]"
+              src="/assets/aistudio/hero_pink_clean.png"
+              alt="Play Like Champions"
+              className="w-full h-full object-cover object-[center_20%] scale-[1.02]"
             />
-            {/* Cinematic Scrims & Vignettes for razor-sharp typography */}
-            <div className="absolute inset-0 bg-gradient-to-r from-[#0a0d16]/95 via-[#0a0d16]/75 to-transparent sm:w-[70%]" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0a0d16]/90 via-transparent to-[#0a0d16]/40" />
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(255,20,147,0.18),transparent_60%)]" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-transparent to-[#090b10]/35" />
           </div>
 
-          {/* ── TOP NAVIGATION ROW (inside the hero header) ── */}
-          <header className="relative z-30 px-4 sm:px-8 lg:px-10 pt-4 sm:pt-6 flex items-center justify-between gap-4">
-            {/* Left Nav Menu Links */}
-            <nav className="hidden lg:flex items-center gap-6 xl:gap-8 text-[11.5px] xl:text-[12.5px] font-bold tracking-[0.14em] uppercase text-white/80" aria-label="Primary">
-              <Link href="/matches" className="flex items-center gap-1.5 text-white hover:text-white transition-colors group">
-                <span className="text-[#f43f5e] font-black group-hover:scale-110 transition-transform">PRODUCTS</span>
-                <span className="text-[10px] text-white/60">▼</span>
-              </Link>
-              <Link href="/turfs" className="hover:text-white transition-colors">DELIVERY</Link>
-              <Link href="/matches" className="hover:text-white transition-colors">PROMO</Link>
-              <Link href="/chat" className="hover:text-white transition-colors">MEN</Link>
-              <Link href="/home" className="hover:text-white transition-colors">WOMEN</Link>
-            </nav>
+          {/* Mobile Hero Image: Portrait B&W Virat Kohli with Oakley shades */}
+          <div className="block md:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
+            <img
+              src="/assets/aistudio/image_de5c5bc1.png"
+              alt="Play Like Champions Mobile"
+              className="w-full h-full object-cover object-[center_12%]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
+            <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
+          </div>
 
-            {/* Mobile Menu Toggle Button */}
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="lg:hidden w-10 h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white"
-              aria-label="Toggle menu"
-            >
-              <span className="flex flex-col gap-1 w-4">
-                <span className="w-full h-0.5 bg-white rounded-full" />
-                <span className="w-full h-0.5 bg-white rounded-full" />
-              </span>
-            </button>
-
-            {/* Center Circular Monogram Emblem */}
+          {/* ── TOP HEADER ROW (PlayStation-style "LET'S GO CHAMP" Badge) ── */}
+          <div className="relative z-30 px-4 sm:px-9 lg:px-12 pt-4 sm:pt-7 flex items-start justify-between gap-4">
             <Link
-              href="/"
-              aria-label="Gullycast Monogram Home"
-              className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border border-white/50 bg-white/10 backdrop-blur-md flex items-center justify-center shadow-lg hover:border-white transition-all group shrink-0"
+              href="/home"
+              aria-label="Let's Go Champ — Enter Live Arena"
+              className="inline-block hover:scale-[1.03] active:scale-[0.97] transition-transform duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-[14px]"
             >
-              <span className="font-anton text-base sm:text-lg tracking-wider text-white group-hover:scale-105 transition-transform flex items-center">
-                GC
-              </span>
+              <PlayStationChampBadge />
             </Link>
 
-            {/* Right Search Input + Action Icons */}
-            <div className="flex items-center gap-2.5 sm:gap-3.5">
-              <form onSubmit={handleSearchSubmit} className="relative hidden sm:block">
-                <input
-                  type="text"
-                  placeholder="Search For All Items Here"
-                  value={searchVal}
-                  onChange={(e) => setSearchVal(e.target.value)}
-                  className="w-[190px] md:w-[230px] xl:w-[260px] h-[38px] pl-4 pr-9 rounded-full bg-white/10 backdrop-blur-md border border-white/25 text-xs text-white placeholder-white/50 focus:outline-none focus:border-white/70 transition-all"
+            {/* Floating Video Lifestyle Card (Desktop/Tablet) */}
+            <Link
+              href="/matches"
+              className="hidden md:flex items-center gap-3.5 p-2 pr-4 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/25 max-w-[305px] shadow-xl hover:bg-white/22 transition-colors"
+            >
+              <div className="relative w-[104px] h-[66px] rounded-xl overflow-hidden shrink-0 bg-black/30">
+                <img
+                  src="/assets/aistudio/video_thumb.png"
+                  alt="Gullycast Broadcast Preview"
+                  className="w-full h-full object-cover"
                 />
-                <button type="submit" aria-label="Search" className="absolute right-3 top-1/2 -translate-y-1/2 text-white/60 hover:text-white transition-colors">
-                  <Icon name="search" size={14} />
-                </button>
-              </form>
-
-              {/* Action Icons */}
-              <Link
-                href="/matches"
-                aria-label="Live cameras"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors"
+              </div>
+              <p
+                className="text-[12px] leading-[1.35] font-normal text-white/95"
+                style={{ ...LANDING_SANS, letterSpacing: '-0.015em' }}
               >
-                <Icon name="camera" size={16} />
-              </Link>
-              <Link
-                href="/home"
-                aria-label="Notifications & highlights"
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white/80 hover:text-white transition-colors"
-              >
-                <Icon name="bell" size={16} />
-              </Link>
-            </div>
-          </header>
-
-          {/* Mobile Dropdown Nav Menu */}
-          {mobileMenuOpen && (
-            <div className="relative z-30 mx-4 mt-3 p-4 rounded-2xl bg-black/80 backdrop-blur-xl border border-white/15 lg:hidden flex flex-col gap-3">
-              <Link href="/matches" className="text-white text-sm font-semibold py-1 border-b border-white/10" onClick={() => setMobileMenuOpen(false)}>PRODUCTS / MATCHES</Link>
-              <Link href="/turfs" className="text-white text-sm font-semibold py-1 border-b border-white/10" onClick={() => setMobileMenuOpen(false)}>DELIVERY / TURFS</Link>
-              <Link href="/home" className="text-white text-sm font-semibold py-1 border-b border-white/10" onClick={() => setMobileMenuOpen(false)}>PROMO / LIVE NOW</Link>
-              <Link href="/chat" className="text-white text-sm font-semibold py-1 border-b border-white/10" onClick={() => setMobileMenuOpen(false)}>MEN / ARENA</Link>
-              <Link href="/login" className="text-white text-sm font-semibold py-1" onClick={() => setMobileMenuOpen(false)}>SIGN IN / SIGN UP</Link>
-            </div>
-          )}
-
-          {/* ── TOP-RIGHT FLOATING VIDEO CARD (lifestyle card from reference) ── */}
-          <div className="absolute top-20 sm:top-24 right-4 sm:right-10 z-20 hidden md:flex items-center gap-3 p-2.5 sm:p-3 rounded-2xl backdrop-blur-xl bg-black/45 border border-white/20 max-w-[290px] shadow-2xl pointer-events-auto hover:bg-black/60 transition-colors">
-            <Link href="/matches" className="relative w-16 h-12 rounded-xl overflow-hidden shrink-0 group block">
-              <img
-                src="/assets/aistudio/batting_upright.png"
-                alt="Broadcast preview"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-              />
-              <span className="absolute inset-0 flex items-center justify-center bg-black/40">
-                <span className="w-6 h-6 rounded-full bg-white text-black flex items-center justify-center pl-0.5 shadow-md">
-                  <Icon name="play" size={10} />
-                </span>
-              </span>
-            </Link>
-            <div className="min-w-0">
-              <p className="text-[11px] leading-tight font-medium text-white/95 line-clamp-2">
-                Tenvibe Offers More Than Just A Game &mdash; It&rsquo;s A Lifestyle.
+                Gullycast Offers More Than Just A Scoreboard &mdash; It&rsquo;s A Broadcast.
               </p>
-            </div>
+            </Link>
           </div>
 
-          {/* ── HERO CENTER/BOTTOM CONTENT ── */}
-          <div className="relative z-20 px-4 sm:px-10 lg:px-14 pt-8 sm:pt-16 pb-16 sm:pb-24 flex-1 flex flex-col justify-end">
-            <div className="max-w-2xl">
-              {/* Massive Bold Headline: Exactly "Train Like Champions" */}
-              <h1 className="text-[clamp(44px,7.8vw,100px)] font-bold tracking-tight text-white leading-[0.93] select-none">
-                Train Like<br />
+          {/* ── HERO CENTER CONTENT ── */}
+          <div className="relative z-20 px-4 sm:px-9 lg:px-12 pt-8 sm:pt-10 pb-[96px] sm:pb-[160px] lg:pb-[210px] flex-1 flex flex-col justify-end md:justify-center">
+            <div className="max-w-[600px] relative z-20">
+              <h1
+                className="text-[40px] sm:text-[64px] lg:text-[80px] text-white select-none"
+                style={{
+                  ...LANDING_SANS,
+                  fontWeight: 500,
+                  letterSpacing: '-0.045em',
+                  lineHeight: 0.94,
+                }}
+              >
+                Play Like
+                <br />
                 Champions
               </h1>
 
-              {/* Subheading from reference */}
-              <p className="text-white/85 text-[14px] sm:text-[16px] max-w-lg leading-relaxed mt-4 sm:mt-6 font-normal">
-                With world-class coaching, cutting-edge facilities, and a relentless spirit, Strikely pushes limits, sharpens skills, and ignites passion in every player.
+              <p
+                className="text-white/90 text-[13px] sm:text-[15px] max-w-[445px] mt-3.5 sm:mt-5"
+                style={{
+                  ...LANDING_SANS,
+                  fontWeight: 400,
+                  lineHeight: 1.48,
+                  letterSpacing: '-0.01em',
+                }}
+              >
+                With real-time ball-by-ball scoring, multi-camera live streams, and seamless turf booking, Gullycast brings every local cricket match to life like a pro broadcast.
               </p>
 
-              {/* Button Pair: "Join Our Club Today" pill + companion circular "↗" button */}
-              <div className="mt-7 sm:mt-9 flex items-center gap-3.5">
+              {/* Action Pair: White Pill "Start Streaming" + Circle "↗" */}
+              <div className="mt-5 sm:mt-7 flex items-center gap-2.5">
                 <Link
                   href="/home"
-                  className="inline-flex items-center justify-center bg-white text-black font-semibold text-[13.5px] sm:text-[14.5px] px-6 sm:px-7 py-3 sm:py-3.5 rounded-full hover:bg-slate-100 shadow-xl active:scale-95 transition-all"
+                  className="inline-flex items-center justify-center bg-white text-[#111318] text-[12.5px] sm:text-[13.5px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-full hover:bg-neutral-100 shadow-lg active:scale-95 transition-all whitespace-nowrap"
+                  style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.015em' }}
                 >
-                  Join Our Club Today
+                  Start Streaming
                 </Link>
-
                 <Link
                   href="/matches"
-                  aria-label="Go to club"
-                  className="w-12 h-12 rounded-full bg-white text-black flex items-center justify-center font-bold text-lg hover:bg-slate-100 shadow-xl active:scale-95 transition-all shrink-0"
+                  aria-label="Explore live matches"
+                  className="w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-white text-[#111318] flex items-center justify-center hover:bg-neutral-100 shadow-lg active:scale-95 transition-all shrink-0"
                 >
-                  ↗
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path
+                      d="M3.5 10.5L10.5 3.5M10.5 3.5H4.5M10.5 3.5V9.5"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </Link>
               </div>
             </div>
 
-            {/* Floating Pill Tags on the Right */}
-            <div className="absolute right-4 sm:right-10 bottom-24 sm:bottom-28 hidden lg:flex flex-col items-end gap-2.5 z-20">
-              <div className="flex items-center gap-2">
-                <span className="px-3.5 py-1.5 rounded-full backdrop-blur-md bg-white/10 border border-white/20 text-[11px] font-semibold text-white/90 hover:bg-white/20 transition-colors">
-                  Player Development
-                </span>
-                <span className="px-3.5 py-1.5 rounded-full backdrop-blur-md bg-white/10 border border-white/20 text-[11px] font-semibold text-white/90 hover:bg-white/20 transition-colors">
-                  Hockey Camps
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="px-3.5 py-1.5 rounded-full backdrop-blur-md bg-white/10 border border-white/20 text-[11px] font-semibold text-white/90 hover:bg-white/20 transition-colors">
-                  Specific Training
-                </span>
-                <span className="px-3.5 py-1.5 rounded-full backdrop-blur-md bg-white/10 border border-white/20 text-[11px] font-semibold text-white/90 hover:bg-white/20 transition-colors">
-                  Private Coaching
-                </span>
-                <span className="px-3.5 py-1.5 rounded-full backdrop-blur-md bg-white/10 border border-white/20 text-[11px] font-semibold text-white/90 hover:bg-white/20 transition-colors">
-                  Academy
-                </span>
-              </div>
-            </div>
-
-            {/* "Registered Trademark" Tag sitting right above watermark on right */}
-            <div className="absolute right-6 sm:right-12 bottom-12 sm:bottom-14 text-white/60 text-[10px] sm:text-[11px] tracking-wider uppercase hidden sm:block">
-              Registered Trademark ®
-            </div>
-
-            {/* Giant Watermark word across the bottom: exact replica of "strikely" */}
+            {/* Registered Trademark label */}
             <div
-              aria-hidden="true"
-              className="absolute bottom-0 left-4 sm:left-10 z-10 pointer-events-none select-none text-[clamp(75px,17vw,240px)] font-black tracking-tighter text-white/20 leading-none"
-              style={{
-                WebkitTextStroke: '1px rgba(255,255,255,0.3)',
-                color: 'transparent',
-              }}
+              className="hidden sm:flex items-center gap-1 absolute left-[52%] bottom-[148px] lg:bottom-[198px] z-20 text-white/90 text-[11px]"
+              style={{ ...LANDING_SANS, fontWeight: 400, letterSpacing: '-0.01em' }}
             >
-              strikely
+              <span className="text-[10px]">®</span>
+              <span>Local Cricket Broadcast</span>
             </div>
+          </div>
+
+          {/* Full-Width Responsive Translucent "gullycast" Bottom Wordmark */}
+          <div
+            aria-hidden="true"
+            className="absolute bottom-[-8px] sm:bottom-[-16px] lg:bottom-[-24px] inset-x-0 z-10 pointer-events-none select-none px-2 sm:px-4 overflow-hidden flex items-end justify-center"
+          >
+            <svg
+              viewBox="0 0 1200 225"
+              className="w-full h-auto block overflow-visible"
+              preserveAspectRatio="xMidYMax meet"
+            >
+              <text
+                x="600"
+                y="196"
+                textAnchor="middle"
+                fill="rgba(255, 255, 255, 0.34)"
+                style={{
+                  ...LANDING_SANS,
+                  fontSize: '252px',
+                  fontWeight: 600,
+                  letterSpacing: '-13px',
+                }}
+              >
+                gullycast
+              </text>
+            </svg>
           </div>
         </section>
 
 
-        {/* ── SECTION 2: "FOMO" SECTION (with Left Dock, Beveled Dashed Card & Arena Card) ── */}
-        <section className="mt-12 sm:mt-16 px-2 sm:px-4">
-          
-          {/* Header Row: Left Dock + Giant FOMO + Subheading */}
-          <div className="flex flex-col md:flex-row items-start md:items-end justify-between gap-6 pb-6">
-            
-            {/* Left side: Floating vertical dock + note */}
-            <div className="flex items-center md:items-start gap-4">
-              {/* Vertical 4-Button Floating Capsule */}
-              <div className="inline-flex flex-col gap-2 p-1.5 rounded-full bg-white shadow-md border border-black/10">
-                <button
-                  onClick={() => router.push('/matches')}
-                  aria-label="Matches tab"
-                  className="w-8 h-8 rounded-full bg-[#1b56dc] text-white flex items-center justify-center shadow-sm hover:scale-105 active:scale-95 transition-transform"
-                >
-                  <span className="flex flex-col gap-0.5 w-3">
-                    <span className="w-full h-0.5 bg-white rounded-full" />
-                    <span className="w-full h-0.5 bg-white rounded-full" />
-                    <span className="w-full h-0.5 bg-white rounded-full" />
-                  </span>
-                </button>
-                <button
-                  onClick={() => router.push('/chat')}
-                  aria-label="Phone/Chat"
-                  className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center hover:bg-slate-200 transition-colors"
-                >
-                  <Icon name="phone" size={13} />
-                </button>
-                <button
-                  onClick={() => router.push('/turfs')}
-                  aria-label="Schedule/Clock"
-                  className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center hover:bg-slate-200 transition-colors"
-                >
-                  <Icon name="clock" size={13} />
-                </button>
-                <button
-                  onClick={() => router.push('/home')}
-                  aria-label="Forward arrow"
-                  className="w-8 h-8 rounded-full bg-[#ea580c] text-white flex items-center justify-center shadow-sm hover:scale-105 active:scale-95 transition-transform font-bold text-xs"
-                >
-                  »
-                </button>
+        {/* ════════════════════════════════════════════════════════════════════
+            SECTION 2: USER'S SCREENSHOT UIs IN HANGING CARDS
+           ════════════════════════════════════════════════════════════════════ */}
+        <section className="mt-4 sm:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-4 sm:px-10 lg:px-14 pt-8 sm:pt-10 pb-7 sm:pb-8 overflow-hidden">
+
+          {/* Header Row */}
+          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
+            <div>
+              <div className="flex items-center gap-2 text-[9.5px] tracking-[0.16em] uppercase text-slate-400 font-medium mb-2.5 sm:mb-3">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#a78bfa]" />
+                <span>GULLYCAST · INSIDE THE ARENA</span>
               </div>
 
-              {/* Note underneath */}
-              <div className="pt-2">
-                <p className="text-[12.5px] sm:text-[13px] font-semibold text-[#0f1424]/75 font-mono">
-                  // You&rsquo;re missing out if you don&rsquo;t know this.
+              <h2
+                className="text-[30px] sm:text-[46px] lg:text-[54px] text-[#111318]"
+                style={{
+                  ...LANDING_SANS,
+                  fontWeight: 400,
+                  letterSpacing: '-0.04em',
+                  lineHeight: 1.03,
+                }}
+              >
+                Explore the features
+                <br />
+                <span className="text-[#b8b4ef]">behind the broadcast.</span>
+              </h2>
+            </div>
+
+            <div className="md:pt-4 max-w-[290px]">
+              <p
+                className="text-[12px] sm:text-[12.5px] leading-[1.55] text-slate-500"
+                style={{ ...LANDING_SANS, fontWeight: 400, letterSpacing: '-0.01em' }}
+              >
+                Live multi-cam streaming, ball-by-ball scoring, smart turf slots, and AI commentary unified in one app.
+              </p>
+              <div className="mt-2.5 sm:mt-3 flex items-center gap-2 text-[9.5px] tracking-[0.16em] uppercase text-slate-400 font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#34d399]" />
+                <span>04 CORE SCREENS, ONE ARENA</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Clothesline Suspension Wire & Hanging UI Showcase Cards */}
+          <div className="relative mt-6 sm:mt-10 pb-4 sm:pb-8">
+            {/* Desktop Curved Suspension Wire + Vertical Strings */}
+            <svg
+              viewBox="0 0 1200 125"
+              fill="none"
+              preserveAspectRatio="none"
+              className="hidden lg:block w-full h-[96px] pointer-events-none select-none"
+              aria-hidden="true"
+            >
+              <path
+                d="M 40 28 Q 600 62 1160 28"
+                stroke="#cbd5e1"
+                strokeWidth="1.4"
+              />
+              <line x1="150" y1="36" x2="150" y2="80" stroke="#cbd5e1" strokeWidth="1.3" />
+              <circle cx="150" cy="36" r="3" fill="#ffffff" stroke="#94a3b8" strokeWidth="1.2" />
+
+              <line x1="450" y1="44" x2="450" y2="120" stroke="#cbd5e1" strokeWidth="1.3" />
+              <circle cx="450" cy="44" r="3" fill="#ffffff" stroke="#94a3b8" strokeWidth="1.2" />
+
+              <line x1="750" y1="44" x2="750" y2="92" stroke="#cbd5e1" strokeWidth="1.3" />
+              <circle cx="750" cy="44" r="3" fill="#ffffff" stroke="#94a3b8" strokeWidth="1.2" />
+
+              <line x1="1050" y1="36" x2="1050" y2="110" stroke="#cbd5e1" strokeWidth="1.3" />
+              <circle cx="1050" cy="36" r="3" fill="#ffffff" stroke="#94a3b8" strokeWidth="1.2" />
+            </svg>
+
+            {/* 4 Consistent Interactive Screenshot Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-5 lg:-mt-[22px] items-stretch">
+              {SHOWCASE_CARDS.map((card) => (
+                <div
+                  key={card.id}
+                  className={`relative flex flex-col items-center ${card.lgOffsetClass}`}
+                >
+                  <Link
+                    href={card.href}
+                    aria-label={`${card.title} — ${card.subtitle}. Open screen.`}
+                    className={`group relative w-full max-w-[420px] sm:max-w-none mx-auto select-none transition-transform duration-200 hover:rotate-0 hover:-translate-y-1.5 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111318] rounded-[16px] block ${card.tiltClass}`}
+                  >
+                    {/* Top Silver Clip Tab */}
+                    <div
+                      className="hidden lg:flex absolute -top-3 left-1/2 -translate-x-1/2 z-20 w-7 h-3.5 rounded-t-md bg-slate-100 border border-slate-300/90 items-center justify-center shadow-xs"
+                      aria-hidden="true"
+                    >
+                      <span className="w-2 h-2 rounded-full border border-slate-400 bg-white" />
+                    </div>
+
+                    <div className="relative rounded-[16px] bg-white p-3.5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.12)] border border-slate-200/80 transition-shadow group-hover:shadow-[0_20px_42px_-14px_rgba(15,23,42,0.18)] flex flex-col">
+                      {/* Card Lanyard Punch Slot */}
+                      <div className="mx-auto w-7 h-1 rounded-full bg-slate-200 mb-2.5" aria-hidden="true" />
+
+                      {/* Top Meta */}
+                      <div className="flex items-center justify-between text-[8.5px] tracking-[0.14em] uppercase text-slate-400 font-medium">
+                        <span>{card.tag}</span>
+                        <span className="font-mono">{card.num}</span>
+                      </div>
+
+                      {/* Full Uncropped App UI Screenshot Preview */}
+                      <div className="mt-2 rounded-[10px] overflow-hidden aspect-[16/10] bg-[#161c36] border border-slate-200/60 flex items-center justify-center">
+                        <img
+                          src={card.img}
+                          alt={`${card.title} UI Preview`}
+                          className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                        />
+                      </div>
+
+                      {/* Feature Title & Subtitle */}
+                      <div className="mt-3">
+                        <h3
+                          className="text-[16px] text-[#111318] leading-snug"
+                          style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.025em' }}
+                        >
+                          {card.title}
+                        </h3>
+                        <p
+                          className="text-[11px] text-slate-500 mt-0.5"
+                          style={{ ...LANDING_SANS, fontWeight: 400, letterSpacing: '-0.01em' }}
+                        >
+                          {card.subtitle}
+                        </p>
+                      </div>
+
+                      {/* Hairline Divider & Footer Row */}
+                      <div className="mt-3.5 pt-2.5 border-t border-slate-100 flex items-center justify-between">
+                        <span className="text-[8.5px] font-semibold tracking-[0.14em] uppercase text-slate-500 group-hover:text-[#111318] transition-colors">
+                          OPEN SCREEN
+                        </span>
+                        <span className="w-[22px] h-[22px] rounded-full bg-[#111318] text-white flex items-center justify-center group-hover:scale-105 transition-transform">
+                          <svg width="9" height="9" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                            <path
+                              d="M3.5 10.5L10.5 3.5M10.5 3.5H4.5M10.5 3.5V9.5"
+                              stroke="currentColor"
+                              strokeWidth="1.9"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Bottom Micro Caption */}
+          <div className="mt-5 sm:mt-6 pt-4 border-t border-black/[0.04] flex flex-col sm:flex-row items-center justify-between gap-2 text-[9px] tracking-[0.16em] uppercase text-slate-400 font-medium text-center sm:text-left">
+            <span>BUILT FOR LOCAL CRICKET BROADCASTING.</span>
+            <span>CLICK OR TAP ANY CARD TO EXPLORE</span>
+          </div>
+        </section>
+
+
+        {/* ════════════════════════════════════════════════════════════════════
+            SECTION 3: USER-PROVIDED IMAGES GALLERY SECTION
+           ════════════════════════════════════════════════════════════════════ */}
+        <section className="mt-4 sm:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-3.5 sm:px-8 lg:px-10 py-5 sm:py-8">
+
+          {/* Top Asymmetric Row: Dashed Chamfered Card + User's Stadium Photo */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+            {/* Left Column: Chamfered Dashed Text Card */}
+            <div className="lg:col-span-4 flex flex-col">
+              <div className="relative flex-1 min-h-[155px] sm:min-h-[185px] p-5 sm:p-6 flex items-center bg-[#fafafa]/70">
+                <svg
+                  viewBox="0 0 400 180"
+                  preserveAspectRatio="none"
+                  className="absolute inset-0 w-full h-full pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="42,2 398,2 398,138 356,178 2,178 2,42"
+                    fill="none"
+                    stroke="#0f1424"
+                    strokeWidth="1.4"
+                    strokeDasharray="5 5"
+                    strokeOpacity="0.4"
+                  />
+                </svg>
+
+                <p
+                  className="relative z-10 text-[11px] sm:text-[11.5px] uppercase text-[#111318] leading-[1.5] pl-4 sm:pl-6"
+                  style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '0.02em' }}
+                >
+                  AT GULLYCAST, WE LEVEL UP. EVERY MATCH FEELS ELECTRIC, WITH LIVE BROADCASTS, SMART TURF SLOTS, AND REAL-TIME SCORING BUILT FOR CHAMPIONS.
                 </p>
               </div>
             </div>
 
-            {/* Right side: Giant FOMO title + Subtitle */}
-            <div className="flex flex-col items-start md:items-end w-full md:w-auto">
-              <h2 className="text-[clamp(68px,11vw,140px)] font-black text-[#0f1424] leading-none tracking-tight select-none">
-                FOMO
-              </h2>
+            {/* Right Column: User's Dharamshala Stadium Chamfered Banner */}
+            <div className="lg:col-span-8 flex flex-col">
               <Link
                 href="/turfs"
-                className="text-[13.5px] sm:text-[14.5px] font-semibold text-[#0f1424] hover:text-[#1b56dc] flex items-center gap-2 transition-colors mt-2"
+                className="relative flex-1 min-h-[175px] sm:min-h-[210px] overflow-hidden group block bg-[#111318]"
+                style={{
+                  clipPath: 'polygon(0 0, calc(100% - 42px) 0, 100% 42px, 100% 100%, 42px 100%, 0 calc(100% - 42px))',
+                  borderRadius: '14px',
+                }}
               >
-                Fresh facilities, brand-new vibes →
+                <img
+                  src="/assets/aistudio/stadium_upright.png"
+                  alt="Mountain Stadium Arena"
+                  className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-transparent to-black/20 pointer-events-none" />
+                <span
+                  className="absolute top-4 left-5 text-white text-[12px] sm:text-[14px] uppercase tracking-[0.08em]"
+                  style={{ ...LANDING_SANS, fontWeight: 500 }}
+                >
+                  CHAMPIONS STADIUM ARENA
+                </span>
               </Link>
             </div>
           </div>
 
-
-          {/* ── ASYMMETRIC DUAL CARDS (Dashed Chamfered Card + Stadium Card) ── */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 mt-4">
-            
-            {/* Card 1 (Left - Beveled/Cut-corner Dashed Border Card) */}
-            <div className="lg:col-span-5 relative flex flex-col justify-between p-6 sm:p-8 bg-white/60 backdrop-blur-sm min-h-[220px] rounded-2xl shadow-sm">
-              {/* SVG Custom Dashed Chamfered Border */}
-              <svg className="absolute inset-0 w-full h-full pointer-events-none" preserveAspectRatio="none">
-                <path
-                  d="M 28 2 L calc(100% - 2) 2 L calc(100% - 2) calc(100% - 28) L calc(100% - 28) calc(100% - 2) L 2 calc(100% - 2) L 2 28 Z"
-                  fill="none"
-                  stroke="#0f1424"
-                  strokeWidth="1.5"
-                  strokeDasharray="6 6"
-                  strokeOpacity="0.25"
-                />
-              </svg>
-
-              {/* Text inside dashed card: EXACT replica of reference typography */}
-              <div className="relative z-10 max-w-sm pt-2">
-                <p className="font-anton text-[13px] sm:text-[14px] uppercase tracking-[0.06em] text-[#0f1424] leading-snug">
-                  AT OLGA, WE LEVEL UP. EVERY VISIT FEELS NEW, AS WE ADD FRESH UPGRADES. DON&rsquo;T LET OTHERS TRY THEM BEFORE YOU.
-                </p>
-              </div>
-
-              {/* Bottom tags */}
-              <div className="relative z-10 pt-8 flex items-center justify-between text-xs">
-                <Link
-                  href="/turfs"
-                  className="font-bold tracking-wider uppercase text-[#0f1424] hover:text-[#1b56dc] flex items-center gap-1.5 transition-colors"
-                >
-                  BAKETBALL →
-                </Link>
-                <span className="flex items-center gap-1.5 font-bold tracking-wider uppercase text-[#0f1424]/75 text-[11px]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#0f1424]/70" />
-                  NEW ARENA
-                </span>
-              </div>
-            </div>
-
-            {/* Card 2 (Right - Stadium / Comfy Rest Area Card) */}
-            <div className="lg:col-span-7 relative rounded-2xl overflow-hidden shadow-sm min-h-[240px] flex flex-col justify-between p-5 sm:p-7 group">
-              {/* Background Stadium Photo */}
-              <img
-                src="/assets/aistudio/stadium_upright.png"
-                alt="Comfy Rest Area"
-                className="absolute inset-0 w-full h-full object-cover object-center group-hover:scale-[1.02] transition-transform duration-500"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-black/40" />
-
-              {/* Top Label */}
-              <div className="relative z-10">
-                <span className="font-anton text-xs sm:text-sm tracking-[0.14em] uppercase text-white/90 bg-black/30 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/20">
-                  COMFY REST AREA
-                </span>
-              </div>
-
-              {/* Bottom Controls Strip */}
-              <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 pt-6 text-white text-xs">
-                <div className="flex items-center gap-4 sm:gap-6 font-bold tracking-wider uppercase">
-                  <Link href="/turfs" className="hover:underline flex items-center gap-1">
-                    SWIMMMING POOL →
-                  </Link>
-                  <span className="flex items-center gap-1.5 text-white/80 text-[11px]">
-                    <span className="w-2.5 h-2.5 rounded-full bg-white/70" />
-                    NEW ARENA
-                  </span>
-                </div>
-
-                <Link
-                  href="/turfs"
-                  className="bg-[#1463e8] hover:bg-[#1255c7] text-white font-bold text-xs uppercase tracking-wider px-5 py-2.5 rounded-full shadow-lg flex items-center gap-2 active:scale-95 transition-all"
-                >
-                  BOOKING NOW »
-                </Link>
-              </div>
-            </div>
-          </div>
-
-
-          {/* ── SECTION 3: BOTTOM CATEGORY CARDS GRID ── */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-5">
-            
-            {/* Category Card 1: Basketball / Cricket Action */}
+          {/* Bottom 3-Column Row: User's Previously Uploaded Sports Photos */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 mt-3.5 sm:mt-4">
             <Link
               href="/matches"
-              className="relative rounded-2xl overflow-hidden aspect-[4/3] group shadow-sm bg-black block"
+              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
             >
               <img
-                src="/assets/aistudio/batting_upright.png"
-                alt="Matches"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                src="/assets/aistudio/batting_clean.png"
+                alt="Match Batting Action"
+                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-              <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-white">
-                <span className="font-bold text-xs uppercase tracking-wider">CRICKET MATCHES →</span>
-                <span className="w-7 h-7 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-xs group-hover:bg-white group-hover:text-black transition-colors">↗</span>
-              </div>
             </Link>
 
-            {/* Category Card 2: Swimming Pool / Stadium */}
             <Link
-              href="/turfs"
-              className="relative rounded-2xl overflow-hidden aspect-[4/3] group shadow-sm bg-black block"
-            >
-              <img
-                src="/assets/aistudio/stadium_upright.png"
-                alt="Swimming pool and arena"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-              <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-white">
-                <span className="font-bold text-xs uppercase tracking-wider">BOX TURFS & ARENAS →</span>
-                <span className="w-7 h-7 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-xs group-hover:bg-white group-hover:text-black transition-colors">↗</span>
-              </div>
-            </Link>
-
-            {/* Category Card 3: Champions Celebration (Rohit & Virat) */}
-            <Link
-              href="/chat"
-              className="relative rounded-2xl overflow-hidden aspect-[4/3] group shadow-sm bg-black block sm:col-span-2 lg:col-span-1"
+              href="/home"
+              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
             >
               <img
                 src="/assets/aistudio/champions_upright.png"
-                alt="Champions Arena"
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                alt="Champions Victory Celebration"
+                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent" />
-              <div className="absolute bottom-4 left-4 right-4 flex items-center justify-between text-white">
-                <span className="font-bold text-xs uppercase tracking-wider">CHALLENGE ARENA →</span>
-                <span className="w-7 h-7 rounded-full bg-white/20 backdrop-blur-md flex items-center justify-center text-xs group-hover:bg-white group-hover:text-black transition-colors">↗</span>
-              </div>
+            </Link>
+
+            <Link
+              href="/turfs"
+              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
+            >
+              <img
+                src="/assets/aistudio/ronaldo_upright.png"
+                alt="Athletic Training"
+                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
+              />
             </Link>
           </div>
         </section>
 
 
-        {/* ── FOOTER ── */}
-        <footer className="mt-16 pt-10 pb-6 border-t border-black/10 px-4 sm:px-8 flex flex-col md:flex-row items-center justify-between gap-6 text-xs text-[#0f1424]/60">
-          <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full border border-black/20 flex items-center justify-center font-bold text-black text-xs">
-              GC
-            </div>
-            <span className="font-semibold text-[#0f1424]">Gullycast Champions Edition</span>
+        {/* ── MINIMAL CLEAN FOOTER ── */}
+        <footer className="mt-7 px-3 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3.5 text-[12px] text-[#111318]/60">
+          <div className="flex items-center gap-2.5">
+            <span className="font-semibold text-[#111318]">Gullycast</span>
+            <span aria-hidden="true">·</span>
+            <span>Champions Club</span>
           </div>
 
-          <div className="flex items-center gap-6 font-semibold">
-            <Link href="/matches" className="hover:text-black transition-colors">Matches</Link>
-            <Link href="/turfs" className="hover:text-black transition-colors">Turfs</Link>
-            <Link href="/chat" className="hover:text-black transition-colors">Arena</Link>
-            <Link href="/login" className="hover:text-black transition-colors">Sign in</Link>
-          </div>
-
-          <p>© 2026 Gullycast. All rights reserved.</p>
+          <nav className="flex flex-wrap items-center justify-center gap-4 sm:gap-5 font-medium" aria-label="Footer links">
+            <Link href="/home" className="hover:text-[#111318] transition-colors">Live Arena</Link>
+            <Link href="/matches" className="hover:text-[#111318] transition-colors">Matches</Link>
+            <Link href="/turfs" className="hover:text-[#111318] transition-colors">Turfs</Link>
+            <Link href="/chat" className="hover:text-[#111318] transition-colors">Community</Link>
+            <Link href="/login" className="hover:text-[#111318] transition-colors">Sign in</Link>
+          </nav>
         </footer>
 
       </div>
