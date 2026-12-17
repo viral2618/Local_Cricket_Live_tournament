@@ -31,28 +31,38 @@ function resolveUrl(url: string): string {
 
 function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' {
   if (!url) return 'hls';
-  if (url.includes('youtube.com') || url.includes('youtu.be')) return 'youtube';
+  const lower = url.toLowerCase();
+  if (lower.includes('youtube.com') || lower.includes('youtu.be') || /^[a-zA-Z0-9_-]{11}$/.test(url.trim())) return 'youtube';
   const clean = url.split('?')[0].toLowerCase();
   if (clean.endsWith('.m3u8') || clean.endsWith('.ts')) return 'hls';
   return 'mjpeg';
 }
 
 function getYouTubeEmbedUrl(url: string): string {
-  try {
-  const u = new URL(url);
+  if (!url) return '';
+  const trimmed = url.trim();
   let videoId: string | null = null;
-  if (u.hostname.includes('youtube.com')) {
-  videoId = u.searchParams.get('v');
-  if (!videoId && u.pathname.startsWith('/live/')) videoId = u.pathname.split('/live/')[1]?.split('?')[0];
-  } else if (u.hostname === 'youtu.be') {
-  videoId = u.pathname.slice(1).split('?')[0];
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    videoId = trimmed;
+  } else {
+    try {
+      const u = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+      const host = u.hostname.toLowerCase();
+      if (host.includes('youtube.com')) {
+        videoId = u.searchParams.get('v');
+        if (!videoId && u.pathname.startsWith('/live/')) videoId = u.pathname.split('/live/')[1]?.split('?')[0];
+        if (!videoId && u.pathname.startsWith('/embed/')) videoId = u.pathname.split('/embed/')[1]?.split('?')[0];
+        if (!videoId && u.pathname.startsWith('/shorts/')) videoId = u.pathname.split('/shorts/')[1]?.split('?')[0];
+      } else if (host === 'youtu.be') {
+        videoId = u.pathname.slice(1).split('?')[0];
+      }
+    } catch {
+      const m = trimmed.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|live\/|shorts\/))([a-zA-Z0-9_-]{11})/);
+      if (m) videoId = m[1];
+    }
   }
   if (!videoId) return '';
-  /* Keep every YouTube branding surface off the player. `widget_referrer`
-     hides the "watch on YouTube" badge, `modestbranding` hides the logo strip,
-     and the branded plate in the player covers the remaining corner watermark. */
   return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&widget_referrer=${typeof window !== 'undefined' ? window.location.origin : ''}&cc_load_policy=0&vq=hd720&hd=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}`;
-  } catch { return ''; }
 }
 
 export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId }: Props) {
