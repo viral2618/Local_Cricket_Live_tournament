@@ -2,6 +2,8 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { cdnUrl } from '@/lib/cdn';
+import { LANDING_ASSETS, type LandingAssetKey, type OptimizedAsset } from '@/lib/landingAssets';
 
 interface ShowcaseCard {
   id: string;
@@ -9,8 +11,7 @@ interface ShowcaseCard {
   tag: string;
   title: string;
   subtitle: string;
-  img: string;
-  imgPosition?: string;
+  assetKey: LandingAssetKey;
   tiltClass: string;
   lgOffsetClass: string;
   href: string;
@@ -23,7 +24,7 @@ const SHOWCASE_CARDS: ShowcaseCard[] = [
     tag: 'LIVE · BROADCAST',
     title: 'Live Scoreboard',
     subtitle: 'Real-Time Match Center',
-    img: '/assets/aistudio/image_f2e27023.png',
+    assetKey: 'cardBroadcast',
     tiltClass: 'lg:-rotate-[2.2deg]',
     lgOffsetClass: 'lg:mt-[4px]',
     href: '/home',
@@ -34,7 +35,7 @@ const SHOWCASE_CARDS: ShowcaseCard[] = [
     tag: 'MAP · DISCOVERY',
     title: 'Nearby Turfs',
     subtitle: '3D Globe Arena Finder',
-    img: '/assets/aistudio/image_6565ea25.png',
+    assetKey: 'cardTurfs',
     tiltClass: 'lg:rotate-[1.6deg]',
     lgOffsetClass: 'lg:mt-[40px]',
     href: '/turfs',
@@ -45,7 +46,7 @@ const SHOWCASE_CARDS: ShowcaseCard[] = [
     tag: 'VOICE · COMMENTARY',
     title: 'AI Commentator',
     subtitle: 'Live Match Voices',
-    img: '/assets/aistudio/image_d478b0c9.png',
+    assetKey: 'cardCommentator',
     tiltClass: 'lg:-rotate-[1.2deg]',
     lgOffsetClass: 'lg:mt-[16px]',
     href: '/profile',
@@ -56,12 +57,53 @@ const SHOWCASE_CARDS: ShowcaseCard[] = [
     tag: 'CLUB · ARENA',
     title: 'Champions Hub',
     subtitle: 'Play Like Champions',
-    img: '/assets/aistudio/image_3bbee0bd.png',
+    assetKey: 'cardArena',
     tiltClass: 'lg:rotate-[1.8deg]',
     lgOffsetClass: 'lg:mt-[30px]',
     href: '/matches',
   },
 ];
+
+interface CdnPictureProps {
+  asset: OptimizedAsset;
+  alt: string;
+  className: string;
+  priority?: boolean;
+  fit?: 'cover' | 'contain';
+}
+
+function CdnPicture({
+  asset,
+  alt,
+  className,
+  priority = false,
+  fit = 'cover',
+}: CdnPictureProps) {
+  const avifSrc = cdnUrl(asset.avif, { width: asset.width, format: 'avif' });
+  const webpSrc = cdnUrl(asset.webp, { width: asset.width, format: 'webp' });
+  return (
+    <picture className="block w-full h-full">
+      <source type="image/avif" srcSet={avifSrc} />
+      <source type="image/webp" srcSet={webpSrc} />
+      <img
+        src={webpSrc}
+        alt={alt}
+        width={asset.width}
+        height={asset.height}
+        loading={priority ? 'eager' : 'lazy'}
+        fetchPriority={priority ? 'high' : 'auto'}
+        decoding={priority ? 'sync' : 'async'}
+        className={className}
+        style={{
+          backgroundImage: `url("${asset.blurDataURL}")`,
+          backgroundSize: fit,
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat',
+        }}
+      />
+    </picture>
+  );
+}
 
 const LANDING_SANS: React.CSSProperties = {
   fontFamily: 'var(--font-landing-sans), "Helvetica Neue", Helvetica, Arial, sans-serif',
@@ -148,30 +190,75 @@ export default function ChampionsLanding() {
           className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between"
         >
 
-          {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone */}
-          <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            <img
-              src="/assets/aistudio/hero_pink_clean.png"
-              alt="Gullycast local cricket live broadcast – Play Like Champions"
-              fetchPriority="high"
-              decoding="async"
-              className="w-full h-full object-cover object-[center_20%] scale-[1.02]"
+          {/* Single Responsive Hero Picture — downloads ONLY desktop OR mobile AVIF/WebP */}
+          <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
+            {/* Instant inline blur-up backdrops (0 network requests) */}
+            <div
+              aria-hidden="true"
+              className="hidden md:block absolute inset-0 bg-cover bg-[center_20%] scale-[1.04] blur-sm"
+              style={{ backgroundImage: `url("${LANDING_ASSETS.heroDesktop.blurDataURL}")` }}
             />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-transparent to-[#090b10]/35" />
-          </div>
+            <div
+              aria-hidden="true"
+              className="block md:hidden absolute inset-0 bg-cover bg-[center_12%] scale-[1.04] blur-sm"
+              style={{ backgroundImage: `url("${LANDING_ASSETS.heroMobile.blurDataURL}")` }}
+            />
 
-          {/* Mobile Hero Image: Portrait B&W Virat Kohli with Oakley shades */}
-          <div className="block md:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            <img
-              src="/assets/aistudio/image_de5c5bc1.png"
-              alt="Gullycast live local cricket broadcast mobile hero"
-              fetchPriority="high"
-              decoding="async"
-              className="w-full h-full object-cover object-[center_12%]"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
-            <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
+            <picture className="relative block w-full h-full">
+              <source
+                media="(min-width: 768px)"
+                type="image/avif"
+                srcSet={cdnUrl(LANDING_ASSETS.heroDesktop.avif, {
+                  width: LANDING_ASSETS.heroDesktop.width,
+                  format: 'avif',
+                })}
+              />
+              <source
+                media="(min-width: 768px)"
+                type="image/webp"
+                srcSet={cdnUrl(LANDING_ASSETS.heroDesktop.webp, {
+                  width: LANDING_ASSETS.heroDesktop.width,
+                  format: 'webp',
+                })}
+              />
+              <source
+                media="(max-width: 767px)"
+                type="image/avif"
+                srcSet={cdnUrl(LANDING_ASSETS.heroMobile.avif, {
+                  width: LANDING_ASSETS.heroMobile.width,
+                  format: 'avif',
+                })}
+              />
+              <source
+                media="(max-width: 767px)"
+                type="image/webp"
+                srcSet={cdnUrl(LANDING_ASSETS.heroMobile.webp, {
+                  width: LANDING_ASSETS.heroMobile.width,
+                  format: 'webp',
+                })}
+              />
+              <img
+                src={cdnUrl(LANDING_ASSETS.heroDesktop.webp, {
+                  width: LANDING_ASSETS.heroDesktop.width,
+                  format: 'webp',
+                })}
+                alt="Gullycast local cricket live broadcast – Play Like Champions"
+                width={LANDING_ASSETS.heroDesktop.width}
+                height={LANDING_ASSETS.heroDesktop.height}
+                loading="eager"
+                fetchPriority="high"
+                decoding="sync"
+                className="w-full h-full object-cover object-[center_12%] md:object-[center_20%] md:scale-[1.02]"
+              />
+            </picture>
+
+            {/* Desktop gradient overlays */}
+            <div className="hidden md:block absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
+            <div className="hidden md:block absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-transparent to-[#090b10]/35" />
+
+            {/* Mobile gradient overlays */}
+            <div className="block md:hidden absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
+            <div className="block md:hidden absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
           </div>
 
           {/* ── TOP HEADER ROW (PlayStation-style "LET'S GO CHAMP" Badge) ── */}
@@ -190,8 +277,8 @@ export default function ChampionsLanding() {
               className="hidden md:flex items-center gap-3.5 p-2 pr-4 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/25 max-w-[305px] shadow-xl hover:bg-white/22 transition-colors"
             >
               <div className="relative w-[104px] h-[66px] rounded-xl overflow-hidden shrink-0 bg-black/30">
-                <img
-                  src="/assets/aistudio/video_thumb.png"
+                <CdnPicture
+                  asset={LANDING_ASSETS.videoThumb}
                   alt="Gullycast Broadcast Preview"
                   className="w-full h-full object-cover"
                 />
@@ -402,11 +489,10 @@ export default function ChampionsLanding() {
 
                       {/* Full Uncropped App UI Screenshot Preview */}
                       <div className="mt-2 rounded-[10px] overflow-hidden aspect-[16/10] bg-[#161c36] border border-slate-200/60 flex items-center justify-center">
-                        <img
-                          src={card.img}
+                        <CdnPicture
+                          asset={LANDING_ASSETS[card.assetKey]}
                           alt={`Gullycast ${card.title} – ${card.subtitle}`}
-                          loading="lazy"
-                          decoding="async"
+                          fit="contain"
                           className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
                         />
                       </div>
@@ -505,11 +591,9 @@ export default function ChampionsLanding() {
                   borderRadius: '14px',
                 }}
               >
-                <img
-                  src="/assets/aistudio/stadium_upright.png"
+                <CdnPicture
+                  asset={LANDING_ASSETS.stadium}
                   alt="Local cricket stadium arena and nearby turf discovery on Gullycast"
-                  loading="lazy"
-                  decoding="async"
                   className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
                 />
                 <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-transparent to-black/20 pointer-events-none" />
@@ -529,11 +613,9 @@ export default function ChampionsLanding() {
               href="/matches"
               className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
             >
-              <img
-                src="/assets/aistudio/batting_clean.png"
+              <CdnPicture
+                asset={LANDING_ASSETS.batting}
                 alt="Local cricket match batting action streamed live on Gullycast"
-                loading="lazy"
-                decoding="async"
                 className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
             </Link>
@@ -542,11 +624,9 @@ export default function ChampionsLanding() {
               href="/home"
               className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
             >
-              <img
-                src="/assets/aistudio/champions_upright.png"
+              <CdnPicture
+                asset={LANDING_ASSETS.champions}
                 alt="Local cricket tournament champions celebrating victory on Gullycast"
-                loading="lazy"
-                decoding="async"
                 className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
               />
             </Link>
@@ -555,11 +635,9 @@ export default function ChampionsLanding() {
               href="/turfs"
               className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
             >
-              <img
-                src="/assets/aistudio/ronaldo_upright.png"
+              <CdnPicture
+                asset={LANDING_ASSETS.training}
                 alt="Cricket players training at a local turf arena found on Gullycast"
-                loading="lazy"
-                decoding="async"
                 className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
               />
             </Link>

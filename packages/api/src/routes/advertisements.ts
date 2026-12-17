@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { recordAdImpression, recordAdClick } from '../services/matchTelemetry';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -217,6 +218,36 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   if (error) return res.status(400).json({ error: error.message });
   invalidateAdsCache();
   res.json({ success: true });
+});
+
+router.post('/:id/impression', async (req, res) => {
+  const adId = req.params.id;
+  const matchId = typeof req.body?.match_id === 'string' ? req.body.match_id : null;
+  recordAdImpression(adId, matchId);
+  void (async () => {
+    try {
+      const { data } = await supabase.from('advertisements').select('impressions').eq('id', adId).maybeSingle();
+      if (data && typeof (data as any).impressions === 'number') {
+        await supabase.from('advertisements').update({ impressions: ((data as any).impressions || 0) + 1 }).eq('id', adId);
+      }
+    } catch {}
+  })();
+  res.json({ ok: true });
+});
+
+router.post('/:id/click', async (req, res) => {
+  const adId = req.params.id;
+  const matchId = typeof req.body?.match_id === 'string' ? req.body.match_id : null;
+  recordAdClick(adId, matchId);
+  void (async () => {
+    try {
+      const { data } = await supabase.from('advertisements').select('taps').eq('id', adId).maybeSingle();
+      if (data && typeof (data as any).taps === 'number') {
+        await supabase.from('advertisements').update({ taps: ((data as any).taps || 0) + 1 }).eq('id', adId);
+      }
+    } catch {}
+  })();
+  res.json({ ok: true });
 });
 
 export default router;

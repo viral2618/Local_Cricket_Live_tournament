@@ -18,7 +18,13 @@ import { useAuthStore } from '@/store/authStore';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
 import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
-import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
+import {
+  ballChipText,
+  isNoBallBall,
+  isFreeHitBall,
+  computeBallsRemaining,
+  getLegalBalls,
+} from '@/lib/scoring';
 
 interface Match {
   id: string;
@@ -66,12 +72,12 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const status: Status =
     m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
   const batting: 'home' | 'away' | undefined =
-    score ? (score.battingTeam === away ? 'away' : 'home') : undefined;
+    score ? (score.battingSide || (score.battingTeam === away ? 'away' : 'home')) : undefined;
 
   const chasing = !!score && score.target != null && score.inning === 2;
   const need = chasing && score && score.target != null ? score.target - score.runs : null;
   const ballsLeft = chasing && score?.totalOvers != null
-    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    ? computeBallsRemaining(score.totalOvers, getLegalBalls(score))
     : null;
   const chaseLive = chasing && need != null && need > 0;
 
@@ -206,7 +212,7 @@ function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
   const chasing = live && score?.target != null && score.inning === 2;
   const need = chasing && score && score.target != null ? score.target - score.runs : null;
   const ballsLeft = chasing && score?.totalOvers != null
-    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    ? computeBallsRemaining(score.totalOvers, getLegalBalls(score))
     : null;
   const crr = score && typeof score.crr === 'number' ? score.crr.toFixed(2) : null;
 
@@ -543,6 +549,7 @@ export default function Home() {
 
   const [matches, setMatches] = useState<Match[]>([]);
   const [turfs, setTurfs] = useState<Turf[]>([]);
+  const [pinnedClips, setPinnedClips] = useState<Clip[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
@@ -552,6 +559,19 @@ export default function Home() {
     setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
     apiFetch('/api/matches', {}, token || undefined).then(setMatches).catch(() => setMatches([])).finally(() => setLoading(false));
     apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
+    apiFetch('/api/highlights/pinned')
+      .then((rows) => {
+        if (!Array.isArray(rows)) return;
+        setPinnedClips(rows.map((h: any) => ({
+          ytVideoId: h.ytVideoId || '',
+          ytSeconds: h.ytSeconds ?? 0,
+          type: h.type || '6',
+          label: h.label || 'Highlight',
+          batter: h.batter || '',
+          matchId: h.match_id,
+        })));
+      })
+      .catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -574,10 +594,17 @@ export default function Home() {
   const heroLive = heroMatch?.status === 'live' ? heroMatch : null;
   const heroScore = heroLive ? scores[heroLive.id] ?? null : null;
 
-  /* real highlights: reel_clips recorded off finished and live matches */
-  const clips: Clip[] = matches
+  /* Admin-pinned highlights first, followed by reel clips from matches */
+  const reelClips: Clip[] = matches
     .filter((m) => Array.isArray(m.reel_clips) && m.reel_clips.length > 0)
     .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id })));
+  const seenClipKeys = new Set<string>();
+  const clips: Clip[] = [...pinnedClips, ...reelClips].filter((c) => {
+    const key = `${c.matchId}-${c.ytVideoId}-${c.ytSeconds}`;
+    if (seenClipKeys.has(key)) return false;
+    seenClipKeys.add(key);
+    return true;
+  });
 
   const watch = (id: string) => router.push(`/match/${id}/watch`);
   const summary = (id: string) => router.push(`/match/${id}/watch?tab=history`);

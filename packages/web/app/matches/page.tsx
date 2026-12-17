@@ -9,7 +9,7 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
-import type { MatchScore } from '@/lib/scoring';
+import { computeBallsRemaining, getLegalBalls, type MatchScore } from '@/lib/scoring';
 
 interface Match {
   id: string;
@@ -52,7 +52,7 @@ function chaseOf(score: MatchScore | null): string | undefined {
   const need = score.target - score.runs;
   if (need <= 0) return undefined;
   const ballsLeft = score.totalOvers != null
-    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
+    ? computeBallsRemaining(score.totalOvers, getLegalBalls(score))
     : undefined;
   return ballsLeft != null ? `Need ${need} off ${ballsLeft} balls` : undefined;
 }
@@ -80,7 +80,7 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
   const time = ok ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'TBA';
 
   const batting: 'home' | 'away' | undefined = score
-    ? score.battingTeam === away ? 'away' : 'home'
+    ? (score.battingSide || (score.battingTeam === away ? 'away' : 'home'))
     : undefined;
 
   return {

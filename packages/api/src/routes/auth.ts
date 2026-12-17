@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { z } from 'zod';
-import { supabase } from '../services/supabase';
+import { supabase, isLocalSupabaseFallback } from '../services/supabase';
+import { getJwtSecret } from '../services/jwtSecret';
 import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
 import { sendEmail } from '../services/email';
@@ -38,7 +39,7 @@ const loginSchema = z.object({
 });
 
 function signToken(payload: object) {
-  return jwt.sign(payload, process.env.JWT_SECRET!, {
+  return jwt.sign(payload, getJwtSecret(), {
     expiresIn: '10d',
     algorithm: 'HS256',
     issuer: 'cricket-live',
@@ -98,13 +99,31 @@ router.post('/register', async (req, res) => {
   const verification_token = crypto.randomBytes(32).toString('hex');
   const verification_expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
+  const autoVerify = isLocalSupabaseFallback;
   const { data, error } = await supabase
     .from('users')
-    .insert({ email, password_hash, role, email_verified: false, verification_token, verification_expires })
+    .insert({
+      email,
+      password_hash,
+      role,
+      email_verified: autoVerify,
+      verification_token: autoVerify ? null : verification_token,
+      verification_expires: autoVerify ? null : verification_expires,
+    })
     .select('id, email, role, email_verified')
     .single();
 
-  if (error) return res.status(400).json({ error: error.message });
+  if (error || !data) return res.status(400).json({ error: error?.message || 'Registration failed' });
+
+  if (autoVerify) {
+    const token = signToken(data);
+    return res.status(201).json({
+      message: 'Account created and verified.',
+      token,
+      user: data,
+      emailSent: true,
+    });
+  }
 
   const verifyUrl = `${webBaseUrl(req)}/verify-email?token=${verification_token}`;
   const emailResult = await sendVerificationEmail(email, verifyUrl);

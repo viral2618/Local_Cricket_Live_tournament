@@ -3,6 +3,7 @@ import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUs
 import { sendPushToTokens } from '../notifications/fcm';
 import { authMiddleware, adminOnly } from '../middleware/auth';
 import { supabase } from '../services/supabase';
+import { getJwtSecret } from '../services/jwtSecret';
 
 const router = Router();
 
@@ -25,7 +26,7 @@ router.post('/subscribe', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (authHeader?.startsWith('Bearer ')) {
       const jwt = await import('jsonwebtoken');
-      const decoded = jwt.default.verify(authHeader.slice(7), process.env.JWT_SECRET!) as any;
+      const decoded = jwt.default.verify(authHeader.slice(7), getJwtSecret()) as any;
       userId = decoded?.id;
     }
   } catch {}
@@ -47,7 +48,7 @@ router.post('/unsubscribe', async (req, res) => {
     const authHeader = req.headers.authorization;
     if (authHeader?.startsWith('Bearer ')) {
       const jwt = await import('jsonwebtoken');
-      const decoded = jwt.default.verify(authHeader.slice(7), process.env.JWT_SECRET!) as any;
+      const decoded = jwt.default.verify(authHeader.slice(7), getJwtSecret()) as any;
       userId = decoded?.id;
     }
   } catch {}

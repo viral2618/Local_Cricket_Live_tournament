@@ -46,7 +46,7 @@ const pairOf = (m: Record<string, unknown>): [string, string] => {
 
 export default function AppShell({
   liveCount = 0,
-  unreadCount = 3,
+  unreadCount = 0,
   onSearch,
   className = '',
   children,

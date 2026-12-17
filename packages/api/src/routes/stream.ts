@@ -6,7 +6,6 @@ import net from 'net';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { emitStreamsChanged } from '../services/socketHub';
-import ytdl from '@distube/ytdl-core';
 
 const router = Router();
 const streamsCache = new Map<string, { data: any[]; ts: number }>();
@@ -105,6 +104,7 @@ router.get('/yt-proxy', async (req, res) => {
     const host = parsed.hostname.toLowerCase();
     const yt = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
     if (!yt) return res.status(400).json({ error: 'Only YouTube URLs allowed' });
+    const { default: ytdl } = await import('@distube/ytdl-core');
     const info = await ytdl.getInfo(parsed.toString());
     // Prefer HLS manifest for live streams
     const hlsUrl = info.formats.find(f => f.isHLS)?.url

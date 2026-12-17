@@ -17,8 +17,10 @@ import {
   getSiteUrl,
   buildRootJsonLd,
 } from "../lib/seo";
+import { getCdnPreconnectOrigin } from "../lib/cdn";
 
 const BASE_URL = getSiteUrl();
+const CDN_ORIGIN = getCdnPreconnectOrigin();
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
@@ -123,6 +125,12 @@ export default function RootLayout({
         {/* warm the TLS handshake for the map tiles while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
         <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
+        {CDN_ORIGIN && (
+          <>
+            <link rel="preconnect" href={CDN_ORIGIN} crossOrigin="" />
+            <link rel="dns-prefetch" href={CDN_ORIGIN} />
+          </>
+        )}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

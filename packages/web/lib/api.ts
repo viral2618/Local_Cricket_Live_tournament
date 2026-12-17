@@ -1,4 +1,6 @@
-const BASE = process.env.NEXT_PUBLIC_API_URL || (typeof window !== 'undefined' ? '' : 'http://127.0.0.1:3000');
+const RAW_API = process.env.NEXT_PUBLIC_API_URL || '';
+const SAFE_API = /your-api\.up\.railway\.app|yourdomain\.com/i.test(RAW_API) ? '' : RAW_API;
+const BASE = SAFE_API || (typeof window !== 'undefined' ? '' : 'http://127.0.0.1:3000');
 
 // Memory cache + localStorage persistent cache + in-flight request deduplication
 const cache = new Map<string, { data: any; ts: number }>();
