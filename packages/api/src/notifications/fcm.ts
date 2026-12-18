@@ -4,24 +4,14 @@ let initialized = false;
 
 export function initFirebase() {
   if (initialized) return;
-  const serviceAccountEnv = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!serviceAccountEnv) {
+  const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!serviceAccount) {
     console.warn('[FCM] FIREBASE_SERVICE_ACCOUNT_JSON not set — push notifications disabled');
     return;
   }
   try {
-    let serviceAccount: any;
-    try {
-      serviceAccount = JSON.parse(serviceAccountEnv);
-    } catch {
-      serviceAccount = JSON.parse(serviceAccountEnv.replace(/\\n/g, '\n'));
-    }
-    if (!serviceAccount?.client_email) {
-      console.warn('[FCM] Service account missing client_email property — push notifications disabled');
-      return;
-    }
     admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount),
+      credential: admin.credential.cert(JSON.parse(serviceAccount)),
     });
     initialized = true;
     console.log('[FCM] Firebase Admin initialized');

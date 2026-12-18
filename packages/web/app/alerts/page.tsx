@@ -148,8 +148,8 @@ export default function AlertsPage() {
       <div className="relative">
         <main className="relative mx-auto w-full max-w-[760px] px-4 sm:px-5 py-7 pb-24 lg:pb-8 flex flex-col gap-6">
 
-        <header className="flex flex-wrap items-end justify-between gap-3">
-          <div className="min-w-0 flex-1">
+        <header className="flex items-end justify-between gap-4">
+          <div>
             <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[.22em] text-[var(--gc-text-3)]">
               <i className="gch-dot" aria-hidden="true" />From the feed
             </p>
@@ -159,7 +159,7 @@ export default function AlertsPage() {
             </p>
           </div>
           <div className="flex gap-2 shrink-0 pb-1">
-            <Button size="sm" variant="secondary" className="min-h-[44px] sm:min-h-[36px]" onClick={() => setReadIds(new Set(alerts.map((a) => a.id)))}>
+            <Button size="sm" variant="secondary" onClick={() => setReadIds(new Set(alerts.map((a) => a.id)))}>
               Mark all read
             </Button>
           </div>

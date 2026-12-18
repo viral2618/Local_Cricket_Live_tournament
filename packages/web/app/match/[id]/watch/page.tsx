@@ -8,7 +8,6 @@ import { apiFetch, invalidateCache } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { appSocket } from '@/lib/appSocket';
 import { trialExpired } from '@/lib/trial';
-import { getLegalBalls, getMaxWickets, type CommentaryLang } from '@/lib/scoring';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
@@ -43,8 +42,6 @@ function parseTab(raw: string | null): WatchTab {
   return 'score';
 }
 
-const DEFAULT_SYNC_TO_VIDEO = process.env.NEXT_PUBLIC_WATCH_DEFAULT_SYNC_MODE === 'video';
-
 function WatchPageContent() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
@@ -59,18 +56,16 @@ function WatchPageContent() {
   const [chatReady, setChatReady] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
   const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
-  const [syncToVideo, setSyncToVideo] = useState<boolean>(DEFAULT_SYNC_TO_VIDEO);
-  const [manualOffsetSec, setManualOffsetSec] = useState<number>(0);
-  const [lowDataMode, setLowDataMode] = useState<boolean>(false);
-  const [commentaryLang, setCommentaryLang] = useState<CommentaryLang>('en');
   const streamReqRef = useRef(0);
   const streamAppliedRef = useRef(0);
 
+  // Sync URL ?tab= changes (e.g. from Scorecard / Report links)
   useEffect(() => {
     const t = searchParams.get('tab');
     if (t) setActiveTab(parseTab(t));
   }, [searchParams]);
 
+  // Keep only ONE chat active: on desktop (>=1024px) force off 'chat' tab onto 'score'
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(min-width: 1024px)');
@@ -93,17 +88,6 @@ function WatchPageContent() {
     if (typeof window === 'undefined') return [];
     try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
   });
-
-  // Record lightweight ad impression when an ad break activates
-  useEffect(() => {
-    if (!adBreak || adList.length === 0) return;
-    const firstAd = adList[0];
-    if (!firstAd?.id) return;
-    apiFetch(`/api/advertisements/${firstAd.id}/impression`, {
-      method: 'POST',
-      body: JSON.stringify({ match_id: id }),
-    }).catch(() => {});
-  }, [adBreak, adList, id]);
 
   const applyStreams = useCallback((streamData: unknown) => {
     if (!Array.isArray(streamData)) return;
@@ -180,7 +164,7 @@ function WatchPageContent() {
     socket.on('streams:update', ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
     });
-    socket.on('stream:reload', () => setStreamReloadKey((k) => k + 1));
+    socket.on('stream:reload', () => setStreamReloadKey(k => k + 1));
     socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
       if (isActive && ads?.length) {
@@ -199,26 +183,21 @@ function WatchPageContent() {
     };
   }, [id, adKey, refreshStreams]);
 
-  // Single shared live score subscription — Instant Real-Time by default, optional Video Sync with manual offset
-  const liveScore = useLiveScore(id, {
-    syncToVideo: syncToVideo && hasRealStream && !adBreak && !lowDataMode,
-    manualOffsetSec,
-  });
-  const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam || (liveScore.seq ?? 0) > 0))
+  const liveScore = useLiveScore(id, { syncToVideo: hasRealStream && !adBreak });
+  const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
     ? liveScore
     : (summaryScore || liveScore);
   const { messages: chatMessages, connected: chatConnected, sendMessage: sendChatMessage } = useChatMessages(id, setViewerCount);
-  const teamA = match?.title?.split(/\s+vs\.?\s+/i)[0]?.trim() || 'Team A';
-  const teamB = match?.title?.split(/\s+vs\.?\s+/i)[1]?.trim() || 'Team B';
+  const teamA = match?.title?.split(' vs ')[0] || 'Team A';
+  const teamB = match?.title?.split(' vs ')[1] || 'Team B';
 
-  const maxW = score ? getMaxWickets(score) : 10;
-  const legalBalls = score ? getLegalBalls(score) : 0;
-  const matchEnded = match?.status === 'completed' || !!score?.matchOver || (
+  const matchEnded = match?.status === 'completed' || (
     !!score && score.inning === 2 && score.target !== null && (
-      score.runs >= score.target || score.wickets >= maxW || legalBalls >= score.totalOvers * 6
+      score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
     )
   );
 
+  /* soft trial gate: free pass over and not signed in -> wall instead of the player */
   if (_hasHydrated) {
     const { isAuthenticated } = useAuthStore.getState();
     if (!isAuthenticated() && trialExpired()) return <TrialGateOverlay />;
@@ -253,25 +232,12 @@ function WatchPageContent() {
             chatMessages={chatMessages}
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
-            syncToVideo={syncToVideo}
-            onToggleSyncToVideo={() => setSyncToVideo((v) => !v)}
-            manualOffsetSec={manualOffsetSec}
-            onAdjustOffset={(delta) => setManualOffsetSec((prev) => delta === 0 ? 0 : Math.max(-60, Math.min(60, prev + delta)))}
-            lowDataMode={lowDataMode}
-            onToggleLowData={() => setLowDataMode((v) => !v)}
-            commentaryLang={commentaryLang}
-            onToggleLang={() => setCommentaryLang((l: CommentaryLang) => (l === 'en' ? 'hi' : 'en'))}
           />
         </div>
 
-        <CommentaryOverlay
-          matchId={id}
-          hasRightRail
-          commentaryLang={commentaryLang}
-          onToggleLang={() => setCommentaryLang((l: CommentaryLang) => (l === 'en' ? 'hi' : 'en'))}
-        />
+        <CommentaryOverlay matchId={id} hasRightRail />
 
-        {/* Right rail chat — desktop/laptop only */}
+        {/* Right rail chat — desktop/laptop only (single chat per viewport) */}
         <div className="hidden lg:flex flex-col w-[320px] xl:w-[340px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-bg)] min-h-0">
           <WatchChatSection
             chatMessages={chatMessages}

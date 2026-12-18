@@ -18,9 +18,8 @@ import { useAuthStore } from '@/store/authStore';
  */
 export function appSocket(apiUrl: string, opts?: Parameters<typeof io>[1]): Socket {
   const token = useAuthStore.getState().token || undefined;
-  const safeUrl = /your-api\.up\.railway\.app|yourdomain\.com/i.test(apiUrl || '') ? '' : apiUrl;
-  const socket = io(safeUrl || undefined, {
-    transports: ['websocket', 'polling'],
+  const socket = io(apiUrl, {
+    transports: ['websocket'],
     reconnectionDelay: 1000,
     reconnectionDelayMax: 5000,
     auth: { token },

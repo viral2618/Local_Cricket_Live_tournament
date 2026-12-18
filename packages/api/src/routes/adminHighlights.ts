@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { invalidateHighlightsCache } from './highlights';
-import { isUuid } from '../utils/validation';
 
 const router = Router();
 
@@ -34,54 +33,18 @@ router.get('/', authMiddleware, adminOnly, async (_req, res) => {
   })));
 });
 
-// PATCH /api/admin/highlights/:id — supports pin toggle, timestamp trimming, relabeling, and video ID backfill
+// PATCH /api/admin/highlights/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid highlight ID' });
-  const updates: Record<string, unknown> = {};
-  if (typeof req.body.pinned === 'boolean') updates.pinned = req.body.pinned;
-  if (req.body.yt_seconds !== undefined || req.body.ytSeconds !== undefined) {
-    const rawSec = req.body.yt_seconds ?? req.body.ytSeconds;
-    const sec = Math.max(0, Math.round(Number(rawSec)));
-    if (Number.isFinite(sec)) updates.yt_seconds = sec;
-  }
-  if (typeof req.body.label === 'string' && req.body.label.trim()) {
-    updates.label = req.body.label.trim().slice(0, 120);
-  }
-  if (typeof req.body.yt_video_id === 'string' || typeof req.body.ytVideoId === 'string') {
-    updates.yt_video_id = String(req.body.yt_video_id ?? req.body.ytVideoId).trim().slice(0, 24);
-  }
-  if (typeof req.body.batter === 'string') {
-    updates.batter = req.body.batter.trim().slice(0, 60);
-  }
-  if (Object.keys(updates).length === 0) {
-    return res.status(400).json({ error: 'Nothing to update' });
-  }
-  const { data, error } = await supabase
-    .from('highlights')
-    .update(updates)
-    .eq('id', req.params.id)
-    .select()
-    .maybeSingle();
+  if (typeof req.body.pinned !== 'boolean') return res.status(400).json({ error: 'pinned (boolean) required' });
+  const { data, error } = await supabase.from('highlights').update({ pinned: req.body.pinned }).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Highlight not found' });
-  invalidateHighlightsCache(data.match_id);
-  res.json({
-    id: data.id,
-    match_id: data.match_id,
-    type: data.type,
-    label: data.label,
-    ytVideoId: data.yt_video_id || '',
-    ytSeconds: data.yt_seconds ?? 0,
-    batter: data.batter || '',
-    pinned: !!data.pinned,
-    created_at: data.created_at,
-  });
+  invalidateHighlightsCache(data?.match_id);
+  res.json(data);
 });
 
 // DELETE /api/admin/highlights/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid highlight ID' });
-  const { data } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).maybeSingle();
+  const { data } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).single();
   const { error } = await supabase.from('highlights').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
   invalidateHighlightsCache(data?.match_id);

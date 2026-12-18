@@ -1,26 +1,16 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import http from 'http';
 import https from 'https';
 import dns from 'dns/promises';
 import net from 'net';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
 import { emitStreamsChanged } from '../services/socketHub';
-import { isUuid } from '../utils/validation';
+import ytdl from '@distube/ytdl-core';
 
 const router = Router();
 const streamsCache = new Map<string, { data: any[]; ts: number }>();
-const inflightStreamsFetch = new Map<string, Promise<any[]>>();
 const STREAMS_CACHE_TTL_MS = 5_000;
-const MAX_STREAMS_CACHE = 200;
-
-const streamProxyLimiter = createRateLimiter({
-  windowMs: 60_000,
-  max: 40,
-  keyPrefix: 'stream_proxy',
-  message: 'Too many stream requests, please wait a moment.',
-});
 
 export function invalidateStreamsCache(matchId?: string) {
   if (matchId) streamsCache.delete(matchId);
@@ -28,14 +18,14 @@ export function invalidateStreamsCache(matchId?: string) {
 }
 
 async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
-  if (!isUuid(matchId) || !userId) return false;
-  const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).maybeSingle();
+  if (!matchId || !userId) return false;
+  const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
   return !!data && (data as any).created_by === userId;
 }
 
 async function ownsStream(streamId: string, userId?: string): Promise<boolean> {
-  if (!isUuid(streamId) || !userId) return false;
-  const { data } = await supabase.from('streams').select('match_id').eq('id', streamId).maybeSingle();
+  if (!streamId || !userId) return false;
+  const { data } = await supabase.from('streams').select('match_id').eq('id', streamId).single();
   const matchId = (data as any)?.match_id;
   if (!matchId) return false;
   return ownsMatch(matchId, userId);
@@ -107,38 +97,32 @@ router.get('/mine', authMiddleware, async (req, res) => {
 });
 
 // GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL
-router.get('/yt-proxy', streamProxyLimiter, async (req, res) => {
+router.get('/yt-proxy', async (req, res) => {
   const { url } = req.query;
-  if (!url || typeof url !== 'string' || url.length > 1000) return res.status(400).json({ error: 'url required' });
+  if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
   try {
-    const parsed = new URL(url);
+        const parsed = new URL(url);
     const host = parsed.hostname.toLowerCase();
     const yt = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
-    if (!yt || !['http:', 'https:'].includes(parsed.protocol)) {
-      return res.status(400).json({ error: 'Only YouTube URLs allowed' });
-    }
-    const { default: ytdl } = await import('@distube/ytdl-core');
-    const info = await Promise.race([
-      ytdl.getInfo(parsed.toString()),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('YouTube metadata timeout')), 10000)),
-    ]);
+    if (!yt) return res.status(400).json({ error: 'Only YouTube URLs allowed' });
+    const info = await ytdl.getInfo(parsed.toString());
+    // Prefer HLS manifest for live streams
     const hlsUrl = info.formats.find(f => f.isHLS)?.url
       ?? info.formats.find(f => f.mimeType?.includes('video/mp4') && f.hasVideo && f.hasAudio)?.url
       ?? info.formats.find(f => f.hasVideo && f.hasAudio)?.url;
     if (!hlsUrl) return res.status(404).json({ error: 'No playable format found' });
     res.json({ url: hlsUrl, title: info.videoDetails.title });
   } catch (e: any) {
-    res.status(502).json({ error: 'Could not resolve stream URL' });
+    res.status(500).json({ error: e.message });
   }
 });
 
 // GET /api/streams/health?url=...  — whether the stream is live
-router.get('/health', streamProxyLimiter, async (req, res) => {
+router.get('/health', async (req, res) => {
   const { url } = req.query;
-  if (!url || typeof url !== 'string' || url.length > 1000) return res.status(400).json({ error: 'url required' });
+  if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
   try {
-    const allowPrivate = process.env.ALLOW_PRIVATE_STREAM_URLS === 'true';
-    const parsed = await assertSafeOutboundUrl(url, { allowPrivate });
+    const parsed = await assertSafeOutboundUrl(url, { allowPrivate: true });
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
       const r = lib.get(parsed, { timeout: 4000 }, (resp) => {
@@ -150,16 +134,16 @@ router.get('/health', streamProxyLimiter, async (req, res) => {
     });
     res.json({ ok: true });
   } catch (e: any) {
-    res.status(400).json({ ok: false, reason: e.message || 'blocked' });
+    res.json({ ok: false, reason: e.message });
   }
 });
 
 // GET /api/streams/proxy?url=...  - CORS proxy for IP Webcam MJPEG/HLS
-router.get('/proxy', streamProxyLimiter, async (req, res) => {
+router.get('/proxy', async (req, res) => {
   const { url } = req.query;
-  if (!url || typeof url !== 'string' || url.length > 1000) return res.status(400).send('url required');
+  if (!url || typeof url !== 'string') return res.status(400).send('url required');
   let parsed: URL;
-  const allowPrivate = process.env.ALLOW_PRIVATE_STREAM_URLS === 'true';
+  const allowPrivate = process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
   try { parsed = await assertSafeOutboundUrl(url, { allowPrivate }); }
   catch (e: any) { return res.status(400).send(e?.message || 'invalid url'); }
 
@@ -193,50 +177,25 @@ router.get('/proxy', streamProxyLimiter, async (req, res) => {
   req.on('close', () => upstream.destroy());
 });
 
-// GET /api/streams/:matchId  — all streams for a match (active only, single-flight coalesced)
+// GET /api/streams/:matchId  — all streams for a match (active only, with valid hls_url)
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
-  if (!isUuid(matchId)) return res.status(400).json({ error: 'Invalid match ID' });
-  res.setHeader('Cache-Control', 'public, max-age=4, stale-while-revalidate=12');
   const cached = streamsCache.get(matchId);
   if (cached && Date.now() - cached.ts < STREAMS_CACHE_TTL_MS) {
     return res.json(cached.data);
   }
-  try {
-    let pending = inflightStreamsFetch.get(matchId);
-    if (!pending) {
-      pending = (async () => {
-        const result = await supabase
-          .from('streams')
-          .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
-          .eq('match_id', matchId)
-          .eq('is_active', true)
-          .not('hls_url', 'is', null)
-          .neq('hls_url', '')
-          .neq('hls_url', 'webrtc');
-        if ((result as any)._networkFallback) {
-          throw Object.assign(new Error('Database temporarily unavailable'), { statusCode: 503 });
-        }
-        const { data, error } = result;
-        if (error) throw Object.assign(new Error(error.message), { statusCode: 500 });
-        const rows = data ?? [];
-        if (streamsCache.size >= MAX_STREAMS_CACHE) {
-          const oldest = streamsCache.keys().next().value;
-          if (oldest !== undefined) streamsCache.delete(oldest);
-        }
-        streamsCache.set(matchId, { data: rows, ts: Date.now() });
-        return rows;
-      })().finally(() => {
-        inflightStreamsFetch.delete(matchId);
-      });
-      inflightStreamsFetch.set(matchId, pending);
-    }
-    res.json(await pending);
-  } catch (err: any) {
-    if (cached) return res.json(cached.data);
-    const status = err?.statusCode || 500;
-    res.status(status).json({ error: status === 503 ? 'Database temporarily unavailable' : 'Failed to load streams' });
-  }
+  const { data, error } = await supabase
+    .from('streams')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+    .eq('match_id', matchId)
+    .eq('is_active', true)
+    .not('hls_url', 'is', null)
+    .neq('hls_url', '')
+    .neq('hls_url', 'webrtc');
+  if (error) return res.status(500).json({ error: error.message });
+  const rows = data ?? [];
+  streamsCache.set(matchId, { data: rows, ts: Date.now() });
+  res.json(rows);
 });
 
 // POST /api/streams  — admin only
@@ -246,7 +205,6 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!match_id || !camera_name || !hls_url) {
     return res.status(400).json({ error: 'match_id, camera_name, hls_url required' });
   }
-  if (!isUuid(match_id)) return res.status(400).json({ error: 'Invalid match_id' });
   if (!(await ownsMatch(String(match_id), (req as any).user?.id))) return res.status(403).json({ error: 'Forbidden' });
   if (String(hls_url).trim().toLowerCase() === 'webrtc') {
     return res.status(400).json({ error: 'WebRTC streaming is no longer supported. Use a YouTube/HLS stream URL.' });
@@ -266,7 +224,6 @@ router.post('/', authMiddleware, async (req, res) => {
 // PATCH /api/streams/:id  — update hls_url, camera_name, or is_active
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid stream ID' });
   if (!(await ownsStream(req.params.id, (req as any).user?.id))) return res.status(403).json({ error: 'Forbidden' });
   const { is_active, hls_url, camera_name } = req.body;
   if (hls_url !== undefined && String(hls_url).trim().toLowerCase() === 'webrtc') {
@@ -282,10 +239,9 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .update(updates)
     .eq('id', req.params.id)
     .select()
-    .maybeSingle();
+    .single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Stream not found' });
-  if (data.match_id) {
+  if (data?.match_id) {
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'updated');
   }
@@ -295,17 +251,15 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 // DELETE /api/streams/:id  — admin only
 router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid stream ID' });
   if (!(await ownsStream(req.params.id, (req as any).user?.id))) return res.status(403).json({ error: 'Forbidden' });
   const { data, error } = await supabase
     .from('streams')
     .delete()
     .eq('id', req.params.id)
     .select('match_id')
-    .maybeSingle();
+    .single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Stream not found' });
-  if (data.match_id) {
+  if (data?.match_id) {
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'deleted');
   }

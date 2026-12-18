@@ -1,9 +1,14 @@
 import { Router, Request, Response } from 'express';
 import { execFile } from 'child_process';
-import { supabase } from '../services/supabase';
+import { createClient } from '@supabase/supabase-js';
 import crypto from 'crypto';
 import https from 'https';
 import http from 'http';
+
+const supabase = createClient(
+  process.env.SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_KEY!
+);
 
 const router = Router();
 
@@ -89,7 +94,7 @@ router.post('/compile', async (req: Request, res: Response) => {
     .from('reel_cache')
     .select('cloudinary_url')
     .eq('cache_key', cacheKey)
-    .maybeSingle();
+    .single();
 
   if (cached?.cloudinary_url)
     return res.json({ url: cached.cloudinary_url, cached: true });

@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { getJwtSecret } from '../services/jwtSecret';
 
 export interface AuthRequest extends Request {
   user?: { id: string; email: string; role: string };
@@ -11,7 +10,7 @@ export function authMiddleware(req: AuthRequest, res: Response, next: NextFuncti
   if (!token) return res.status(401).json({ error: 'No token provided' });
 
   try {
-    req.user = jwt.verify(token, getJwtSecret(), {
+    req.user = jwt.verify(token, process.env.JWT_SECRET!, {
       algorithms: ['HS256'],
       issuer: 'cricket-live',
       audience: 'cricket-live-client',

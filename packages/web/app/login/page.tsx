@@ -150,15 +150,10 @@ function AuthPageInner() {
     setError(''); setInfo(''); setLoading(true);
     try {
       if (mode === 'signup') {
-        const res = await apiFetch('/api/auth/register', {
+        await apiFetch('/api/auth/register', {
           method: 'POST',
           body: JSON.stringify({ email, password, role: isAdmin ? 'admin' : 'viewer' }),
         });
-        if (res?.token && res?.user) {
-          setAuth(res.token, res.user);
-          router.push(res.user.role === 'admin' ? '/admin' : '/home');
-          return;
-        }
         setInfo('Account created! Check your email to verify.');
       } else {
         const { token, user } = await apiFetch('/api/auth/login', {

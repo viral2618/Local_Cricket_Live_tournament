@@ -4,16 +4,6 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-import { createRateLimiter } from '../middleware/rateLimit';
-import { recordAdImpression, recordAdClick } from '../services/matchTelemetry';
-import { isUuid } from '../utils/validation';
-
-const adBeaconLimiter = createRateLimiter({
-  windowMs: 60_000,
-  max: 60,
-  keyPrefix: 'ad_beacon',
-  message: 'Too many ad tracking requests.',
-});
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -50,8 +40,7 @@ async function uploadToCloudinary(buffer: Buffer, folder: string, publicId?: str
 }
 
 async function getAdSettings() {
-  const { data, error } = await supabase.from('settings').select('ad_price_inr,gullycast_cut_percent,upi_id,upi_qr_url,upi_payee_name').eq('id', 'app').maybeSingle();
-  if (error) console.warn('[Ads] settings read fallback:', error.message);
+  const { data } = await supabase.from('settings').select('ad_price_inr,gullycast_cut_percent,upi_id,upi_qr_url,upi_payee_name').eq('id', 'app').maybeSingle();
   const price = Math.max(49, Math.min(9999, Number(data?.ad_price_inr) || 199));
   const cut = Math.max(0, Math.min(100, Number(data?.gullycast_cut_percent) || 50));
   return {
@@ -127,15 +116,11 @@ router.get('/', async (_req, res) => {
   if (publicAdsCache && Date.now() - publicAdsCache.ts < ADS_CACHE_TTL_MS) {
     return res.json(publicAdsCache.data);
   }
-  const result = await supabase
+  const { data, error } = await supabase
     .from('advertisements')
     .select('id, title, image_url, link_url, display_order, sponsor_name, match_id, tournament_id, amount_inr, gullycast_share_inr, sponsor_share_inr, payment_status')
     .eq('is_active', true)
     .order('display_order', { ascending: true });
-  if ((result as any)._networkFallback) {
-    return res.status(503).json({ error: 'Database temporarily unavailable' });
-  }
-  const { data, error } = result;
   if (error) return res.status(500).json({ error: error.message });
   // Only paid ads are shown to users
   const rows = (data || []).filter((a: any) => a.payment_status === 'paid').map(normalizeAd);
@@ -156,7 +141,6 @@ router.get('/all', authMiddleware, async (req, res) => {
 
 router.post('/:id/payment-submitted', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid ad ID' });
   const utr = String(req.body?.payment_utr || req.body?.utr || '').trim().slice(0, 80);
   const note = String(req.body?.payment_note || req.body?.note || '').trim().slice(0, 200);
   if (!utr) return res.status(400).json({ error: 'Payment UTR/reference required' });
@@ -165,15 +149,13 @@ router.post('/:id/payment-submitted', authMiddleware, async (req, res) => {
     .update({ payment_status: 'pending', payment_utr: utr, payment_note: note })
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id)
-    .select().maybeSingle();
+    .select().single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Ad not found' });
   res.json(normalizeAd(data));
 });
 
 router.post('/:id/verify-payment', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid ad ID' });
   const action = String(req.body?.action || 'approve');
   if (!['approve', 'reject'].includes(action)) return res.status(400).json({ error: 'Invalid action' });
   const { data: existing, error: readErr } = await supabase
@@ -181,7 +163,7 @@ router.post('/:id/verify-payment', authMiddleware, async (req, res) => {
     .select('id, amount_inr')
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id)
-    .maybeSingle();
+    .single();
   if (readErr || !existing) return res.status(404).json({ error: 'Ad not found' });
   const settings = await getAdSettings();
   const amount = Number(existing.amount_inr) || settings.ad_price_inr;
@@ -198,16 +180,14 @@ router.post('/:id/verify-payment', authMiddleware, async (req, res) => {
     .update(updates)
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id)
-    .select().maybeSingle();
+    .select().single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Ad not found' });
   invalidateAdsCache();
   res.json(normalizeAd(data));
 });
 
 router.patch('/:id', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid ad ID' });
   const { title, link_url, is_active, display_order, sponsor_name, match_id, tournament_id } = req.body;
   if (is_active === true) {
     const { data: existing, error: readErr } = await supabase.from('advertisements').select('payment_status').eq('id', req.params.id).eq('created_by', (req as any).user.id).maybeSingle();
@@ -223,54 +203,20 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (match_id !== undefined) updates.match_id = match_id || null;
   if (tournament_id !== undefined) updates.tournament_id = tournament_id || null;
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
-  const { data, error } = await supabase.from('advertisements').update(updates).eq('id', req.params.id).eq('created_by', (req as any).user.id).select().maybeSingle();
+  const { data, error } = await supabase.from('advertisements').update(updates).eq('id', req.params.id).eq('created_by', (req as any).user.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
-  if (!data) return res.status(404).json({ error: 'Ad not found' });
   invalidateAdsCache();
   res.json(normalizeAd(data));
 });
 
 router.delete('/:id', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
-  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid ad ID' });
-  const { data } = await supabase.from('advertisements').select('cloudinary_public_id').eq('id', req.params.id).eq('created_by', (req as any).user.id).maybeSingle();
+  const { data } = await supabase.from('advertisements').select('cloudinary_public_id').eq('id', req.params.id).eq('created_by', (req as any).user.id).single();
   if (data?.cloudinary_public_id) await cloudinary.uploader.destroy(data.cloudinary_public_id).catch(() => {});
   const { error } = await supabase.from('advertisements').delete().eq('id', req.params.id).eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
   invalidateAdsCache();
   res.json({ success: true });
-});
-
-router.post('/:id/impression', adBeaconLimiter, async (req, res) => {
-  const adId = req.params.id;
-  if (!isUuid(adId)) return res.status(400).json({ error: 'Invalid ad ID' });
-  const matchId = typeof req.body?.match_id === 'string' && isUuid(req.body.match_id) ? req.body.match_id : null;
-  recordAdImpression(adId, matchId);
-  void (async () => {
-    try {
-      const { data } = await supabase.from('advertisements').select('impressions').eq('id', adId).maybeSingle();
-      if (data && typeof (data as any).impressions === 'number') {
-        await supabase.from('advertisements').update({ impressions: ((data as any).impressions || 0) + 1 }).eq('id', adId);
-      }
-    } catch {}
-  })();
-  res.json({ ok: true });
-});
-
-router.post('/:id/click', adBeaconLimiter, async (req, res) => {
-  const adId = req.params.id;
-  if (!isUuid(adId)) return res.status(400).json({ error: 'Invalid ad ID' });
-  const matchId = typeof req.body?.match_id === 'string' ? req.body.match_id : null;
-  recordAdClick(adId, matchId);
-  void (async () => {
-    try {
-      const { data } = await supabase.from('advertisements').select('taps').eq('id', adId).maybeSingle();
-      if (data && typeof (data as any).taps === 'number') {
-        await supabase.from('advertisements').update({ taps: ((data as any).taps || 0) + 1 }).eq('id', adId);
-      }
-    } catch {}
-  })();
-  res.json({ ok: true });
 });
 
 export default router;

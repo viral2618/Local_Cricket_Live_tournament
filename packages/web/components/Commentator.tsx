@@ -12,15 +12,9 @@ interface Props {
 }
 
 function detectReaction(text: string): Reaction {
-  if (/\bwicket|out\b|caught|bowled|lbw|stumped|review|appeal|रन आउट|विकेट|आउट|बोल्ड|ख़त्म/i.test(text)) {
-    return 'shock';
-  }
-  if (/\bsix|chhakka|maximum|over the ropes|massive|cleared|छक्का|बाउंड्री के पार|स्टैंड्स/i.test(text)) {
-    return 'big';
-  }
-  if (/\bfour|chauka|boundary|cracks|pierces|चौका/i.test(text)) {
-    return 'celebrate';
-  }
+  if (/\bwicket|out |caught|bowled|lbw|stumped|review|appeal/i.test(text)) return 'shock';
+  if (/\bsix|maximum|over the ropes|massive|cleared/i.test(text)) return 'big';
+  if (/\bfour|boundary|cracks|pierces/i.test(text)) return 'celebrate';
   return 'talk';
 }
 
@@ -50,7 +44,7 @@ export default function Commentator({ visible, text, speaking, charId = 'virat' 
   return (
     <div
       aria-hidden="true"
-      className={`fixed z-[45] bottom-[56px] left-2 sm:left-4 pointer-events-none select-none transition-all duration-200 max-w-[calc(100vw-1rem)] ${
+      className={`fixed z-[45] bottom-[56px] left-2 sm:left-4 pointer-events-none select-none transition-all duration-200 ${
         visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
       }`}
     >
@@ -76,6 +70,7 @@ export default function Commentator({ visible, text, speaking, charId = 'virat' 
             <span className="text-[10px] text-[var(--gc-text-3)] leading-none">· {c.role}</span>
           </div>
 
+          {/* 4-bar lightweight CSS equalizer */}
           <div className={`cmt-eq mt-1.5 ${speaking && visible ? 'is-on' : ''}`}>
             <i style={{ background: c.accent }} />
             <i style={{ background: c.accent }} />

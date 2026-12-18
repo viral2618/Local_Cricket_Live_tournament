@@ -6,9 +6,8 @@ dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 import http from 'http';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { generateExpressiveCommentary, type CommentaryMood } from './services/commentary';
-import { textToSpeech, TTS_VOICES, DEFAULT_VOICE, isHindiVoice, normalizeMood } from './services/tts';
-import { createRateLimiter } from './middleware/rateLimit';
+import { generateCommentary } from './services/commentary';
+import { textToSpeech, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -32,7 +31,6 @@ import moderationRoutes from './routes/moderation';
 import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
 import { supabase } from './services/supabase';
-import { getJwtSecret } from './services/jwtSecret';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
@@ -43,19 +41,6 @@ import {
   DEFAULT_YT_SYNC_DELAY_SEC,
 } from './services/streamEpoch';
 import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
-import {
-  addMatchViewer,
-  removeMatchViewer,
-  getMatchViewerCount,
-  getScorerLock,
-  setScorerLock,
-  releaseScorerLocksForSocket,
-  getMatchPoll,
-  voteMatchPoll,
-  resetMatchPoll,
-  extractYtVideoId,
-  isDuplicateNotification,
-} from './services/matchTelemetry';
 import { spawnSync } from 'child_process';
 
 initFirebase();
@@ -110,7 +95,7 @@ io.use((socket, next) => {
   const token = socket.handshake.auth?.token as string | undefined;
   if (token) {
     try {
-      const payload = jwt.verify(token, getJwtSecret(), {
+      const payload = jwt.verify(token, process.env.JWT_SECRET!, {
         algorithms: ['HS256'],
         issuer: 'cricket-live',
         audience: 'cricket-live-client',
@@ -179,124 +164,49 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-const ttsRateLimiter = createRateLimiter({
-  windowMs: 60_000,
-  max: 45,
-  keyPrefix: 'tts',
-  message: 'Too many commentary audio requests, please slow down.',
-});
-
-const SAMPLE_LINES: Record<CommentaryMood, { en: string; hi: string }> = {
-  six: {
-    en: 'MASSIVE SIX! Clean strike high over long-on — that has sailed straight into the crowd!',
-    hi: 'ग़ज़ब का छक्का! वाह क्या शॉट मारा है — गेंद सीधा दर्शकों के बीच स्टैंड्स में!',
-  },
-  wicket: {
-    en: 'BOWLED HIM! Timber disturbed and the whole stadium erupts — huge breakthrough!',
-    hi: 'ख़त्म! सीधा स्टंप्स बिखेर दिए — कमाल की गेंदबाज़ी, बड़ा विकेट मिल गया!',
-  },
-  four: {
-    en: 'CRACKING FOUR! Pierces the gap like a bullet — pure timing to the boundary!',
-    hi: 'कमाल का चौका! बेहतरीन टाइमिंग — गेंद सीधा बाउंड्री लाइन के पार!',
-  },
-  clutch: {
-    en: 'Final over tension! Every single run is gold here — bowler charges in!',
-    hi: 'साँसें थाम देने वाला पल! आख़िरी ओवर का रोमांच — हर गेंद पर मैच पलट सकता है!',
-  },
-  steady: {
-    en: 'Good disciplined bowling, rotated smartly into the gap for a quick single.',
-    hi: 'समझदारी भरा सिंगल! बढ़िया रनिंग बिटवीन द विकेट्स, स्ट्राइक रोटेट कर ली है।',
-  },
-};
-
-app.get('/api/commentary/voices', (_req, res) => {
-  res.json({
-    voices: TTS_VOICES,
-    defaultVoice: DEFAULT_VOICE,
-    moods: ['steady', 'four', 'six', 'wicket', 'clutch'],
-  });
-});
-
-// Expressive voice sample endpoint — lets spectators audition Hindi/English voices live
-app.get('/api/commentary/sample.mp3', ttsRateLimiter, async (req, res) => {
-  const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice]
-    ? req.query.voice
-    : 'hi-IN-MadhurNeural';
-  const mood = normalizeMood(req.query.mood || 'six');
-  const lang = req.query.lang === 'en' ? 'en' : (req.query.lang === 'hi' || isHindiVoice(requestedVoice) ? 'hi' : 'en');
-  const text = SAMPLE_LINES[mood][lang];
-
-  try {
-    const buf = await textToSpeech(text, requestedVoice, mood);
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Length', buf.length);
-    res.setHeader('Cache-Control', 'public, max-age=300');
-    return res.end(buf);
-  } catch {
-    return res.status(503).json({ error: 'Voice synthesis temporarily unavailable' });
-  }
-});
-
-// Commentary audio endpoint — serves latest MP3 for a match
-// Optional ?voice=&lang=&mood= lets viewers hear expressive Hindi or English voices on-demand
-app.get('/commentary/:matchId/audio.mp3', ttsRateLimiter, async (req, res) => {
+// Commentary audio endpoint â€” serves latest MP3 for a match
+// Optional ?voice= param lets users fetch audio in their preferred voice
+app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
-  if (!matchId || matchId.length > 80) return res.status(400).end();
-
   const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
   const serverVoice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
-  const activeVoice = requestedVoice ?? serverVoice;
-  const requestedLang = req.query.lang === 'hi' ? 'hi' : (req.query.lang === 'en' ? 'en' : null);
-  const effectiveLang = requestedLang ?? (isHindiVoice(activeVoice) ? 'hi' : 'en');
 
-  const bilingual = commentaryBilingualCache.get(matchId);
-  const cachedMood = bilingual?.mood ?? 'steady';
-  const activeMood = req.query.mood ? normalizeMood(req.query.mood) : cachedMood;
-
-  const targetText = bilingual
-    ? (effectiveLang === 'hi' ? bilingual.hi : bilingual.en)
-    : commentaryTextCache.get(matchId);
-
-  if (!requestedVoice && !requestedLang && !req.query.mood) {
-    const buf = commentaryAudioCache.get(matchId);
-    if (buf) {
+  // If user requests a different voice than server voice, generate on-the-fly
+  if (requestedVoice && requestedVoice !== serverVoice) {
+    const textCache = commentaryTextCache.get(matchId);
+    if (!textCache) return res.status(404).end();
+    try {
+      const buf = await textToSpeech(textCache, requestedVoice);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Content-Length', buf.length);
       res.setHeader('Cache-Control', 'no-store');
       return res.end(buf);
-    }
+    } catch { return res.status(500).end(); }
   }
 
-  if (!targetText) return res.status(404).end();
-  try {
-    const buf = await textToSpeech(targetText, activeVoice, activeMood);
-    res.setHeader('Content-Type', 'audio/mpeg');
-    res.setHeader('Content-Length', buf.length);
-    res.setHeader('Cache-Control', 'no-store');
-    return res.end(buf);
-  } catch {
-    return res.status(503).end();
-  }
+  const buf = commentaryAudioCache.get(matchId);
+  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} bufSize=${buf?.length ?? 'NOT FOUND'}`);
+  if (!buf) return res.status(404).end();
+  res.setHeader('Content-Type', 'audio/mpeg');
+  res.setHeader('Content-Length', buf.length);
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(buf);
 });
 
-// ── Full IPL-style + Event-Sourced score structure ──
+// â”€â”€ Full IPL-style score structure â”€â”€
 export interface MatchScore {
   battingTeam: string;
   bowlingTeam: string;
-  battingSide?: 'home' | 'away';
   runs: number;
   wickets: number;
   overs: number;
-  legalBalls?: number;
   totalOvers: number;
-  maxWickets?: number;
-  lastManBats?: boolean;
   matchType: string;
   inning: number;
   target: number | null;
   // Batsmen
-  batter1Name: string; batter1Runs: number; batter1Balls: number; batter1Fours: number; batter1Sixes: number; batter1Retired?: boolean;
-  batter2Name: string; batter2Runs: number; batter2Balls: number; batter2Fours: number; batter2Sixes: number; batter2Retired?: boolean;
+  batter1Name: string; batter1Runs: number; batter1Balls: number; batter1Fours: number; batter1Sixes: number;
+  batter2Name: string; batter2Runs: number; batter2Balls: number; batter2Fours: number; batter2Sixes: number;
   // Bowler
   bowlerName: string; bowlerOvers: number; bowlerRuns: number; bowlerWickets: number;
   // Ball by ball
@@ -307,34 +217,15 @@ export interface MatchScore {
   partnership: number;
   partnershipBalls: number;
   last5OversRuns: number;
-  // Extra info & event-sourced state
+  // Extra info
   lastWicket: string;
   tossInfo: string;
-  isFreeHit?: boolean;
-  pendingBatterSlot?: 1 | 2 | null;
-  awaitingNewBowler?: boolean;
-  inningsComplete?: boolean;
-  matchComplete?: boolean;
-  resultText?: string;
-  innings1Score?: number | null;
-  innings1Wickets?: number | null;
-  innings1Overs?: number | null;
-  innings1LegalBalls?: number | null;
-  innings1Team?: string | null;
-  battingCard?: any[];
-  bowlingCard?: any[];
-  innings1BattingCard?: any[];
-  innings1BowlingCard?: any[];
-  ballEvents?: any[];
-  lastBallText?: string;
-  lastEventType?: string;
-  lastEventBy?: string;
   seq: number;
 }
 
 const defaultScore = (): MatchScore => ({
-  battingTeam: '', bowlingTeam: '', battingSide: 'home',
-  runs: 0, wickets: 0, overs: 0, legalBalls: 0, totalOvers: 20,
+  battingTeam: '', bowlingTeam: '',
+  runs: 0, wickets: 0, overs: 0, totalOvers: 20,
   matchType: 'T20', inning: 1, target: null,
   batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
   batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
@@ -344,103 +235,23 @@ const defaultScore = (): MatchScore => ({
   partnership: 0, partnershipBalls: 0,
   last5OversRuns: 0,
   lastWicket: '', tossInfo: '',
-  isFreeHit: false,
-  pendingBatterSlot: null,
-  awaitingNewBowler: false,
-  inningsComplete: false,
-  matchComplete: false,
-  resultText: '',
   seq: 0,
 });
-
-function oversToLegalBallsServer(overs: number): number {
-  if (!Number.isFinite(overs) || overs <= 0) return 0;
-  const completed = Math.floor(overs + 1e-9);
-  const partial = Math.round((overs - completed) * 10);
-  return completed * 6 + Math.min(5, Math.max(0, partial));
-}
-
-function legalBallsToOversServer(balls: number): number {
-  const safe = Math.max(0, Math.floor(balls));
-  return Math.floor(safe / 6) + (safe % 6) / 10;
-}
 
 const matchScores = new Map<string, MatchScore>();
 // Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
-// Commentary state — per match (bounded caches prevent long-running memory bloat)
+// Commentary state â€” per match
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
 const commentaryVoice = new Map<string, string>(); // per-match selected voice
 
+// Commentary audio cache â€” store latest audio buffer per match, served via HTTP
 const commentaryAudioCache = new Map<string, Buffer>();
+// Commentary text cache â€” store latest commentary text per match for user voice re-render
 const commentaryTextCache = new Map<string, string>();
-const commentaryBilingualCache = new Map<string, { en: string; hi: string; mood: CommentaryMood }>();
-
-// Cached ball_history + single-flight per match so 5L concurrent viewers joining don't stampede DB
-const ballHistoryCache = new Map<string, { rows: any[]; ts: number }>();
-const inflightBallHistory = new Map<string, Promise<any[]>>();
-const BALL_HISTORY_TTL_MS = 4000;
-
-function invalidateBallHistoryCache(matchId: string) {
-  ballHistoryCache.delete(matchId);
-}
-
-async function getCachedBallHistory(matchId: string): Promise<any[]> {
-  const hit = ballHistoryCache.get(matchId);
-  if (hit && Date.now() - hit.ts < BALL_HISTORY_TTL_MS) return hit.rows;
-  let pending = inflightBallHistory.get(matchId);
-  if (!pending) {
-    pending = (async () => {
-      const { data } = await supabase
-        .from('ball_history')
-        .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
-        .eq('match_id', matchId)
-        .order('created_at', { ascending: true });
-      const mapped = (data || []).map((r: any) => ({
-        inning: r.inning,
-        overLabel: r.over_label,
-        ball: r.ball,
-        bowler: r.bowler_name,
-        batter1: r.batter1_name,
-        batter1Runs: r.batter1_runs,
-        batter2: r.batter2_name,
-        batter2Runs: r.batter2_runs,
-      }));
-      setBoundedMap(ballHistoryCache, matchId, { rows: mapped, ts: Date.now() }, 150);
-      return mapped;
-    })().finally(() => {
-      inflightBallHistory.delete(matchId);
-    });
-    inflightBallHistory.set(matchId, pending);
-  }
-  return pending;
-}
-
-// Coalesced viewer-count broadcast flush: turns O(N^2) viewer join/leave storms into O(1) every 2s
-const dirtyViewerMatches = new Set<string>();
-function scheduleViewerBroadcast(matchId: string) {
-  if (matchId) dirtyViewerMatches.add(matchId);
-}
-setInterval(() => {
-  if (dirtyViewerMatches.size === 0) return;
-  for (const matchId of dirtyViewerMatches) {
-    io.to(`match:${matchId}`).emit('viewers', getMatchViewerCount(matchId));
-  }
-  dirtyViewerMatches.clear();
-}, 2000).unref();
-
-function setBoundedMap<K, V>(map: Map<K, V>, key: K, val: V, max = 150) {
-  if (map.has(key)) map.delete(key);
-  map.set(key, val);
-  while (map.size > max) {
-    const oldest = map.keys().next().value;
-    if (oldest === undefined) break;
-    map.delete(oldest);
-  }
-}
 
 async function loadChatHistory(matchId: string) {
   if (chatHistory.has(matchId)) return;
@@ -499,17 +310,20 @@ function getChatHistory(matchId: string) {
   return chatHistory.get(matchId)!;
 }
 
-// Per-match viewer tracking delegated to matchTelemetry (shared with /api/admin/reports)
+// Per-match actual viewer tracking (socket.id set)
+const matchViewers = new Map<string, Set<string>>();
+
 function getViewerCount(matchId: string) {
-  return getMatchViewerCount(matchId);
+  return matchViewers.get(matchId)?.size ?? 0;
 }
 
 function addViewer(matchId: string, socketId: string) {
-  addMatchViewer(matchId, socketId);
+  if (!matchViewers.has(matchId)) matchViewers.set(matchId, new Set());
+  matchViewers.get(matchId)!.add(socketId);
 }
 
 function removeViewer(matchId: string, socketId: string) {
-  removeMatchViewer(matchId, socketId);
+  matchViewers.get(matchId)?.delete(socketId);
 }
 
 // â”€â”€ WebRTC gully mode (P2P mesh, server is signaling-only) â”€â”€
@@ -698,84 +512,11 @@ io.on('connection', (socket) => {
     socket.emit('scores:batch', batch);
   });
 
-  const emitLockStatus = (matchId: string, targetSocket?: typeof socket) => {
-    const lock = getScorerLock(matchId);
-    const active = lock && io.sockets.sockets.has(lock.socketId) ? lock : null;
-    const payload = active
-      ? {
-          matchId,
-          locked: true,
-          holderSocketId: active.socketId,
-          holderEmail: active.email,
-          holderName: active.name,
-          claimedAt: active.claimedAt,
-        }
-      : {
-          matchId,
-          locked: false,
-          holderSocketId: null,
-          holderEmail: '',
-          holderName: '',
-          claimedAt: null,
-        };
-    if (targetSocket) targetSocket.emit('scorer:lock:status', payload);
-    else io.to(`match:${matchId}`).emit('scorer:lock:status', payload);
-  };
-
-  socket.on('scorer:claim', async ({ matchId }: { matchId: string }) => {
-    if (!matchId || !(await canScoreMatch(matchId))) return;
-    const existing = getScorerLock(matchId);
-    const alive = existing && io.sockets.sockets.has(existing.socketId);
-    if (!alive || existing.socketId === socket.id) {
-      setScorerLock(matchId, {
-        socketId: socket.id,
-        userId: socket.data.user?.id || socket.id,
-        email: socket.data.user?.email || 'Organiser',
-        name: socket.data.user?.email?.split('@')[0] || 'Organiser',
-        claimedAt: Date.now(),
-      });
-      emitLockStatus(matchId);
-    } else {
-      emitLockStatus(matchId, socket);
-    }
-  });
-
-  socket.on('scorer:takeover', async ({ matchId }: { matchId: string }) => {
-    if (!matchId || !(await canScoreMatch(matchId))) return;
-    setScorerLock(matchId, {
-      socketId: socket.id,
-      userId: socket.data.user?.id || socket.id,
-      email: socket.data.user?.email || 'Organiser',
-      name: socket.data.user?.email?.split('@')[0] || 'Organiser',
-      claimedAt: Date.now(),
-    });
-    emitLockStatus(matchId);
-  });
-
-  socket.on('poll:vote', ({ matchId, side, voterId }: { matchId: string; side: 'home' | 'away'; voterId?: string }) => {
-    if (!matchId || (side !== 'home' && side !== 'away')) return;
-    const key = String(voterId || socket.data.user?.id || socket.id).slice(0, 80);
-    const state = voteMatchPoll(matchId, key, side);
-    io.to(`match:${matchId}`).emit('poll:state', { matchId, ...state });
-  });
-
-  let lastReactionTime = 0;
-  socket.on('match:reaction', ({ matchId, emoji }: { matchId: string; emoji: string }) => {
-    if (!matchId || typeof emoji !== 'string') return;
-    const now = Date.now();
-    if (now - lastReactionTime < 600) return;
-    lastReactionTime = now;
-    const allowedEmoji = ['🔥', '🏏', '👏', '😮', '💥', '🎉'];
-    if (!allowedEmoji.includes(emoji)) return;
-    io.to(`match:${matchId}`).emit('match:reaction', { matchId, emoji, id: uuidv4() });
-  });
-
   socket.on('join:match', async (matchId: string) => {
     socket.join(`match:${matchId}`);
-    // Send stream epoch & YT timeline if active stream exists
+    // YT-sync mode: send timeline + epoch + delaySec so client renders score at the video's playhead.
     try {
       const sUrl = await getActiveStreamUrl(matchId);
-      const ytVideoId = extractYtVideoId(sUrl);
       if (sUrl && isYouTubeUrl(sUrl)) {
         const delaySec = await getStreamSyncDelay(sUrl);
         let ep = await getStreamEpoch(sUrl);
@@ -786,50 +527,51 @@ io.on('connection', (socket) => {
         const tl = matchScoreTimeline.get(matchId) || [];
         socket.emit('score:sync-mode', { matchId, mode: 'yt' });
         socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null, delaySec });
-        socket.emit('stream:epoch', {
-          epochMs: ep,
-          url: sUrl,
-          ytVideoId,
-          delaySec,
-          epochSeconds: ep ? Math.floor((Date.now() - ep) / 1000) : 0,
-        });
       }
     } catch {}
-    // Always send authoritative current score, poll state, and scorer lock status (essential on reconnect)
+    // Always send current score (watch page in sync-mode buffers it; others show it live)
     socket.emit('score', getScore(matchId));
-    socket.emit('poll:state', { matchId, ...getMatchPoll(matchId) });
-    emitLockStatus(matchId, socket);
     // Only send chat history once per socket per match - prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
       await loadChatHistory(matchId);
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
     }
-    // Send cached/coalesced ball history so late joiners see complete history without DB stampedes
-    try {
-      const historyRows = await getCachedBallHistory(matchId);
-      socket.emit('score:history', historyRows);
-    } catch { /* ignore transient history fetch failure */ }
+    // Send full ball history from DB so late joiners see complete history
+    const { data: ballRows } = await supabase
+      .from('ball_history')
+      .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
+      .eq('match_id', matchId)
+      .order('created_at', { ascending: true });
+    if (ballRows && ballRows.length > 0) {
+      socket.emit('score:history', ballRows.map((r: any) => ({
+        inning: r.inning,
+        overLabel: r.over_label,
+        ball: r.ball,
+        bowler: r.bowler_name,
+        batter1: r.batter1_name,
+        batter1Runs: r.batter1_runs,
+        batter2: r.batter2_name,
+        batter2Runs: r.batter2_runs,
+      })));
+    }
   });
 
-  // Separate viewer tracking — batchedfan-out avoids O(N^2) broadcast storms under high viewer load
+  // Separate viewer tracking â€” sirf watch page se call hoga
   socket.on('viewer:join', (matchId: string) => {
-    if (!matchId || typeof matchId !== 'string') return;
     if (currentMatchId && currentMatchId !== matchId) {
       removeViewer(currentMatchId, socket.id);
-      scheduleViewerBroadcast(currentMatchId);
+      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
     }
     currentMatchId = matchId;
-    const count = addViewer(matchId, socket.id);
-    socket.emit('viewers', count);
-    scheduleViewerBroadcast(matchId);
+    addViewer(matchId, socket.id);
+    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
   });
 
   socket.on('viewer:leave', (matchId: string) => {
-    if (!matchId || typeof matchId !== 'string') return;
     removeViewer(matchId, socket.id);
-    if (currentMatchId === matchId) currentMatchId = null;
-    scheduleViewerBroadcast(matchId);
+    currentMatchId = null;
+    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
   });
 
   // Rate limiting â€” max 1 message per second per socket
@@ -856,9 +598,11 @@ io.on('connection', (socket) => {
     }).then(({ error }) => { if (error) console.error('chat:send persist error:', error.message); });
   });
 
-  // Admin or assigned scorer — full score update (event-sourced compatible, monotonic seq, no 120ms drop)
-  socket.on('score:update', async ({ matchId, score, isUndo }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string }; isUndo?: boolean }) => {
+  // Admin or assigned scorer â€” full score update
+  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string } }) => {
     const nowScoreTs = Date.now();
+    if (nowScoreTs - lastScoreTime < 120) return;
+    lastScoreTime = nowScoreTs;
     const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
     if (clientEventId) {
       const seenKey = matchId + ':' + clientEventId;
@@ -870,52 +614,22 @@ io.on('connection', (socket) => {
       }
     }
     if (!(await canScoreMatch(matchId))) {
-      console.warn('score:update rejected — not authorised:', slog(socket.id), slog(matchId));
-      socket.emit('score:error', { matchId, code: 'forbidden', message: 'Not authorised to score this match' });
+      console.warn('score:update rejected �?" not authorised:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('score:update — invalid matchId:', matchId);
+      console.error('score:update �?" invalid matchId:', matchId);
       return;
     }
     if (!score || typeof score !== 'object' || Array.isArray(score)) return;
-
-    // Single Active Scorer Lock guard — prevents two devices from overwriting each other
-    const activeLock = getScorerLock(matchId);
-    if (activeLock && activeLock.socketId !== socket.id && io.sockets.sockets.has(activeLock.socketId)) {
-      socket.emit('score:error', {
-        matchId,
-        code: 'locked_by_other',
-        message: `${activeLock.email || 'Another scorer'} is currently scoring this match. Click Take Over to claim control.`,
-        holderEmail: activeLock.email,
-        holderName: activeLock.name,
-      });
-      emitLockStatus(matchId, socket);
-      return;
-    }
-    if (!activeLock || !io.sockets.sockets.has(activeLock.socketId)) {
-      setScorerLock(matchId, {
-        socketId: socket.id,
-        userId: socket.data.user?.id || socket.id,
-        email: socket.data.user?.email || 'Organiser',
-        name: socket.data.user?.email?.split('@')[0] || 'Organiser',
-        claimedAt: nowScoreTs,
-      });
-      emitLockStatus(matchId);
-    }
-
     const current = getScore(matchId);
     const allowed: (keyof MatchScore)[] = [
-      'battingTeam','bowlingTeam','battingSide','runs','wickets','overs','legalBalls','totalOvers','maxWickets','lastManBats','matchType','inning','target',
-      'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes','batter1Retired',
-      'batter2Name','batter2Runs','batter2Balls','batter2Fours','batter2Sixes','batter2Retired',
+      'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
+      'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes',
+      'batter2Name','batter2Runs','batter2Balls','batter2Fours','batter2Sixes',
       'bowlerName','bowlerOvers','bowlerRuns','bowlerWickets',
-      'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo',
-      'isFreeHit','pendingBatterSlot','awaitingNewBowler','inningsComplete','matchComplete','resultText',
-      'innings1Score','innings1Wickets','innings1Overs','innings1LegalBalls','innings1Team',
-      'battingCard','bowlingCard','innings1BattingCard','innings1BowlingCard','ballEvents',
-      'lastBallText','lastEventType','lastEventBy'
+      'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo'
     ];
     const incoming: Partial<MatchScore> = {};
     for (const k of allowed) {
@@ -930,18 +644,16 @@ io.on('connection', (socket) => {
     const updated: MatchScore = { ...current, ...incoming };
     updated.battingTeam = str(updated.battingTeam, current.battingTeam, 60);
     updated.bowlingTeam = str(updated.bowlingTeam, current.bowlingTeam, 60);
-    updated.battingSide = updated.battingSide === 'away' ? 'away' : 'home';
     updated.matchType = str(updated.matchType, current.matchType, 30);
     updated.batter1Name = str(updated.batter1Name, current.batter1Name, 60);
     updated.batter2Name = str(updated.batter2Name, current.batter2Name, 60);
     updated.bowlerName = str(updated.bowlerName, current.bowlerName, 60);
-    updated.lastWicket = str(updated.lastWicket, current.lastWicket, 140);
+    updated.lastWicket = str(updated.lastWicket, current.lastWicket, 120);
     updated.tossInfo = str(updated.tossInfo, current.tossInfo, 160);
-    updated.resultText = str(updated.resultText || '', current.resultText || '', 180);
-    updated.lastBallText = str(updated.lastBallText || '', current.lastBallText || '', 220);
-    updated.runs = Math.floor(num(updated.runs, current.runs, 0, 9999));
-    updated.wickets = Math.floor(num(updated.wickets, current.wickets, 0, 15));
-    updated.totalOvers = Math.floor(num(updated.totalOvers, current.totalOvers, 1, 99));
+    updated.runs = num(updated.runs, current.runs, 0, 9999);
+    updated.wickets = Math.floor(num(updated.wickets, current.wickets, 0, 10));
+    updated.totalOvers = num(updated.totalOvers, current.totalOvers, 1, 99);
+    updated.overs = num(updated.overs, current.overs, 0, 99);
     updated.inning = (updated.inning === 2 ? 2 : 1);
     updated.target = updated.target == null ? null : Math.floor(num(updated.target, current.target ?? 0, 1, 99999));
     updated.batter1Runs = Math.floor(num(updated.batter1Runs, current.batter1Runs, 0, 9999));
@@ -954,49 +666,29 @@ io.on('connection', (socket) => {
     updated.batter2Sixes = Math.floor(num(updated.batter2Sixes, current.batter2Sixes, 0, 999));
     updated.bowlerOvers = num(updated.bowlerOvers, current.bowlerOvers, 0, 99);
     updated.bowlerRuns = Math.floor(num(updated.bowlerRuns, current.bowlerRuns, 0, 9999));
-    updated.bowlerWickets = Math.floor(num(updated.bowlerWickets, current.bowlerWickets, 0, 15));
+    updated.bowlerWickets = Math.floor(num(updated.bowlerWickets, current.bowlerWickets, 0, 10));
     updated.partnership = Math.floor(num(updated.partnership, current.partnership, 0, 9999));
     updated.partnershipBalls = Math.floor(num(updated.partnershipBalls, current.partnershipBalls, 0, 9999));
     updated.last5OversRuns = Math.floor(num(updated.last5OversRuns, current.last5OversRuns, 0, 9999));
-
-    // Authoritative integer legalBalls → exact display overs, CRR, and RRR
-    if (typeof incoming.legalBalls === 'number' && Number.isFinite(incoming.legalBalls)) {
-      updated.legalBalls = Math.max(0, Math.floor(incoming.legalBalls));
-      updated.overs = legalBallsToOversServer(updated.legalBalls);
-    } else if (incoming.overs !== undefined) {
-      updated.overs = num(incoming.overs, current.overs, 0, 99);
-      updated.legalBalls = oversToLegalBallsServer(updated.overs);
-    } else {
-      updated.legalBalls = current.legalBalls ?? oversToLegalBallsServer(current.overs);
-      updated.overs = legalBallsToOversServer(updated.legalBalls);
+    updated.crr = num(updated.crr, current.crr, 0, 999);
+    updated.rrr = num(updated.rrr, current.rrr, 0, 999);
+    if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-20).map((b: any) => String(b).slice(0, 8));
+    else updated.lastBalls = current.lastBalls;
+    // Increment seq if lastBalls changed â€” triggers overlay on clients
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
+      updated.seq = (current.seq ?? 0) + 1;
     }
-
-    if (Array.isArray(updated.lastBalls)) {
-      updated.lastBalls = updated.lastBalls.slice(-24).map((b: any) => String(b).slice(0, 12));
-    } else {
-      updated.lastBalls = current.lastBalls;
+    // Auto calculate CRR
+    if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
+    // Auto calculate RRR
+    if (updated.target && updated.overs < updated.totalOvers) {
+      const ballsLeft = (updated.totalOvers - updated.overs) * 6;
+      const runsNeeded = updated.target - updated.runs;
+      updated.rrr = ballsLeft > 0 ? parseFloat(((runsNeeded / ballsLeft) * 6).toFixed(2)) : 0;
     }
-    if (Array.isArray(updated.ballEvents) && updated.ballEvents.length > 600) {
-      updated.ballEvents = updated.ballEvents.slice(-600);
-    }
-
-    // Server-authoritative monotonic seq — increments on EVERY accepted update
-    updated.seq = (current.seq ?? 0) + 1;
-
-    // Exact CRR & RRR from integer legalBalls (never divide by decimal cricket overs like 1.3!)
-    const totalBalls = updated.legalBalls || 0;
-    updated.crr = totalBalls > 0 ? parseFloat(((updated.runs * 6) / totalBalls).toFixed(2)) : 0;
-    if (updated.target && updated.target > 0) {
-      const ballsLeft = Math.max(0, updated.totalOvers * 6 - totalBalls);
-      const runsNeeded = Math.max(0, updated.target - updated.runs);
-      updated.rrr = runsNeeded === 0 ? 0 : ballsLeft > 0 ? parseFloat(((runsNeeded * 6) / ballsLeft).toFixed(2)) : 0;
-    } else {
-      updated.rrr = 0;
-    }
-
     matchScores.set(matchId, updated);
-
-    // Tag timeline event for optional YT Video Sync mode
+    // Auto YT sync: tag score with YT stream second so viewers see it at the
+    // same moment as the video (handles YouTube's live broadcast latency).
     let scoreEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let baselineEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let isYtMatch = false;
@@ -1009,10 +701,12 @@ io.on('connection', (socket) => {
         if (!epoch) {
           epoch = Date.now() - delaySec * 1000;
           await setStreamEpoch(streamUrl, epoch, { manual: false });
+          console.log('[ScoreSync] auto-set epoch for', slog(matchId));
         }
         const ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
         const arr = matchScoreTimeline.get(matchId) || [];
         if (arr.length === 0) {
+          // Record pre-ball snapshot 1s earlier so viewers waiting for ytSeconds never see a spoiler or blank gap.
           baselineEvent = { ytSeconds: Math.max(0, ytSeconds - 1), scoredAt: Date.now() - 1000, score: { ...current } };
           arr.push(baselineEvent);
         }
@@ -1024,63 +718,17 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
-
-    // Broadcast live score IMMEDIATELY to all spectators & match list subscribers
+    // Always emit live score (scorer panel + non-YT clients rely on it) and notify list subscribers.
     io.to(`match:${matchId}`).emit('score', updated);
     io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
     if (isYtMatch) io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
     if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
     if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
-
-    // Persist full live score so server restarts & reconnects recover exact state
+    // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
 
-    // Handle UNDO cleanly: remove latest ball_history row & re-broadcast score:history
-    if (isUndo) {
-      void (async () => {
-        try {
-          const { data: latestRow } = await supabase
-            .from('ball_history')
-            .select('id')
-            .eq('match_id', matchId)
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (latestRow?.id) {
-            await supabase.from('ball_history').delete().eq('id', latestRow.id);
-          }
-          const { data: refreshed } = await supabase
-            .from('ball_history')
-            .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
-            .eq('match_id', matchId)
-            .order('created_at', { ascending: true });
-          io.to(`match:${matchId}`).emit('score:history', (refreshed || []).map((r: any) => ({
-            inning: r.inning,
-            overLabel: r.over_label,
-            ball: r.ball,
-            bowler: r.bowler_name,
-            batter1: r.batter1_name,
-            batter1Runs: r.batter1_runs,
-            batter2: r.batter2_name,
-            batter2Runs: r.batter2_runs,
-          })));
-        } catch (err: any) {
-          console.error('[Undo] ball_history rollback error:', err?.message || err);
-        }
-      })();
-      return;
-    }
-
-    // Detect if a new ball was delivered (checks ballEvents length OR lastBalls change)
-    const prevEventsLen = Array.isArray(current.ballEvents) ? current.ballEvents.length : 0;
-    const nextEventsLen = Array.isArray(updated.ballEvents) ? updated.ballEvents.length : 0;
-    const lastBallsChanged =
-      score.lastBalls !== undefined &&
-      JSON.stringify(updated.lastBalls) !== JSON.stringify(current.lastBalls);
-    const isNewBallDelivery = (nextEventsLen > prevEventsLen && updated.lastEventType === 'ball') ||
-      (lastBallsChanged && updated.lastBalls.length > 0 && (nextEventsLen === 0 || nextEventsLen >= prevEventsLen));
-
-    if (isNewBallDelivery) {
+    // Lifecycle: first scoring activity after create/end auto re-lives the match
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       const { data: matchRow } = await supabase
         .from('matches')
         .select('title, status')
@@ -1090,15 +738,16 @@ io.on('connection', (socket) => {
       if (matchRow && matchRow.status !== 'live') {
         await supabase.from('matches').update({ status: 'live' }).eq('id', matchId);
         invalidateMatchesCache();
-        if (!isDuplicateNotification(`match_started:${matchId}`, 120_000)) {
-          enqueueNotification({ type: 'match_started', matchId, matchTitle });
-        }
+        enqueueNotification({ type: 'match_started', matchId, matchTitle });
+        console.log(`[Lifecycle] match ${slog(matchId)} auto re-lived`);
       }
+    }
 
+    // Persist new ball to DB if lastBalls changed
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       const newBall = updated.lastBalls[updated.lastBalls.length - 1];
       if (newBall) {
-        const overLabel = Math.floor(Math.max(0, (updated.legalBalls || 1) - 1) / 6) + 1;
-        invalidateBallHistoryCache(matchId);
+        const overLabel = Math.floor(updated.overs) + 1;
         supabase.from('ball_history').insert({
           match_id: matchId,
           client_event_id: clientEventId || null,
@@ -1112,15 +761,16 @@ io.on('connection', (socket) => {
           batter2_runs: updated.batter2Runs || 0,
         }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
 
-        // AI Commentary on ball delivery (dual EN + expressive Hindi/Hinglish + SSML prosody)
+        // AI Commentary on score:update too â€” triggered when lastBalls changes
+        console.log(`[CMT] score:update ball=${slog(newBall)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
         if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
           commentaryBusy.set(matchId, true);
           const snap = { ...updated };
           const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
-          const lang = isHindiVoice(voice) ? 'hi' : 'en';
           setImmediate(async () => {
             try {
-              const result = await generateExpressiveCommentary({
+              console.log(`[CMT] generating text for ball=${slog(newBall)}...`);
+              const text = await generateCommentary({
                 ball: newBall,
                 batter: snap.batter1Name || 'Batter',
                 bowler: snap.bowlerName || 'Bowler',
@@ -1129,68 +779,69 @@ io.on('connection', (socket) => {
                 battingTeam: snap.battingTeam, bowlingTeam: snap.bowlingTeam,
                 inning: snap.inning, target: snap.target,
                 crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
-              }, { lang });
-              if (result.text) {
-                const audioBuffer = await textToSpeech(result.text, voice, result.mood);
-                setBoundedMap(commentaryTextCache, matchId, result.text, 150);
-                setBoundedMap(commentaryBilingualCache, matchId, {
-                  en: result.en,
-                  hi: result.hi,
-                  mood: result.mood,
-                }, 150);
-                setBoundedMap(commentaryAudioCache, matchId, audioBuffer, 80);
+              });
+              console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
+              if (text) {
+                const audioBuffer = await textToSpeech(text, voice);
+                console.log(`[CMT] audio size=${audioBuffer.length}`);
+                commentaryTextCache.set(matchId, text);
+                commentaryAudioCache.set(matchId, audioBuffer);
                 const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
-                io.to(`match:${matchId}`).emit('commentary:audio', {
-                  text: result.text,
-                  textEn: result.en,
-                  textHi: result.hi,
-                  mood: result.mood,
-                  lang: result.lang,
-                  audioUrl,
-                  matchId,
-                });
+                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
+                console.log(`[CMT] emitted commentary:audio`);
               }
             } catch (e: any) {
-              console.error('[CMT] error:', e?.message || e);
+              console.error('[CMT] error:', e.message);
             } finally {
               commentaryBusy.set(matchId, false);
             }
           });
         }
+      }
+    }
 
-        // Push notifications for wickets & boundaries
-        if (updated.wickets > (current.wickets ?? 0)) {
-          const lastBatter = updated.lastWicket || updated.batter1Name || updated.batter2Name || 'Batter';
-          const moment = detectSpecialMoment(updated, current, 'W');
-          if (moment) {
-            enqueueNotification({ type: 'special_moment', matchId, matchTitle, title: moment.title, body: moment.body });
-          } else {
-            enqueueNotification({ type: 'wicket', matchId, matchTitle, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
-          }
-        } else if (newBall === '6' || newBall === '4' || newBall === 'FH-6' || newBall === 'FH-4') {
-          const baseBall = newBall.endsWith('6') ? '6' : '4';
-          const batter = updated.batter1Name || updated.batter2Name || 'Batter';
-          const moment = detectSpecialMoment(updated, current, baseBall);
-          if (moment) {
-            enqueueNotification({ type: 'special_moment', matchId, matchTitle, title: moment.title, body: moment.body });
-          } else {
-            enqueueNotification({ type: baseBall === '6' ? 'six' : 'four', matchId, matchTitle, batter });
-          }
+    // Notify on wicket â€” only special wicket moments
+    if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
+      const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
+      const title = matchData.data?.title || 'Match';
+      const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
+      const moment = detectSpecialMoment(updated, current, 'W');
+      if (moment) {
+        enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
+      } else {
+        // Always notify on any wicket â€” it's a high-value event
+        enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
+      }
+    }
+
+    // Notify parity: six/four + special moments on boundaries â€” the real
+    // score:update path now matches what the dead score:ball path did
+    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
+      const newBall = updated.lastBalls[updated.lastBalls.length - 1];
+      if (newBall === '6' || newBall === '4') {
+        const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
+        const title = matchData.data?.title || 'Match';
+        const batter = updated.batter1Name || updated.batter2Name || 'Batter';
+        const moment = detectSpecialMoment(updated, current, newBall);
+        if (moment) {
+          enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
+        } else {
+          enqueueNotification({ type: newBall === '6' ? 'six' : 'four', matchId, matchTitle: title, batter });
         }
       }
     }
   });
 
-  // Admin — toggle AI commentary on/off for a match (role + ownership required)
+  // Admin â€” toggle AI commentary on/off for a match (role + ownership required)
   socket.on('commentary:toggle', async ({ matchId, enabled }: { matchId: string; enabled: boolean }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('commentary:toggle rejected — not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('commentary:toggle rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
-    commentaryEnabled.set(matchId, !!enabled);
-    const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
-    console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${!!enabled}`);
-    io.to(`match:${matchId}`).emit('commentary:state', { enabled: !!enabled, voice, voices: TTS_VOICES });
+    commentaryEnabled.set(matchId, enabled);
+    console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${enabled}`);
+    socket.emit('commentary:state', { enabled });
+    io.to(`match:${matchId}`).emit('commentary:state', { enabled });
   });
 
   socket.on('commentary:state:get', ({ matchId }: { matchId: string }) => {
@@ -1211,25 +862,34 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('commentary:state', { enabled: commentaryEnabled.get(matchId) ?? false, voice, voices: TTS_VOICES });
   });
 
-  // Admin or assigned scorer — add highlight (save to DB + broadcast)
+  // Admin â€” add highlight (save to DB + broadcast; role + ownership required)
+  const highlightAddTimes = new Map<string, number[]>();
   socket.on('highlight:add', async ({ matchId, highlight }: { matchId: string; highlight: Highlight }) => {
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('highlight:add rejected — not authorised:', slog(socket.id), slog(matchId));
+    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+      console.warn('highlight:add rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('highlight:add — invalid matchId:', matchId);
+      console.error('highlight:add â€” invalid matchId:', matchId);
       return;
     }
+    // Server-side absolute yt seconds from the persisted stream epoch.
+    // The admin's local clock is stale/unreliable (device drift, second tabs,
+    // refreshes) AND re-zeroing per match breaks a continuous feed â€” the epoch
+    // (marked once per stream URL) always wins when it exists.
     let ytSeconds = highlight.ytSeconds || 0;
     let ytVideoId = (highlight.ytVideoId || '').trim();
     const streamUrl = await getActiveStreamUrl(matchId);
     if (streamUrl) {
-      if (!ytVideoId) ytVideoId = extractYtVideoId(streamUrl);
+      if (!ytVideoId) {
+        const m = streamUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        if (m) ytVideoId = m[1];
+      }
       const epoch = await getStreamEpoch(streamUrl);
       if (epoch) ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
     }
+    // Save to Supabase
     const { data } = await supabase.from('highlights').insert({
       match_id: matchId,
       type: highlight.type,
@@ -1238,11 +898,12 @@ io.on('connection', (socket) => {
       yt_seconds: ytSeconds,
       batter: highlight.batter || '',
     }).select().single();
+    // Use DB id if available, else fallback to in-memory
     const saved: Highlight = data ? {
       id: data.id, type: data.type, label: data.label,
       ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
       batter: data.batter, created_at: data.created_at,
-    } : { ...highlight, ytVideoId, ytSeconds };
+    } : { ...highlight };
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId);
     list.push(saved);
@@ -1250,14 +911,17 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
 
-  // Admin or assigned scorer — edit a saved highlight
+  // Admin â€” edit a saved highlight (fix seconds / backfill videoId / relabel)
   socket.on('highlight:edit', async ({ matchId, id, patch }: { matchId: string; id: string; patch: { label?: string; yt_video_id?: string; yt_seconds?: number; batter?: string } }) => {
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('highlight:edit rejected — not authorised:', slog(socket.id), slog(matchId));
+    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+      console.warn('highlight:edit rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!matchId || !uuidRegex.test(matchId) || !id || !patch) return;
+    if (!matchId || !uuidRegex.test(matchId) || !id || !patch) {
+      console.error('highlight:edit â€” invalid payload');
+      return;
+    }
     const updates: Record<string, unknown> = {};
     if (patch.label !== undefined) updates.label = String(patch.label).slice(0, 120);
     if (patch.yt_video_id !== undefined) updates.yt_video_id = String(patch.yt_video_id).slice(0, 24);
@@ -1280,14 +944,17 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', list);
   });
 
-  // Admin or assigned scorer — delete a wrongly captured highlight
+  // Admin â€” delete a wrongly captured highlight
   socket.on('highlight:remove', async ({ matchId, id }: { matchId: string; id: string }) => {
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('highlight:remove rejected — not authorised:', slog(socket.id), slog(matchId));
+    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+      console.warn('highlight:remove rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!matchId || !uuidRegex.test(matchId) || !id) return;
+    if (!matchId || !uuidRegex.test(matchId) || !id) {
+      console.error('highlight:remove â€” invalid payload');
+      return;
+    }
     await supabase.from('highlights').delete().eq('id', id).eq('match_id', matchId);
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId).filter((h) => h.id !== id);
@@ -1296,6 +963,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
+    // Always fetch from DB â€” ensures fresh data after score:reset
     const { data } = await supabase
       .from('highlights')
       .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
@@ -1306,39 +974,43 @@ io.on('connection', (socket) => {
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
       batter: h.batter, created_at: h.created_at,
     }));
+    // Always sync in-memory with DB â€” prevents stale cache after reset
     matchHighlights.set(matchId, dbHighlights);
     socket.emit('highlight:list', dbHighlights);
   });
 
-  // Admin or assigned scorer — mark/sync stream epoch (supports forceReset for re-sync)
-  socket.on('stream:mark-start', async ({ matchId, forceReset }: { matchId: string; forceReset?: boolean }) => {
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('stream:mark-start rejected — not authorised:', slog(socket.id), slog(matchId));
-      socket.emit('stream:epoch', { epochMs: null, url: '', ytVideoId: '', error: 'not_authorised' });
+  // â”€â”€ Stream epoch â€” one continuous YT feed, many back-to-back matches â”€â”€
+  // Mark ONCE per stream URL (stored server-side in Redis, not the admin's
+  // tab): match 2 on the same feed must NOT re-zero, its highlights continue
+  // at absolute timestamps right after match 1 ended.
+
+  // Admin — mark the epoch. Idempotent per URL: if an epoch already runs for
+  // this feed it is returned unchanged (never re-zeroed).
+  socket.on('stream:mark-start', async ({ matchId }: { matchId: string }) => {
+    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+      console.warn('stream:mark-start rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
     if (!url) {
-      socket.emit('stream:epoch', { epochMs: null, url: '', ytVideoId: '', error: 'no_active_stream' });
+      socket.emit('stream:epoch', { epochMs: null, url: '', error: 'no_active_stream' });
       return;
     }
-    const ytVideoId = extractYtVideoId(url);
     const delaySec = await getStreamSyncDelay(url);
     const existing = await getStreamEpoch(url);
     const manual = await isManualStreamEpoch(url);
-    if (existing && manual && !forceReset) {
+    if (existing && manual) {
       socket.emit('stream:epoch', {
-        epochMs: existing, url, ytVideoId, alreadyRunning: true, delaySec,
+        epochMs: existing, url, alreadyRunning: true, delaySec,
         epochSeconds: Math.floor((Date.now() - existing) / 1000),
       });
       return;
     }
     const epoch = Date.now();
     await setStreamEpoch(url, epoch, { manual: true });
-    console.log(`[StreamEpoch] marked match=${slog(matchId)} epoch=${epoch} forceReset=${!!forceReset}`);
-    const payload = { epochMs: epoch, url, ytVideoId, epochSeconds: 0, delaySec };
-    socket.emit('stream:epoch', payload);
-    io.to(`match:${matchId}`).emit('stream:epoch', payload);
+    console.log(`[StreamEpoch] marked match=${slog(matchId)} epoch=${epoch}`);
+    socket.emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0, delaySec });
+    io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: epoch, url, epochSeconds: 0, delaySec });
   });
 
   // Admin or scorer — set YouTube live stream broadcast delay (0-60s)
@@ -1346,47 +1018,47 @@ io.on('connection', (socket) => {
     if (!(await canScoreMatch(matchId))) return;
     const url = await getActiveStreamUrl(matchId);
     if (!url) return;
-    const ytVideoId = extractYtVideoId(url);
     const prevDelay = await getStreamSyncDelay(url);
     const nextDelay = await setStreamSyncDelay(url, Number(delaySec));
     const epoch = await getStreamEpoch(url);
     const manual = await isManualStreamEpoch(url);
     let updatedEpoch = epoch;
     if (epoch && !manual && prevDelay !== nextDelay) {
+      // Shift auto-calibrated epoch by the delta in assumed broadcast latency
       updatedEpoch = epoch - (nextDelay - prevDelay) * 1000;
       await setStreamEpoch(url, updatedEpoch, { manual: false });
     }
     io.to(`match:${matchId}`).emit('stream:epoch', {
       epochMs: updatedEpoch,
       url,
-      ytVideoId,
       delaySec: nextDelay,
       epochSeconds: updatedEpoch ? Math.floor((Date.now() - updatedEpoch) / 1000) : 0,
     });
   });
 
-  // Admin or scorer — explicit re-mark (physical feed restart)
+  // Admin — explicit re-mark (physical feed restart: new recording, new VOD 0:00)
   socket.on('stream:epoch:clear', async ({ matchId }: { matchId: string }) => {
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('stream:epoch:clear rejected — not authorised:', slog(socket.id), slog(matchId));
+    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+      console.warn('stream:epoch:clear rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const url = await getActiveStreamUrl(matchId);
-    const ytVideoId = extractYtVideoId(url);
     await clearStreamEpoch(url);
-    const payload = { epochMs: null, url, ytVideoId, cleared: true };
-    socket.emit('stream:epoch', payload);
-    io.to(`match:${matchId}`).emit('stream:epoch', payload);
+    console.log(`[StreamEpoch] cleared match=${slog(matchId)}`);
+    socket.emit('stream:epoch', { epochMs: null, url, cleared: true });
+    io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: null, url, cleared: true });
   });
 
+  // Viewer reports real YouTube player time (seconds). Refine epoch automatically
+  // using implied = Date.now() - (ytSeconds + delaySec) * 1000 so scored balls wait
+  // for the delayed video playhead to catch up instead of spoiling ahead.
   const epochSamples = (global as any).__gcEpochSamples || ((global as any).__gcEpochSamples = new Map<string, number[]>());
   socket.on('stream:time:report', async ({ matchId, ytSeconds, url: clientUrl }: { matchId: string; ytSeconds: number; url?: string }) => {
     try {
       if (!matchId || typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0) return;
       const url = clientUrl || await getActiveStreamUrl(matchId);
       if (!url || !isYouTubeUrl(url)) return;
-      if (await isManualStreamEpoch(url)) return;
-      const ytVideoId = extractYtVideoId(url);
+      if (await isManualStreamEpoch(url)) return; // never clobber an explicit admin epoch
       const delaySec = await getStreamSyncDelay(url);
       const implied = Date.now() - Math.floor((ytSeconds + delaySec) * 1000);
       const arr = epochSamples.get(url) || [];
@@ -1400,7 +1072,7 @@ io.on('connection', (socket) => {
       if (!existing || Math.abs(existing - median) > 3000) {
         await setStreamEpoch(url, median, { manual: false });
         const epochSeconds = Math.floor((Date.now() - median) / 1000);
-        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, ytVideoId, epochSeconds, delaySec, auto: true });
+        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, epochSeconds, delaySec, auto: true });
       }
     } catch {}
   });
@@ -1408,14 +1080,13 @@ io.on('connection', (socket) => {
   socket.on('stream:epoch:get', async ({ matchId }: { matchId: string }) => {
     const url = await getActiveStreamUrl(matchId);
     if (!url) {
-      socket.emit('stream:epoch', { epochMs: null, url: '', ytVideoId: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC });
+      socket.emit('stream:epoch', { epochMs: null, url: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC });
       return;
     }
-    const ytVideoId = extractYtVideoId(url);
     const [epoch, delaySec] = await Promise.all([getStreamEpoch(url), getStreamSyncDelay(url)]);
     socket.emit('stream:epoch', epoch
-      ? { epochMs: epoch, url, ytVideoId, delaySec, epochSeconds: Math.floor((Date.now() - epoch) / 1000) }
-      : { epochMs: null, url, ytVideoId, delaySec });
+      ? { epochMs: epoch, url, delaySec, epochSeconds: Math.floor((Date.now() - epoch) / 1000) }
+      : { epochMs: null, url, delaySec });
   });
 
   // Admin â€” reset score for match (saves summary snapshot first; role +
@@ -1485,16 +1156,9 @@ io.on('connection', (socket) => {
       }
     }
     matchHighlights.set(matchId, []);
-    matchScoreTimeline.delete(matchId);
-    resetMatchPoll(matchId);
-    const freshScore = defaultScore();
-    matchScores.set(matchId, freshScore);
-    persistLiveScore(matchId, freshScore);
-    io.to(`match:${matchId}`).emit('score:reset', { matchId });
-    io.to(`match:${matchId}`).emit('score', freshScore);
-    io.to(`match:${matchId}`).emit('score:history', []);
-    io.to(`match:${matchId}`).emit('poll:state', { matchId, homeVotes: 0, awayVotes: 0, total: 0 });
-    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: freshScore });
+    matchScores.set(matchId, defaultScore());
+    io.to(`match:${matchId}`).emit('score', getScore(matchId));
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: getScore(matchId) });
     io.to(`match:${matchId}`).emit('highlight:list', []);
 
     // Lifecycle: end match → status completed + one match_ended notification,
@@ -1663,12 +1327,8 @@ io.on('connection', (socket) => {
     }
   });
 
-  let lastChallengeTime = 0;
   socket.on('challenge:send', async ({ username, teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
     if (!message?.trim()) return;
-    const now = Date.now();
-    if (now - lastChallengeTime < 1500) return;
-    lastChallengeTime = now;
     // Broadcast immediately (don't block on Supabase)
     const msg: ChallengeMsg = {
       id: uuidv4(),
@@ -1684,7 +1344,7 @@ io.on('connection', (socket) => {
     challengeHistory.push(msg);
     if (challengeHistory.length > 200) challengeHistory.shift();
     io.to('challenge:global').emit('challenge:message', msg);
-    // Persist in background — failure won't affect delivery
+    // Persist in background â€” failure won't affect delivery
     supabase.from('challenge_messages').insert({
       username: msg.username,
       team_name: msg.teamName,
@@ -1701,14 +1361,10 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     if (currentMatchId) {
       removeViewer(currentMatchId, socket.id);
-      scheduleViewerBroadcast(currentMatchId);
+      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
     }
-    // Release any active scorer locks held by this socket
-    const releasedMatches = releaseScorerLocksForSocket(socket.id);
-    for (const mid of releasedMatches) {
-      emitLockStatus(mid);
-    }
-    // WebRTC cleanup
+    // WebRTC cleanup â€” detour through every camera slot of this socket:
+    // publisher drop â†’ viewers must see offline state; viewer drop â†’ slot free
     for (const [pubKey, sid] of [...webrtcPublishers.entries()]) {
       if (sid !== socket.id) continue;
       const [mid, cam] = pubKey.split('|');
@@ -1750,11 +1406,9 @@ setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 // â”€â”€ Global error handler (P0) â€” must be last middleware, AFTER all routes â”€â”€
 // Any unhandled route error â†’ JSON response instead of raw HTML crash page
 app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} — ${err?.stack || err}`);
+  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} â€” ${err?.stack || err}`);
   if (res.headersSent) return res.end();
-  const status = Number(err?.status || err?.statusCode || 500);
-  const safeMsg = status >= 500 ? 'Internal server error' : (err?.message || 'Request failed');
-  res.status(status).json({ error: safeMsg });
+  res.status(err?.status || err?.statusCode || 500).json({ error: err?.message || 'Internal server error' });
 });
 
 // unhandledRejection â€” log instead of crash (live match ke beech process mat maro)

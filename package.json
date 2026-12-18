@@ -2,8 +2,7 @@
   "name": "cricket-streaming",
   "private": true,
   "workspaces": [
-    "packages/web",
-    "packages/api"
+    "packages/*"
   ],
   "scripts": {
     "dev": "tsx server.ts",
@@ -23,15 +22,16 @@
     "test:report": "playwright show-report",
     "test:scoring": "npx -y tsx tests/scoring.run.mjs",
     "test:full": "playwright test tests/full-system.spec.ts --project=full --reporter=list",
-    "test:showcase": "playwright test --config=playwright.showcase.config.ts tests/tournament-showcase.spec.ts --reporter=list",
-    "test:prelive": "powershell -ExecutionPolicy Bypass -File scripts/pre-live-test.ps1"
+    "test:prelive": "powershell -ExecutionPolicy Bypass -File scripts/pre-live-test.ps1",
+    "test:unit": "vitest run",
+    "test:visual": "playwright test --project=visual",
+    "test:visual:update": "playwright test --project=visual --update-snapshots",
+    "test:a11y": "playwright test --project=a11y",
+    "test:all": "npm run test:unit && npm run test:visual && npm run test:a11y"
   },
   "overrides": {
     "react": "19.1.0",
     "react-dom": "19.1.0"
-  },
-  "dependencies": {
-    "undici": "^7.8.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.59.1",

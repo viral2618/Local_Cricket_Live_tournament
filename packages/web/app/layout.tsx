@@ -10,63 +10,15 @@ import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans
 import Script from "next/script";
 import "./globals.css";
 
-import {
-  SITE_NAME,
-  DEFAULT_TITLE,
-  DEFAULT_DESCRIPTION,
-  getSiteUrl,
-  buildRootJsonLd,
-} from "../lib/seo";
-import { getCdnPreconnectOrigin } from "../lib/cdn";
-
-const BASE_URL = getSiteUrl();
-const CDN_ORIGIN = getCdnPreconnectOrigin();
-const rawGa = (process.env.NEXT_PUBLIC_GA_ID || '').trim();
-const rawAdsense = (process.env.NEXT_PUBLIC_ADSENSE_ID || '').trim();
-const GA_ID = /^G-X+$/i.test(rawGa) ? '' : rawGa;
-const ADSENSE_ID = /^ca-pub-x+$/i.test(rawAdsense) ? '' : rawAdsense;
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
+const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
-  applicationName: SITE_NAME,
-  title: {
-    default: DEFAULT_TITLE,
-    template: `%s | ${SITE_NAME}`,
-  },
-  description: DEFAULT_DESCRIPTION,
-  keywords: [
-    'gullycast',
-    'live cricket streaming',
-    'local cricket live',
-    'gully cricket broadcast',
-    'box cricket live score',
-    'ball by ball cricket scoring app',
-    'local cricket tournament streaming',
-    'cricket turf booking near me',
-    'free live cricket matches',
-    'cricket highlights reel',
-    'AI cricket commentary',
-  ],
-  authors: [{ name: SITE_NAME, url: BASE_URL }],
-  creator: SITE_NAME,
-  publisher: SITE_NAME,
-  category: 'sports',
-  formatDetection: {
-    email: false,
-    address: false,
-    telephone: false,
-  },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
-      index: true,
-      follow: true,
-      'max-video-preview': -1,
-      'max-image-preview': 'large',
-      'max-snippet': -1,
-    },
-  },
+  title: { default: 'Gullycast', template: '%s | Gullycast' },
+  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match', 'gullycast'],
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: '32x32', type: 'image/x-icon' },
@@ -77,23 +29,37 @@ export const metadata: Metadata = {
   },
   openGraph: {
     type: 'website',
-    locale: 'en_IN',
     url: BASE_URL,
-    siteName: SITE_NAME,
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
+    siteName: 'Gullycast',
+    title: 'Gullycast â€” Watch Cricket Live & Free',
+    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+    images: [{ url: '/logos/gullycast-wordmark-user-dark.svg', width: 512, height: 130, alt: 'Gullycast' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: DEFAULT_TITLE,
-    description: DEFAULT_DESCRIPTION,
+    title: 'Gullycast â€” Watch Cricket Live & Free',
+    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+    images: ['/logos/gullycast-wordmark-user-dark.svg'],
   },
-  alternates: {
-    canonical: BASE_URL,
+  alternates: { canonical: BASE_URL },
+  other: {
+    'Cache-Control': 'no-store, no-cache, must-revalidate',
+    'Pragma': 'no-cache',
   },
 };
 
-const jsonLd = buildRootJsonLd();
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'WebSite',
+  name: 'Gullycast',
+  url: BASE_URL,
+  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
+  potentialAction: {
+    '@type': 'SearchAction',
+    target: { '@type': 'EntryPoint', urlTemplate: `${BASE_URL}/?q={search_term_string}` },
+    'query-input': 'required name=search_term_string',
+  },
+};
 
 export const viewport: Viewport = {
   themeColor: '#04060b',
@@ -127,12 +93,6 @@ export default function RootLayout({
         {/* warm the TLS handshake for the map tiles while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
         <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
-        {CDN_ORIGIN && (
-          <>
-            <link rel="preconnect" href={CDN_ORIGIN} crossOrigin="" />
-            <link rel="dns-prefetch" href={CDN_ORIGIN} />
-          </>
-        )}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

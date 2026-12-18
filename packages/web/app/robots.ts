@@ -1,26 +1,16 @@
 import type { MetadataRoute } from 'next';
-import { getSiteUrl } from '@/lib/seo';
+
+const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
 
 export default function robots(): MetadataRoute.Robots {
-  const baseUrl = getSiteUrl();
   return {
     rules: [
       {
         userAgent: '*',
         allow: '/',
-        disallow: [
-          '/admin',
-          '/admin/',
-          '/auth/',
-          '/verify-email',
-          '/verify-email/',
-          '/profile',
-          '/assignments',
-          '/api/',
-        ],
+        disallow: ['/admin', '/admin/', '/auth/', '/verify-email/'],
       },
     ],
-    sitemap: `${baseUrl}/sitemap.xml`,
-    host: baseUrl,
+    sitemap: `${BASE_URL}/sitemap.xml`,
   };
 }

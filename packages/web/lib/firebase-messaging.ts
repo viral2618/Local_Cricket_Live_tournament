@@ -19,18 +19,9 @@ let messaging: Messaging | null = null;
 let supportedChecked = false;
 let isBrowserSupported = false;
 
-function hasFirebaseWebConfig(): boolean {
-  return Boolean(
-    firebaseConfig.apiKey &&
-    firebaseConfig.projectId &&
-    firebaseConfig.messagingSenderId &&
-    firebaseConfig.appId
-  );
-}
-
 export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === 'undefined') return null;
-  if (!hasFirebaseWebConfig()) return null;
+  if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY) return null;
   if (!supportedChecked) {
     supportedChecked = true;
     try {
@@ -43,7 +34,7 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (!messaging) {
     try {
       messaging = getMessaging(getFirebaseApp());
-    } catch {
+    } catch (e) {
       console.warn('[FCM] getMessaging not supported in this browser/environment');
       messaging = null;
     }
@@ -51,18 +42,10 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   return messaging;
 }
 
-// Register firebase-messaging-sw.js with config query params and wait until fully active
+// Register firebase-messaging-sw.js and wait until fully active via navigator.serviceWorker.ready
 async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
   try {
-    const params = new URLSearchParams();
-    if (firebaseConfig.apiKey) params.set('apiKey', firebaseConfig.apiKey);
-    if (firebaseConfig.authDomain) params.set('authDomain', firebaseConfig.authDomain);
-    if (firebaseConfig.projectId) params.set('projectId', firebaseConfig.projectId);
-    if (firebaseConfig.storageBucket) params.set('storageBucket', firebaseConfig.storageBucket);
-    if (firebaseConfig.messagingSenderId) params.set('messagingSenderId', firebaseConfig.messagingSenderId);
-    if (firebaseConfig.appId) params.set('appId', firebaseConfig.appId);
-    const swUrl = params.toString() ? `/firebase-messaging-sw.js?${params.toString()}` : '/firebase-messaging-sw.js';
-    await navigator.serviceWorker.register(swUrl, { scope: '/' });
+    await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
     // navigator.serviceWorker.ready resolves only when a SW is fully activated — no race condition
     const reg = await navigator.serviceWorker.ready;
     console.log('[FCM] SW ready and active');

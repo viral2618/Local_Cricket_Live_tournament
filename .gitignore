@@ -11,9 +11,13 @@ dist/
 # Secrets checklist — real API keys ke saath, KABHI commit na karo
 DEPLOY-ENV-CHECKLIST.md
 
-# Logs
+# Logs & test reports
 *.log
 test-results/
+playwright-report/
+blob-report/
+coverage/
+.vitest/
 
 # OS files
 .DS_Store

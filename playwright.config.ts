@@ -12,6 +12,13 @@ export default defineConfig({
   reporter: 'list',
   workers: 5,
 
+  expect: {
+    toHaveScreenshot: {
+      maxDiffPixelRatio: 0.02,
+      animations: 'disabled',
+    },
+  },
+
   use: {
     baseURL: 'http://localhost:3000',
     headless: true,
@@ -19,6 +26,25 @@ export default defineConfig({
   },
 
   projects: [
+    {
+      // Visual regression tests — Chromium only, desktop (1440px) & mobile (390px)
+      name: 'visual',
+      testMatch: ['**/tests/visual/**/*.spec.ts'],
+      use: {
+        browserName: 'chromium',
+        reducedMotion: 'reduce',
+      },
+      timeout: 60000,
+    },
+    {
+      // Accessibility tests via @axe-core/playwright — Chromium only
+      name: 'a11y',
+      testMatch: ['**/tests/a11y/**/*.spec.ts'],
+      use: {
+        browserName: 'chromium',
+      },
+      timeout: 60000,
+    },
     {
       // Auth + API tests �?" no browser, sirf HTTP requests
       name: 'api',
@@ -55,18 +81,10 @@ export default defineConfig({
     },
   ],
 
-  webServer: [
-    {
-      command: 'npm run dev --workspace=packages/api',
-      url: 'http://localhost:4000/health',
-      reuseExistingServer: true,
-      timeout: 60000,
-    },
-    {
-      command: 'npm run dev --workspace=packages/web',
-      url: 'http://localhost:3000',
-      reuseExistingServer: true,
-      timeout: 90000,
-    },
-  ],
+  webServer: {
+    command: 'npm run dev --workspace=packages/web',
+    url: 'http://localhost:3000',
+    reuseExistingServer: !process.env.CI,
+    timeout: 90000,
+  },
 });
