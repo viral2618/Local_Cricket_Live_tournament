@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useScoreSocket } from './useLiveScore';
 
 export interface ChatMessage {
@@ -8,6 +8,9 @@ export interface ChatMessage {
   message: string;
   created_at: string;
 }
+
+const MAX_CHAT_HISTORY = 80;
+const MAX_CHAT_BUFFER = 100;
 
 export function useChatMessages(matchId: string, onViewerCount?: (n: number) => void) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -24,9 +27,16 @@ export function useChatMessages(matchId: string, onViewerCount?: (n: number) => 
 
     socket.on('connect', onConnectChange);
     socket.on('disconnect', onConnectChange);
-    socket.on('chat:history', (msgs: ChatMessage[]) => setMessages(msgs));
+    socket.on('chat:history', (msgs: ChatMessage[]) => {
+      const list = Array.isArray(msgs) ? msgs : [];
+      setMessages(list.length > MAX_CHAT_HISTORY ? list.slice(-MAX_CHAT_HISTORY) : list);
+    });
     const onNewMsg = (msg: ChatMessage) =>
-      setMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        const next = [...prev, msg];
+        return next.length > MAX_CHAT_BUFFER ? next.slice(-MAX_CHAT_BUFFER) : next;
+      });
     socket.on('chat:message', onNewMsg);
     socket.on('viewers', (count: number) => onViewerCount?.(count));
 

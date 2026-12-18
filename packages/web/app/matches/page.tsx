@@ -233,7 +233,7 @@ export default function MatchesPage() {
                           <div
                             key={m.id}
                             className="opacity-0 animate-float-up"
-                            style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'forwards' }}
+                            style={{ animationDelay: `${Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                           >
                             <MatchCard
                               match={card(m)}
@@ -256,7 +256,7 @@ export default function MatchesPage() {
                           <div
                             key={m.id}
                             className="opacity-0 animate-float-up"
-                            style={{ animationDelay: `${i * 70}ms`, animationFillMode: 'forwards' }}
+                            style={{ animationDelay: `${Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                           >
                             <MatchCard
                               match={card(m)}
@@ -278,7 +278,7 @@ export default function MatchesPage() {
                           <div
                             key={m.id}
                             className="opacity-0 animate-float-up"
-                            style={{ animationDelay: `${i * 65}ms`, animationFillMode: 'forwards' }}
+                            style={{ animationDelay: `${Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                           >
                             <MatchCard match={card(m)} href={hrefFor(m)} action="Scorecard" />
                           </div>
@@ -295,7 +295,7 @@ export default function MatchesPage() {
                       <div
                         key={m.id}
                         className="opacity-0 animate-float-up"
-                        style={{ animationDelay: `${i * 65}ms`, animationFillMode: 'forwards' }}
+                        style={{ animationDelay: `${Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                       >
                         <MatchCard
                           match={card(m)}

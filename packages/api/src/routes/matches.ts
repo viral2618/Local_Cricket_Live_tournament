@@ -6,6 +6,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
 import { getMatchViewerCount } from '../services/matchTelemetry';
+import { isUuid } from '../utils/validation';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -35,6 +36,7 @@ async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
 const router = Router();
 
 let matchesListCache: { data: any[]; ts: number } | null = null;
+let inflightMatchesFetch: Promise<any[]> | null = null;
 const MATCHES_CACHE_TTL_MS = 4000;
 
 export function invalidateMatchesCache() {
@@ -54,9 +56,9 @@ function enrichMatchRow(m: any) {
 }
 
 async function canEditMatchSquad(matchId: string, user: any): Promise<boolean> {
-  if (!user) return false;
+  if (!user || !isUuid(matchId)) return false;
   if (user.role === 'admin') {
-    const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
+    const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).maybeSingle();
     if (data && data.created_by === user.id) return true;
   }
   const email = String(user.email || '').trim().toLowerCase();
@@ -71,19 +73,43 @@ async function canEditMatchSquad(matchId: string, user: any): Promise<boolean> {
   return Array.isArray(data) && data.length > 0;
 }
 
-// GET /api/matches — public, returns all matches
+// GET /api/matches — public, single-flight coalesced to absorb massive viewer spikes
 router.get('/', async (_req, res) => {
+  res.setHeader('Cache-Control', 'public, max-age=3, stale-while-revalidate=15');
   if (matchesListCache && Date.now() - matchesListCache.ts < MATCHES_CACHE_TTL_MS) {
     return res.json(matchesListCache.data.map((m) => ({ ...m, viewers: getMatchViewerCount(m.id) })));
   }
-  const { data, error } = await supabase
-    .from('matches')
-    .select('*')
-    .order('match_date', { ascending: false });
-  if (error) return res.status(500).json({ error: error.message });
-  const enriched = (data || []).map(enrichMatchRow);
-  matchesListCache = { data: enriched, ts: Date.now() };
-  res.json(enriched);
+
+  try {
+    if (!inflightMatchesFetch) {
+      inflightMatchesFetch = (async () => {
+        const result = await supabase
+          .from('matches')
+          .select('*')
+          .order('match_date', { ascending: false });
+        if ((result as any)._networkFallback) {
+          throw Object.assign(new Error('Database temporarily unavailable'), { statusCode: 503 });
+        }
+        const { data, error } = result;
+        if (error) {
+          throw Object.assign(new Error(error.message), { statusCode: 500 });
+        }
+        const enriched = (data || []).map(enrichMatchRow);
+        matchesListCache = { data: enriched, ts: Date.now() };
+        return enriched;
+      })().finally(() => {
+        inflightMatchesFetch = null;
+      });
+    }
+    const rows = await inflightMatchesFetch;
+    res.json(rows.map((m) => ({ ...m, viewers: getMatchViewerCount(m.id) })));
+  } catch (err: any) {
+    if (matchesListCache) {
+      return res.json(matchesListCache.data.map((m) => ({ ...m, viewers: getMatchViewerCount(m.id) })));
+    }
+    const status = err?.statusCode || 500;
+    res.status(status).json({ error: status === 503 ? 'Database temporarily unavailable' : 'Failed to load matches' });
+  }
 });
 
 // GET /api/matches/mine — admin only, returns only their own matches
@@ -100,17 +126,24 @@ router.get('/mine', authMiddleware, async (req, res) => {
 
 // GET /api/matches/:id
 router.get('/:id', async (req, res) => {
-  const { data, error } = await supabase
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Match not found' });
+  const result = await supabase
     .from('matches')
     .select('*')
     .eq('id', req.params.id)
-    .single();
-  if (error) return res.status(404).json({ error: 'Match not found' });
+    .maybeSingle();
+  if ((result as any)._networkFallback) {
+    return res.status(503).json({ error: 'Database temporarily unavailable' });
+  }
+  const { data, error } = result;
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Match not found' });
   res.json(enrichMatchRow(data));
 });
 
 // PATCH /api/matches/:id/squad — admin owner OR assigned active scorer
 router.patch('/:id/squad', authMiddleware, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid match ID' });
   const user = (req as any).user;
   const allowed = await canEditMatchSquad(req.params.id, user);
   if (!allowed) return res.status(403).json({ error: 'Forbidden: only the match organiser or an assigned scorer can update squads' });
@@ -191,6 +224,7 @@ router.post('/', authMiddleware, async (req, res) => {
 // PATCH /api/matches/:id — admin only, own matches only
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid match ID' });
   const {
     status, title, venue, match_date, streaming_enabled,
     team_logo_home_temp, team_logo_away_temp,
@@ -242,7 +276,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id)
     .select()
-    .single();
+    .maybeSingle();
   if (result.error && /column .* does not exist/i.test(result.error.message || '') && Object.keys(updates).length > 0) {
     result = await supabase
       .from('matches')
@@ -250,10 +284,11 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       .eq('id', req.params.id)
       .eq('created_by', (req as any).user.id)
       .select()
-      .single();
+      .maybeSingle();
   }
   const { data, error } = result;
   if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Match not found' });
   invalidateMatchesCache();
   if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
   if (status === 'completed') enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
@@ -263,6 +298,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
 // DELETE /api/matches/:id — admin only, own matches only
 router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid match ID' });
   const { error } = await supabase
     .from('matches')
     .delete()

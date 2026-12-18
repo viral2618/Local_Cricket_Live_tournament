@@ -6,8 +6,9 @@ dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 import http from 'http';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { generateCommentary } from './services/commentary';
-import { textToSpeech, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
+import { generateExpressiveCommentary, type CommentaryMood } from './services/commentary';
+import { textToSpeech, TTS_VOICES, DEFAULT_VOICE, isHindiVoice, normalizeMood } from './services/tts';
+import { createRateLimiter } from './middleware/rateLimit';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -178,33 +179,104 @@ app.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// Commentary audio endpoint â€” serves latest MP3 for a match
-// Optional ?voice= param lets users fetch audio in their preferred voice
-app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
+const ttsRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 45,
+  keyPrefix: 'tts',
+  message: 'Too many commentary audio requests, please slow down.',
+});
+
+const SAMPLE_LINES: Record<CommentaryMood, { en: string; hi: string }> = {
+  six: {
+    en: 'MASSIVE SIX! Clean strike high over long-on — that has sailed straight into the crowd!',
+    hi: 'ग़ज़ब का छक्का! वाह क्या शॉट मारा है — गेंद सीधा दर्शकों के बीच स्टैंड्स में!',
+  },
+  wicket: {
+    en: 'BOWLED HIM! Timber disturbed and the whole stadium erupts — huge breakthrough!',
+    hi: 'ख़त्म! सीधा स्टंप्स बिखेर दिए — कमाल की गेंदबाज़ी, बड़ा विकेट मिल गया!',
+  },
+  four: {
+    en: 'CRACKING FOUR! Pierces the gap like a bullet — pure timing to the boundary!',
+    hi: 'कमाल का चौका! बेहतरीन टाइमिंग — गेंद सीधा बाउंड्री लाइन के पार!',
+  },
+  clutch: {
+    en: 'Final over tension! Every single run is gold here — bowler charges in!',
+    hi: 'साँसें थाम देने वाला पल! आख़िरी ओवर का रोमांच — हर गेंद पर मैच पलट सकता है!',
+  },
+  steady: {
+    en: 'Good disciplined bowling, rotated smartly into the gap for a quick single.',
+    hi: 'समझदारी भरा सिंगल! बढ़िया रनिंग बिटवीन द विकेट्स, स्ट्राइक रोटेट कर ली है।',
+  },
+};
+
+app.get('/api/commentary/voices', (_req, res) => {
+  res.json({
+    voices: TTS_VOICES,
+    defaultVoice: DEFAULT_VOICE,
+    moods: ['steady', 'four', 'six', 'wicket', 'clutch'],
+  });
+});
+
+// Expressive voice sample endpoint — lets spectators audition Hindi/English voices live
+app.get('/api/commentary/sample.mp3', ttsRateLimiter, async (req, res) => {
+  const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice]
+    ? req.query.voice
+    : 'hi-IN-MadhurNeural';
+  const mood = normalizeMood(req.query.mood || 'six');
+  const lang = req.query.lang === 'en' ? 'en' : (req.query.lang === 'hi' || isHindiVoice(requestedVoice) ? 'hi' : 'en');
+  const text = SAMPLE_LINES[mood][lang];
+
+  try {
+    const buf = await textToSpeech(text, requestedVoice, mood);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.end(buf);
+  } catch {
+    return res.status(503).json({ error: 'Voice synthesis temporarily unavailable' });
+  }
+});
+
+// Commentary audio endpoint — serves latest MP3 for a match
+// Optional ?voice=&lang=&mood= lets viewers hear expressive Hindi or English voices on-demand
+app.get('/commentary/:matchId/audio.mp3', ttsRateLimiter, async (req, res) => {
   const matchId = req.params.matchId;
+  if (!matchId || matchId.length > 80) return res.status(400).end();
+
   const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
   const serverVoice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+  const activeVoice = requestedVoice ?? serverVoice;
+  const requestedLang = req.query.lang === 'hi' ? 'hi' : (req.query.lang === 'en' ? 'en' : null);
+  const effectiveLang = requestedLang ?? (isHindiVoice(activeVoice) ? 'hi' : 'en');
 
-  // If user requests a different voice than server voice, generate on-the-fly
-  if (requestedVoice && requestedVoice !== serverVoice) {
-    const textCache = commentaryTextCache.get(matchId);
-    if (!textCache) return res.status(404).end();
-    try {
-      const buf = await textToSpeech(textCache, requestedVoice);
+  const bilingual = commentaryBilingualCache.get(matchId);
+  const cachedMood = bilingual?.mood ?? 'steady';
+  const activeMood = req.query.mood ? normalizeMood(req.query.mood) : cachedMood;
+
+  const targetText = bilingual
+    ? (effectiveLang === 'hi' ? bilingual.hi : bilingual.en)
+    : commentaryTextCache.get(matchId);
+
+  if (!requestedVoice && !requestedLang && !req.query.mood) {
+    const buf = commentaryAudioCache.get(matchId);
+    if (buf) {
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Content-Length', buf.length);
       res.setHeader('Cache-Control', 'no-store');
       return res.end(buf);
-    } catch { return res.status(500).end(); }
+    }
   }
 
-  const buf = commentaryAudioCache.get(matchId);
-  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} bufSize=${buf?.length ?? 'NOT FOUND'}`);
-  if (!buf) return res.status(404).end();
-  res.setHeader('Content-Type', 'audio/mpeg');
-  res.setHeader('Content-Length', buf.length);
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(buf);
+  if (!targetText) return res.status(404).end();
+  try {
+    const buf = await textToSpeech(targetText, activeVoice, activeMood);
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Content-Length', buf.length);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.end(buf);
+  } catch {
+    return res.status(503).end();
+  }
 });
 
 // ── Full IPL-style + Event-Sourced score structure ──
@@ -298,15 +370,77 @@ const matchScores = new Map<string, MatchScore>();
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
-// Commentary state â€” per match
+// Commentary state — per match (bounded caches prevent long-running memory bloat)
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
 const commentaryVoice = new Map<string, string>(); // per-match selected voice
 
-// Commentary audio cache â€” store latest audio buffer per match, served via HTTP
 const commentaryAudioCache = new Map<string, Buffer>();
-// Commentary text cache â€” store latest commentary text per match for user voice re-render
 const commentaryTextCache = new Map<string, string>();
+const commentaryBilingualCache = new Map<string, { en: string; hi: string; mood: CommentaryMood }>();
+
+// Cached ball_history + single-flight per match so 5L concurrent viewers joining don't stampede DB
+const ballHistoryCache = new Map<string, { rows: any[]; ts: number }>();
+const inflightBallHistory = new Map<string, Promise<any[]>>();
+const BALL_HISTORY_TTL_MS = 4000;
+
+function invalidateBallHistoryCache(matchId: string) {
+  ballHistoryCache.delete(matchId);
+}
+
+async function getCachedBallHistory(matchId: string): Promise<any[]> {
+  const hit = ballHistoryCache.get(matchId);
+  if (hit && Date.now() - hit.ts < BALL_HISTORY_TTL_MS) return hit.rows;
+  let pending = inflightBallHistory.get(matchId);
+  if (!pending) {
+    pending = (async () => {
+      const { data } = await supabase
+        .from('ball_history')
+        .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
+        .eq('match_id', matchId)
+        .order('created_at', { ascending: true });
+      const mapped = (data || []).map((r: any) => ({
+        inning: r.inning,
+        overLabel: r.over_label,
+        ball: r.ball,
+        bowler: r.bowler_name,
+        batter1: r.batter1_name,
+        batter1Runs: r.batter1_runs,
+        batter2: r.batter2_name,
+        batter2Runs: r.batter2_runs,
+      }));
+      setBoundedMap(ballHistoryCache, matchId, { rows: mapped, ts: Date.now() }, 150);
+      return mapped;
+    })().finally(() => {
+      inflightBallHistory.delete(matchId);
+    });
+    inflightBallHistory.set(matchId, pending);
+  }
+  return pending;
+}
+
+// Coalesced viewer-count broadcast flush: turns O(N^2) viewer join/leave storms into O(1) every 2s
+const dirtyViewerMatches = new Set<string>();
+function scheduleViewerBroadcast(matchId: string) {
+  if (matchId) dirtyViewerMatches.add(matchId);
+}
+setInterval(() => {
+  if (dirtyViewerMatches.size === 0) return;
+  for (const matchId of dirtyViewerMatches) {
+    io.to(`match:${matchId}`).emit('viewers', getMatchViewerCount(matchId));
+  }
+  dirtyViewerMatches.clear();
+}, 2000).unref();
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, val: V, max = 150) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, val);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 async function loadChatHistory(matchId: string) {
   if (chatHistory.has(matchId)) return;
@@ -671,41 +805,31 @@ io.on('connection', (socket) => {
       await loadChatHistory(matchId);
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
     }
-    // Send full ball history from DB so late joiners & reconnected clients see complete history
-    const { data: ballRows } = await supabase
-      .from('ball_history')
-      .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
-      .eq('match_id', matchId)
-      .order('created_at', { ascending: true });
-    if (ballRows) {
-      socket.emit('score:history', ballRows.map((r: any) => ({
-        inning: r.inning,
-        overLabel: r.over_label,
-        ball: r.ball,
-        bowler: r.bowler_name,
-        batter1: r.batter1_name,
-        batter1Runs: r.batter1_runs,
-        batter2: r.batter2_name,
-        batter2Runs: r.batter2_runs,
-      })));
-    }
+    // Send cached/coalesced ball history so late joiners see complete history without DB stampedes
+    try {
+      const historyRows = await getCachedBallHistory(matchId);
+      socket.emit('score:history', historyRows);
+    } catch { /* ignore transient history fetch failure */ }
   });
 
-  // Separate viewer tracking â€” sirf watch page se call hoga
+  // Separate viewer tracking — batchedfan-out avoids O(N^2) broadcast storms under high viewer load
   socket.on('viewer:join', (matchId: string) => {
+    if (!matchId || typeof matchId !== 'string') return;
     if (currentMatchId && currentMatchId !== matchId) {
       removeViewer(currentMatchId, socket.id);
-      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
+      scheduleViewerBroadcast(currentMatchId);
     }
     currentMatchId = matchId;
-    addViewer(matchId, socket.id);
-    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
+    const count = addViewer(matchId, socket.id);
+    socket.emit('viewers', count);
+    scheduleViewerBroadcast(matchId);
   });
 
   socket.on('viewer:leave', (matchId: string) => {
+    if (!matchId || typeof matchId !== 'string') return;
     removeViewer(matchId, socket.id);
-    currentMatchId = null;
-    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
+    if (currentMatchId === matchId) currentMatchId = null;
+    scheduleViewerBroadcast(matchId);
   });
 
   // Rate limiting â€” max 1 message per second per socket
@@ -974,6 +1098,7 @@ io.on('connection', (socket) => {
       const newBall = updated.lastBalls[updated.lastBalls.length - 1];
       if (newBall) {
         const overLabel = Math.floor(Math.max(0, (updated.legalBalls || 1) - 1) / 6) + 1;
+        invalidateBallHistoryCache(matchId);
         supabase.from('ball_history').insert({
           match_id: matchId,
           client_event_id: clientEventId || null,
@@ -987,14 +1112,15 @@ io.on('connection', (socket) => {
           batter2_runs: updated.batter2Runs || 0,
         }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
 
-        // AI Commentary on ball delivery
+        // AI Commentary on ball delivery (dual EN + expressive Hindi/Hinglish + SSML prosody)
         if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
           commentaryBusy.set(matchId, true);
           const snap = { ...updated };
           const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+          const lang = isHindiVoice(voice) ? 'hi' : 'en';
           setImmediate(async () => {
             try {
-              const text = await generateCommentary({
+              const result = await generateExpressiveCommentary({
                 ball: newBall,
                 batter: snap.batter1Name || 'Batter',
                 bowler: snap.bowlerName || 'Bowler',
@@ -1003,16 +1129,29 @@ io.on('connection', (socket) => {
                 battingTeam: snap.battingTeam, bowlingTeam: snap.bowlingTeam,
                 inning: snap.inning, target: snap.target,
                 crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
-              });
-              if (text) {
-                const audioBuffer = await textToSpeech(text, voice);
-                commentaryTextCache.set(matchId, text);
-                commentaryAudioCache.set(matchId, audioBuffer);
+              }, { lang });
+              if (result.text) {
+                const audioBuffer = await textToSpeech(result.text, voice, result.mood);
+                setBoundedMap(commentaryTextCache, matchId, result.text, 150);
+                setBoundedMap(commentaryBilingualCache, matchId, {
+                  en: result.en,
+                  hi: result.hi,
+                  mood: result.mood,
+                }, 150);
+                setBoundedMap(commentaryAudioCache, matchId, audioBuffer, 80);
                 const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
-                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
+                io.to(`match:${matchId}`).emit('commentary:audio', {
+                  text: result.text,
+                  textEn: result.en,
+                  textHi: result.hi,
+                  mood: result.mood,
+                  lang: result.lang,
+                  audioUrl,
+                  matchId,
+                });
               }
             } catch (e: any) {
-              console.error('[CMT] error:', e.message);
+              console.error('[CMT] error:', e?.message || e);
             } finally {
               commentaryBusy.set(matchId, false);
             }
@@ -1042,16 +1181,16 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Admin â€” toggle AI commentary on/off for a match (role + ownership required)
+  // Admin — toggle AI commentary on/off for a match (role + ownership required)
   socket.on('commentary:toggle', async ({ matchId, enabled }: { matchId: string; enabled: boolean }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('commentary:toggle rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('commentary:toggle rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
-    commentaryEnabled.set(matchId, enabled);
-    console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${enabled}`);
-    socket.emit('commentary:state', { enabled });
-    io.to(`match:${matchId}`).emit('commentary:state', { enabled });
+    commentaryEnabled.set(matchId, !!enabled);
+    const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+    console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${!!enabled}`);
+    io.to(`match:${matchId}`).emit('commentary:state', { enabled: !!enabled, voice, voices: TTS_VOICES });
   });
 
   socket.on('commentary:state:get', ({ matchId }: { matchId: string }) => {
@@ -1524,8 +1663,12 @@ io.on('connection', (socket) => {
     }
   });
 
+  let lastChallengeTime = 0;
   socket.on('challenge:send', async ({ username, teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
     if (!message?.trim()) return;
+    const now = Date.now();
+    if (now - lastChallengeTime < 1500) return;
+    lastChallengeTime = now;
     // Broadcast immediately (don't block on Supabase)
     const msg: ChallengeMsg = {
       id: uuidv4(),
@@ -1541,7 +1684,7 @@ io.on('connection', (socket) => {
     challengeHistory.push(msg);
     if (challengeHistory.length > 200) challengeHistory.shift();
     io.to('challenge:global').emit('challenge:message', msg);
-    // Persist in background â€” failure won't affect delivery
+    // Persist in background — failure won't affect delivery
     supabase.from('challenge_messages').insert({
       username: msg.username,
       team_name: msg.teamName,
@@ -1558,7 +1701,7 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     if (currentMatchId) {
       removeViewer(currentMatchId, socket.id);
-      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
+      scheduleViewerBroadcast(currentMatchId);
     }
     // Release any active scorer locks held by this socket
     const releasedMatches = releaseScorerLocksForSocket(socket.id);
@@ -1607,9 +1750,11 @@ setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 // â”€â”€ Global error handler (P0) â€” must be last middleware, AFTER all routes â”€â”€
 // Any unhandled route error â†’ JSON response instead of raw HTML crash page
 app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} â€” ${err?.stack || err}`);
+  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} — ${err?.stack || err}`);
   if (res.headersSent) return res.end();
-  res.status(err?.status || err?.statusCode || 500).json({ error: err?.message || 'Internal server error' });
+  const status = Number(err?.status || err?.statusCode || 500);
+  const safeMsg = status >= 500 ? 'Internal server error' : (err?.message || 'Request failed');
+  res.status(status).json({ error: safeMsg });
 });
 
 // unhandledRejection â€” log instead of crash (live match ke beech process mat maro)

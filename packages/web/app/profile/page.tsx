@@ -293,7 +293,13 @@ export default function ProfilePage() {
                   <Segmented
                     label="Theme"
                     value={theme}
-                    onChange={setTheme}
+                    onChange={(nextTheme) => {
+                      setTheme(nextTheme);
+                      if (typeof document !== 'undefined') {
+                        document.documentElement.dataset.theme = nextTheme;
+                      }
+                      try { localStorage.setItem('gc-theme', nextTheme); } catch { /* private mode */ }
+                    }}
                     items={[{ value: 'dark', label: 'Dark', icon: 'moon' }, { value: 'daylight', label: 'Daylight', icon: 'sun' }]}
                   />
                 </div>

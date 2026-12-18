@@ -23,6 +23,7 @@
     "test:report": "playwright show-report",
     "test:scoring": "npx -y tsx tests/scoring.run.mjs",
     "test:full": "playwright test tests/full-system.spec.ts --project=full --reporter=list",
+    "test:showcase": "playwright test --config=playwright.showcase.config.ts tests/tournament-showcase.spec.ts --reporter=list",
     "test:prelive": "powershell -ExecutionPolicy Bypass -File scripts/pre-live-test.ps1"
   },
   "overrides": {

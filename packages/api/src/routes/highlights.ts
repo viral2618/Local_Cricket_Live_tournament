@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { isUuid } from '../utils/validation';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
@@ -41,7 +42,13 @@ router.get('/pinned', async (_req, res) => {
     supabase.from('highlights').select('*').order('created_at', { ascending: false }).limit(40),
     supabase.from('matches').select('id, title, venue'),
   ]);
+  if ((hlRes as any)._networkFallback) {
+    return res.status(503).json({ error: 'Database temporarily unavailable' });
+  }
   if (hlRes.error) return res.status(500).json({ error: hlRes.error.message });
+  if (matchesRes.error) {
+    console.warn('[Highlights] match metadata lookup warning:', matchesRes.error.message);
+  }
   const matchMap: Record<string, { title: string; venue?: string }> = {};
   for (const m of matchesRes.data || []) matchMap[m.id] = { title: m.title, venue: m.venue };
 
@@ -68,15 +75,20 @@ router.get('/pinned', async (_req, res) => {
 // GET /api/highlights/:matchId — falls back to archived match_summaries & reel_clips for completed matches
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
+  if (!isUuid(matchId)) return res.status(400).json({ error: 'Invalid match ID' });
   const cached = highlightsCache.get(matchId);
   if (cached && Date.now() - cached.ts < HIGHLIGHTS_CACHE_TTL_MS) {
     return res.json(cached.data);
   }
-  const { data, error } = await supabase
+  const hlQuery = await supabase
     .from('highlights')
     .select('id, type, label, yt_video_id, yt_seconds, batter, created_at')
     .eq('match_id', matchId)
     .order('created_at', { ascending: true });
+  if ((hlQuery as any)._networkFallback) {
+    return res.status(503).json({ error: 'Database temporarily unavailable' });
+  }
+  const { data, error } = hlQuery;
   if (error) return res.status(500).json({ error: error.message });
 
   let rows = (data || []).map((h: any) => ({
@@ -114,7 +126,7 @@ router.get('/:matchId', async (req, res) => {
         .from('matches')
         .select('reel_clips')
         .eq('id', matchId)
-        .single();
+        .maybeSingle();
       if (Array.isArray(matchRow?.reel_clips) && matchRow.reel_clips.length > 0) {
         rows = matchRow.reel_clips.map((c: any, idx: number) => ({
           id: `reel-${idx}`,
@@ -136,6 +148,7 @@ router.get('/:matchId', async (req, res) => {
 
 // POST /api/highlights/:matchId — admin or assigned scorer
 router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, _next: NextFunction) => {
+  if (!isUuid(req.params.matchId)) return res.status(400).json({ error: 'Invalid match ID' });
   const allowed = await canScoreMatchHttp(req.params.matchId, req.user);
   if (!allowed) return res.status(403).json({ error: 'Forbidden' });
   const { type, label, ytVideoId, ytSeconds, batter } = req.body;

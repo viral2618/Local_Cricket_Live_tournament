@@ -909,7 +909,7 @@ function wrapBuilder(builder: any, isSingle = false): any {
             (res: any) => {
               if (res?.error && isNetworkError(res.error)) {
                 warnOfflineOnce(res.error.message || 'network error');
-                const fallback = { data: isSingle ? null : [], error: null, count: 0 };
+                const fallback = { data: isSingle ? null : [], error: null, count: 0, _networkFallback: true };
                 return onFulfilled ? onFulfilled(fallback) : fallback;
               }
               return onFulfilled ? onFulfilled(res) : res;
@@ -917,7 +917,7 @@ function wrapBuilder(builder: any, isSingle = false): any {
             (err: any) => {
               if (isNetworkError(err)) {
                 warnOfflineOnce(err?.message || 'network error');
-                const fallback = { data: isSingle ? null : [], error: null, count: 0 };
+                const fallback = { data: isSingle ? null : [], error: null, count: 0, _networkFallback: true };
                 return onFulfilled ? onFulfilled(fallback) : fallback;
               }
               if (onRejected) return onRejected(err);

@@ -264,7 +264,12 @@ function WatchPageContent() {
           />
         </div>
 
-        <CommentaryOverlay matchId={id} hasRightRail />
+        <CommentaryOverlay
+          matchId={id}
+          hasRightRail
+          commentaryLang={commentaryLang}
+          onToggleLang={() => setCommentaryLang((l: CommentaryLang) => (l === 'en' ? 'hi' : 'en'))}
+        />
 
         {/* Right rail chat — desktop/laptop only */}
         <div className="hidden lg:flex flex-col w-[320px] xl:w-[340px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-bg)] min-h-0">

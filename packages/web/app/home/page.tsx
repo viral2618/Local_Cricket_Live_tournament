@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
@@ -14,7 +14,6 @@ import {
   type MatchCardData, type Status,
 } from '@/components/Ui';
 import type { MatchScore } from '@/hooks/useLiveScore';
-import { useAuthStore } from '@/store/authStore';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
 import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
@@ -100,7 +99,12 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
       : undefined,
     doneNote: status === 'done' ? agoNote(m.match_date) : undefined,
     starts: m.status === 'upcoming'
-      ? new Date(m.match_date).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+      ? (() => {
+          const d = new Date(m.match_date);
+          return Number.isNaN(d.getTime())
+            ? 'TBA'
+            : d.toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+        })()
       : undefined,
   };
 }
@@ -367,11 +371,12 @@ function FixtureList({ soon, reminded, onRemind }: {
         {soon.slice(0, 4).map((m, i) => {
           const [home, away] = teamPair(m);
           const d = new Date(m.match_date);
+          const validDate = !Number.isNaN(d.getTime());
           const on = !!reminded[m.id];
           const now = new Date();
-          const isToday = d.toDateString() === now.toDateString();
-          const dayLabel = isToday ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' });
-          const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+          const isToday = validDate && d.toDateString() === now.toDateString();
+          const dayLabel = !validDate ? 'TBA' : isToday ? 'Today' : d.toLocaleDateString(undefined, { weekday: 'short' });
+          const time = !validDate ? '—' : d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
           const active = pulse?.id === m.id ? pulse : null;
 
           return (
@@ -492,7 +497,10 @@ function TurfCard({ turf }: { turf: Turf }) {
   const c = toMin(turf.closing_time);
   const open = o != null && c != null ? (c > o ? cur >= o && cur < c : cur >= o || cur < c) : null;
 
-  const directions = `https://www.google.com/maps/dir/?api=1&destination=${turf.lat},${turf.lng}`;
+  const hasCoords = Number.isFinite(Number(turf.lat)) && Number.isFinite(Number(turf.lng)) && turf.lat != null && turf.lng != null;
+  const directions = hasCoords
+    ? `https://www.google.com/maps/dir/?api=1&destination=${turf.lat},${turf.lng}`
+    : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(turf.address || turf.name)}`;
 
   return (
     <article className="gch-turf gch-lift">
@@ -510,7 +518,7 @@ function TurfCard({ turf }: { turf: Turf }) {
         </div>
 
         <div className="gch-tgo">
-          <span className="price tabular-nums">&#8377;{turf.price_per_hour}</span>
+          <span className="price tabular-nums">{turf.price_per_hour != null ? <>&#8377;{turf.price_per_hour}</> : 'Rate TBA'}</span>
           <a href={directions} target="_blank" rel="noreferrer" aria-label={`Directions to ${turf.name}`}>Directions</a>
           <Link href="/turfs" aria-label={`See ${turf.name} on the map`}>On map</Link>
         </div>
@@ -544,36 +552,78 @@ function ChallengeBoard() {
 
 /* --------------------------------------------------------------- Home */
 export default function Home() {
-  const { token } = useAuthStore();
   const router = useRouter();
 
   const [matches, setMatches] = useState<Match[]>([]);
   const [turfs, setTurfs] = useState<Turf[]>([]);
   const [pinnedClips, setPinnedClips] = useState<Clip[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
   const [dayNow, setDayNow] = useState('');
+  const mountedRef = useRef(true);
 
-  useEffect(() => {
-    setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
-    apiFetch('/api/matches', {}, token || undefined).then(setMatches).catch(() => setMatches([])).finally(() => setLoading(false));
-    apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
-    apiFetch('/api/highlights/pinned')
-      .then((rows) => {
-        if (!Array.isArray(rows)) return;
-        setPinnedClips(rows.map((h: any) => ({
+  const loadHomeData = useCallback(async (bypassCache = false) => {
+    setLoading(true);
+    setLoadError(null);
+    const reqOpts: RequestInit = bypassCache ? { cache: 'no-store' } : {};
+
+    const [matchesRes, turfsRes, highlightsRes] = await Promise.allSettled([
+      apiFetch('/api/matches', reqOpts),
+      apiFetch('/api/turfs', reqOpts),
+      apiFetch('/api/highlights/pinned', reqOpts),
+    ]);
+
+    if (!mountedRef.current) return;
+
+    if (matchesRes.status === 'fulfilled') {
+      const list = Array.isArray(matchesRes.value)
+        ? matchesRes.value
+        : Array.isArray(matchesRes.value?.matches)
+          ? matchesRes.value.matches
+          : [];
+      setMatches(list);
+    } else {
+      setMatches([]);
+      setLoadError(matchesRes.reason?.message || 'Unable to load matches right now.');
+    }
+
+    if (turfsRes.status === 'fulfilled') {
+      const list = Array.isArray(turfsRes.value)
+        ? turfsRes.value
+        : Array.isArray(turfsRes.value?.turfs)
+          ? turfsRes.value.turfs
+          : [];
+      setTurfs(list);
+    } else {
+      setTurfs([]);
+    }
+
+    if (highlightsRes.status === 'fulfilled' && Array.isArray(highlightsRes.value)) {
+      setPinnedClips(
+        highlightsRes.value.map((h: any) => ({
           ytVideoId: h.ytVideoId || '',
           ytSeconds: h.ytSeconds ?? 0,
           type: h.type || '6',
           label: h.label || 'Highlight',
           batter: h.batter || '',
-          matchId: h.match_id,
-        })));
-      })
-      .catch(() => {});
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+          matchId: h.match_id || '',
+        })).filter((c: Clip) => Boolean(c.matchId))
+      );
+    }
+
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
+    void loadHomeData();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [loadHomeData]);
 
   const q = searchQuery.trim().toLowerCase();
   const searching = q.length > 0;
@@ -639,14 +689,24 @@ export default function Home() {
             </section>
           )}
 
-          {/* nothing at all */}
+          {/* fetch error or nothing at all */}
           {!loading && showEmpty && (
             <div className="gc-card">
-              <EmptyState
-                art="radio"
-                title="No matches yet"
-                text="When a ground goes live it will show up here. Turn on alerts so you never miss a start."
-              />
+              {loadError ? (
+                <EmptyState
+                  art="radio"
+                  title="Couldn't load matches"
+                  text={loadError}
+                  action="Try again"
+                  onAction={() => void loadHomeData(true)}
+                />
+              ) : (
+                <EmptyState
+                  art="radio"
+                  title="No matches yet"
+                  text="When a ground goes live it will show up here. Turn on alerts so you never miss a start."
+                />
+              )}
             </div>
           )}
 
@@ -671,7 +731,7 @@ export default function Home() {
                         <div
                           key={m.id}
                           className="opacity-0 animate-float-up"
-                          style={{ animationDelay: `${40 + i * 60}ms`, animationFillMode: 'forwards' }}
+                          style={{ animationDelay: `${Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                         >
                           <MatchCard
                             match={toCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
@@ -738,7 +798,7 @@ export default function Home() {
                               key={m.id}
                               href={`/match/${m.id}/watch`}
                               className="gch-live opacity-0 animate-float-up"
-                              style={{ animationDelay: `${90 + i * 70}ms`, animationFillMode: 'forwards' }}
+                              style={{ animationDelay: `${60 + Math.min(i, 6) * 40}ms`, animationFillMode: 'forwards' }}
                             >
                               <span className="gch-tag gch-tag--sm">
                                 <i className="gc-live-dot" aria-hidden="true" />

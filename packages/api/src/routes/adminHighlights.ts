@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { invalidateHighlightsCache } from './highlights';
+import { isUuid } from '../utils/validation';
 
 const router = Router();
 
@@ -35,6 +36,7 @@ router.get('/', authMiddleware, adminOnly, async (_req, res) => {
 
 // PATCH /api/admin/highlights/:id — supports pin toggle, timestamp trimming, relabeling, and video ID backfill
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid highlight ID' });
   const updates: Record<string, unknown> = {};
   if (typeof req.body.pinned === 'boolean') updates.pinned = req.body.pinned;
   if (req.body.yt_seconds !== undefined || req.body.ytSeconds !== undefined) {
@@ -59,9 +61,10 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
     .update(updates)
     .eq('id', req.params.id)
     .select()
-    .single();
+    .maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
-  invalidateHighlightsCache(data?.match_id);
+  if (!data) return res.status(404).json({ error: 'Highlight not found' });
+  invalidateHighlightsCache(data.match_id);
   res.json({
     id: data.id,
     match_id: data.match_id,
@@ -77,7 +80,8 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
 
 // DELETE /api/admin/highlights/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
-  const { data } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).single();
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid highlight ID' });
+  const { data } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).maybeSingle();
   const { error } = await supabase.from('highlights').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
   invalidateHighlightsCache(data?.match_id);

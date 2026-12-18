@@ -89,7 +89,7 @@ router.post('/compile', async (req: Request, res: Response) => {
     .from('reel_cache')
     .select('cloudinary_url')
     .eq('cache_key', cacheKey)
-    .single();
+    .maybeSingle();
 
   if (cached?.cloudinary_url)
     return res.json({ url: cached.cloudinary_url, cached: true });

@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { isUuid } from '../utils/validation';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -76,26 +77,31 @@ router.post('/upload-logo', authMiddleware, adminOnly, upload.single('logo'), as
 
 // GET /api/admin/teams/:id
 router.get('/:id', authMiddleware, adminOnly, async (req, res) => {
-  const { data, error } = await supabase.from('teams').select('*').eq('id', req.params.id).single();
-  if (error) return res.status(404).json({ error: 'Team not found' });
+  if (!isUuid(req.params.id)) return res.status(404).json({ error: 'Team not found' });
+  const { data, error } = await supabase.from('teams').select('*').eq('id', req.params.id).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Team not found' });
   res.json(data);
 });
 
 // PATCH /api/admin/teams/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid team ID' });
   const updates: any = {};
   if (typeof req.body.name === 'string') updates.name = req.body.name.trim().slice(0, 100);
   if (typeof req.body.captain === 'string') updates.captain = req.body.captain.trim().slice(0, 100);
   if (Array.isArray(req.body.squad)) updates.squad = req.body.squad.filter((p: any) => typeof p === 'string').slice(0, 30);
   if (typeof req.body.logo_url === 'string') updates.logo_url = req.body.logo_url;
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
-  const { data, error } = await supabase.from('teams').update(updates).eq('id', req.params.id).select().single();
+  const { data, error } = await supabase.from('teams').update(updates).eq('id', req.params.id).select().maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Team not found' });
   res.json(data);
 });
 
 // DELETE /api/admin/teams/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid team ID' });
   const { error } = await supabase.from('teams').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
   res.json({ success: true });

@@ -26,6 +26,7 @@ router.get('/stats', authMiddleware, adminOnly, async (_req, res) => {
     supabase.from('advertisements').select('id, impressions, taps, amount_inr, payment_status'),
     supabase.from('highlights').select('id'),
   ]);
+  if (matchesRes.error) return res.status(500).json({ error: matchesRes.error.message });
   const matchRows = matchesRes.data || [];
   const viewerStats = getGlobalViewerStats();
   const liveAdStats = getAdTelemetry();
@@ -63,6 +64,7 @@ router.get('/recent', authMiddleware, adminOnly, async (_req, res) => {
     supabase.from('highlights').select('match_id'),
     supabase.from('match_summaries').select('match_id, highlights'),
   ]);
+  if (matchesRes.error) return res.status(500).json({ error: matchesRes.error.message });
   const clipCount: Record<string, number> = {};
   for (const h of highlightsRes.data || []) clipCount[h.match_id] = (clipCount[h.match_id] || 0) + 1;
   for (const s of summariesRes.data || []) {

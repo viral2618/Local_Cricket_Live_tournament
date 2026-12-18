@@ -29,6 +29,7 @@ function getStoredCache(key: string): any {
     const raw = localStorage.getItem(`gc_cache_${key}`);
     if (!raw) return null;
     const { data, ts } = JSON.parse(raw);
+    if (Array.isArray(data) && data.length === 0) return null;
     if (Date.now() - ts < 300_000) { // 5 min max storage fallback
       return data;
     }
@@ -38,6 +39,7 @@ function getStoredCache(key: string): any {
 
 function setStoredCache(key: string, data: any) {
   if (typeof window === 'undefined') return;
+  if (Array.isArray(data) && data.length === 0) return;
   try {
     localStorage.setItem(`gc_cache_${key}`, JSON.stringify({ data, ts: Date.now() }));
   } catch {}
@@ -69,7 +71,7 @@ export async function apiFetch(path: string, options: RequestInit = {}, token?: 
   if (isGet && !token && !bypassCache) {
     // 1. Check memory cache
     const cached = cache.get(cacheKey);
-    if (cached && (Date.now() - cached.ts < ttl || ttl === 0)) {
+    if (cached && !(Array.isArray(cached.data) && cached.data.length === 0) && (Date.now() - cached.ts < ttl || ttl === 0)) {
       return cached.data;
     }
     // 2. Check localStorage cache for instant zero-lag load
@@ -89,7 +91,6 @@ export async function apiFetch(path: string, options: RequestInit = {}, token?: 
 async function fetchData(path: string, options: RequestInit = {}, token?: string) {
   const method = (options.method || 'GET').toUpperCase();
   const isGet = method === 'GET';
-  const ttl = isGet ? getTTL(path) : 0;
   const cacheKey = path;
   const bypassCache = options.cache === 'no-store';
 
@@ -107,12 +108,23 @@ async function fetchData(path: string, options: RequestInit = {}, token?: string
         ...options.headers,
       },
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Request failed');
+    const rawText = await res.text();
+    let data: any = null;
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        throw new Error('Invalid JSON response from server');
+      }
+    }
+    if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
 
     if (isGet && !token && !bypassCache) {
-      cache.set(cacheKey, { data, ts: Date.now() });
-      setStoredCache(cacheKey, data);
+      if (!(Array.isArray(data) && data.length === 0)) {
+        cache.set(cacheKey, { data, ts: Date.now() });
+        setStoredCache(cacheKey, data);
+      }
     } else if (!isGet) {
       const prefix = path.split('/').slice(0, 3).join('/');
       if (prefix) invalidateCache(prefix);

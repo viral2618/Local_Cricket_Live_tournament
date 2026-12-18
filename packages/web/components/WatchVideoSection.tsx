@@ -16,6 +16,7 @@ import { BallChip } from '@/components/Ui';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 import type { WatchTab } from '@/app/match/[id]/watch/page';
+import WinterStadiumEffect from '@/components/WinterStadiumEffect';
 import {
   computeBallsRemaining,
   getLegalBalls,
@@ -201,12 +202,51 @@ export default function WatchVideoSection(props: Props) {
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [watchUrl, setWatchUrl] = useState('');
+  const [winterMode, setWinterMode] = useState(false);
+  const [previewPlaying, setPreviewPlaying] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
     setWatchUrl(window.location.href);
     setReminded(localStorage.getItem(`gc_remind_${matchId}`) === '1');
-  }, [matchId]);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const lowCores = typeof navigator.hardwareConcurrency === 'number' && navigator.hardwareConcurrency <= 2;
+    const saveData = Boolean((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData);
+    setWinterMode(!reduced && !lowCores && !saveData && !lowDataMode);
+  }, [matchId, lowDataMode]);
+
+  const previewCommentaryVoice = () => {
+    if (typeof window === 'undefined') return;
+    const existing = document.getElementById('gc-voice-preview') as HTMLAudioElement | null;
+    if (existing && !existing.paused) {
+      existing.pause();
+      setPreviewPlaying(false);
+      return;
+    }
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+    const voice = commentaryLang === 'hi' ? 'hi-IN-MadhurNeural' : 'en-IN-PrabhatNeural';
+    const mood = score?.lastBallEvent?.highlight === '6'
+      ? 'six'
+      : score?.lastBallEvent?.highlight === 'W'
+        ? 'wicket'
+        : score?.lastBallEvent?.highlight === '4'
+          ? 'four'
+          : 'six';
+    const audio = existing || Object.assign(new Audio(), { id: 'gc-voice-preview' });
+    if (!existing) {
+      audio.style.display = 'none';
+      audio.onended = () => setPreviewPlaying(false);
+      audio.onpause = () => setPreviewPlaying(false);
+      audio.onerror = () => setPreviewPlaying(false);
+      document.body.appendChild(audio);
+    }
+    audio.src = `${apiBase}/api/commentary/sample.mp3?voice=${encodeURIComponent(voice)}&lang=${commentaryLang}&mood=${mood}&t=${Date.now()}`;
+    setPreviewPlaying(true);
+    audio.play().catch(() => {
+      setPreviewPlaying(false);
+      quickNote('Tap audio control to preview commentary voice');
+    });
+  };
 
   const toggleRemind = () => {
     setReminded((prev) => {
@@ -316,8 +356,7 @@ export default function WatchVideoSection(props: Props) {
             <button
               onClick={toggleRemind}
               aria-pressed={reminded}
-              className="gc-btn gc-btn--secondary whitespace-nowrap"
-              style={{ minHeight: 38 }}
+              className="gc-btn gc-btn--secondary whitespace-nowrap min-h-[44px] sm:min-h-[38px]"
             >
               <Icon name={reminded ? 'check' : 'bell'} size={14} />
               {reminded ? 'Following' : 'Follow'}
@@ -326,21 +365,19 @@ export default function WatchVideoSection(props: Props) {
               href={`https://wa.me/?text=${encodeURIComponent(whatsappText)}`}
               target="_blank"
               rel="noreferrer"
-              className="gc-btn gc-btn--secondary whitespace-nowrap"
-              style={{ minHeight: 38 }}
+              className="gc-btn gc-btn--secondary whitespace-nowrap min-h-[44px] sm:min-h-[38px]"
             >
               <Icon name="share" size={14} />
               WhatsApp
             </a>
             <button
               onClick={() => setShowQr(true)}
-              className="gc-btn gc-btn--secondary whitespace-nowrap"
-              style={{ minHeight: 38 }}
+              className="gc-btn gc-btn--secondary whitespace-nowrap min-h-[44px] sm:min-h-[38px]"
               title="Show ground QR code"
             >
               QR
             </button>
-            <button onClick={shareMatch} className="gc-btn gc-btn--primary whitespace-nowrap" style={{ minHeight: 38 }}>
+            <button onClick={shareMatch} className="gc-btn gc-btn--primary whitespace-nowrap min-h-[44px] sm:min-h-[38px]">
               <Icon name="share" size={14} />
               {copied ? 'Copied' : 'Share'}
             </button>
@@ -352,7 +389,8 @@ export default function WatchVideoSection(props: Props) {
 
       {/* Stream stage + compact real-time / low-data / offset control strip */}
       <div className="relative w-full bg-black border-b border-[var(--gc-border)]">
-        <div className="w-full max-w-[900px] mx-auto">
+        <WinterStadiumEffect active={winterMode} />
+        <div className="w-full max-w-[900px] mx-auto relative z-20">
           {lowDataMode ? (
             <div className="w-full py-8 px-5 bg-[var(--gc-surface)] flex flex-col sm:flex-row items-center justify-between gap-4">
               <div>
@@ -393,7 +431,7 @@ export default function WatchVideoSection(props: Props) {
         </div>
 
         {/* Crisp broadcast utility strip */}
-        <div className="w-full bg-[var(--gc-surface)] border-t border-[var(--gc-border)]">
+        <div className="w-full bg-[var(--gc-surface)] border-t border-[var(--gc-border)] relative z-20">
           <div className="max-w-[1080px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3 flex-wrap text-[12px]">
             <div className="flex items-center gap-2 flex-wrap">
               <button
@@ -427,18 +465,42 @@ export default function WatchVideoSection(props: Props) {
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setWinterMode(!winterMode)}
+                className={`min-h-[38px] px-3 rounded-[6px] border text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                  winterMode
+                    ? 'border-cyan-400 bg-cyan-950/40 text-cyan-200'
+                    : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)]'
+                }`}
+              >
+                Winter: {winterMode ? 'On' : 'Off'}
+              </button>
               <button
                 type="button"
                 onClick={onToggleLang}
-                className="h-7 px-2.5 rounded-[6px] border border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-[11.5px] font-semibold whitespace-nowrap"
+                className="min-h-[38px] px-3 rounded-[6px] border border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-[11.5px] font-semibold whitespace-nowrap"
               >
                 {commentaryLang === 'en' ? 'EN · Switch Hinglish' : 'Hinglish · Switch EN'}
               </button>
               <button
                 type="button"
+                onClick={previewCommentaryVoice}
+                aria-pressed={previewPlaying}
+                className={`min-h-[38px] px-3 rounded-[6px] border text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                  previewPlaying
+                    ? 'border-[var(--gc-brand)] bg-[var(--gc-brand)] text-[var(--gc-bg)]'
+                    : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                }`}
+                title="Audition expressive AI commentary voice"
+              >
+                {previewPlaying ? 'Stop Voice' : (commentaryLang === 'hi' ? 'Hear Hindi Voice' : 'Hear Voice')}
+              </button>
+              <button
+                type="button"
                 onClick={onToggleLowData}
-                className={`h-7 px-2.5 rounded-[6px] border text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
+                className={`min-h-[38px] px-3 rounded-[6px] border text-[11.5px] font-semibold whitespace-nowrap transition-colors ${
                   lowDataMode
                     ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)]'
                     : 'border-[var(--gc-border)] bg-[var(--gc-sunken)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'

@@ -1,0 +1,7 @@
+{
+  "name": "Gullycast",
+  "description": "Live local cricket tournament streaming, ball-by-ball scoring, multi-camera streams, highlights, and sponsor ad breaks",
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

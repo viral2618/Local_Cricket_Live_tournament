@@ -4,6 +4,7 @@ import { authMiddleware } from '../middleware/auth';
 import { getTokensForMatch, streamAllTokens, removeStaleTokens } from '../notifications/redis';
 import { sendPushToTokens, sendPushInPages } from '../notifications/fcm';
 import { isDuplicateNotification } from '../services/matchTelemetry';
+import { isUuid } from '../utils/validation';
 
 const router = Router();
 
@@ -108,13 +109,22 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
 
 // PATCH /api/admin/notifications/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
-  const { data, error } = await supabase.from('notifications').update(req.body).eq('id', req.params.id).select().single();
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid notification ID' });
+  const updates: Record<string, unknown> = {};
+  if (typeof req.body.title === 'string' && req.body.title.trim()) updates.title = req.body.title.trim().slice(0, 120);
+  if (typeof req.body.body === 'string' && req.body.body.trim()) updates.body = req.body.body.trim().slice(0, 300);
+  if (typeof req.body.type === 'string' && req.body.type.trim()) updates.type = req.body.type.trim().slice(0, 40);
+  if (typeof req.body.audience === 'string' && req.body.audience.trim()) updates.audience = req.body.audience.trim().slice(0, 40);
+  if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
+  const { data, error } = await supabase.from('notifications').update(updates).eq('id', req.params.id).select().maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Notification not found' });
   res.json(data);
 });
 
 // DELETE /api/admin/notifications/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid notification ID' });
   const { error } = await supabase.from('notifications').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
   res.json({ success: true });

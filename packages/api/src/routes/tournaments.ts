@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { invalidateMatchesCache } from './matches';
+import { isUuid } from '../utils/validation';
 
 const router = Router();
 
@@ -57,6 +58,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
 
 // PATCH /api/admin/tournaments/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid tournament ID' });
   const updates: Record<string, unknown> = {};
   if (typeof req.body.name === 'string' && req.body.name.trim()) {
     updates.name = req.body.name.trim().slice(0, 120);
@@ -73,13 +75,15 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
     .update(updates)
     .eq('id', req.params.id)
     .select()
-    .single();
+    .maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Tournament not found' });
   res.json(data);
 });
 
 // DELETE /api/admin/tournaments/:id — guards linked matches unless ?detach=true
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid tournament ID' });
   const detach = req.query.detach === 'true';
   const linkedRes = await supabase
     .from('matches')

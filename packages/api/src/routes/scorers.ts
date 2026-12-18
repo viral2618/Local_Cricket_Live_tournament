@@ -3,6 +3,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { sendEmail, isEmailConfigured, type SendEmailResult } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
+import { isUuid } from '../utils/validation';
 
 const router = Router();
 
@@ -138,7 +139,7 @@ async function sendAssignmentEmail(scorer: ScorerRow, webUrl: string): Promise<E
     .from('matches')
     .select('id, title, venue, match_date, status')
     .eq('id', scorer.match_id)
-    .single();
+    .maybeSingle();
   if (!match) return { sent: false, reason: 'match_not_found' };
 
   const role = roleLabel(scorer.role);
@@ -189,13 +190,15 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
 
 // PATCH /api/admin/scorers/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid scorer ID' });
   const updates: any = {};
   if (typeof req.body.is_active === 'boolean') updates.is_active = req.body.is_active;
   if (req.body.role === 'scorer' || req.body.role === 'camera') updates.role = req.body.role;
   if (req.body.match_id !== undefined) updates.match_id = req.body.match_id || null;
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
-  const { data, error } = await supabase.from('scorers').update(updates).eq('id', req.params.id).select().single();
+  const { data, error } = await supabase.from('scorers').update(updates).eq('id', req.params.id).select().maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Scorer not found' });
 
   // Assigning a match (or switching it) should tell the scorer right away.
   const shouldEmail = !!data.match_id && (updates.match_id !== undefined || updates.role !== undefined);
@@ -205,8 +208,10 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
 
 // POST /api/admin/scorers/:id/resend — send the assignment email again
 router.post('/:id/resend', authMiddleware, adminOnly, async (req, res) => {
-  const { data, error } = await supabase.from('scorers').select('*').eq('id', req.params.id).single();
-  if (error || !data) return res.status(404).json({ error: 'Scorer not found' });
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid scorer ID' });
+  const { data, error } = await supabase.from('scorers').select('*').eq('id', req.params.id).maybeSingle();
+  if (error) return res.status(500).json({ error: error.message });
+  if (!data) return res.status(404).json({ error: 'Scorer not found' });
   const emailStatus = await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req));
   if (!emailStatus.sent && emailStatus.reason !== 'email_not_configured') {
     return res.status(400).json({ error: emailStatus.reason || 'Could not send email', email_status: emailStatus });
@@ -216,6 +221,7 @@ router.post('/:id/resend', authMiddleware, adminOnly, async (req, res) => {
 
 // DELETE /api/admin/scorers/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!isUuid(req.params.id)) return res.status(400).json({ error: 'Invalid scorer ID' });
   const { error } = await supabase.from('scorers').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
   res.json({ success: true });

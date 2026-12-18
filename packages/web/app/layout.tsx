@@ -21,8 +21,10 @@ import { getCdnPreconnectOrigin } from "../lib/cdn";
 
 const BASE_URL = getSiteUrl();
 const CDN_ORIGIN = getCdnPreconnectOrigin();
-const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
-const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
+const rawGa = (process.env.NEXT_PUBLIC_GA_ID || '').trim();
+const rawAdsense = (process.env.NEXT_PUBLIC_ADSENSE_ID || '').trim();
+const GA_ID = /^G-X+$/i.test(rawGa) ? '' : rawGa;
+const ADSENSE_ID = /^ca-pub-x+$/i.test(rawAdsense) ? '' : rawAdsense;
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),

@@ -21,11 +21,15 @@ const isPlaceholderEnv = (val?: string): boolean => {
     v.includes('yourdomain.com') ||
     v.includes('your-app.vercel.app') ||
     v.includes('your-service-role-key') ||
-    v.includes('your-anon-key')
+    v.includes('your-anon-key') ||
+    /^g-x+$/.test(v) ||
+    /^ca-pub-x+$/.test(v)
   );
 };
 
 if (isPlaceholderEnv(process.env.NEXT_PUBLIC_API_URL)) process.env.NEXT_PUBLIC_API_URL = '';
+if (isPlaceholderEnv(process.env.NEXT_PUBLIC_GA_ID)) delete process.env.NEXT_PUBLIC_GA_ID;
+if (isPlaceholderEnv(process.env.NEXT_PUBLIC_ADSENSE_ID)) delete process.env.NEXT_PUBLIC_ADSENSE_ID;
 if (isPlaceholderEnv(process.env.NEXT_PUBLIC_SUPABASE_URL)) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
 if (isPlaceholderEnv(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 if (isPlaceholderEnv(process.env.SUPABASE_URL)) delete process.env.SUPABASE_URL;
@@ -55,6 +59,7 @@ async function bootstrap() {
   const handle = nextApp.getRequestHandler();
 
   await nextApp.prepare();
+  const handleUpgrade = nextApp.getUpgradeHandler();
 
   const httpServer = http.createServer((req, res) => {
     const url = req.url || '/';
@@ -69,7 +74,18 @@ async function bootstrap() {
     return handle(req, res);
   });
 
-  io.attach(httpServer);
+  io.attach(httpServer, { destroyUpgrade: false });
+  httpServer.on('upgrade', (req, socket, head) => {
+    const url = req.url || '';
+    if (url.startsWith('/socket.io')) return;
+    if (url.startsWith('/_next/')) {
+      void handleUpgrade(req, socket, head).catch(() => {
+        try { socket.destroy(); } catch {}
+      });
+      return;
+    }
+    try { socket.destroy(); } catch {}
+  });
   startApiRuntime();
 
   let shuttingDown = false;

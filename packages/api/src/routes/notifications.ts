@@ -2,10 +2,18 @@ import { Router } from 'express';
 import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUser, removeStaleTokens } from '../notifications/redis';
 import { sendPushToTokens } from '../notifications/fcm';
 import { authMiddleware, adminOnly } from '../middleware/auth';
+import { createRateLimiter } from '../middleware/rateLimit';
 import { supabase } from '../services/supabase';
 import { getJwtSecret } from '../services/jwtSecret';
+import { isUuid } from '../utils/validation';
 
 const router = Router();
+const notifLimiter = createRateLimiter({
+  windowMs: 60_000,
+  max: 30,
+  keyPrefix: 'notif_sub',
+  message: 'Too many notification subscription requests.',
+});
 
 function withTimeout<T>(promise: Promise<T>, ms = 400): Promise<T | null> {
   return Promise.race([
@@ -15,10 +23,10 @@ function withTimeout<T>(promise: Promise<T>, ms = 400): Promise<T | null> {
 }
 
 // POST /api/notifications/subscribe — auth optional (userId stored if available)
-router.post('/subscribe', async (req, res) => {
+router.post('/subscribe', notifLimiter, async (req, res) => {
   const { token, matchId } = req.body;
-  if (!token || typeof token !== 'string' || token.trim() === '') {
-    return res.status(400).json({ error: 'token required' });
+  if (!token || typeof token !== 'string' || token.trim() === '' || token.length > 512) {
+    return res.status(400).json({ error: 'valid token required' });
   }
   // Try to get userId from JWT if present — not required
   let userId: string | undefined;
@@ -38,10 +46,10 @@ router.post('/subscribe', async (req, res) => {
 });
 
 // POST /api/notifications/unsubscribe — auth optional
-router.post('/unsubscribe', async (req, res) => {
+router.post('/unsubscribe', notifLimiter, async (req, res) => {
   const { token, matchId } = req.body;
-  if (!token || typeof token !== 'string') {
-    return res.status(400).json({ error: 'token required' });
+  if (!token || typeof token !== 'string' || token.length > 512) {
+    return res.status(400).json({ error: 'valid token required' });
   }
   let userId: string | undefined;
   try {
@@ -133,7 +141,10 @@ router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
     return res.status(400).json({ error: `type must be one of: ${[...EVENT_TYPES].join(', ')}` });
   }
 
-  const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
+  const { data: user, error: userErr } = await supabase.from('users').select('id, email').eq('email', email).maybeSingle();
+  if (userErr) {
+    return res.status(500).json({ error: userErr.message });
+  }
   if (!user) {
     return res.status(404).json({ error: `No user with this email: ${email}` });
   }
@@ -144,8 +155,8 @@ router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
   }
 
   let matchTitle = 'A GullyCast match';
-  if (matchId) {
-    const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).single();
+  if (matchId && isUuid(matchId)) {
+    const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).maybeSingle();
     const t = m as { title?: string } | null;
     if (t?.title) matchTitle = t.title;
   }

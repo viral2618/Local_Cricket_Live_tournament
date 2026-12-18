@@ -13,18 +13,27 @@ const IMMUTABLE_CDN_HEADERS = [
 
 const cleanPublicEnv = (val?: string) => {
   if (!val) return '';
-  if (/your-api\.up\.railway\.app|your-project\.supabase\.co|yourdomain\.com|your-app\.vercel\.app/i.test(val)) {
+  if (
+    /your-api\.up\.railway\.app|your-project\.supabase\.co|yourdomain\.com|your-app\.vercel\.app/i.test(val) ||
+    /^g-x+$/i.test(val.trim()) ||
+    /^ca-pub-x+$/i.test(val.trim())
+  ) {
     return '';
   }
   return val;
 };
 
 const nextConfig: NextConfig = {
+  experimental: {
+    reactDebugChannel: false,
+  },
   env: {
     NEXT_PUBLIC_API_URL: cleanPublicEnv(process.env.NEXT_PUBLIC_API_URL),
     NEXT_PUBLIC_WEB_URL: cleanPublicEnv(process.env.NEXT_PUBLIC_WEB_URL),
     NEXT_PUBLIC_SITE_URL: cleanPublicEnv(process.env.NEXT_PUBLIC_SITE_URL),
     NEXT_PUBLIC_SUPABASE_URL: cleanPublicEnv(process.env.NEXT_PUBLIC_SUPABASE_URL),
+    NEXT_PUBLIC_GA_ID: cleanPublicEnv(process.env.NEXT_PUBLIC_GA_ID),
+    NEXT_PUBLIC_ADSENSE_ID: cleanPublicEnv(process.env.NEXT_PUBLIC_ADSENSE_ID),
   },
   compress: true,
   poweredByHeader: false,
