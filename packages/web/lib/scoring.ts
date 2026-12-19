@@ -86,6 +86,22 @@ export function ballsToOvers(balls: number): number {
   return parseFloat((Math.floor(balls / 6) + (balls % 6) / 10).toFixed(1));
 }
 
+/** Total legal deliveries bowled from cricket over notation (e.g. 2.3 → 15). */
+export function getLegalBalls(overs: number): number {
+  return oversToBalls(overs);
+}
+
+/** Legal deliveries remaining in an innings given totalOvers and overs bowled. */
+export function computeBallsRemaining(totalOvers: number, overs: number): number {
+  return Math.max(0, getLegalBalls(totalOvers) - getLegalBalls(overs));
+}
+
+/** Required run rate (runs per over) for the chasing side. */
+export function computeRrr(target: number, runs: number, ballsRemaining: number): number {
+  if (ballsRemaining <= 0) return 0;
+  return parseFloat(((Math.max(0, target - runs) / ballsRemaining) * 6).toFixed(2));
+}
+
 /* ── the one pure function that scores a ball ── */
 
 export interface ApplyBallOpts {
@@ -237,8 +253,8 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
 
   if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
   if (updated.target !== null && updated.overs < updated.totalOvers) {
-    const ballsLeft = (updated.totalOvers - updated.overs) * 6;
-    updated.rrr = ballsLeft > 0 ? parseFloat(((updated.target - updated.runs) / ballsLeft * 6).toFixed(2)) : 0;
+    const ballsLeft = computeBallsRemaining(updated.totalOvers, updated.overs);
+    updated.rrr = computeRrr(updated.target, updated.runs, ballsLeft);
   }
 
   // Win condition in 2nd innings — target cross
