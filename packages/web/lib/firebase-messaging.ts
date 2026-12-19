@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getMessaging, getToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
+import { getMessaging, getToken, deleteToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -43,41 +43,47 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
 }
 
 // Use the ONE unified root PWA Service Worker (/sw.js on scope '/') for Web Push.
-// Also clean up any legacy /firebase-cloud-messaging-push-scope registration so
-// Android Chrome & iOS Home Screen PWAs reliably wake /sw.js in the background.
-async function getUnifiedPushServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+// Also clean up any legacy /firebase-cloud-messaging-push-scope registration and report
+// whether we migrated so callers know to refresh the cached IndexedDB FCM token.
+async function getUnifiedPushServiceWorker(): Promise<{
+  reg?: ServiceWorkerRegistration;
+  migratedLegacy: boolean;
+}> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
+    return { migratedLegacy: false };
+  }
+  let migratedLegacy = false;
   try {
-    // Unregister any old isolated FCM worker so push subscriptions bind cleanly to root /sw.js
     const existing = await navigator.serviceWorker.getRegistrations();
     for (const r of existing) {
       const scriptUrl = r.active?.scriptURL || r.installing?.scriptURL || r.waiting?.scriptURL || '';
       if (scriptUrl.includes('firebase-messaging-sw.js') || r.scope.includes('firebase-cloud-messaging-push-scope')) {
-        await r.unregister().catch(() => {});
+        const unreg = await r.unregister().catch(() => false);
+        if (unreg) migratedLegacy = true;
       }
     }
 
     const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    // Trigger background check for updated /sw.js (non-blocking)
     reg.update().catch(() => {});
 
-    if (reg.active) return reg;
-    const worker = reg.installing || reg.waiting;
-    if (worker) {
-      await new Promise<void>((resolve) => {
-        const timeout = window.setTimeout(resolve, 4000);
-        worker.addEventListener('statechange', () => {
-          if (worker.state === 'activated' || worker.state === 'redundant') {
-            window.clearTimeout(timeout);
-            resolve();
-          }
+    if (!reg.active) {
+      const worker = reg.installing || reg.waiting;
+      if (worker) {
+        await new Promise<void>((resolve) => {
+          const timeout = window.setTimeout(resolve, 4000);
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'activated' || worker.state === 'redundant') {
+              window.clearTimeout(timeout);
+              resolve();
+            }
+          });
         });
-      });
+      }
     }
-    return reg;
+    return { reg, migratedLegacy };
   } catch (e: any) {
     console.error('[FCM] Unified /sw.js registration failed:', e?.message || e);
-    return undefined;
+    return { migratedLegacy };
   }
 }
 
@@ -86,11 +92,13 @@ export interface PushRegisterResult {
   reason?: string;
   token?: string;
   linkedUser?: boolean;
+  savedToDb?: boolean;
 }
 
 export async function registerDevicePush(
   authToken?: string,
-  matchId?: string
+  matchId?: string,
+  options?: { forceRefresh?: boolean }
 ): Promise<PushRegisterResult> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return {
@@ -118,12 +126,25 @@ export async function registerDevicePush(
     };
   }
 
-  const swReg = await getUnifiedPushServiceWorker();
+  const { reg: swReg, migratedLegacy } = await getUnifiedPushServiceWorker();
   if (!swReg) {
     return { ok: false, reason: 'Could not register the PWA push service worker on this device.' };
   }
 
   try {
+    // CRITICAL: Firebase Web SDK caches the old FCM token in IndexedDB even if the
+    // old Service Worker was unregistered or its PushSubscription was dropped!
+    // Force a fresh token whenever we migrated SWs, when /sw.js has no active
+    // pushManager subscription yet, or when the user explicitly taps Re-sync.
+    const existingSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
+    const mustRefresh = Boolean(options?.forceRefresh || migratedLegacy || !existingSub);
+    if (mustRefresh) {
+      await deleteToken(msg).catch(() => {});
+      if (existingSub && options?.forceRefresh) {
+        await existingSub.unsubscribe().catch(() => {});
+      }
+    }
+
     const token = await getToken(msg, {
       vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
       serviceWorkerRegistration: swReg,
@@ -131,6 +152,15 @@ export async function registerDevicePush(
 
     if (!token) {
       return { ok: false, reason: 'Could not obtain a push token. Verify NEXT_PUBLIC_FIREBASE_VAPID_KEY is configured.' };
+    }
+
+    // Confirm root /sw.js actually owns an active Web Push subscription now
+    const activeSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
+    if (!activeSub) {
+      return {
+        ok: false,
+        reason: 'Browser did not attach a Web Push subscription to /sw.js. Close and reopen the PWA, then tap Enable Push again.',
+      };
     }
 
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
@@ -146,7 +176,18 @@ export async function registerDevicePush(
       return { ok: false, reason: `Server rejected token registration (${res.status}).` };
     }
     const data = await res.json().catch(() => ({}));
-    return { ok: true, token, linkedUser: Boolean(data?.linkedUser) };
+    if (authToken && data?.dbError) {
+      return {
+        ok: false,
+        reason: `Device subscribed, but saving to server database failed: ${data.dbError}`,
+      };
+    }
+    return {
+      ok: true,
+      token,
+      linkedUser: Boolean(data?.linkedUser),
+      savedToDb: Boolean(data?.savedToDb),
+    };
   } catch (e: any) {
     if (e?.code === 'messaging/invalid-vapid-key') {
       return { ok: false, reason: 'Invalid Firebase VAPID key configured on this site.' };
@@ -155,6 +196,35 @@ export async function registerDevicePush(
       return { ok: false, reason: 'Notification permission is blocked in browser settings.' };
     }
     return { ok: false, reason: e?.message || 'Failed to register device for push alerts.' };
+  }
+}
+
+export async function showLocalTestBanner(): Promise<{ ok: boolean; reason?: string }> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return { ok: false, reason: 'Notifications are not supported in this browser.' };
+  }
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    perm = await Notification.requestPermission();
+  }
+  if (perm !== 'granted') {
+    return { ok: false, reason: 'Notification permission is blocked in browser/phone settings.' };
+  }
+  const { reg } = await getUnifiedPushServiceWorker();
+  if (!reg || !('showNotification' in reg)) {
+    return { ok: false, reason: 'Service worker is not ready yet. Reload the PWA once and try again.' };
+  }
+  try {
+    await reg.showNotification('Gullycast OS Banner Test', {
+      body: 'Your phone & PWA service worker can display real notifications with the Gullycast icon!',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: `gc-local-test-${Date.now()}`,
+      data: { url: '/alerts' },
+    });
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, reason: e?.message || 'OS blocked showNotification on this device.' };
   }
 }
 
@@ -179,7 +249,7 @@ export async function onForegroundMessage(callback: (payload: any) => void) {
     unsubs.push(() => navigator.serviceWorker.removeEventListener('message', onSwMessage));
   }
 
-  // 2. Secondary fallback: Firebase SDK foreground hook (deduped by tag/timestamp in consumer)
+  // 2. Secondary fallback: Firebase SDK foreground hook (deduped by tag in consumer)
   const msg = await getFirebaseMessaging();
   if (msg) {
     const unsubFcm = onMessage(msg, (payload) => {
@@ -200,8 +270,7 @@ export async function deleteNotificationToken(authToken: string): Promise<void> 
     const msg = await getFirebaseMessaging();
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
     if (msg) {
-      const { deleteToken } = await import('firebase/messaging');
-      const swReg = await getUnifiedPushServiceWorker();
+      const { reg: swReg } = await getUnifiedPushServiceWorker();
       const token = await getToken(msg, {
         vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
         serviceWorkerRegistration: swReg,

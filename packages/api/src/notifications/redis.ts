@@ -1,6 +1,6 @@
-import { supabase } from '../services/supabase';
+import { supabase, isSupabaseConfigured } from '../services/supabase';
 
-// MOCKED — in-memory Redis replacement, data lost on container sleep
+// In-memory cache + Supabase persistent backing store for FCM device tokens
 interface MockRedisClient {
   get: (k: string) => Promise<string | null>;
   set: (k: string, v: string, ...args: any[]) => Promise<'OK' | null>;
@@ -74,24 +74,54 @@ const TOKEN_PREFIX = 'fcm:tokens:';
 const THROTTLE_PREFIX = 'notif:throttle:';
 const SCAN_PAGE_SIZE = 500;
 
-export async function saveToken(matchId: string, token: string, userId?: string): Promise<void> {
-  memSave(matchId, token);
+export interface SaveTokenResult {
+  savedToDb: boolean;
+  dbError?: string;
+}
+
+export async function saveToken(matchId: string, token: string, userId?: string): Promise<SaveTokenResult> {
+  const cleanMatchId = matchId || 'all';
+  memSave(cleanMatchId, token);
   memSave('all', token);
+
+  let savedToDb = false;
+  let dbError: string | undefined;
 
   if (userId) {
     memSave(`user:${userId}`, token);
-    const dbMatchId = matchId === 'all' ? null : matchId;
-    try {
-      const { error } = await supabase.from('fcm_tokens')
-        .upsert({ user_id: userId, token, match_id: dbMatchId }, { onConflict: 'user_id,token' });
-      if (error) console.warn('[FCM DB] saveToken failed:', error.message);
-    } catch (e: any) {
-      console.warn('[FCM DB] saveToken exception:', e?.message || e);
+    if (isSupabaseConfigured) {
+      try {
+        // migration_fcm_tokens.sql defines `match_id text not null default 'all'`.
+        // Try saving with `cleanMatchId` first; if an older schema has a nullable UUID FK,
+        // fall back cleanly to `match_id: null`.
+        let { error } = await supabase
+          .from('fcm_tokens')
+          .upsert({ user_id: userId, token, match_id: cleanMatchId }, { onConflict: 'user_id,token' });
+
+        if (error && cleanMatchId === 'all' && /uuid|foreign key|22P02|23503/i.test(`${error.code || ''} ${error.message || ''}`)) {
+          const retry = await supabase
+            .from('fcm_tokens')
+            .upsert({ user_id: userId, token, match_id: null }, { onConflict: 'user_id,token' });
+          error = retry.error;
+        }
+
+        if (error) {
+          dbError = error.message;
+          console.warn('[FCM DB] saveToken failed:', error.message);
+        } else {
+          savedToDb = true;
+        }
+      } catch (e: any) {
+        dbError = e?.message || String(e);
+        console.warn('[FCM DB] saveToken exception:', dbError);
+      }
     }
   }
 
-  await mockRedis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
+  await mockRedis.sadd(`${TOKEN_PREFIX}${cleanMatchId}`, token);
   await mockRedis.sadd(`${TOKEN_PREFIX}all`, token);
+
+  return { savedToDb, dbError };
 }
 
 export async function removeToken(matchId: string, token: string, userId?: string): Promise<void> {
@@ -99,11 +129,13 @@ export async function removeToken(matchId: string, token: string, userId?: strin
 
   if (userId) {
     memTokens.get(`user:${userId}`)?.delete(token);
-    try {
-      const { error } = await supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token);
-      if (error) console.warn('[FCM DB] removeToken failed:', error.message);
-    } catch (e: any) {
-      console.warn('[FCM DB] removeToken exception:', e?.message || e);
+    if (isSupabaseConfigured) {
+      try {
+        const { error } = await supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token);
+        if (error) console.warn('[FCM DB] removeToken failed:', error.message);
+      } catch (e: any) {
+        console.warn('[FCM DB] removeToken exception:', e?.message || e);
+      }
     }
   }
 
@@ -112,6 +144,7 @@ export async function removeToken(matchId: string, token: string, userId?: strin
 
 export async function removeAllTokensForUser(userId: string): Promise<void> {
   memTokens.delete(`user:${userId}`);
+  if (!isSupabaseConfigured) return;
   const { data } = await supabase.from('fcm_tokens').select('token, match_id').eq('user_id', userId);
   if (data && data.length > 0) {
     for (const row of data as any[]) {
@@ -128,39 +161,73 @@ export async function removeStaleTokens(tokens: string[]): Promise<void> {
   if (tokens.length === 0) return;
   for (const [, set] of memTokens) tokens.forEach((t) => set.delete(t));
   await mockRedis.srem(`${TOKEN_PREFIX}all`, ...tokens);
-  try {
-    await supabase.from('fcm_tokens').delete().in('token', tokens);
-  } catch (e: any) {
-    console.warn('[FCM DB] removeStaleTokens failed:', e?.message || e);
+  if (isSupabaseConfigured) {
+    try {
+      await supabase.from('fcm_tokens').delete().in('token', tokens);
+    } catch (e: any) {
+      console.warn('[FCM DB] removeStaleTokens failed:', e?.message || e);
+    }
   }
 }
 
 export async function getTokensForMatch(matchId: string): Promise<string[]> {
-  return await mockRedis.smembers(`${TOKEN_PREFIX}${matchId}`);
+  const unique = new Set<string>([
+    ...(await mockRedis.smembers(`${TOKEN_PREFIX}${matchId}`)),
+    ...(await mockRedis.smembers(`${TOKEN_PREFIX}all`)),
+  ]);
+  if (isSupabaseConfigured) {
+    try {
+      const { data } = await supabase
+        .from('fcm_tokens')
+        .select('token, match_id');
+      for (const row of (data || []) as { token?: string; match_id?: string | null }[]) {
+        if (!row.token) continue;
+        if (!row.match_id || row.match_id === 'all' || row.match_id === matchId) {
+          unique.add(row.token);
+        }
+      }
+    } catch (e: any) {
+      console.warn('[FCM DB] getTokensForMatch failed:', e?.message || e);
+    }
+  }
+  return Array.from(unique);
 }
 
 export async function getTokensForUser(userId: string): Promise<string[]> {
   const unique = new Set<string>(memTokens.get(`user:${userId}`) || []);
-  try {
-    const { data } = await supabase.from('fcm_tokens').select('token').eq('user_id', userId);
-    for (const row of (data || []) as { token: string }[]) {
-      if (row.token) unique.add(row.token);
+  if (isSupabaseConfigured) {
+    try {
+      const { data } = await supabase.from('fcm_tokens').select('token').eq('user_id', userId);
+      for (const row of (data || []) as { token: string }[]) {
+        if (row.token) unique.add(row.token);
+      }
+    } catch {
+      // keep any cached tokens
     }
-  } catch {
-    // keep any cached tokens
+  }
+  return Array.from(unique);
+}
+
+export async function getAllTokens(): Promise<string[]> {
+  const unique = new Set<string>(await mockRedis.smembers(`${TOKEN_PREFIX}all`));
+  if (isSupabaseConfigured) {
+    try {
+      const { data } = await supabase.from('fcm_tokens').select('token');
+      for (const row of (data || []) as { token?: string }[]) {
+        if (row.token) unique.add(row.token);
+      }
+    } catch (e: any) {
+      console.warn('[FCM DB] getAllTokens failed:', e?.message || e);
+    }
   }
   return Array.from(unique);
 }
 
 export async function* streamAllTokens(): AsyncGenerator<string[]> {
-  const all = await mockRedis.smembers(`${TOKEN_PREFIX}all`);
+  const all = await getAllTokens();
   for (let i = 0; i < all.length; i += SCAN_PAGE_SIZE) {
     yield all.slice(i, i + SCAN_PAGE_SIZE);
   }
-}
-
-export async function getAllTokens(): Promise<string[]> {
-  return await mockRedis.smembers(`${TOKEN_PREFIX}all`);
 }
 
 export async function checkAndSetThrottle(key: string, ttlSeconds: number): Promise<boolean> {

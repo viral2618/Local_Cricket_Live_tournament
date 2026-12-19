@@ -359,7 +359,7 @@ export default function NotificationTester() {
                 {deviceCheck.ready
                   ? `Ready! ${deviceCheck.deviceCount} active PWA device${deviceCheck.deviceCount === 1 ? '' : 's'} registered for ${targetEmail.trim()}.`
                   : !deviceCheck.fcmReady
-                    ? 'Server push service is not configured yet (FIREBASE_SERVICE_ACCOUNT_JSON missing on server).'
+                    ? `Server push service is not ready: ${(deviceCheck as any).fcmError || 'FIREBASE_SERVICE_ACCOUNT_JSON missing on server.'}`
                     : `No active PWA device linked for ${targetEmail.trim()} yet. On that phone, sign in, open Alerts, and tap "Enable Push" once.`}
               </div>
             )}

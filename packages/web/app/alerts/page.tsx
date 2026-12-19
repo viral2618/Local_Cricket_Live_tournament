@@ -7,7 +7,7 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Button, Chip, EmptyState, PitchLoader, SkeletonCard, Stitch } from '@/components/Ui';
 import NotificationTester from '@/components/NotificationTester';
 import { apiFetch } from '@/lib/api';
-import { registerDevicePush } from '@/lib/firebase-messaging';
+import { registerDevicePush, showLocalTestBanner } from '@/lib/firebase-messaging';
 import { useAuthStore } from '@/store/authStore';
 
 type Kind = 'start' | 'end' | 'remind';
@@ -124,18 +124,28 @@ export default function AlertsPage() {
     if (pushBusy) return;
     setPushBusy(true);
     setPushMsg('');
-    const res = await registerDevicePush(token || undefined);
+    const res = await registerDevicePush(token || undefined, undefined, { forceRefresh: true });
     setPushBusy(false);
     if (res.ok) {
       setPushState('ready');
       setPushMsg(
         res.linkedUser && user?.email
-          ? `Device registered for ${user.email}. Real production pushes will land right here!`
-          : 'Device registered for push alerts. Sign in so admin test pushes sent to your email reach this device.'
+          ? `Fresh PWA push token linked for ${user.email}. Real foreground & background pushes will land right here!`
+          : 'Device registered for push alerts. Sign in so test pushes sent to your email reach this device.'
       );
     } else {
       setPushState('error');
       setPushMsg(res.reason || 'Could not enable push alerts on this device.');
+    }
+  }
+
+  async function testLocalOsBanner() {
+    const res = await showLocalTestBanner();
+    if (res.ok) {
+      setPushMsg('Local OS notification triggered via /sw.js — check your notification tray!');
+    } else {
+      setPushState('error');
+      setPushMsg(res.reason || 'Could not display OS notification on this device.');
     }
   }
 
@@ -227,15 +237,21 @@ export default function AlertsPage() {
               </p>
             </div>
           </div>
-          <Button
-            size="sm"
-            variant={pushState === 'ready' ? 'secondary' : 'primary'}
-            loading={pushBusy}
-            onClick={enableDevicePush}
-            className="shrink-0"
-          >
-            {pushState === 'ready' ? 'Re-sync device' : 'Enable Push'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              size="sm"
+              variant={pushState === 'ready' ? 'secondary' : 'primary'}
+              loading={pushBusy}
+              onClick={enableDevicePush}
+            >
+              {pushState === 'ready' ? 'Re-sync device' : 'Enable Push'}
+            </Button>
+            {pushState === 'ready' && (
+              <Button size="sm" variant="secondary" onClick={testLocalOsBanner}>
+                Test OS Banner
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">

@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUser, removeStaleTokens } from '../notifications/redis';
-import { sendPushToTokens, isFirebaseReady } from '../notifications/fcm';
+import { sendPushToTokensDetailed, isFirebaseReady, getFirebaseInitError } from '../notifications/fcm';
 import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
 import { supabase } from '../services/supabase';
 
 const router = Router();
 
-function withTimeout<T>(promise: Promise<T>, ms = 3000): Promise<T | null> {
+function withTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T | null> {
   return Promise.race([
     promise,
     new Promise<null>((resolve) => setTimeout(() => resolve(null), ms)),
@@ -66,9 +66,16 @@ router.post('/subscribe', async (req, res) => {
   const userId = verifyOptionalUserId(req.headers.authorization);
   const id = typeof matchId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(matchId) ? matchId : 'all';
 
-  await withTimeout(saveToken(id, token.trim(), userId), 3000);
-  console.log(`[Notifications] Token saved for key="${id}" user=${userId?.slice(0, 8) ?? 'anon'} token=${token.slice(0, 20)}...`);
-  res.json({ success: true, linkedUser: Boolean(userId) });
+  const saved = await withTimeout(saveToken(id, token.trim(), userId), 4000);
+  console.log(
+    `[Notifications] Token saved key="${id}" user=${userId?.slice(0, 8) ?? 'anon'} savedToDb=${saved?.savedToDb ?? false}${saved?.dbError ? ` err="${saved.dbError}"` : ''}`
+  );
+  res.json({
+    success: true,
+    linkedUser: Boolean(userId),
+    savedToDb: Boolean(saved?.savedToDb),
+    ...(saved?.dbError ? { dbError: saved.dbError } : {}),
+  });
 });
 
 // POST /api/notifications/unsubscribe — auth optional
@@ -80,7 +87,7 @@ router.post('/unsubscribe', async (req, res) => {
   const userId = verifyOptionalUserId(req.headers.authorization);
   const id = typeof matchId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(matchId) ? matchId : 'all';
 
-  await withTimeout(removeToken(id, token.trim(), userId), 3000);
+  await withTimeout(removeToken(id, token.trim(), userId), 4000);
   res.json({ success: true });
 });
 
@@ -88,8 +95,11 @@ router.post('/unsubscribe', async (req, res) => {
 router.get('/debug', authMiddleware, adminOnly, async (req, res) => {
   const matchId = typeof req.query.matchId === 'string' ? req.query.matchId : undefined;
   const matchTokens = matchId ? await getTokensForMatch(matchId) : [];
+  const allTokens = await getAllTokens();
   res.json({
     fcmReady: isFirebaseReady(),
+    fcmError: getFirebaseInitError(),
+    totalTokens: allTokens.length,
     matchTokenCount: matchTokens.length,
   });
 });
@@ -102,7 +112,7 @@ router.get('/user-status', authMiddleware, adminOnly, async (req, res) => {
   }
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
   if (!user) {
-    return res.json({ found: false, email, deviceCount: 0, fcmReady: isFirebaseReady() });
+    return res.json({ found: false, email, deviceCount: 0, fcmReady: isFirebaseReady(), fcmError: getFirebaseInitError() });
   }
   const tokens = await getTokensForUser((user as { id: string }).id);
   res.json({
@@ -110,6 +120,7 @@ router.get('/user-status', authMiddleware, adminOnly, async (req, res) => {
     email: (user as { email: string }).email,
     deviceCount: tokens.length,
     fcmReady: isFirebaseReady(),
+    fcmError: getFirebaseInitError(),
   });
 });
 
@@ -126,33 +137,51 @@ router.get('/check-device', authMiddleware, async (req: AuthRequest, res) => {
   }
   const { data: user } = await supabase.from('users').select('id').eq('email', email).single();
   if (!user) {
-    return res.json({ ready: false, deviceCount: 0, fcmReady: isFirebaseReady() });
+    return res.json({ ready: false, deviceCount: 0, fcmReady: isFirebaseReady(), fcmError: getFirebaseInitError() });
   }
   const tokens = await getTokensForUser((user as { id: string }).id);
   res.json({
     ready: tokens.length > 0 && isFirebaseReady(),
     deviceCount: tokens.length,
     fcmReady: isFirebaseReady(),
+    fcmError: getFirebaseInitError(),
   });
 });
 
 // POST /api/notifications/test — admin only, broadcast one test push to every saved device
 router.post('/test', authMiddleware, adminOnly, async (req, res) => {
   if (!isFirebaseReady()) {
-    return res.status(503).json({ error: 'Firebase Admin push is not initialized on this server (check FIREBASE_SERVICE_ACCOUNT_JSON).' });
+    return res.status(503).json({ error: getFirebaseInitError() || 'Firebase Admin push is not initialized on this server.' });
   }
   const allTokens = await getAllTokens();
   if (allTokens.length === 0) {
     return res.status(400).json({ error: 'No tokens saved. User must enable push alerts on the site/PWA first.' });
   }
-  const stale = await sendPushToTokens(allTokens, 'Test notification', 'GullyCast alerts are working. This is how they will land.', {
-    type: 'match_started',
-    matchId: '',
-    url: '/',
-    tag: `gc-broadcast-${Date.now()}`,
+  const delivery = await sendPushToTokensDetailed(
+    allTokens,
+    'Test notification',
+    'GullyCast alerts are working. This is how they will land.',
+    {
+      type: 'match_started',
+      matchId: '',
+      url: '/',
+      tag: `gc-broadcast-${Date.now()}`,
+    }
+  );
+  await removeStaleTokens(delivery.stale);
+  if (delivery.delivered === 0) {
+    return res.status(422).json({
+      error: `FCM rejected all ${allTokens.length} device(s): ${delivery.errors[0] || 'Unknown FCM error'}`,
+      fcmErrors: delivery.errors,
+    });
+  }
+  res.json({
+    success: true,
+    sentTo: delivery.delivered,
+    failed: delivery.failed,
+    rejected: delivery.stale.length,
+    fcmErrors: delivery.errors,
   });
-  await removeStaleTokens(stale);
-  res.json({ success: true, sentTo: allTokens.length - stale.length, rejected: stale.length });
 });
 
 /*───────────────────────────────────────────────────────────────────────────
@@ -246,7 +275,7 @@ async function resolveMatchTitle(matchId: string): Promise<string> {
 
 async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireRateLimit: boolean }) {
   if (!isFirebaseReady()) {
-    return res.status(503).json({ error: 'Firebase Admin push is not initialized on this server (check FIREBASE_SERVICE_ACCOUNT_JSON).' });
+    return res.status(503).json({ error: getFirebaseInitError() || 'Firebase Admin push is not initialized on this server.' });
   }
   if (opts.requireRateLimit && req.user?.role !== 'admin') {
     const senderId = req.user?.id || 'anon';
@@ -308,16 +337,31 @@ async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireR
     ...(msg.extraData || {}),
   };
 
-  const stale = await sendPushToTokens(tokens, msg.title, msg.body, fcmData);
-  await removeStaleTokens(stale);
+  const delivery = await sendPushToTokensDetailed(tokens, msg.title, msg.body, fcmData);
+  await removeStaleTokens(delivery.stale);
+
+  if (delivery.delivered === 0) {
+    return res.status(422).json({
+      error: `FCM could not deliver to ${targetUser.email} (${delivery.failed}/${tokens.length} failed): ${delivery.errors[0] || 'Device token expired — ask recipient to tap "Re-sync device" on Alerts.'}`,
+      email: targetUser.email,
+      type,
+      sentTo: 0,
+      failed: delivery.failed,
+      totalDevices: tokens.length,
+      rejected: delivery.stale.length,
+      fcmErrors: delivery.errors,
+    });
+  }
 
   return res.json({
     success: true,
     email: targetUser.email,
     type,
-    sentTo: tokens.length - stale.length,
+    sentTo: delivery.delivered,
+    failed: delivery.failed,
     totalDevices: tokens.length,
-    rejected: stale.length,
+    rejected: delivery.stale.length,
+    fcmErrors: delivery.errors,
     title: msg.title,
     body: msg.body,
   });
@@ -325,7 +369,7 @@ async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireR
 
 async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requireRateLimit: boolean }) {
   if (!isFirebaseReady()) {
-    return res.status(503).json({ error: 'Firebase Admin push is not initialized on this server (check FIREBASE_SERVICE_ACCOUNT_JSON).' });
+    return res.status(503).json({ error: getFirebaseInitError() || 'Firebase Admin push is not initialized on this server.' });
   }
   if (opts.requireRateLimit && req.user?.role !== 'admin') {
     const senderId = req.user?.id || 'anon';
@@ -372,7 +416,8 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
   const ctx: TestCtx = { matchId, matchTitle, batter, minutesLeft: 10 };
   const activeTokens = new Set(tokens);
   const allStale = new Set<string>();
-  const results: { type: EventType; title: string; body: string; delivered: number; rejected: number }[] = [];
+  const allErrors: string[] = [];
+  const results: { type: EventType; title: string; body: string; delivered: number; rejected: number; error?: string }[] = [];
 
   for (let i = 0; i < ALL_EVENT_TYPES.length; i++) {
     const t = ALL_EVENT_TYPES[i];
@@ -382,7 +427,7 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
     const targetTokens = Array.from(activeTokens);
     const msg = buildTestMessage(t, ctx, '', '');
     if (targetTokens.length === 0) {
-      results.push({ type: t, title: msg.title, body: msg.body, delivered: 0, rejected: 0 });
+      results.push({ type: t, title: msg.title, body: msg.body, delivered: 0, rejected: 0, error: 'All tokens expired' });
       continue;
     }
     const fcmData: Record<string, string> = {
@@ -393,17 +438,21 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
       ...(forceSystemBanner ? { forceSystemBanner: '1' } : {}),
       ...(msg.extraData || {}),
     };
-    const stale = await sendPushToTokens(targetTokens, msg.title, msg.body, fcmData);
-    stale.forEach((s) => {
+    const delivery = await sendPushToTokensDetailed(targetTokens, msg.title, msg.body, fcmData);
+    delivery.stale.forEach((s) => {
       allStale.add(s);
       activeTokens.delete(s);
     });
+    for (const err of delivery.errors) {
+      if (!allErrors.includes(err) && allErrors.length < 5) allErrors.push(err);
+    }
     results.push({
       type: t,
       title: msg.title,
       body: msg.body,
-      delivered: targetTokens.length - stale.length,
-      rejected: stale.length,
+      delivered: delivery.delivered,
+      rejected: delivery.failed,
+      ...(delivery.errors[0] ? { error: delivery.errors[0] } : {}),
     });
   }
 
@@ -411,11 +460,24 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
     await removeStaleTokens(Array.from(allStale));
   }
 
+  const totalDelivered = results.reduce((sum, r) => sum + r.delivered, 0);
+  if (totalDelivered === 0) {
+    return res.status(422).json({
+      error: `FCM could not deliver any of the 8 pushes to ${targetUser.email}: ${allErrors[0] || 'Ask recipient to tap "Re-sync device" on Alerts.'}`,
+      email: targetUser.email,
+      totalDevices: tokens.length,
+      rejectedTokens: allStale.size,
+      fcmErrors: allErrors,
+      results,
+    });
+  }
+
   return res.json({
     success: true,
     email: targetUser.email,
     totalDevices: tokens.length,
     rejectedTokens: allStale.size,
+    fcmErrors: allErrors,
     results,
   });
 }
