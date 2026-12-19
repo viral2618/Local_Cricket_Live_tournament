@@ -29,6 +29,8 @@ export interface MatchScore {
   partnership: number; partnershipBalls: number; last5OversRuns: number;
   lastWicket: string; tossInfo: string;
   seq: number;
+  freeHit?: boolean;
+  legalBalls?: number;
 }
 
 export const WICKET_CAP = 10;
@@ -87,10 +89,11 @@ export function ballsToOvers(balls: number): number {
 }
 
 /** Total legal deliveries bowled from a MatchScore (prefers legalBalls if present) or over notation (e.g. 2.3 → 15). */
-export function getLegalBalls(scoreOrOvers: Pick<MatchScore, 'overs'> | number): number {
+export function getLegalBalls(scoreOrOvers: Pick<MatchScore, 'overs' | 'legalBalls'> | number): number {
   if (typeof scoreOrOvers === 'number') return oversToBalls(scoreOrOvers);
-  const maybeLegal = (scoreOrOvers as { legalBalls?: unknown }).legalBalls;
-  if (typeof maybeLegal === 'number' && Number.isFinite(maybeLegal)) return maybeLegal;
+  if (typeof scoreOrOvers.legalBalls === 'number' && Number.isFinite(scoreOrOvers.legalBalls)) {
+    return scoreOrOvers.legalBalls;
+  }
   return oversToBalls(scoreOrOvers.overs);
 }
 
