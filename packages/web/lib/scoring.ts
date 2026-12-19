@@ -86,20 +86,30 @@ export function ballsToOvers(balls: number): number {
   return parseFloat((Math.floor(balls / 6) + (balls % 6) / 10).toFixed(1));
 }
 
-/** Total legal deliveries bowled from cricket over notation (e.g. 2.3 → 15). */
-export function getLegalBalls(overs: number): number {
-  return oversToBalls(overs);
+/** Total legal deliveries bowled from a MatchScore (prefers legalBalls if present) or over notation (e.g. 2.3 → 15). */
+export function getLegalBalls(scoreOrOvers: Pick<MatchScore, 'overs'> | number): number {
+  if (typeof scoreOrOvers === 'number') return oversToBalls(scoreOrOvers);
+  const maybeLegal = (scoreOrOvers as { legalBalls?: unknown }).legalBalls;
+  if (typeof maybeLegal === 'number' && Number.isFinite(maybeLegal)) return maybeLegal;
+  return oversToBalls(scoreOrOvers.overs);
 }
 
-/** Legal deliveries remaining in an innings given totalOvers and overs bowled. */
-export function computeBallsRemaining(totalOvers: number, overs: number): number {
-  return Math.max(0, getLegalBalls(totalOvers) - getLegalBalls(overs));
+/** Legal deliveries remaining in an innings given totalOvers and legalBalls bowled. */
+export function computeBallsRemaining(totalOvers: number, legalBalls: number): number {
+  return Math.max(0, oversToBalls(totalOvers) - legalBalls);
 }
 
 /** Required run rate (runs per over) for the chasing side. */
-export function computeRrr(target: number, runs: number, ballsRemaining: number): number {
-  if (ballsRemaining <= 0) return 0;
-  return parseFloat(((Math.max(0, target - runs) / ballsRemaining) * 6).toFixed(2));
+export function computeRrr(
+  target: number | null | undefined,
+  runs: number,
+  totalOvers: number,
+  legalBalls: number,
+): number {
+  if (target == null) return 0;
+  const ballsLeft = computeBallsRemaining(totalOvers, legalBalls);
+  if (ballsLeft <= 0) return 0;
+  return parseFloat(((Math.max(0, target - runs) / ballsLeft) * 6).toFixed(2));
 }
 
 /* ── the one pure function that scores a ball ── */
@@ -253,8 +263,7 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
 
   if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
   if (updated.target !== null && updated.overs < updated.totalOvers) {
-    const ballsLeft = computeBallsRemaining(updated.totalOvers, updated.overs);
-    updated.rrr = computeRrr(updated.target, updated.runs, ballsLeft);
+    updated.rrr = computeRrr(updated.target, updated.runs, updated.totalOvers, getLegalBalls(updated));
   }
 
   // Win condition in 2nd innings — target cross
