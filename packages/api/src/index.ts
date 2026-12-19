@@ -244,6 +244,9 @@ export interface MatchScore {
   noBalls?: number;
   byes?: number;
   legByes?: number;
+  battingCard?: Record<string, any> | any[];
+  bowlingCard?: Record<string, any> | any[];
+  firstInningSummary?: Record<string, any> | null;
 }
 
 const defaultScore = (): MatchScore => ({
@@ -700,7 +703,7 @@ io.on('connection', (socket) => {
       'bowlerName','bowlerOvers','bowlerRuns','bowlerWickets',
       'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo',
       'freeHit','legalBalls','matchOver','isInningOver','resultText','result','winner',
-      'extras','wides','noBalls','byes','legByes'
+      'extras','wides','noBalls','byes','legByes','battingCard','bowlingCard','firstInningSummary'
     ];
     const incoming: Partial<MatchScore> = {};
     for (const k of allowed) {
