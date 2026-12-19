@@ -34,7 +34,7 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (!messaging) {
     try {
       messaging = getMessaging(getFirebaseApp());
-    } catch (e) {
+    } catch {
       console.warn('[FCM] getMessaging not supported in this browser/environment');
       messaging = null;
     }
@@ -42,16 +42,25 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   return messaging;
 }
 
-const FCM_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
-
-// Register firebase-messaging-sw.js on its own dedicated scope so it never
-// collides with the root PWA service worker (/sw.js on scope '/').
-async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
+// Use the ONE unified root PWA Service Worker (/sw.js on scope '/') for Web Push.
+// Also clean up any legacy /firebase-cloud-messaging-push-scope registration so
+// Android Chrome & iOS Home Screen PWAs reliably wake /sw.js in the background.
+async function getUnifiedPushServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
   try {
-    const reg = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
-      scope: FCM_SW_SCOPE,
-    });
+    // Unregister any old isolated FCM worker so push subscriptions bind cleanly to root /sw.js
+    const existing = await navigator.serviceWorker.getRegistrations();
+    for (const r of existing) {
+      const scriptUrl = r.active?.scriptURL || r.installing?.scriptURL || r.waiting?.scriptURL || '';
+      if (scriptUrl.includes('firebase-messaging-sw.js') || r.scope.includes('firebase-cloud-messaging-push-scope')) {
+        await r.unregister().catch(() => {});
+      }
+    }
+
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    // Trigger background check for updated /sw.js (non-blocking)
+    reg.update().catch(() => {});
+
     if (reg.active) return reg;
     const worker = reg.installing || reg.waiting;
     if (worker) {
@@ -67,7 +76,7 @@ async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefi
     }
     return reg;
   } catch (e: any) {
-    console.error('[FCM] SW registration failed:', e?.message || e);
+    console.error('[FCM] Unified /sw.js registration failed:', e?.message || e);
     return undefined;
   }
 }
@@ -84,12 +93,18 @@ export async function registerDevicePush(
   matchId?: string
 ): Promise<PushRegisterResult> {
   if (typeof window === 'undefined' || !('Notification' in window)) {
-    return { ok: false, reason: 'Notifications are not supported in this browser. On iPhone, install Gullycast to your Home Screen first.' };
+    return {
+      ok: false,
+      reason: 'Notifications are not supported in this browser. On iPhone, install Gullycast to your Home Screen first.',
+    };
   }
 
   const msg = await getFirebaseMessaging();
   if (!msg) {
-    return { ok: false, reason: 'Firebase Cloud Messaging is not supported in this browser or Firebase web config is missing.' };
+    return {
+      ok: false,
+      reason: 'Push notifications are not supported in this browser or Firebase web config is missing.',
+    };
   }
 
   let permission = Notification.permission;
@@ -97,12 +112,15 @@ export async function registerDevicePush(
     permission = await Notification.requestPermission();
   }
   if (permission !== 'granted') {
-    return { ok: false, reason: 'Notification permission was denied. Enable notifications in your browser or phone settings.' };
+    return {
+      ok: false,
+      reason: 'Notification permission was denied. Enable notifications in your browser or phone settings.',
+    };
   }
 
-  const swReg = await getFCMServiceWorker();
+  const swReg = await getUnifiedPushServiceWorker();
   if (!swReg) {
-    return { ok: false, reason: 'Could not register the push service worker on this device.' };
+    return { ok: false, reason: 'Could not register the PWA push service worker on this device.' };
   }
 
   try {
@@ -146,39 +164,57 @@ export async function requestNotificationPermission(matchId?: string, authToken?
 }
 
 export async function onForegroundMessage(callback: (payload: any) => void) {
+  if (typeof window === 'undefined') return () => {};
+
+  const unsubs: (() => void)[] = [];
+
+  // 1. Primary path: receive real pushes forwarded by unified root /sw.js
+  if ('serviceWorker' in navigator) {
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'GC_PUSH_MESSAGE' && event.data?.payload) {
+        callback(event.data.payload);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    unsubs.push(() => navigator.serviceWorker.removeEventListener('message', onSwMessage));
+  }
+
+  // 2. Secondary fallback: Firebase SDK foreground hook (deduped by tag/timestamp in consumer)
   const msg = await getFirebaseMessaging();
-  if (!msg) return () => {};
-  return onMessage(msg, (payload) => {
-    console.log('[FCM] Foreground message received:', payload.notification?.title);
-    callback(payload);
-  });
+  if (msg) {
+    const unsubFcm = onMessage(msg, (payload) => {
+      callback(payload);
+    });
+    unsubs.push(unsubFcm);
+  }
+
+  return () => {
+    unsubs.forEach((fn) => {
+      try { fn(); } catch {}
+    });
+  };
 }
 
 export async function deleteNotificationToken(authToken: string): Promise<void> {
   try {
     const msg = await getFirebaseMessaging();
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
-    // Get current token if available
     if (msg) {
       const { deleteToken } = await import('firebase/messaging');
-      const swReg = await getFCMServiceWorker();
-      const { getToken: gt } = await import('firebase/messaging');
-      const token = await gt(msg, {
+      const swReg = await getUnifiedPushServiceWorker();
+      const token = await getToken(msg, {
         vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
         serviceWorkerRegistration: swReg,
       }).catch(() => null);
       if (token) {
-        // Unsubscribe from backend (deletes from DB)
         await fetch(`${apiUrl}/api/notifications/unsubscribe`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
           body: JSON.stringify({ token }),
         });
-        // Delete token from FCM
         await deleteToken(msg).catch(() => {});
       }
     }
-    // Also call logout endpoint to wipe all tokens for this user from DB
     await fetch(`${apiUrl}/api/auth/logout`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${authToken}` },

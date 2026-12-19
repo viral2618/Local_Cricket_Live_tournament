@@ -1,7 +1,8 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUser, removeStaleTokens } from '../notifications/redis';
 import { sendPushToTokens, isFirebaseReady } from '../notifications/fcm';
-import { authMiddleware, adminOnly } from '../middleware/auth';
+import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
 import { supabase } from '../services/supabase';
 
 const router = Router();
@@ -13,23 +14,58 @@ function withTimeout<T>(promise: Promise<T>, ms = 3000): Promise<T | null> {
   ]);
 }
 
+function verifyOptionalUserId(authHeader?: string): string | undefined {
+  if (!authHeader?.startsWith('Bearer ') || !process.env.JWT_SECRET) return undefined;
+  try {
+    const decoded = jwt.verify(authHeader.slice(7), process.env.JWT_SECRET, {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live',
+      audience: 'cricket-live-client',
+    }) as { id?: string };
+    return typeof decoded?.id === 'string' ? decoded.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/* Simple in-memory sliding-window rate limiter for user-to-user test pushes */
+const rateBuckets = new Map<string, number[]>();
+function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const recent = (rateBuckets.get(bucketKey) || []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxRequests) {
+    rateBuckets.set(bucketKey, recent);
+    return false;
+  }
+  recent.push(now);
+  rateBuckets.set(bucketKey, recent);
+  return true;
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+}
+
+function isValidEmail(email: string): boolean {
+  return email.length >= 5 && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function safeMatchPath(matchId: string): string {
+  if (!matchId || !/^[a-zA-Z0-9_-]{1,64}$/.test(matchId)) return '/alerts';
+  return `/match/${matchId}/watch`;
+}
+
 // POST /api/notifications/subscribe — auth optional (userId stored if available)
 router.post('/subscribe', async (req, res) => {
-  const { token, matchId } = req.body;
-  if (!token || typeof token !== 'string' || token.trim() === '') {
+  const { token, matchId } = req.body || {};
+  if (!token || typeof token !== 'string' || token.trim() === '' || token.length > 4096) {
     return res.status(400).json({ error: 'token required' });
   }
-  let userId: string | undefined;
-  try {
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      const jwt = await import('jsonwebtoken');
-      const decoded = jwt.default.verify(authHeader.slice(7), process.env.JWT_SECRET!) as any;
-      userId = decoded?.id;
-    }
-  } catch {}
+  const userId = verifyOptionalUserId(req.headers.authorization);
+  const id = typeof matchId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(matchId) ? matchId : 'all';
 
-  const id = matchId || 'all';
   await withTimeout(saveToken(id, token.trim(), userId), 3000);
   console.log(`[Notifications] Token saved for key="${id}" user=${userId?.slice(0, 8) ?? 'anon'} token=${token.slice(0, 20)}...`);
   res.json({ success: true, linkedUser: Boolean(userId) });
@@ -37,28 +73,20 @@ router.post('/subscribe', async (req, res) => {
 
 // POST /api/notifications/unsubscribe — auth optional
 router.post('/unsubscribe', async (req, res) => {
-  const { token, matchId } = req.body;
-  if (!token || typeof token !== 'string') {
+  const { token, matchId } = req.body || {};
+  if (!token || typeof token !== 'string' || token.length > 4096) {
     return res.status(400).json({ error: 'token required' });
   }
-  let userId: string | undefined;
-  try {
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      const jwt = await import('jsonwebtoken');
-      const decoded = jwt.default.verify(authHeader.slice(7), process.env.JWT_SECRET!) as any;
-      userId = decoded?.id;
-    }
-  } catch {}
+  const userId = verifyOptionalUserId(req.headers.authorization);
+  const id = typeof matchId === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(matchId) ? matchId : 'all';
 
-  const id = matchId || 'all';
   await withTimeout(removeToken(id, token.trim(), userId), 3000);
   res.json({ success: true });
 });
 
 // GET /api/notifications/debug
 router.get('/debug', authMiddleware, adminOnly, async (req, res) => {
-  const matchId = req.query.matchId as string | undefined;
+  const matchId = typeof req.query.matchId === 'string' ? req.query.matchId : undefined;
   const matchTokens = matchId ? await getTokensForMatch(matchId) : [];
   res.json({
     fcmReady: isFirebaseReady(),
@@ -66,10 +94,10 @@ router.get('/debug', authMiddleware, adminOnly, async (req, res) => {
   });
 });
 
-// GET /api/notifications/user-status?email=... — check if user has registered PWA/device tokens
+// GET /api/notifications/user-status?email=... — admin check for user's registered devices
 router.get('/user-status', authMiddleware, adminOnly, async (req, res) => {
-  const email = typeof req.query.email === 'string' ? req.query.email.trim().toLowerCase() : '';
-  if (!email || !email.includes('@')) {
+  const email = sanitizeText(req.query.email, 254).toLowerCase();
+  if (!isValidEmail(email)) {
     return res.status(400).json({ error: 'Valid email is required' });
   }
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
@@ -80,6 +108,29 @@ router.get('/user-status', authMiddleware, adminOnly, async (req, res) => {
   res.json({
     found: true,
     email: (user as { email: string }).email,
+    deviceCount: tokens.length,
+    fcmReady: isFirebaseReady(),
+  });
+});
+
+// GET /api/notifications/check-device?email=... — authenticated user check (own or target email)
+router.get('/check-device', authMiddleware, async (req: AuthRequest, res) => {
+  const senderId = req.user?.id || 'anon';
+  if (!checkRateLimit(`check:${senderId}`, 30, 10 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many device checks. Please wait a minute.' });
+  }
+  const requestedEmail = sanitizeText(req.query.email, 254).toLowerCase();
+  const email = requestedEmail || (req.user?.email || '').toLowerCase();
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Valid email is required' });
+  }
+  const { data: user } = await supabase.from('users').select('id').eq('email', email).single();
+  if (!user) {
+    return res.json({ ready: false, deviceCount: 0, fcmReady: isFirebaseReady() });
+  }
+  const tokens = await getTokensForUser((user as { id: string }).id);
+  res.json({
+    ready: tokens.length > 0 && isFirebaseReady(),
     deviceCount: tokens.length,
     fcmReady: isFirebaseReady(),
   });
@@ -98,17 +149,16 @@ router.post('/test', authMiddleware, adminOnly, async (req, res) => {
     type: 'match_started',
     matchId: '',
     url: '/',
+    tag: `gc-broadcast-${Date.now()}`,
   });
   await removeStaleTokens(stale);
-  res.json({ success: true, sentTo: allTokens.length, rejected: stale.length });
+  res.json({ success: true, sentTo: allTokens.length - stale.length, rejected: stale.length });
 });
 
 /*───────────────────────────────────────────────────────────────────────────
-  POST /api/notifications/test-user & POST /api/notifications/test-user-all
-
-  Send real production FCM push notifications (single type OR all 8 types)
-  to a specific user by email so their installed PWA / phone receives the
-  exact real alerts end-to-end.
+  Real FCM Push Test Helpers (All 8 Notification Types)
+  Used by both Admin (/test-user, /test-user-all) and authenticated
+  User-to-User testers (/send-test, /send-test-all).
 ───────────────────────────────────────────────────────────────────────────*/
 const ALL_EVENT_TYPES = [
   'upcoming_reminder',
@@ -185,18 +235,41 @@ function buildTestMessage(
   }
 }
 
-router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
+async function resolveMatchTitle(matchId: string): Promise<string> {
+  if (!matchId || !/^[a-zA-Z0-9_-]{1,64}$/.test(matchId)) {
+    return 'Wide Warriors vs Rising Stars';
+  }
+  const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).single();
+  const t = m as { title?: string } | null;
+  return t?.title || 'Wide Warriors vs Rising Stars';
+}
+
+async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireRateLimit: boolean }) {
   if (!isFirebaseReady()) {
     return res.status(503).json({ error: 'Firebase Admin push is not initialized on this server (check FIREBASE_SERVICE_ACCOUNT_JSON).' });
   }
+  if (opts.requireRateLimit && req.user?.role !== 'admin') {
+    const senderId = req.user?.id || 'anon';
+    if (!checkRateLimit(`single:${senderId}`, 20, 10 * 60 * 1000)) {
+      return res.status(429).json({ error: 'Test push limit reached (20 per 10 minutes). Try again shortly.' });
+    }
+  }
+
   const raw = req.body || {};
-  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
+  const email = sanitizeText(raw.email, 254).toLowerCase() || (req.user?.email || '').toLowerCase();
   const type = typeof raw.type === 'string' ? raw.type : 'match_started';
-  const matchId = typeof raw.matchId === 'string' ? raw.matchId.trim() : '';
-  const customTitle = typeof raw.title === 'string' ? raw.title.trim() : '';
-  const customBody = typeof raw.body === 'string' ? raw.body.trim() : '';
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ error: 'A valid email is required' });
+  const matchId = sanitizeText(raw.matchId, 64);
+  const customTitle = sanitizeText(raw.title, 80);
+  const customBody = sanitizeText(raw.body, 180);
+  const batter = sanitizeText(raw.batter, 40) || undefined;
+  const minutesLeft = Number.isFinite(Number(raw.minutesLeft))
+    ? Math.min(Math.max(Math.round(Number(raw.minutesLeft)), 1), 60)
+    : undefined;
+  const delayBeforeSendMs = Math.min(Math.max(Number(raw.delayBeforeSendMs) || 0, 0), 10000);
+  const forceSystemBanner = raw.forceSystemBanner === true || raw.forceSystemBanner === '1';
+
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'A valid recipient email is required' });
   }
   if (!EVENT_TYPES.has(type)) {
     return res.status(400).json({ error: `type must be one of: ${[...EVENT_TYPES].join(', ')}` });
@@ -204,42 +277,43 @@ router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
 
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
   if (!user) {
-    return res.status(404).json({ error: `No user with this email: ${email}` });
+    return res.status(404).json({ error: `No registered account found for ${email}` });
   }
 
-  const tokens = await getTokensForUser((user as { id: string }).id);
+  const targetUser = user as { id: string; email: string };
+  if (opts.requireRateLimit && req.user?.role !== 'admin' && targetUser.id !== req.user?.id) {
+    if (!checkRateLimit(`target:${targetUser.id}`, 25, 10 * 60 * 1000)) {
+      return res.status(429).json({ error: 'This recipient has received too many test pushes recently. Try again shortly.' });
+    }
+  }
+
+  const tokens = await getTokensForUser(targetUser.id);
   if (tokens.length === 0) {
-    return res.status(400).json({ error: 'This user has no saved devices yet. Open Alerts in their PWA and tap "Enable Push Alerts" once.' });
+    return res.status(400).json({ error: 'Recipient has no active push device yet. Open Alerts in their PWA while signed in and tap "Enable Push".' });
   }
 
-  let matchTitle = 'Wide Warriors vs Rising Stars';
-  if (matchId) {
-    const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).single();
-    const t = m as { title?: string } | null;
-    if (t?.title) matchTitle = t.title;
+  const matchTitle = await resolveMatchTitle(matchId);
+  const msg = buildTestMessage(type as EventType, { matchId, matchTitle, batter, minutesLeft }, customTitle, customBody);
+
+  if (delayBeforeSendMs > 0) {
+    await new Promise((r) => setTimeout(r, delayBeforeSendMs));
   }
 
-  const ctx: TestCtx = {
-    matchId,
-    matchTitle,
-    batter: typeof raw.batter === 'string' ? raw.batter : undefined,
-    minutesLeft: typeof raw.minutesLeft === 'number' ? raw.minutesLeft : undefined,
-  };
-  const msg = buildTestMessage(type as EventType, ctx, customTitle, customBody);
   const fcmData: Record<string, string> = {
     type,
     matchId,
-    url: matchId ? `/match/${matchId}/watch` : '/home',
+    url: safeMatchPath(matchId),
     tag: `gc-${type}-${Date.now()}`,
+    ...(forceSystemBanner ? { forceSystemBanner: '1' } : {}),
     ...(msg.extraData || {}),
   };
 
   const stale = await sendPushToTokens(tokens, msg.title, msg.body, fcmData);
   await removeStaleTokens(stale);
 
-  res.json({
+  return res.json({
     success: true,
-    email: (user as { email: string }).email,
+    email: targetUser.email,
     type,
     sentTo: tokens.length - stale.length,
     totalDevices: tokens.length,
@@ -247,38 +321,52 @@ router.post('/test-user', authMiddleware, adminOnly, async (req, res) => {
     title: msg.title,
     body: msg.body,
   });
-});
+}
 
-// POST /api/notifications/test-user-all — send ALL 8 real notification types to one user's PWA
-router.post('/test-user-all', authMiddleware, adminOnly, async (req, res) => {
+async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requireRateLimit: boolean }) {
   if (!isFirebaseReady()) {
     return res.status(503).json({ error: 'Firebase Admin push is not initialized on this server (check FIREBASE_SERVICE_ACCOUNT_JSON).' });
   }
-  const raw = req.body || {};
-  const email = typeof raw.email === 'string' ? raw.email.trim().toLowerCase() : '';
-  const matchId = typeof raw.matchId === 'string' ? raw.matchId.trim() : '';
-  const batter = typeof raw.batter === 'string' && raw.batter.trim() ? raw.batter.trim() : 'Rohit';
-  const delayMs = Math.min(Math.max(Number(raw.delayMs) || 0, 0), 5000);
+  if (opts.requireRateLimit && req.user?.role !== 'admin') {
+    const senderId = req.user?.id || 'anon';
+    if (!checkRateLimit(`all8:${senderId}`, 4, 10 * 60 * 1000)) {
+      return res.status(429).json({ error: 'All-8 batch test limit reached (4 runs per 10 minutes). Try again shortly.' });
+    }
+  }
 
-  if (!email || !email.includes('@')) {
-    return res.status(400).json({ error: 'A valid email is required' });
+  const raw = req.body || {};
+  const email = sanitizeText(raw.email, 254).toLowerCase() || (req.user?.email || '').toLowerCase();
+  const matchId = sanitizeText(raw.matchId, 64);
+  const batter = sanitizeText(raw.batter, 40) || 'Rohit';
+  const delayMs = Math.min(Math.max(Number(raw.delayMs) || 0, 0), 5000);
+  const delayBeforeSendMs = Math.min(Math.max(Number(raw.delayBeforeSendMs) || 0, 0), 10000);
+  const forceSystemBanner = raw.forceSystemBanner === true || raw.forceSystemBanner === '1';
+
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'A valid recipient email is required' });
   }
 
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
   if (!user) {
-    return res.status(404).json({ error: `No user with this email: ${email}` });
+    return res.status(404).json({ error: `No registered account found for ${email}` });
   }
 
-  const tokens = await getTokensForUser((user as { id: string }).id);
+  const targetUser = user as { id: string; email: string };
+  if (opts.requireRateLimit && req.user?.role !== 'admin' && targetUser.id !== req.user?.id) {
+    if (!checkRateLimit(`target-all:${targetUser.id}`, 5, 10 * 60 * 1000)) {
+      return res.status(429).json({ error: 'This recipient has received too many batch tests recently. Try again shortly.' });
+    }
+  }
+
+  const tokens = await getTokensForUser(targetUser.id);
   if (tokens.length === 0) {
-    return res.status(400).json({ error: 'This user has no saved devices yet. Open Alerts in their PWA and tap "Enable Push Alerts" once.' });
+    return res.status(400).json({ error: 'Recipient has no active push device yet. Open Alerts in their PWA while signed in and tap "Enable Push".' });
   }
 
-  let matchTitle = 'Wide Warriors vs Rising Stars';
-  if (matchId) {
-    const { data: m } = await supabase.from('matches').select('title').eq('id', matchId).single();
-    const t = m as { title?: string } | null;
-    if (t?.title) matchTitle = t.title;
+  const matchTitle = await resolveMatchTitle(matchId);
+
+  if (delayBeforeSendMs > 0) {
+    await new Promise((r) => setTimeout(r, delayBeforeSendMs));
   }
 
   const ctx: TestCtx = { matchId, matchTitle, batter, minutesLeft: 10 };
@@ -300,8 +388,9 @@ router.post('/test-user-all', authMiddleware, adminOnly, async (req, res) => {
     const fcmData: Record<string, string> = {
       type: t,
       matchId,
-      url: matchId ? `/match/${matchId}/watch` : '/home',
+      url: safeMatchPath(matchId),
       tag: `gc-all-${t}-${Date.now()}`,
+      ...(forceSystemBanner ? { forceSystemBanner: '1' } : {}),
       ...(msg.extraData || {}),
     };
     const stale = await sendPushToTokens(targetTokens, msg.title, msg.body, fcmData);
@@ -322,13 +411,31 @@ router.post('/test-user-all', authMiddleware, adminOnly, async (req, res) => {
     await removeStaleTokens(Array.from(allStale));
   }
 
-  res.json({
+  return res.json({
     success: true,
-    email: (user as { email: string }).email,
+    email: targetUser.email,
     totalDevices: tokens.length,
     rejectedTokens: allStale.size,
     results,
   });
-});
+}
+
+// Admin endpoints (no user rate limit)
+router.post('/test-user', authMiddleware, adminOnly, (req, res) =>
+  handleSingleTestPush(req as AuthRequest, res, { requireRateLimit: false })
+);
+
+router.post('/test-user-all', authMiddleware, adminOnly, (req, res) =>
+  handleAllEightTestPush(req as AuthRequest, res, { requireRateLimit: false })
+);
+
+// Authenticated User-to-User test push endpoints (rate-limited, any signed-in account can test sending to another user's PWA email or their own)
+router.post('/send-test', authMiddleware, (req, res) =>
+  handleSingleTestPush(req as AuthRequest, res, { requireRateLimit: true })
+);
+
+router.post('/send-test-all', authMiddleware, (req, res) =>
+  handleAllEightTestPush(req as AuthRequest, res, { requireRateLimit: true })
+);
 
 export default router;

@@ -241,7 +241,7 @@ export default function AlertsPage() {
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           <Chip on={tab === 'all'} count={alerts.length} onClick={() => setTab('all')}>All</Chip>
           <Chip on={tab === 'match'} icon="radio" count={alerts.filter((a) => a.kind !== 'end').length} onClick={() => setTab('match')}>Matches</Chip>
-          <Chip on={tab === 'test'} icon="sparkle" count={8} onClick={() => setTab('test')}>Test Visuals</Chip>
+          <Chip on={tab === 'test'} icon="sparkle" count={8} onClick={() => setTab('test')}>Real Push &amp; Test</Chip>
         </div>
 
         {tab === 'test' ? (

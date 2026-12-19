@@ -128,22 +128,35 @@ async function sendChunk(
   data: Record<string, string>
 ): Promise<string[]> {
   try {
+    const safeUrl =
+      typeof data?.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')
+        ? data.url
+        : '/';
+    // Carry title & body inside `data` as well and send high-urgency WebPush headers
+    // so Android Doze & iOS Safari Web Push wake root /sw.js immediately in the background
+    // and render one clean OS notification via showNotification() with zero duplicates.
+    const payloadData: Record<string, string> = {
+      ...data,
+      title,
+      body,
+      url: safeUrl,
+    };
+
     const response = await admin.messaging().sendEachForMulticast({
       tokens: chunk,
-      data,
-      notification: { title, body },
+      data: payloadData,
       webpush: {
-        notification: {
-          title,
-          body,
-          icon: '/icon-192.png',
-          badge: '/icon-192.png',
-          ...(data?.tag ? { tag: data.tag } : {}),
+        headers: {
+          Urgency: 'high',
+          TTL: '86400',
         },
-        fcmOptions: { link: data?.url || '/' },
+        fcmOptions: { link: safeUrl },
       },
-      android: { priority: 'high', notification: { sound: 'default' } },
-      apns: { payload: { aps: { sound: 'default', badge: 1 } } },
+      android: { priority: 'high', notification: { title, body, sound: 'default' } },
+      apns: {
+        headers: { 'apns-priority': '10' },
+        payload: { aps: { alert: { title, body }, sound: 'default', badge: 1 } },
+      },
     });
 
     const stale: string[] = [];

@@ -1,9 +1,12 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Icon, type IconName } from './Icon';
 import { Button } from './Ui';
 import type { NotificationEventType } from './NotificationToast';
+import { apiFetch } from '@/lib/api';
+import { useAuthStore } from '@/store/authStore';
 
 interface TestPreset {
   type: NotificationEventType;
@@ -17,6 +20,20 @@ interface TestPreset {
   title: string;
   body: string;
   countdownMs?: number;
+}
+
+interface DeviceCheck {
+  ready: boolean;
+  deviceCount: number;
+  fcmReady: boolean;
+}
+
+interface BatchItemResult {
+  type: NotificationEventType;
+  title: string;
+  body: string;
+  delivered: number;
+  rejected: number;
 }
 
 const PRESETS: TestPreset[] = [
@@ -119,65 +136,34 @@ const PRESETS: TestPreset[] = [
   },
 ];
 
-async function sendNativePush(preset: { type: NotificationEventType; title: string; body: string }) {
-  if (typeof window === 'undefined' || !('Notification' in window)) {
-    return 'unsupported';
-  }
-  let perm = Notification.permission;
-  if (perm === 'default') {
-    try {
-      perm = await Notification.requestPermission();
-    } catch {
-      return 'blocked';
-    }
-  }
-  if (perm !== 'granted') return 'denied';
-
-  const opts: NotificationOptions = {
-    body: preset.body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: `gc-test-${preset.type}`,
-    data: { url: '/alerts' },
-  };
-
-  try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && 'showNotification' in reg) {
-        await reg.showNotification(preset.title, opts);
-        return 'sent';
-      }
-    }
-    new Notification(preset.title, opts);
-    return 'sent';
-  } catch {
-    return 'blocked';
-  }
-}
-
 export default function NotificationTester() {
-  const [selected, setSelected] = useState<TestPreset>(PRESETS[4]); // Wicket default visual
-  const [sendSystemPush, setSendSystemPush] = useState(false);
-  const [pushStatus, setPushStatus] = useState<string>('');
+  const { user, token } = useAuthStore();
+  const [selected, setSelected] = useState<TestPreset>(PRESETS[4]);
   const [customTitle, setCustomTitle] = useState('Super Over Live Now!');
   const [customBody, setCustomBody] = useState('Wide Warriors need 12 runs from 6 balls — watch live.');
-  const [permState, setPermState] = useState<NotificationPermission | 'unsupported'>('default');
+
+  // Real User-to-User FCM Push state
+  const [targetEmail, setTargetEmail] = useState('');
+  const [delayForBackground, setDelayForBackground] = useState(false);
+  const [batchPacingMs, setBatchPacingMs] = useState<number>(2500);
+  const [checkingDevice, setCheckingDevice] = useState(false);
+  const [deviceCheck, setDeviceCheck] = useState<DeviceCheck | null>(null);
+  const [sendingType, setSendingType] = useState<string | null>(null);
+  const [sendingAllReal, setSendingAllReal] = useState(false);
+  const [realSuccess, setRealSuccess] = useState('');
+  const [realError, setRealError] = useState('');
+  const [batchResults, setBatchResults] = useState<BatchItemResult[]>([]);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      setPermState('unsupported');
-      return;
+    if (user?.email && !targetEmail) {
+      setTargetEmail(user.email);
     }
-    setPermState(Notification.permission);
-  }, []);
+  }, [user?.email, targetEmail]);
 
-  async function firePreset(preset: TestPreset, override?: { title: string; body: string }) {
+  function previewVisual(preset: TestPreset, override?: { title: string; body: string }) {
     const title = override?.title ?? preset.title;
     const body = override?.body ?? preset.body;
     setSelected({ ...preset, title, body });
-    setPushStatus('');
-
     window.dispatchEvent(
       new CustomEvent('gc:preview-notice', {
         detail: {
@@ -190,90 +176,270 @@ export default function NotificationTester() {
         },
       })
     );
+  }
 
-    if (sendSystemPush) {
-      const res = await sendNativePush({ type: preset.type, title, body });
-      if (typeof window !== 'undefined' && 'Notification' in window) {
-        setPermState(Notification.permission);
-      }
-      if (res === 'sent') {
-        setPushStatus('System push sent with the Gullycast app icon.');
-      } else if (res === 'denied') {
-        setPushStatus('Browser notifications are blocked — allow notifications in site settings to test OS tray banners.');
-      } else {
-        setPushStatus('OS push is unavailable in this preview frame, but the live Dynamic Island and lock-screen mockup above match the real alert.');
-      }
+  async function checkRecipientDevice() {
+    if (!token) {
+      setRealError('Sign in first to send real push notifications.');
+      return;
+    }
+    const clean = targetEmail.trim();
+    if (!clean || !clean.includes('@')) {
+      setRealError('Enter a valid recipient email first.');
+      return;
+    }
+    setCheckingDevice(true);
+    setRealError('');
+    setRealSuccess('');
+    try {
+      const res = await apiFetch(`/api/notifications/check-device?email=${encodeURIComponent(clean)}`, {}, token);
+      setDeviceCheck(res as DeviceCheck);
+    } catch (e: any) {
+      setRealError(e?.message || 'Could not check recipient device.');
+    } finally {
+      setCheckingDevice(false);
+    }
+  }
+
+  async function sendRealSingle(preset: TestPreset, override?: { title: string; body: string }) {
+    if (!token) {
+      setRealError('Please sign in first to send real push notifications to another user.');
+      return;
+    }
+    const clean = targetEmail.trim();
+    if (!clean || !clean.includes('@')) {
+      setRealError('Enter the target user email (yours or another user) above first.');
+      return;
+    }
+    if (sendingType || sendingAllReal) return;
+
+    const title = override?.title ?? preset.title;
+    const body = override?.body ?? preset.body;
+    setSelected({ ...preset, title, body });
+    setSendingType(preset.type);
+    setRealError('');
+    setRealSuccess('');
+    setBatchResults([]);
+
+    try {
+      const r = await apiFetch(
+        '/api/notifications/send-test',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: clean,
+            type: preset.type,
+            ...(override ? { title, body } : {}),
+            delayBeforeSendMs: delayForBackground ? 5000 : 0,
+          }),
+        },
+        token
+      );
+      setRealSuccess(
+        `Real "${preset.label}" push delivered to ${r.sentTo} device${r.sentTo === 1 ? '' : 's'} for ${r.email}${
+          delayForBackground ? ' (sent after 5s background delay)' : ''
+        }.`
+      );
+    } catch (e: any) {
+      setRealError(e?.message || 'Failed to send real push notification.');
+    } finally {
+      setSendingType(null);
+    }
+  }
+
+  async function sendRealAllEight() {
+    if (!token) {
+      setRealError('Please sign in first to send real push notifications.');
+      return;
+    }
+    const clean = targetEmail.trim();
+    if (!clean || !clean.includes('@')) {
+      setRealError('Enter the target user email above first.');
+      return;
+    }
+    if (sendingType || sendingAllReal) return;
+
+    setSendingAllReal(true);
+    setRealError('');
+    setRealSuccess('');
+    setBatchResults([]);
+
+    try {
+      const r = await apiFetch(
+        '/api/notifications/send-test-all',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: clean,
+            delayMs: batchPacingMs,
+            delayBeforeSendMs: delayForBackground ? 5000 : 0,
+          }),
+        },
+        token
+      );
+      const list = Array.isArray(r.results) ? (r.results as BatchItemResult[]) : [];
+      setBatchResults(list);
+      const deliveredCount = list.filter((x) => x.delivered > 0).length;
+      setRealSuccess(
+        `Sent ${deliveredCount}/${list.length} real FCM push notifications to ${r.email} (${r.totalDevices} device${
+          r.totalDevices === 1 ? '' : 's'
+        }).`
+      );
+    } catch (e: any) {
+      setRealError(e?.message || 'Failed to send all 8 real push notifications.');
+    } finally {
+      setSendingAllReal(false);
     }
   }
 
   function playAllSequence() {
-    setPushStatus('Playing all 8 notification animations in sequence at the top of your screen.');
     window.dispatchEvent(new CustomEvent('gc:preview-notice-all'));
   }
 
   function stopPreview() {
-    setPushStatus('');
     window.dispatchEvent(new CustomEvent('gc:preview-notice-clear'));
   }
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Top Action Bar */}
-      <div className="gc-card p-4 sm:p-5 flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--gc-text-3)]">
-              Live Notification Preview Lab
-            </p>
-            <h2 className="text-[18px] font-bold text-[var(--gc-text)] mt-0.5">
-              Test all 8 notification visuals
-            </h2>
-            <p className="text-[13px] text-[var(--gc-text-2)] mt-0.5">
-              Tap any card below to launch its live Dynamic Island animation at the top and preview how the PWA push banner looks.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button size="sm" onClick={playAllSequence}>
-              <Icon name="play" size={14} />
-              Play all 8
-            </Button>
-            <Button size="sm" variant="secondary" onClick={stopPreview}>
-              Dismiss
-            </Button>
-          </div>
-        </div>
-
-        {/* Native OS/PWA Push toggle */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--gc-border)]">
-          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={sendSystemPush}
-              onChange={(e) => {
-                setSendSystemPush(e.target.checked);
-                setPushStatus('');
-              }}
-              className="w-4 h-4 accent-[var(--gc-brand)] rounded cursor-pointer"
-            />
-            <span className="text-[13px] font-medium text-[var(--gc-text)]">
-              Also trigger native device / PWA push notification
-            </span>
-          </label>
-          <span className="text-[11.5px] text-[var(--gc-text-3)]">
-            {permState === 'granted'
-              ? 'Device push ready'
-              : permState === 'denied'
-                ? 'Permission blocked in browser'
-                : permState === 'unsupported'
-                  ? 'Browser push unsupported'
-                  : 'Will prompt for permission'}
-          </span>
-        </div>
-
-        {pushStatus && (
-          <p className="text-[12.5px] text-[var(--gc-ochre-ink)] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/30 rounded-[10px] px-3 py-2">
-            {pushStatus}
+      {/* Real User-to-User & Background PWA Push Sender */}
+      <div className="gc-card p-4 sm:p-5 flex flex-col gap-4 border-[var(--gc-ochre)]/40">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[.18em] text-[var(--gc-ochre-ink)]">
+            Real Production Push (User-to-User &amp; Background)
           </p>
+          <h2 className="text-[18px] font-bold text-[var(--gc-text)] mt-0.5">
+            Send Real Push to Any User&rsquo;s PWA
+          </h2>
+          <p className="text-[13px] text-[var(--gc-text-2)] mt-1 leading-snug">
+            Enter another user&rsquo;s email (or your own) to fire real FCM notifications straight to their installed PWA &mdash; even when the app is minimized, closed, or the phone screen is locked.
+          </p>
+        </div>
+
+        {!token ? (
+          <div className="rounded-[12px] bg-[var(--gc-sunken)] border border-[var(--gc-border)] p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] text-[var(--gc-text-2)]">
+              Sign in with your account to send real test pushes to another user&rsquo;s PWA.
+            </p>
+            <Link
+              href="/login"
+              className="inline-flex items-center justify-center h-9 px-4 rounded-xl text-[13px] font-semibold bg-[var(--gc-brand)] text-white"
+            >
+              Sign in
+            </Link>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="email"
+                value={targetEmail}
+                onChange={(e) => {
+                  setTargetEmail(e.target.value);
+                  setDeviceCheck(null);
+                  setRealError('');
+                }}
+                placeholder="friend@example.com (recipient PWA email)"
+                className="flex-1 h-10 rounded-[10px] px-3 bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[13.5px] text-[var(--gc-text)] focus:outline-none focus:border-[var(--gc-brand)]"
+              />
+              <Button type="button" size="sm" variant="secondary" loading={checkingDevice} onClick={checkRecipientDevice}>
+                Check device
+              </Button>
+            </div>
+
+            {deviceCheck && (
+              <div
+                className="rounded-[10px] border px-3 py-2 text-[12.5px]"
+                style={{
+                  borderColor: deviceCheck.ready ? 'var(--gc-green)' : 'var(--gc-ochre)',
+                  background: deviceCheck.ready ? 'var(--gc-green-tint)' : 'var(--gc-ochre-tint)',
+                  color: deviceCheck.ready ? 'var(--gc-green-ink)' : 'var(--gc-ochre-ink)',
+                }}
+              >
+                {deviceCheck.ready
+                  ? `Ready! ${deviceCheck.deviceCount} active PWA device${deviceCheck.deviceCount === 1 ? '' : 's'} registered for ${targetEmail.trim()}.`
+                  : !deviceCheck.fcmReady
+                    ? 'Server push service is not configured yet (FIREBASE_SERVICE_ACCOUNT_JSON missing on server).'
+                    : `No active PWA device linked for ${targetEmail.trim()} yet. On that phone, sign in, open Alerts, and tap "Enable Push" once.`}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={delayForBackground}
+                  onChange={(e) => setDelayForBackground(e.target.checked)}
+                  className="w-4 h-4 accent-[var(--gc-brand)] rounded cursor-pointer"
+                />
+                <span className="text-[12.5px] font-medium text-[var(--gc-text)]">
+                  Wait 5 sec before sending (minimize/lock phone to test background push)
+                </span>
+              </label>
+
+              <select
+                value={batchPacingMs}
+                onChange={(e) => setBatchPacingMs(Number(e.target.value))}
+                aria-label="Delay between all 8 pushes"
+                className="h-9 rounded-[10px] px-2.5 bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[12.5px] text-[var(--gc-text)]"
+              >
+                <option value={0}>Instant burst</option>
+                <option value={2500}>Every 2.5 sec</option>
+                <option value={4000}>Every 4 sec</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button type="button" size="sm" loading={sendingAllReal} onClick={sendRealAllEight}>
+                <Icon name="bell" size={14} />
+                {sendingAllReal
+                  ? delayForBackground
+                    ? 'Minimize app now… sending all 8'
+                    : 'Sending all 8 real pushes…'
+                  : 'Send All 8 Real Pushes'}
+              </Button>
+              <Button type="button" size="sm" variant="secondary" onClick={playAllSequence}>
+                <Icon name="play" size={14} />
+                Preview visuals on screen
+              </Button>
+              <Button type="button" size="sm" variant="secondary" onClick={stopPreview}>
+                Dismiss
+              </Button>
+            </div>
+
+            {realSuccess && (
+              <p className="text-[12.5px] font-medium rounded-[10px] px-3 py-2 border border-[var(--gc-green)]/40 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)]">
+                {realSuccess}
+              </p>
+            )}
+            {realError && (
+              <p className="text-[12.5px] font-medium rounded-[10px] px-3 py-2 border border-[var(--gc-live)]/40 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)]">
+                {realError}
+              </p>
+            )}
+
+            {batchResults.length > 0 && (
+              <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-sunken)] divide-y divide-[var(--gc-border)] overflow-hidden">
+                {batchResults.map((item) => (
+                  <div key={item.type} className="px-3 py-2 flex items-center justify-between gap-2 text-[12px]">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-[var(--gc-text)]">{item.type}</span>
+                      <p className="text-[11px] text-[var(--gc-text-3)] truncate">{item.title}</p>
+                    </div>
+                    <span
+                      className="shrink-0 font-semibold text-[11px] px-2 py-0.5 rounded-full"
+                      style={{
+                        background: item.delivered > 0 ? 'var(--gc-green-tint)' : 'var(--gc-live-tint)',
+                        color: item.delivered > 0 ? 'var(--gc-green-ink)' : 'var(--gc-live-ink)',
+                      }}
+                    >
+                      {item.delivered > 0 ? `Delivered (${item.delivered})` : 'Failed'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -326,16 +492,15 @@ export default function NotificationTester() {
         </div>
       </div>
 
-      {/* All 8 Notification Type Cards */}
+      {/* All 8 Notification Type Cards — Send Real Push OR Preview Visual */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {PRESETS.map((p) => {
           const isSelected = selected.type === p.type;
+          const isSendingThis = sendingType === p.type;
           return (
-            <button
+            <div
               key={p.type}
-              type="button"
-              onClick={() => void firePreset(p)}
-              className={`gc-card text-left p-4 flex flex-col gap-2.5 transition-all cursor-pointer hover:bg-[var(--gc-raised)] active:scale-[0.985] ${
+              className={`gc-card text-left p-4 flex flex-col gap-2.5 transition-all ${
                 isSelected ? 'ring-2 ring-[var(--gc-brand)]' : ''
               }`}
             >
@@ -352,19 +517,34 @@ export default function NotificationTester() {
                     <p className="text-[11px] font-medium" style={{ color: p.ink }}>{p.tag}</p>
                   </div>
                 </div>
-                <span className="shrink-0 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-[var(--gc-sunken)] text-[var(--gc-text)] border border-[var(--gc-border)]">
-                  Test
-                </span>
               </div>
 
               <p className="text-[12.5px] text-[var(--gc-text-2)] leading-[1.4]">
                 {p.visualNote}
               </p>
 
-              <div className="mt-auto pt-2 border-t border-[var(--gc-border)] text-[11.5px] text-[var(--gc-text-3)] truncate">
+              <div className="text-[11.5px] text-[var(--gc-text-3)] truncate">
                 <strong className="text-[var(--gc-text-2)] font-semibold">{p.title}</strong> — {p.body}
               </div>
-            </button>
+
+              <div className="mt-auto pt-2.5 border-t border-[var(--gc-border)] flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!token || Boolean(sendingType) || sendingAllReal}
+                  onClick={() => void sendRealSingle(p)}
+                  className="flex-1 h-8 rounded-[9px] px-2.5 text-[12px] font-semibold bg-[var(--gc-brand)] text-white disabled:opacity-45 transition-opacity cursor-pointer"
+                >
+                  {isSendingThis ? 'Sending…' : 'Send Real Push'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => previewVisual(p)}
+                  className="h-8 rounded-[9px] px-2.5 text-[12px] font-medium bg-[var(--gc-sunken)] text-[var(--gc-text)] border border-[var(--gc-border)] hover:bg-[var(--gc-raised)] cursor-pointer"
+                >
+                  Preview
+                </button>
+              </div>
+            </div>
           );
         })}
       </div>
@@ -372,14 +552,15 @@ export default function NotificationTester() {
       {/* Quick Custom Copy Tester */}
       <div className="gc-card p-4 sm:p-5 flex flex-col gap-3">
         <div>
-          <p className="text-[13.5px] font-bold text-[var(--gc-text)]">Test your own custom alert</p>
+          <p className="text-[13.5px] font-bold text-[var(--gc-text)]">Send or preview custom alert</p>
           <p className="text-[12px] text-[var(--gc-text-3)] mt-0.5">
-            Edit the text below and tap preview to see how any custom message looks.
+            Type any headline and message below to fire a real custom push to the recipient email above or preview it on screen.
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <input
             type="text"
+            maxLength={80}
             value={customTitle}
             onChange={(e) => setCustomTitle(e.target.value)}
             placeholder="Alert headline"
@@ -387,6 +568,7 @@ export default function NotificationTester() {
           />
           <input
             type="text"
+            maxLength={180}
             value={customBody}
             onChange={(e) => setCustomBody(e.target.value)}
             placeholder="Alert message body"
@@ -396,28 +578,30 @@ export default function NotificationTester() {
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
+            loading={sendingType === 'custom'}
+            disabled={!token || sendingAllReal}
             onClick={() => {
               const base = PRESETS.find((p) => p.type === 'custom')!;
-              void firePreset(base, {
+              void sendRealSingle(base, {
                 title: customTitle.trim() || 'Gullycast Alert',
                 body: customBody.trim() || 'Live match update',
               });
             }}
           >
-            Preview Custom Alert
+            Send Real Custom Push
           </Button>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => {
-              const base = PRESETS.find((p) => p.type === 'special_moment')!;
-              void firePreset(base, {
-                title: customTitle.trim() || 'Special Moment!',
-                body: customBody.trim() || 'Tap to watch live.',
+              const base = PRESETS.find((p) => p.type === 'custom')!;
+              previewVisual(base, {
+                title: customTitle.trim() || 'Gullycast Alert',
+                body: customBody.trim() || 'Live match update',
               });
             }}
           >
-            Preview as Special Moment
+            Preview Visual
           </Button>
         </div>
       </div>

@@ -8,7 +8,8 @@
    its match. ?alerts=demo plays all six in story order. */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { onForegroundMessage } from '../lib/firebase-messaging';
+import { onForegroundMessage, registerDevicePush } from '../lib/firebase-messaging';
+import { useAuthStore } from '../store/authStore';
 import { Icon, type IconName } from './Icon';
 
 export type NotificationEventType =
@@ -314,6 +315,7 @@ function demoNotices(preview = false): Notice[] {
 
 export default function NotificationToast() {
   const router = useRouter();
+  const { token, user } = useAuthStore();
   const [active, setActive] = useState<Notice | null>(null);
   const [queue, setQueue] = useState<Notice[]>([]);
   const [phase, setPhase] = useState<'in' | 'out'>('in');
@@ -322,20 +324,45 @@ export default function NotificationToast() {
   const [shake, setShake] = useState(false);
   const [remaining, setRemaining] = useState<number | null>(null);
   const idRef = useRef(0);
+  const seenTagsRef = useRef<Map<string, number>>(new Map());
+  const syncedUserRef = useRef<string | null>(null);
 
-  /* foreground push → queue up; ?alerts=demo plays the six designs once */
+  /* Silently keep the unified root /sw.js push token synced for signed-in PWA users
+     who already granted notification permission (migrates old isolated SWs automatically). */
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission !== 'granted') return;
+    const key = user?.id || 'anon';
+    if (syncedUserRef.current === key) return;
+    syncedUserRef.current = key;
+    registerDevicePush(token || undefined).catch(() => {});
+  }, [token, user?.id]);
+
+  /* foreground push → queue up; ?alerts=demo plays all eight designs once */
   useEffect(() => {
     let cleanup: (() => void) | undefined;
     onForegroundMessage((payload) => {
       const data = (payload.data || {}) as Record<string, string>;
+      const title = payload.notification?.title || data.title || 'GullyCast';
+      const body = payload.notification?.body || data.body || '';
+      const dedupeKey = data.tag || `${data.type || 'match_started'}:${title}:${body}`;
+      const now = Date.now();
+      const prevTs = seenTagsRef.current.get(dedupeKey);
+      if (prevTs && now - prevTs < 5000) return;
+      seenTagsRef.current.set(dedupeKey, now);
+      if (seenTagsRef.current.size > 40) {
+        const oldest = seenTagsRef.current.keys().next().value;
+        if (oldest) seenTagsRef.current.delete(oldest);
+      }
+
       const type = (data.type as EventType) || 'match_started';
       setQueue((prev) => [
         ...prev,
         {
           id: ++idRef.current,
           type: EV[type] ? type : 'match_started',
-          title: payload.notification?.title || 'GullyCast',
-          body: payload.notification?.body || '',
+          title,
+          body,
           url: data.url || '/home',
           startsAt: startsAtFrom(data),
         },

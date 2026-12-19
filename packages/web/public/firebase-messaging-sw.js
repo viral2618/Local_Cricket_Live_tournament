@@ -1,74 +1,56 @@
-importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js');
-importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
+// Legacy FCM worker fallback — mirrors root /sw.js native push handling without external CDN imports.
+// New registrations bind directly to /sw.js on root scope '/'.
 
 const EVENT_TEMPLATES = {
-  six:               { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'six',      vibrate: [100, 50, 100, 50, 300] },
-  four:              { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'four',     vibrate: [100, 50, 200] },
-  wicket:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'wicket',   vibrate: [300, 100, 300, 100, 300] },
-  match_started:     { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
-  match_ended:       { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
-  upcoming_reminder: { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'reminder', vibrate: [100, 100, 100] },
-  special_moment:    { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'moment',   vibrate: [150, 60, 150] },
-  custom:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'custom',   vibrate: [120, 60, 120] },
+  six:               { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-six',      vibrate: [100, 50, 100, 50, 300] },
+  four:              { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-four',     vibrate: [100, 50, 200] },
+  wicket:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-wicket',   vibrate: [300, 100, 300, 100, 300] },
+  match_started:     { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-match',    vibrate: [200, 100, 200] },
+  match_ended:       { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-result',   vibrate: [200, 100, 200] },
+  upcoming_reminder: { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-reminder', vibrate: [100, 100, 100] },
+  special_moment:    { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-moment',   vibrate: [150, 60, 150] },
+  custom:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'gc-custom',   vibrate: [120, 60, 120] },
 };
 
-// Config hardcode karo — SW background mein chalta hai, page se postMessage nahi milta
-firebase.initializeApp({
-  apiKey: 'AIzaSyAVDHmhTCUIwAzqYQ9wtoNyBXDzDHNibRw',
-  authDomain: 'gullycast-97bde.firebaseapp.com',
-  projectId: 'gullycast-97bde',
-  storageBucket: 'gullycast-97bde.firebasestorage.app',
-  messagingSenderId: '645359627586',
-  appId: '1:645359627586:web:42278f4df5bfbe5a46ecdb',
-});
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
-const messaging = firebase.messaging();
+function safeRelativeUrl(raw) {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  return trimmed;
+}
 
-messaging.onBackgroundMessage((payload) => {
-  console.log('[FCM SW] Background message received:', payload.notification?.title);
-  const { title, body } = payload.notification || {};
+self.addEventListener('push', (event) => {
+  let payload = {};
+  if (event.data) {
+    try { payload = event.data.json(); } catch { payload = { notification: { title: 'Gullycast', body: event.data.text() } }; }
+  }
   const data = payload.data || {};
+  const notif = payload.notification || {};
   const type = data.type || 'match_started';
   const tpl = EVENT_TEMPLATES[type] || EVENT_TEMPLATES.match_started;
+  const title = notif.title || data.title || 'Gullycast';
+  const body = notif.body || data.body || 'Tap to open live cricket updates.';
+  const url = safeRelativeUrl(data.url || '/');
+  const tag = data.tag || tpl.tag;
 
-  self.registration.showNotification(title || 'GullyCast', {
-    body: body || '',
-    icon: tpl.icon,
-    badge: tpl.badge,
-    tag: data.tag || tpl.tag,
-    vibrate: tpl.vibrate,
-    data: { url: data.url || '/' },
-    requireInteraction: type === 'match_started' || type === 'match_ended',
-    actions: [
-      { action: 'open', title: '\u25b6 Watch Live' },
-      { action: 'dismiss', title: 'Dismiss' },
-    ],
-  });
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: tpl.icon,
+      badge: tpl.badge,
+      tag,
+      renotify: true,
+      vibrate: tpl.vibrate,
+      data: { url, type },
+    }),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  if (event.action === 'dismiss') return;
-  const url = event.notification.data?.url || '/';
-  event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if (client.url.includes(self.location.origin) && 'focus' in client) {
-          client.navigate(url);
-          return client.focus();
-        }
-      }
-      return clients.openWindow(url);
-    })
-  );
-});
-
-self.addEventListener('install', (e) => {
-  console.log('[FCM SW] Installing');
-  self.skipWaiting();
-});
-
-self.addEventListener('activate', (e) => {
-  console.log('[FCM SW] Activated');
-  e.waitUntil(clients.claim());
+  const targetUrl = new URL(safeRelativeUrl(event.notification.data && event.notification.data.url), self.location.origin).href;
+  event.waitUntil(self.clients.openWindow(targetUrl));
 });
