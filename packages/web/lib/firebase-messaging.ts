@@ -1,5 +1,4 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getInstallations, deleteInstallations } from 'firebase/installations';
 import { getMessaging, getToken, deleteToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
 
 function cleanEnv(raw?: string): string {
@@ -50,9 +49,27 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   return messaging;
 }
 
+function base64UrlToUint8Array(base64Url: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64Url.length % 4)) % 4);
+  const base64 = (base64Url + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = atob(base64);
+  const buffer = new ArrayBuffer(raw.length);
+  const out = new Uint8Array(buffer);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
+function arrayBufferToBase64Url(buf: ArrayBuffer | null): string {
+  if (!buf) return '';
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
 // Use the ONE unified root PWA Service Worker (/sw.js on scope '/') for Web Push.
 // Also clean up any legacy /firebase-cloud-messaging-push-scope registration and report
-// whether we migrated so callers know to refresh the cached IndexedDB FCM token.
+// whether we migrated so callers know to bind a fresh subscription.
 async function getUnifiedPushServiceWorker(): Promise<{
   reg?: ServiceWorkerRegistration;
   migratedLegacy: boolean;
@@ -95,20 +112,100 @@ async function getUnifiedPushServiceWorker(): Promise<{
   }
 }
 
-async function resetPushAndInstallations(msg: Messaging, swReg: ServiceWorkerRegistration) {
-  await deleteToken(msg).catch(() => {});
-  try {
-    const inst = getInstallations(getFirebaseApp());
-    await deleteInstallations(inst).catch(() => {});
-  } catch {
-    // ignore if installations cannot be deleted
+// Direct Web Push -> Firebase Installations -> FCM Registration REST fallback.
+// Completely bypasses corrupted IndexedDB state in @firebase/installations & @firebase/messaging
+// and guarantees a genuine FCM token bound directly to root /sw.js's PushSubscription.
+async function subscribeDirectlyViaFcmRest(
+  swReg: ServiceWorkerRegistration,
+  forceNewSub: boolean
+): Promise<{ token?: string; error?: string }> {
+  if (!swReg.pushManager) {
+    return { error: 'PushManager is unavailable in this browser context.' };
   }
-  if (swReg.pushManager) {
-    const sub = await swReg.pushManager.getSubscription().catch(() => null);
-    if (sub) {
-      await sub.unsubscribe().catch(() => {});
+
+  let sub = await swReg.pushManager.getSubscription().catch(() => null);
+  if (sub && forceNewSub) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  if (!sub) {
+    try {
+      sub = await swReg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToUint8Array(VAPID_KEY),
+      });
+    } catch (e: any) {
+      return {
+        error: `Browser PushManager subscribe failed: ${e?.message || e}. If you use Brave, enable "Use Google services for push messaging" in settings.`,
+      };
     }
   }
+
+  const endpoint = sub.endpoint;
+  const p256dh = arrayBufferToBase64Url(sub.getKey('p256dh'));
+  const auth = arrayBufferToBase64Url(sub.getKey('auth'));
+  if (!endpoint || !p256dh || !auth) {
+    return { error: 'Browser returned an incomplete PushSubscription (missing endpoint/p256dh/auth).' };
+  }
+
+  // Step 1: Fresh Firebase Installation auth token (no stale IndexedDB cache)
+  const fisRes = await fetch(
+    `https://firebaseinstallations.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/installations`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-goog-api-key': firebaseConfig.apiKey,
+      },
+      body: JSON.stringify({
+        appId: firebaseConfig.appId,
+        authVersion: 'FIS_v2',
+        sdkVersion: 'w:0.6.13',
+      }),
+    }
+  );
+  const fisJson = await fisRes.json().catch(() => ({}));
+  const fisToken = fisJson?.authToken?.token as string | undefined;
+  if (!fisRes.ok || !fisToken) {
+    const fisMsg = fisJson?.error?.message || `HTTP ${fisRes.status}`;
+    return {
+      error: `Firebase Installations failed (${fisRes.status}): ${fisMsg} [project=${firebaseConfig.projectId}, key=${firebaseConfig.apiKey.slice(0, 10)}…, appId=${firebaseConfig.appId.slice(0, 16)}…]`,
+    };
+  }
+
+  // Step 2: Register Web Push subscription with FCM Registrations API
+  const fcmRes = await fetch(
+    `https://fcmregistrations.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}/registrations`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'x-goog-api-key': firebaseConfig.apiKey,
+        'x-goog-firebase-installations-auth': `FIS ${fisToken}`,
+      },
+      body: JSON.stringify({
+        web: {
+          endpoint,
+          auth,
+          p256dh,
+          applicationPubKey: VAPID_KEY,
+        },
+      }),
+    }
+  );
+  const fcmJson = await fcmRes.json().catch(() => ({}));
+  if (!fcmRes.ok || !fcmJson?.token) {
+    const fcmMsg = fcmJson?.error?.message || `HTTP ${fcmRes.status}`;
+    let epHost = 'unknown';
+    try { epHost = new URL(endpoint).host; } catch {}
+    return {
+      error: `FCM Registration failed (${fcmRes.status}): ${fcmMsg} [project=${firebaseConfig.projectId}, key=${firebaseConfig.apiKey.slice(0, 10)}…, vapid=${VAPID_KEY.slice(0, 8)}…, pushHost=${epHost}]`,
+    };
+  }
+
+  return { token: String(fcmJson.token) };
 }
 
 export interface PushRegisterResult {
@@ -145,14 +242,6 @@ export async function registerDevicePush(
     };
   }
 
-  const msg = await getFirebaseMessaging();
-  if (!msg) {
-    return {
-      ok: false,
-      reason: 'Push notifications are not supported in this browser.',
-    };
-  }
-
   let permission = Notification.permission;
   if (permission === 'default') {
     permission = await Notification.requestPermission();
@@ -170,42 +259,41 @@ export async function registerDevicePush(
   }
 
   try {
-    // Clear stale IndexedDB token / mismatched PushSubscription when migrating SWs or forcing re-sync
-    const existingSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
-    if (options?.forceRefresh || migratedLegacy || !existingSub) {
-      await resetPushAndInstallations(msg, swReg);
-    }
-
     let token: string | null = null;
-    try {
-      token = await getToken(msg, {
-        vapidKey: VAPID_KEY,
-        serviceWorkerRegistration: swReg,
-      });
-    } catch (firstErr: any) {
-      // Self-heal ONCE on `messaging/token-subscribe-failed` (401 auth credential error
-      // caused by stale/corrupted Firebase Installations auth token or old VAPID PushSubscription)
-      const code = firstErr?.code || '';
-      const message = String(firstErr?.message || '');
-      if (
-        code === 'messaging/token-subscribe-failed' ||
-        /missing required authentication credential|token-subscribe-failed/i.test(message)
-      ) {
-        await resetPushAndInstallations(msg, swReg);
-        token = await getToken(msg, {
-          vapidKey: VAPID_KEY,
-          serviceWorkerRegistration: swReg,
-        });
-      } else {
-        throw firstErr;
+    const msg = await getFirebaseMessaging();
+
+    // Try standard Firebase SDK path first (unless forcing refresh after legacy migration)
+    if (msg && !options?.forceRefresh && !migratedLegacy) {
+      try {
+        const existingSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
+        if (existingSub) {
+          token = await getToken(msg, {
+            vapidKey: VAPID_KEY,
+            serviceWorkerRegistration: swReg,
+          });
+        }
+      } catch (sdkErr: any) {
+        console.warn('[FCM] SDK getToken failed, switching to direct FCM registration:', sdkErr?.code || sdkErr?.message);
+        token = null;
       }
     }
 
+    // Direct Web Push + Firebase Installations + FCM REST path:
+    // immune to stale IndexedDB installations/messaging cache and guaranteed to bind to root /sw.js.
     if (!token) {
-      return { ok: false, reason: 'Could not obtain a push token. Verify NEXT_PUBLIC_FIREBASE_VAPID_KEY is configured.' };
+      if (msg && (options?.forceRefresh || migratedLegacy)) {
+        await deleteToken(msg).catch(() => {});
+      }
+      const direct = await subscribeDirectlyViaFcmRest(swReg, Boolean(options?.forceRefresh || migratedLegacy));
+      if (!direct.token) {
+        return {
+          ok: false,
+          reason: direct.error || 'Could not obtain a push token on this device.',
+        };
+      }
+      token = direct.token;
     }
 
-    // Confirm root /sw.js actually owns an active Web Push subscription now
     const activeSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
     if (!activeSub) {
       return {
@@ -245,12 +333,6 @@ export async function registerDevicePush(
     }
     if (e?.code === 'messaging/permission-blocked') {
       return { ok: false, reason: 'Notification permission is blocked in browser settings.' };
-    }
-    if (e?.code === 'messaging/token-subscribe-failed') {
-      return {
-        ok: false,
-        reason: `FCM rejected subscription for project "${firebaseConfig.projectId}" (VAPID ${VAPID_KEY.slice(0, 8)}… len ${VAPID_KEY.length}). Check that NEXT_PUBLIC_FIREBASE_VAPID_KEY in Vercel matches Firebase Console → Cloud Messaging → Web Push certificates for "${firebaseConfig.projectId}" (and redeploy), or clear site data for this PWA.`,
-      };
     }
     return { ok: false, reason: e?.message || 'Failed to register device for push alerts.' };
   }
