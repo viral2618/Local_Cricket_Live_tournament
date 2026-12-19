@@ -1,16 +1,62 @@
 {
+  "id": "/",
   "name": "Gullycast",
   "short_name": "Gullycast",
-  "description": "Live cricket streaming with real-time ball-by-ball scores",
-  "start_url": "/",
+  "description": "Live cricket streaming with real-time ball-by-ball scores, multi-camera streams, and turf booking.",
+  "start_url": "/home",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#04060b",
-  "theme_color": "#04060b",
+  "orientation": "portrait-primary",
+  "background_color": "#061326",
+  "theme_color": "#061326",
+  "categories": ["sports", "entertainment"],
   "icons": [
-    { "src": "/favicon.ico", "type": "image/x-icon", "sizes": "16x16 32x32" },
-    { "src": "/icon-192.png", "type": "image/png", "sizes": "192x192" },
-    { "src": "/icon-512.png", "type": "image/png", "sizes": "512x512" },
-    { "src": "/icon-192-maskable.png", "type": "image/png", "sizes": "192x192", "purpose": "maskable" },
-    { "src": "/icon-512-maskable.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+    {
+      "src": "/icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192-maskable.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512-maskable.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Live Arena",
+      "short_name": "Live",
+      "description": "Open live cricket matches and broadcasts",
+      "url": "/home",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Matches",
+      "short_name": "Matches",
+      "description": "Browse live and upcoming matches",
+      "url": "/matches",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Nearby Turfs",
+      "short_name": "Turfs",
+      "description": "Discover and book cricket turfs nearby",
+      "url": "/turfs",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
   ]
 }

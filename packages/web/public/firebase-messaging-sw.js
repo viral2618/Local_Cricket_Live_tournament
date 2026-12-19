@@ -2,12 +2,12 @@ importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging-compat.js');
 
 const EVENT_TEMPLATES = {
-  six:               { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'six',      vibrate: [100, 50, 100, 50, 300] },
-  four:              { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'four',     vibrate: [100, 50, 200] },
-  wicket:            { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'wicket',   vibrate: [300, 100, 300, 100, 300] },
-  match_started:     { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'match',    vibrate: [200, 100, 200] },
-  match_ended:       { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'match',    vibrate: [200, 100, 200] },
-  upcoming_reminder: { icon: '/favicon.svg', badge: '/favicon.svg', tag: 'reminder', vibrate: [100, 100, 100] },
+  six:               { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'six',      vibrate: [100, 50, 100, 50, 300] },
+  four:              { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'four',     vibrate: [100, 50, 200] },
+  wicket:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'wicket',   vibrate: [300, 100, 300, 100, 300] },
+  match_started:     { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
+  match_ended:       { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
+  upcoming_reminder: { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'reminder', vibrate: [100, 100, 100] },
 };
 
 // Config hardcode karo — SW background mein chalta hai, page se postMessage nahi milta

@@ -4,6 +4,7 @@ import React from 'react';
 import Link from 'next/link';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
 import { HeroSantaScene, IcedGullycastWordmark, WetCardSurface } from '@/components/SantaFestive';
+import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 interface ShowcaseCard {
   id: string;
@@ -422,114 +423,218 @@ export default function ChampionsLanding() {
 
 
         {/* ════════════════════════════════════════════════════════════════════
-            SECTION 3: USER-PROVIDED IMAGES GALLERY SECTION
+            SECTION 3: ORIGINAL EDITORIAL BENTO — "FROM GULLY TO BROADCAST"
            ════════════════════════════════════════════════════════════════════ */}
-        <section className="mt-4 sm:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-3.5 sm:px-8 lg:px-10 py-5 sm:py-8">
+        <section className="relative z-10 mt-4 sm:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-4 sm:px-10 lg:px-14 py-8 sm:py-12">
 
-          {/* Top Asymmetric Row: Dashed Chamfered Card + User's Stadium Photo */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-
-            {/* Left Column: Chamfered Dashed Text Card */}
-            <div className="lg:col-span-4 flex flex-col">
-              <div className="relative flex-1 min-h-[155px] sm:min-h-[185px] p-5 sm:p-6 flex items-center bg-[#fafafa]/70">
-                <svg
-                  viewBox="0 0 400 180"
-                  preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full pointer-events-none"
-                  aria-hidden="true"
-                >
-                  <polygon
-                    points="42,2 398,2 398,138 356,178 2,178 2,42"
-                    fill="none"
-                    stroke="#0f1424"
-                    strokeWidth="1.4"
-                    strokeDasharray="5 5"
-                    strokeOpacity="0.4"
-                  />
-                </svg>
-
-                <p
-                  className="relative z-10 text-[11px] sm:text-[11.5px] uppercase text-[#111318] leading-[1.5] pl-4 sm:pl-6"
-                  style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '0.02em' }}
-                >
-                  AT GULLYCAST, WE LEVEL UP. EVERY MATCH FEELS ELECTRIC, WITH LIVE BROADCASTS, SMART TURF SLOTS, AND REAL-TIME SCORING BUILT FOR CHAMPIONS.
-                </p>
-              </div>
-            </div>
-
-            {/* Right Column: User's Dharamshala Stadium Chamfered Banner */}
-            <div className="lg:col-span-8 flex flex-col">
-              <Link
-                href="/turfs"
-                className="relative flex-1 min-h-[175px] sm:min-h-[210px] overflow-hidden group block bg-[#111318]"
+          {/* Editorial Intro Row */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-6 sm:pb-9 border-b border-slate-100">
+            <div className="max-w-[560px]">
+              <p className="text-[10px] tracking-[0.18em] uppercase text-slate-400 font-medium mb-2.5">
+                GULLYCAST · MATCHDAY CULTURE
+              </p>
+              <h2
+                className="text-[30px] sm:text-[44px] lg:text-[50px] text-[#111318]"
                 style={{
-                  clipPath: 'polygon(0 0, calc(100% - 42px) 0, 100% 42px, 100% 100%, 42px 100%, 0 calc(100% - 42px))',
-                  borderRadius: '14px',
+                  ...LANDING_SANS,
+                  fontWeight: 400,
+                  letterSpacing: '-0.04em',
+                  lineHeight: 1.03,
                 }}
               >
-                <img
-                  src="/assets/aistudio/stadium_upright.png"
-                  alt="Mountain Stadium Arena"
-                  className="w-full h-full object-cover object-center group-hover:scale-[1.03] transition-transform duration-500"
-                />
-                <div className="absolute inset-0 bg-gradient-to-r from-black/55 via-transparent to-black/20 pointer-events-none" />
-                <span
-                  className="absolute top-4 left-5 text-white text-[12px] sm:text-[14px] uppercase tracking-[0.08em]"
-                  style={{ ...LANDING_SANS, fontWeight: 500 }}
+                Every ball deserves
+                <br />
+                <span className="text-slate-400">a real broadcast.</span>
+              </h2>
+            </div>
+
+            <div className="flex flex-col items-start lg:items-end gap-3.5 max-w-[360px]">
+              <p
+                className="text-[12.5px] sm:text-[13.5px] leading-[1.55] text-slate-500 lg:text-right"
+                style={{ ...LANDING_SANS, letterSpacing: '-0.01em' }}
+              >
+                From floodlit box-cricket turfs to full-ground tournaments, run your match with live scoring, multi-angle streams, and instant squad highlights.
+              </p>
+              <div className="flex items-center gap-2.5">
+                <Link
+                  href="/home"
+                  className="inline-flex items-center gap-1.5 bg-[#111318] text-white text-[12px] px-4 py-2 rounded-full hover:bg-neutral-800 active:scale-95 transition-all whitespace-nowrap"
+                  style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.01em' }}
                 >
-                  CHAMPIONS STADIUM ARENA
-                </span>
-              </Link>
+                  Watch Live
+                  <span aria-hidden="true">→</span>
+                </Link>
+                <Link
+                  href="/turfs"
+                  className="inline-flex items-center gap-1.5 border border-slate-200 text-[#111318] text-[12px] px-4 py-2 rounded-full hover:bg-slate-50 active:scale-95 transition-all whitespace-nowrap"
+                  style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.01em' }}
+                >
+                  Book a Turf
+                </Link>
+              </div>
             </div>
           </div>
 
-          {/* Bottom 3-Column Row: User's Previously Uploaded Sports Photos */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 mt-3.5 sm:mt-4">
+          {/* Original Asymmetric Cricket Bento Grid */}
+          <div className="mt-6 sm:mt-8 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+
+            {/* Left Feature Tile (7 cols): Mountain Stadium Panorama */}
             <Link
               href="/matches"
-              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
+              className="group relative lg:col-span-7 min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[22px] sm:rounded-[28px] overflow-hidden bg-[#0e131d] block shadow-sm"
             >
               <img
-                src="/assets/aistudio/batting_clean.png"
-                alt="Match Batting Action"
-                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                src="/assets/aistudio/stadium_upright.png"
+                alt="Matchday Stadium Atmosphere"
+                className="w-full h-full object-cover object-center group-hover:scale-[1.035] transition-transform duration-700 ease-out"
               />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/90 via-[#080b12]/25 to-transparent" />
+              <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 flex items-end justify-between gap-4">
+                <div>
+                  <p className="text-[10px] tracking-[0.16em] uppercase text-white/70 font-medium">
+                    01 · LIVE MATCH CENTER
+                  </p>
+                  <h3
+                    className="mt-1.5 text-[22px] sm:text-[28px] text-white leading-tight"
+                    style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.03em' }}
+                  >
+                    Big-ground energy for every squad.
+                  </h3>
+                  <p className="mt-1.5 text-[12.5px] sm:text-[13px] text-white/80 max-w-[420px] leading-snug">
+                    Real-time score overlays, live crowd chat, and effortless sharing right from your phone.
+                  </p>
+                </div>
+                <span className="shrink-0 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-[#111318] flex items-center justify-center group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform">
+                  <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <path d="M3.5 10.5L10.5 3.5M10.5 3.5H4.5M10.5 3.5V9.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </span>
+              </div>
             </Link>
 
-            <Link
-              href="/home"
-              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
-            >
-              <img
-                src="/assets/aistudio/champions_upright.png"
-                alt="Champions Victory Celebration"
-                className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
-              />
-            </Link>
+            {/* Right Column Stack (5 cols) */}
+            <div className="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
+              {/* Top Right: Victory Highlights */}
+              <Link
+                href="/home"
+                className="group relative flex-1 min-h-[190px] sm:min-h-[210px] rounded-[22px] sm:rounded-[26px] overflow-hidden bg-[#0e131d] block shadow-sm"
+              >
+                <img
+                  src="/assets/aistudio/champions_upright.png"
+                  alt="Champions Victory Moments"
+                  className="w-full h-full object-cover object-top group-hover:scale-[1.04] transition-transform duration-700 ease-out"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-[#080b12]/20 to-transparent" />
+                <div className="absolute bottom-0 inset-x-0 p-4 sm:p-5">
+                  <p className="text-[9.5px] tracking-[0.16em] uppercase text-white/70 font-medium">
+                    02 · HIGHLIGHTS
+                  </p>
+                  <h3
+                    className="mt-1 text-[18px] sm:text-[20px] text-white leading-tight"
+                    style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.025em' }}
+                  >
+                    Capture every winning moment.
+                  </h3>
+                </div>
+              </Link>
 
-            <Link
-              href="/turfs"
-              className="relative rounded-2xl overflow-hidden aspect-[16/10] sm:aspect-[1.45/1] bg-black group block shadow-sm"
-            >
-              <img
-                src="/assets/aistudio/ronaldo_upright.png"
-                alt="Athletic Training"
-                className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-              />
-            </Link>
+              {/* Bottom Right Split: Crease Action + Brand-New Floodlit Turf */}
+              <div className="grid grid-cols-2 gap-3.5 sm:gap-4">
+                <Link
+                  href="/matches"
+                  className="group relative aspect-[4/3] sm:aspect-[1.22/1] rounded-[18px] sm:rounded-[22px] overflow-hidden bg-[#0e131d] block shadow-sm"
+                >
+                  <img
+                    src="/assets/aistudio/batting_clean.png"
+                    alt="Live Batting Action"
+                    className="w-full h-full object-cover object-top group-hover:scale-[1.05] transition-transform duration-700 ease-out"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-transparent to-transparent" />
+                  <div className="absolute bottom-0 inset-x-0 p-3 sm:p-3.5">
+                    <p className="text-[9px] tracking-[0.14em] uppercase text-white/70 font-medium">
+                      03 · SCORING
+                    </p>
+                    <p
+                      className="text-[13px] sm:text-[14px] text-white leading-tight mt-0.5"
+                      style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.02em' }}
+                    >
+                      Ball-by-ball
+                    </p>
+                  </div>
+                </Link>
+
+                <Link
+                  href="/turfs"
+                  className="group relative aspect-[4/3] sm:aspect-[1.22/1] rounded-[18px] sm:rounded-[22px] overflow-hidden bg-[#0e131d] block shadow-sm"
+                >
+                  <img
+                    src="/assets/aistudio/night_box_cricket_turf.webp"
+                    alt="Floodlit Box Cricket Turf"
+                    className="w-full h-full object-cover object-center group-hover:scale-[1.05] transition-transform duration-700 ease-out"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-transparent to-transparent" />
+                  <div className="absolute bottom-0 inset-x-0 p-3 sm:p-3.5">
+                    <p className="text-[9px] tracking-[0.14em] uppercase text-white/70 font-medium">
+                      04 · TURFS
+                    </p>
+                    <p
+                      className="text-[13px] sm:text-[14px] text-white leading-tight mt-0.5"
+                      style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.02em' }}
+                    >
+                      Night arenas
+                    </p>
+                  </div>
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Original Dark Broadcast Finale Strip */}
+          <div className="mt-6 sm:mt-8 rounded-[22px] sm:rounded-[28px] bg-[#0b0e14] text-white px-5 sm:px-9 py-6 sm:py-8 flex flex-col md:flex-row md:items-center justify-between gap-5 overflow-hidden relative">
+            <div className="relative z-10 max-w-[540px]">
+              <p className="text-[9.5px] tracking-[0.18em] uppercase text-white/55 font-medium">
+                GULLYCAST ARENA
+              </p>
+              <h3
+                className="mt-1.5 text-[24px] sm:text-[32px] leading-tight text-white"
+                style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.035em' }}
+              >
+                Ready for your next innings?
+              </h3>
+              <p className="mt-1.5 text-[12.5px] sm:text-[13.5px] text-white/70 leading-relaxed">
+                Create your teams, launch live ball-by-ball scoring in seconds, and stream directly to your crowd.
+              </p>
+            </div>
+            <div className="relative z-10 flex flex-wrap items-center gap-2.5 shrink-0">
+              <Link
+                href="/home"
+                className="inline-flex items-center justify-center bg-white text-[#111318] text-[12.5px] sm:text-[13px] px-5 sm:px-6 py-2.5 sm:py-3 rounded-full hover:bg-neutral-100 active:scale-95 transition-all whitespace-nowrap"
+                style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.015em' }}
+              >
+                Start Streaming
+              </Link>
+              <Link
+                href="/turfs"
+                className="inline-flex items-center justify-center border border-white/25 text-white text-[12.5px] sm:text-[13px] px-5 py-2.5 sm:py-3 rounded-full hover:bg-white/10 active:scale-95 transition-all whitespace-nowrap"
+                style={{ ...LANDING_SANS, fontWeight: 500, letterSpacing: '-0.015em' }}
+              >
+                Explore Turfs
+              </Link>
+              <PWAInstallButton variant="dark" className="!px-5 !py-2.5 sm:!py-3 !text-[12.5px] sm:!text-[13px]" />
+            </div>
           </div>
         </section>
 
 
         {/* ── MINIMAL CLEAN FOOTER ── */}
-        <footer className="mt-7 px-3 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3.5 text-[12px] text-[#111318]/60">
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold text-[#111318]">Gullycast</span>
-            <span aria-hidden="true">·</span>
-            <span>Champions Club</span>
+        <footer className="mt-7 sm:mt-9 px-3 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-[12px] text-[#111318]/60">
+          <div className="flex items-center gap-2.5 text-center sm:text-left">
+            <span className="font-semibold text-[#111318] tracking-[-0.02em]">gullycast</span>
+            <span className="hidden sm:inline" aria-hidden="true">·</span>
+            <span className="hidden sm:inline">Local cricket, broadcast like the pros.</span>
           </div>
 
-          <nav className="flex flex-wrap items-center justify-center gap-4 sm:gap-5 font-medium" aria-label="Footer links">
+          <nav className="flex flex-wrap items-center justify-center gap-4 sm:gap-6 font-medium" aria-label="Footer links">
             <Link href="/home" className="hover:text-[#111318] transition-colors">Live Arena</Link>
             <Link href="/matches" className="hover:text-[#111318] transition-colors">Matches</Link>
             <Link href="/turfs" className="hover:text-[#111318] transition-colors">Turfs</Link>

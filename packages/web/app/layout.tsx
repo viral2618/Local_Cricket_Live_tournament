@@ -5,6 +5,7 @@ import NotificationToast from '../components/NotificationToast';
 import Feedback from '../components/Feedback';
 import PageLoader from '../components/PageLoader';
 import PinchGuard from '../components/PinchGuard';
+import OfflineIndicator from '../components/OfflineIndicator';
 import type { Viewport } from "next";
 import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans } from "./fonts/fonts";
 import Script from "next/script";
@@ -19,27 +20,34 @@ export const metadata: Metadata = {
   title: { default: 'Gullycast', template: '%s | Gullycast' },
   description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
   keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match', 'gullycast'],
+  manifest: '/manifest.json',
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Gullycast',
+  },
   icons: {
     icon: [
-      { url: '/favicon.ico', sizes: '32x32', type: 'image/x-icon' },
+      { url: '/favicon.svg', type: 'image/svg+xml' },
+      { url: '/favicon.ico', sizes: '16x16 32x32 48x48', type: 'image/x-icon' },
       { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
       { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
     ],
-    apple: '/apple-touch-icon.png',
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
     type: 'website',
     url: BASE_URL,
     siteName: 'Gullycast',
-    title: 'Gullycast â€” Watch Cricket Live & Free',
+    title: 'Gullycast — Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: [{ url: '/logos/gullycast-wordmark-user-dark.svg', width: 512, height: 130, alt: 'Gullycast' }],
+    images: [{ url: '/icon-512.png', width: 512, height: 512, alt: 'Gullycast' }],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Gullycast â€” Watch Cricket Live & Free',
+    title: 'Gullycast — Watch Cricket Live & Free',
     description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: ['/logos/gullycast-wordmark-user-dark.svg'],
+    images: ['/icon-512.png'],
   },
   alternates: { canonical: BASE_URL },
   other: {
@@ -62,7 +70,7 @@ const jsonLd = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#04060b',
+  themeColor: '#061326',
   width: 'device-width',
   initialScale: 1,
 };
@@ -103,6 +111,7 @@ export default function RootLayout({
         <PinchGuard />
         {children}
         <NotificationToast />
+        <OfflineIndicator />
         <Feedback />
         <SpeedInsights />
         <Analytics />

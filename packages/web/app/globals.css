@@ -185,6 +185,63 @@ a, button, [role="button"], select, summary {
 .gc-logo--dark .gc-logo__dark,
 .gc-logo--light .gc-logo__light { display: block !important; }
 
+/* ── realistic 3D Gullycast brand lockup (emblem + broadcast wordmark) ── */
+.gc-brand {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  user-select: none;
+  text-decoration: none;
+}
+.gc-brand__emblem {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  overflow: hidden;
+  background: #141f39;
+  box-shadow:
+    inset 0 0 0 1px rgba(241, 238, 228, 0.22),
+    0 4px 12px -4px rgba(10, 15, 32, 0.55);
+}
+.gc-brand__word {
+  font-family: var(--font-gc-display), 'Barlow Condensed', system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  text-transform: lowercase;
+  color: #f1eee4;
+  white-space: nowrap;
+}
+.gc-brand__accent {
+  color: #f3c53a;
+}
+.gc-brand__admin {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-gc-body), system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: #f3c53a;
+  color: #141f39;
+}
+[data-theme='daylight'] .gc-brand:not(.gc-brand--dark) .gc-brand__word {
+  color: #1a2140;
+}
+[data-theme='daylight'] .gc-brand:not(.gc-brand--dark) .gc-brand__accent {
+  color: #c93822;
+}
+[data-theme='daylight'] .gc-brand:not(.gc-brand--dark) .gc-brand__emblem {
+  box-shadow:
+    inset 0 0 0 1px rgba(26, 33, 64, 0.2),
+    0 4px 10px -4px rgba(26, 33, 64, 0.35);
+}
+.gc-brand--dark .gc-brand__word { color: #f1eee4 !important; }
+.gc-brand--dark .gc-brand__accent { color: #f3c53a !important; }
+.gc-brand--light .gc-brand__word { color: #1a2140 !important; }
+.gc-brand--light .gc-brand__accent { color: #c93822 !important; }
+
 /* ── glass capsule nav — the app-level navigation container ──
    desktop: a notch capsule hugging the top edge; on scroll it detaches and
    shrinks into a floating pill; mobile: the same glass, floating dock at the
