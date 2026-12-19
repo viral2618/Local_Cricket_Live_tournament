@@ -3,7 +3,7 @@
   "name": "Gullycast",
   "short_name": "Gullycast",
   "description": "Live cricket streaming with real-time ball-by-ball scores, multi-camera streams, and turf booking.",
-  "start_url": "/home",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",

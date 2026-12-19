@@ -11,7 +11,17 @@ import { useRouter } from 'next/navigation';
 import { onForegroundMessage } from '../lib/firebase-messaging';
 import { Icon, type IconName } from './Icon';
 
-type EventType = 'match_started' | 'match_ended' | 'wicket' | 'six' | 'four' | 'upcoming_reminder';
+export type NotificationEventType =
+  | 'match_started'
+  | 'match_ended'
+  | 'wicket'
+  | 'six'
+  | 'four'
+  | 'upcoming_reminder'
+  | 'special_moment'
+  | 'custom';
+
+type EventType = NotificationEventType;
 
 interface Notice {
   id: number;
@@ -20,17 +30,20 @@ interface Notice {
   body: string;
   url: string;
   startsAt?: number;
+  preview?: boolean;
 }
 
 interface ResRow { team: string; runs: number; wkts: number }
 
 const EV: Record<EventType, { ev: string; icon: IconName; tint: string; ink: string; cta: string }> = {
-  six:               { ev: 's', icon: 'bolt',   tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Watch live' },
-  four:              { ev: 'f', icon: 'bolt',   tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Watch live' },
-  wicket:            { ev: 'w', icon: 'stumps', tint: 'var(--gc-live-tint)',   ink: 'var(--gc-live-ink)',   cta: 'Watch live' },
-  match_started:     { ev: 'l', icon: 'play',   tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Open match' },
-  match_ended:       { ev: 'r', icon: 'trophy', tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'View result' },
-  upcoming_reminder: { ev: 'c', icon: 'clock',  tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open match' },
+  six:               { ev: 's', icon: 'bolt',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Watch live' },
+  four:              { ev: 'f', icon: 'bolt',    tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Watch live' },
+  wicket:            { ev: 'w', icon: 'stumps',  tint: 'var(--gc-live-tint)',   ink: 'var(--gc-live-ink)',   cta: 'Watch live' },
+  match_started:     { ev: 'l', icon: 'play',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Open match' },
+  match_ended:       { ev: 'r', icon: 'trophy',  tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'View result' },
+  upcoming_reminder: { ev: 'c', icon: 'clock',   tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open match' },
+  special_moment:    { ev: 'm', icon: 'sparkle', tint: 'var(--gc-plum-tint)',   ink: 'var(--gc-plum-ink)',   cta: 'Watch moment' },
+  custom:            { ev: 'a', icon: 'bell',    tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open arena' },
 };
 
 /* wicket and six settle back into the chip and stay, like a live activity */
@@ -273,21 +286,29 @@ function Chip({ n, remaining }: { n: Notice; remaining: number | null }) {
       </>
     );
   }
+  if (n.type === 'special_moment') {
+    return <><i className="gc-island__dot" style={{ background: 'var(--gc-plum)' }} /><b className="gc-island__piece">Moment</b></>;
+  }
+  if (n.type === 'custom') {
+    return <><i className="gc-island__dot" style={{ background: 'var(--gc-ochre)' }} /><b className="gc-island__piece">Alert</b></>;
+  }
   const ball = n.type === 'six' ? 'var(--gc-green)' : n.type === 'four' ? 'var(--gc-ochre)' : 'var(--gc-live)';
   return <><i className="gc-island__dot" style={{ background: ball }} /><b className="gc-island__piece">{livePiece(n)}</b></>;
 }
 
-/* ---------- the demo story: all six designs, in match order ---------- */
+/* ---------- the demo story: all eight designs, in match order ---------- */
 
-function demoNotices(): Notice[] {
+function demoNotices(preview = false): Notice[] {
   const now = Date.now();
   return [
-    { id: 1001, type: 'upcoming_reminder', title: 'Wide Warriors vs Rising Stars', body: 'MBA Road Turf, Andheri. Toss in a few minutes.', url: '/home', startsAt: now + 6200 },
-    { id: 1002, type: 'match_started', title: 'Wide Warriors vs Rising Stars', body: 'Toss done. Wide Warriors bat first. Over 1 coming up.', url: '/home' },
-    { id: 1003, type: 'four', title: 'Four! Harry finds the gap', body: 'Wide Warriors 41/0 after 4.2 overs.', url: '/home' },
-    { id: 1004, type: 'six', title: 'Six! Harry into the crowd', body: 'Wide Warriors 47/0 after 4.3 overs.', url: '/home' },
-    { id: 1005, type: 'wicket', title: 'Wicket! Rahul gone', body: 'Rahul c Imran b Chetan. Wide Warriors 133/6 after 16.2 overs.', url: '/home' },
-    { id: 1006, type: 'match_ended', title: 'Galli Cup final', body: 'Mahakal Warriors 92/3 beat Sector 9 Boys 88/7. Mahakal won by 4 runs.', url: '/home' },
+    { id: 1001, type: 'upcoming_reminder', title: 'Wide Warriors vs Rising Stars', body: 'MBA Road Turf, Andheri. Toss in a few minutes.', url: '/home', startsAt: now + 4200, preview },
+    { id: 1002, type: 'match_started', title: 'Wide Warriors vs Rising Stars', body: 'Toss done. Wide Warriors bat first. Over 1 coming up.', url: '/home', preview },
+    { id: 1003, type: 'four', title: 'Four! Harry finds the gap', body: 'Wide Warriors 41/0 after 4.2 overs.', url: '/home', preview },
+    { id: 1004, type: 'six', title: 'Six! Harry into the crowd', body: 'Wide Warriors 47/0 after 4.3 overs.', url: '/home', preview },
+    { id: 1005, type: 'wicket', title: 'Wicket! Rahul gone', body: 'Rahul c Imran b Chetan. Wide Warriors 133/6 after 16.2 overs.', url: '/home', preview },
+    { id: 1006, type: 'special_moment', title: 'Hat-trick! Imran on fire', body: '3 wickets in 3 balls — stadium goes wild at Andheri Turf!', url: '/home', preview },
+    { id: 1007, type: 'match_ended', title: 'Galli Cup final', body: 'Mahakal Warriors 92/3 beat Sector 9 Boys 88/7. Mahakal won by 4 runs.', url: '/home', preview },
+    { id: 1008, type: 'custom', title: 'Floodlight Final Tonight', body: 'Gates open at 8:00 PM — watch live in HD with multi-cam angles.', url: '/home', preview },
   ];
 }
 
@@ -325,13 +346,57 @@ export default function NotificationToast() {
     try {
       if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('alerts') === 'demo') {
         idRef.current = 2000;
-        demoTimer = window.setTimeout(() => setQueue(demoNotices()), 900);
+        demoTimer = window.setTimeout(() => setQueue(demoNotices(true)), 900);
       }
     } catch { /* no URL — skip the demo */ }
+
+    const onPreviewSingle = (ev: Event) => {
+      const detail = (ev as CustomEvent<Partial<Notice>>).detail;
+      if (!detail || !detail.type) return;
+      const t = EV[detail.type] ? detail.type : 'match_started';
+      const item: Notice = {
+        id: ++idRef.current,
+        type: t,
+        title: detail.title || 'GullyCast',
+        body: detail.body || '',
+        url: detail.url || '/alerts',
+        startsAt: detail.startsAt,
+        preview: detail.preview ?? true,
+      };
+      setQueue([]);
+      setActive(item);
+      setPhase('in');
+      setState('chip');
+      setSettled(false);
+      setShake(false);
+    };
+
+    const onPreviewAll = () => {
+      const batch = demoNotices(true).map((n) => ({ ...n, id: ++idRef.current }));
+      setActive(null);
+      setPhase('in');
+      setState('chip');
+      setSettled(false);
+      setShake(false);
+      setQueue(batch);
+    };
+
+    const onPreviewClear = () => {
+      setQueue([]);
+      setPhase('out');
+      setSettled(false);
+    };
+
+    window.addEventListener('gc:preview-notice', onPreviewSingle);
+    window.addEventListener('gc:preview-notice-all', onPreviewAll);
+    window.addEventListener('gc:preview-notice-clear', onPreviewClear);
 
     return () => {
       cleanup?.();
       if (demoTimer) window.clearTimeout(demoTimer);
+      window.removeEventListener('gc:preview-notice', onPreviewSingle);
+      window.removeEventListener('gc:preview-notice-all', onPreviewAll);
+      window.removeEventListener('gc:preview-notice-clear', onPreviewClear);
     };
   }, []);
 
@@ -373,13 +438,14 @@ export default function NotificationToast() {
   /* chip → full card → settle: chip stays for wicket/six, others contract */
   useEffect(() => {
     if (!active) return;
+    const stayDuration = active.preview ? 2400 : STAY_MS;
     const timers: number[] = [
       window.setTimeout(() => setState('full'), EXPAND_MS),
       window.setTimeout(() => {
         if (STAYS.has(active.type)) {
           setSettled(true);
           setState('chip');
-          timers.push(window.setTimeout(() => setPhase('out'), STAY_MS));
+          timers.push(window.setTimeout(() => setPhase('out'), stayDuration));
         } else {
           setPhase('out');
         }
@@ -387,6 +453,19 @@ export default function NotificationToast() {
     ];
     return () => timers.forEach((t) => window.clearTimeout(t));
   }, [active]);
+
+  /* unmount cleanly after exit animation finishes so queued notices play */
+  useEffect(() => {
+    if (!active || phase !== 'out') return;
+    const t = window.setTimeout(() => {
+      setActive(null);
+      setPhase('in');
+      setState('chip');
+      setSettled(false);
+      setShake(false);
+    }, 280);
+    return () => window.clearTimeout(t);
+  }, [active, phase]);
 
   const reset = () => {
     setPhase('in');
@@ -398,7 +477,7 @@ export default function NotificationToast() {
   const tap = (n: Notice) => {
     setActive(null);
     reset();
-    router.push(n.url);
+    if (n.url) router.push(n.url);
   };
 
   const dismiss = () => {

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, Chip, EmptyState, PitchLoader, SkeletonCard, Stitch } from '@/components/Ui';
+import NotificationTester from '@/components/NotificationTester';
 import { apiFetch } from '@/lib/api';
 
 type Kind = 'start' | 'end' | 'remind';
@@ -85,7 +86,7 @@ function AlertRow({ a, unread, onOpen }: { a: Alert; unread: boolean; onOpen: ()
 
 export default function AlertsPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<'all' | 'match'>('all');
+  const [tab, setTab] = useState<'all' | 'match' | 'test'>('all');
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [readIds, setReadIds] = useState<Set<string>>(() => {
@@ -168,9 +169,12 @@ export default function AlertsPage() {
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           <Chip on={tab === 'all'} count={alerts.length} onClick={() => setTab('all')}>All</Chip>
           <Chip on={tab === 'match'} icon="radio" count={alerts.filter((a) => a.kind !== 'end').length} onClick={() => setTab('match')}>Matches</Chip>
+          <Chip on={tab === 'test'} icon="sparkle" count={8} onClick={() => setTab('test')}>Test Visuals</Chip>
         </div>
 
-        {loading ? (
+        {tab === 'test' ? (
+          <NotificationTester />
+        ) : loading ? (
           <div className="flex flex-col items-center justify-center py-10 gap-6">
             <PitchLoader sm text="Checking notifications…" sub="Syncing match alerts and reminders" />
             <div className="w-full flex flex-col gap-3">
@@ -202,7 +206,9 @@ export default function AlertsPage() {
 
         <Stitch />
         <p className="text-[12px] text-[var(--gc-text-3)] text-center">
-          Alerts come straight from the live match feed — nothing staged.
+          {tab === 'test'
+            ? 'Preview all 8 Gullycast notification visuals directly on your screen.'
+            : 'Alerts come straight from the live match feed — nothing staged.'}
         </p>
       </main>
       </div>

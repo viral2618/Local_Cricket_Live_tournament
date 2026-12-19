@@ -536,10 +536,12 @@ a, button, [role="button"], select, summary {
 /* ── designed island bodies (live-activity-designs.html): the reminder
    countdown that flips to live, four/six ball arc, the wicket shake with
    falling stumps, and the result race. Colour only where the game is. ── */
-/* per-event island tint: red wicket, green six, yellow four */
+/* per-event island tint: red wicket, green six, yellow four, plum moment, gold custom */
 .gc-island[data-ev="w"] { background: #2b0d12; border-color: rgba(232, 69, 44, 0.6); }
 .gc-island[data-ev="s"] { background: #0d2a1c; border-color: rgba(95, 196, 138, 0.6); }
 .gc-island[data-ev="f"] { background: #2b230a; border-color: rgba(243, 197, 58, 0.55); }
+.gc-island[data-ev="m"] { background: #23173a; border-color: rgba(167, 139, 216, 0.55); }
+.gc-island[data-ev="a"] { background: #192242; border-color: rgba(243, 197, 58, 0.45); }
 /* the wicket shiver runs on the wrap so it never fights the island's own spring */
 .gc-island-wrap[data-shake="1"] { animation: gc-island-shk 0.55s both; }
 @keyframes gc-island-shk {
@@ -566,6 +568,8 @@ a, button, [role="button"], select, summary {
 .gc-island[data-ev="c"][data-state="full"] { height: 156px; }
 .gc-island[data-ev="l"][data-state="full"] { height: 124px; }
 .gc-island[data-ev="r"][data-state="full"] { height: 168px; }
+.gc-island[data-ev="m"][data-state="full"],
+.gc-island[data-ev="a"][data-state="full"] { height: 128px; }
 
 /* wicket: stumps wobble, bails fly, red headline */
 .gc-island__wk { display: flex; align-items: center; gap: 14px; flex: 1; min-height: 0; }

@@ -173,10 +173,13 @@ export default function AdminNotifyPage() {
               <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3.5">
                 <p className="text-[12px] font-medium tracking-[0.08em] uppercase text-[var(--gc-text-3)] mb-2">What arrives</p>
                 <div className="flex items-start gap-3">
-                  <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center" style={{ background: 'var(--gc-ochre-tint)', color: 'var(--gc-ochre-ink)' }}>
-                    {/* the disc chip — same family as the island's */}
-                    <span className="w-6 h-6 rounded-full grid place-items-center text-[10px] font-bold" style={{ background: 'var(--gc-ochre)', color: 'var(--gc-bg)' }}>GC</span>
-                  </span>
+                  <img
+                    src="/icon-192.png"
+                    alt="Gullycast"
+                    width={38}
+                    height={38}
+                    className="w-[38px] h-[38px] rounded-[10px] shrink-0 object-cover ring-1 ring-white/15"
+                  />
                   <div className="min-w-0">
                     <p className="text-[14px] font-semibold leading-snug">{preview.t}</p>
                     <p className="text-[13px] text-[var(--gc-text-2)] leading-snug">{preview.b}</p>
@@ -192,8 +195,28 @@ export default function AdminNotifyPage() {
                 <p className="text-[13px]" style={{ color: 'var(--gc-maroon-ink)' }}>{error}</p>
               )}
 
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <Button type="submit" variant="ochre" loading={sending}>Send notification</Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    window.dispatchEvent(
+                      new CustomEvent('gc:preview-notice', {
+                        detail: {
+                          type,
+                          title: preview.t,
+                          body: preview.b,
+                          url: matchId ? `/match/${matchId}/watch` : '/alerts',
+                          startsAt: type === 'upcoming_reminder' ? Date.now() + 4200 : undefined,
+                          preview: true,
+                        },
+                      })
+                    );
+                  }}
+                >
+                  Preview on screen
+                </Button>
                 <button
                   type="button"
                   className="text-[13px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"

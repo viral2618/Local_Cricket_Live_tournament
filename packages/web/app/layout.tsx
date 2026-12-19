@@ -95,9 +95,7 @@ export default function RootLayout({
             __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');document.documentElement.dataset.frost=f==='off'?'off':'on'}catch(e){}",
           }}
         />
-        {/* <head>'s viewport meta comes from the typed `viewport` export below
-            — a manual duplicate here breaks mobile zoom consistency */}
-        <link rel="manifest" href="/manifest.json" />
+        {/* <head>'s viewport and manifest links come from Next.js typed exports */}
         {/* warm the TLS handshake for the map tiles while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
         <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />

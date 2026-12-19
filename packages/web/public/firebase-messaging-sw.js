@@ -8,6 +8,8 @@ const EVENT_TEMPLATES = {
   match_started:     { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
   match_ended:       { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'match',    vibrate: [200, 100, 200] },
   upcoming_reminder: { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'reminder', vibrate: [100, 100, 100] },
+  special_moment:    { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'moment',   vibrate: [150, 60, 150] },
+  custom:            { icon: '/icon-192.png', badge: '/icon-192.png', tag: 'custom',   vibrate: [120, 60, 120] },
 };
 
 // Config hardcode karo — SW background mein chalta hai, page se postMessage nahi milta
