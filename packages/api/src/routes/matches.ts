@@ -40,6 +40,11 @@ export function invalidateMatchesCache() {
   matchesListCache = null;
 }
 
+let liveScoreProvider: ((matchId: string) => any | null) | null = null;
+export function setLiveScoreProvider(fn: (matchId: string) => any | null) {
+  liveScoreProvider = fn;
+}
+
 // GET /api/matches — public, returns all matches (5s cached to avoid remote DB roundtrip bursts)
 router.get('/', async (_req, res) => {
   if (matchesListCache && Date.now() - matchesListCache.ts < MATCHES_CACHE_TTL_MS) {
@@ -79,12 +84,22 @@ router.get('/mine', authMiddleware, async (req, res) => {
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
     .from('matches')
-    .select('id, title, venue, status, match_date, streaming_enabled, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad')
+    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
     .eq('id', req.params.id)
     .single();
   if (error) return res.status(404).json({ error: 'Match not found' });
   const teams = data?.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-  res.json({ ...data, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' });
+  const ramScore = liveScoreProvider ? liveScoreProvider(req.params.id) : null;
+  const dbScore = data?.live_score && typeof data.live_score === 'object' && Object.keys(data.live_score).length > 0
+    ? data.live_score
+    : null;
+  const liveScore = ramScore || dbScore || null;
+  res.json({
+    ...data,
+    live_score: liveScore,
+    team_home: teams?.[1]?.trim() || '',
+    team_away: teams?.[2]?.trim() || '',
+  });
 });
 
 // PATCH /api/matches/:id/squad — save playing 11

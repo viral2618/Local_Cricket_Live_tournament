@@ -4186,3 +4186,208 @@ body {
   border-radius: 2px;
   background: repeating-linear-gradient(to bottom, #f1eee4 0 3px, transparent 3px 8px);
 }
+
+/* ============================================================================
+   WINTER FROST & SNOW-CAP KIT
+   Multi-layered vector snow caps, dendritic corner frost, rare detailed
+   6-point crystal flakes, and instant [data-frost="off"] toggle support.
+   ========================================================================= */
+
+:root,
+[data-theme="dark"] {
+  --gc-snow-top: #fafdff;
+  --gc-snow-mid: #e1f1ff;
+  --gc-snow-shade: #a6cbec;
+  --gc-snow-belly: #7aa7d6;
+  --gc-snow-rim: rgba(8, 20, 44, 0.36);
+  --gc-frost-line: rgba(212, 236, 255, 0.58);
+  --gc-frost-border: rgba(212, 236, 255, 0.3);
+  --gc-frost-corner-op: 0.5;
+  --gc-icicle-top: rgba(240, 249, 255, 0.94);
+  --gc-icicle-mid: rgba(186, 222, 250, 0.56);
+  --gc-icicle-bot: rgba(132, 184, 234, 0.14);
+}
+
+[data-theme="daylight"] {
+  --gc-snow-top: #ffffff;
+  --gc-snow-mid: #eaf3fd;
+  --gc-snow-shade: #b1d1ee;
+  --gc-snow-belly: #84b0da;
+  --gc-snow-rim: rgba(34, 62, 102, 0.22);
+  --gc-frost-line: rgba(88, 138, 192, 0.5);
+  --gc-frost-border: rgba(108, 154, 202, 0.36);
+  --gc-frost-corner-op: 0.44;
+  --gc-icicle-top: rgba(242, 249, 255, 0.96);
+  --gc-icicle-mid: rgba(164, 204, 242, 0.62);
+  --gc-icicle-bot: rgba(118, 168, 220, 0.22);
+}
+
+/* Instant master OFF switch driven by html[data-frost="off"] */
+[data-frost="off"] .gc-snow-cap,
+[data-frost="off"] .gc-frost-corner,
+[data-frost="off"] .gc-snow-flurries,
+[data-frost="off"] .gc-landing-snow {
+  display: none !important;
+}
+[data-frost="off"] .gc-frost-card {
+  border-top-color: var(--gc-border);
+  box-shadow: none;
+}
+[data-frost="off"] .gc-frost-rim {
+  border-top-color: var(--gc-border);
+}
+
+.gc-snow-cap {
+  position: absolute;
+  display: block;
+  z-index: 6;
+  line-height: 0;
+  contain: layout style;
+}
+
+.gc-snow-cap__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* Desktop floating capsule navbar */
+.gc-snow-cap--navbar {
+  left: 16px;
+  right: 16px;
+  top: -1px;
+  height: 21px;
+  transition: top 340ms var(--gc-ease), left 340ms var(--gc-ease), right 340ms var(--gc-ease);
+}
+.gc-notch.is-compact .gc-snow-cap--navbar {
+  left: 26px;
+  right: 26px;
+  top: -8px;
+  height: 20px;
+}
+
+/* Mobile floating bottom dock */
+.gc-snow-cap--dock {
+  left: 22px;
+  right: 22px;
+  top: -7px;
+  height: 13px;
+}
+
+/* Standard & Admin cards */
+.gc-snow-cap--card {
+  left: 12px;
+  right: 12px;
+  top: -7px;
+  height: 16px;
+}
+
+/* Wide featured match cards */
+.gc-snow-cap--wide {
+  left: 16px;
+  right: 16px;
+  top: -8px;
+  height: 21px;
+}
+
+/* Top rim strip for sticky bars (e.g. Highlights navbar bottom lip) */
+.gc-snow-cap--strip {
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 10px;
+}
+
+/* Watch page centered player stage */
+.gc-snow-cap--player {
+  left: 0;
+  right: 0;
+  top: -10px;
+  height: 26px;
+  z-index: 15;
+}
+
+/* Landing page hero roof */
+.gc-snow-cap--hero {
+  left: 28px;
+  right: 28px;
+  top: -11px;
+  height: 28px;
+  z-index: 25;
+}
+
+/* White landing showcase cards always use crisp daylight ice shading */
+.gc-landing-light-card {
+  --gc-snow-top: #ffffff;
+  --gc-snow-mid: #e6f2ff;
+  --gc-snow-shade: #9fc5e9;
+  --gc-snow-belly: #76a4d2;
+  --gc-snow-rim: rgba(24, 52, 92, 0.24);
+}
+
+/* Restrained glacial border & top inner highlight (single-elevation) */
+.gc-frost-card {
+  position: relative;
+  border-top-color: var(--gc-frost-border);
+}
+
+/* Subtle top frost tint only — never override position or box-shadow */
+.gc-frost-rim {
+  border-top-color: var(--gc-frost-border);
+}
+
+/* Rare quiet crest crystal glint */
+.gc-frost-glint {
+  animation: gc-frost-glint 6.4s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+@keyframes gc-frost-glint {
+  0%, 72%, 100% { opacity: 0.14; transform: scale(0.7) rotate(0deg); }
+  84% { opacity: 0.94; transform: scale(1.12) rotate(18deg); }
+}
+
+/* Ultra-rare detailed 6-point crystal snowfall (GPU-composited only) */
+.gc-snow-flurries,
+.gc-landing-snow {
+  contain: layout style paint;
+}
+.gc-crystal-flake {
+  position: absolute;
+  top: -28px;
+  line-height: 0;
+  animation-name: gc-crystal-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+.gc-crystal-flake--tall {
+  animation-name: gc-crystal-fall-tall;
+}
+@keyframes gc-crystal-fall {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 0; }
+  8%   { opacity: 0.72; }
+  38%  { transform: translate3d(16px, 95px, 0) rotate(95deg); opacity: 0.56; }
+  72%  { transform: translate3d(-10px, 190px, 0) rotate(190deg); opacity: 0.34; }
+  100% { transform: translate3d(8px, 260px, 0) rotate(260deg); opacity: 0; }
+}
+@keyframes gc-crystal-fall-tall {
+  0%   { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 0; }
+  6%   { opacity: 0.68; }
+  30%  { transform: translate3d(26px, 190px, 0) rotate(80deg); opacity: 0.54; }
+  62%  { transform: translate3d(-18px, 410px, 0) rotate(175deg); opacity: 0.38; }
+  88%  { opacity: 0.16; }
+  100% { transform: translate3d(14px, 680px, 0) rotate(270deg); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-frost-glint {
+    animation: none;
+    opacity: 0.45;
+  }
+  .gc-snow-flurries,
+  .gc-landing-snow {
+    display: none;
+  }
+}
+

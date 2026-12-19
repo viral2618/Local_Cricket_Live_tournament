@@ -82,7 +82,7 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   {/* ── Match list (shown when no match selected OR user clicks Change) ── */}
   {showMatchList && (
   <AdminCard title="Choose a match">
-   <div className="flex flex-col gap-2">
+   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
    {matches.map((m, i) => (
    <button
    key={m.id}
@@ -122,10 +122,10 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   {selected && (
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex items-center justify-between gap-4">
   <div>
-  <p className="text-[var(--gc-text)] font-bold text-sm flex items-center gap-2">
+  <p className="text-[var(--gc-text)] font-semibold text-sm flex items-center gap-2">
   AI commentator
   {commentaryOn && (
-  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/30 text-[var(--gc-green-ink)] animate-pulse">LIVE</span>
+  <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--gc-green-ink)]">Active</span>
   )}
   </p>
   <p className="text-[var(--gc-text-3)] text-xs mt-0.5">Har ball pe AI commentary + voice generate hogi</p>
@@ -210,15 +210,15 @@ export function AdminAdsTab({
           <h3 className="text-[18px] font-semibold text-[var(--gc-text)] mt-1">Pay by UPI, then run the ad</h3>
           <p className="text-[13px] text-[var(--gc-text-2)] mt-1 max-w-2xl">Price kept low for local matches. After sponsor pays, add UTR and approve it. Only paid ads go live.</p>
         </div>
-        <div className="text-right">
+        <div className="text-right tabular-nums">
           <p className="text-[24px] font-bold text-[var(--gc-ochre-ink)]">₹{price}</p>
           <p className="text-[11px] text-[var(--gc-text-3)]">per ad campaign</p>
         </div>
       </div>
-      <div className="grid sm:grid-cols-3 gap-3 text-[13px]">
-        <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3"><p className="text-[var(--gc-text-3)] text-[11px] uppercase">Gullycast</p><p className="font-semibold text-[var(--gc-text)]">₹{gcShare} ({cut}%)</p></div>
-        <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3"><p className="text-[var(--gc-text-3)] text-[11px] uppercase">Sponsor value</p><p className="font-semibold text-[var(--gc-text)]">₹{sponsorShare} placement value</p></div>
-        <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3"><p className="text-[var(--gc-text-3)] text-[11px] uppercase">UPI ID</p><p className="font-semibold text-[var(--gc-text)] break-all">{payment?.upi_id || 'Set in Settings'}</p></div>
+      <div className="grid sm:grid-cols-3 gap-4 py-3 border-y border-[var(--gc-border)] text-[13px] tabular-nums">
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Gullycast</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{gcShare} ({cut}%)</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Sponsor value</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{sponsorShare} placement value</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">UPI ID</p><p className="font-semibold text-[var(--gc-text)] mt-0.5 break-all">{payment?.upi_id || 'Set in Settings'}</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-4">
         {payment?.upi_qr_url ? <img src={payment.upi_qr_url} alt="Gullycast UPI QR" className="w-28 h-28 rounded-xl border border-[var(--gc-border)] bg-white object-contain p-2" /> : <div className="w-28 h-28 rounded-xl border border-dashed border-[var(--gc-border)] grid place-items-center text-[11px] text-[var(--gc-text-3)] text-center px-2">Upload QR in Settings</div>}
@@ -277,15 +277,15 @@ export function AdminAdsTab({
       <div className="flex items-center justify-between px-1"><span className="text-[var(--gc-text-3)] text-xs uppercase tracking-widest">Ads & payments</span><span className="text-[var(--gc-text-3)] text-xs tabular-nums">{ads.length}/10</span></div>
       {ads.length === 0 ? <div className="text-center py-10 text-[var(--gc-text-3)] text-sm">No ads yet. Add one above.</div> : ads.map((ad:any) => {
         const st = ad.payment_status || 'unpaid';
-        const stCls = st === 'paid' ? 'text-[var(--gc-green-ink)] bg-[var(--gc-green-tint)] border-[var(--gc-green)]/25' : st === 'pending' ? 'text-[var(--gc-ochre-ink)] bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/25' : st === 'rejected' ? 'text-[var(--gc-live-ink)] bg-[var(--gc-live-tint)] border-[var(--gc-live)]/25' : 'text-[var(--gc-text-2)] bg-[var(--gc-glass-field)] border-[var(--gc-border)]';
+        const stCls = st === 'paid' ? 'text-[var(--gc-green-ink)]' : st === 'pending' ? 'text-[var(--gc-ochre-ink)]' : st === 'rejected' ? 'text-[var(--gc-live-ink)]' : 'text-[var(--gc-text-3)]';
         return (
-          <div key={ad.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3 flex flex-col gap-3">
+          <div key={ad.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3.5 flex flex-col gap-3">
             <div className="flex items-center gap-3">
               <img src={ad.image_url} alt={ad.title} className="w-16 h-10 object-cover rounded-lg flex-shrink-0 border border-[var(--gc-border)]" />
               <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap"><p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p><span className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold uppercase ${stCls}`}>{st}</span></div>
-                <p className="text-[var(--gc-text-3)] text-xs truncate">{ad.sponsor_name ? `${ad.sponsor_name} · ` : ''}₹{ad.amount_inr || price} · Gullycast ₹{ad.gullycast_share_inr ?? gcShare} · Sponsor ₹{ad.sponsor_share_inr ?? sponsorShare}</p>
-                {ad.payment_utr && <p className="text-[11px] text-[var(--gc-text-3)]">UTR: {ad.payment_utr}</p>}
+                <div className="flex items-center gap-2 flex-wrap"><p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p><span className={`text-[11px] font-semibold uppercase tracking-[0.05em] ${stCls}`}>{st}</span></div>
+                <p className="text-[var(--gc-text-3)] text-xs truncate tabular-nums">{ad.sponsor_name ? `${ad.sponsor_name} · ` : ''}₹{ad.amount_inr || price} · Gullycast ₹{ad.gullycast_share_inr ?? gcShare} · Sponsor ₹{ad.sponsor_share_inr ?? sponsorShare}</p>
+                {ad.payment_utr && <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums">UTR: {ad.payment_utr}</p>}
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
                 <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Approve payment before going live' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
@@ -369,8 +369,8 @@ export function AdminMoreTab() {
       <AdminCard title="Pages worth adding next">
         <p className="text-sm text-[var(--gc-text-2)] -mt-2">Suggested admin/organiser roadmap. Build in this order for max value.</p>
         <div className="flex flex-col">
-          {ideas.map((x, i) => (
-            <Link key={x.title} href={ROUTE_BY_TITLE[x.title]} onClick={() => goToPage(x.title)} className="block">
+          {ideas.map((x) => (
+            <Link key={x.title} href={ROUTE_BY_TITLE[x.title]} className="block">
               <div className="grid md:grid-cols-[240px_1fr_200px] gap-3 md:gap-5 py-4 border-b last:border-b-0 border-[var(--gc-border)] hover:bg-[var(--gc-raised)] cursor-pointer transition-colors">
               <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="text-[14px] font-semibold text-[var(--gc-text)]">{x.title}</h3>

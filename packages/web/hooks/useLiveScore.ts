@@ -10,6 +10,51 @@ import {
 
 export type { MatchScore };
 
+const SCORE_CACHE_PREFIX = 'gc:score:';
+const LOCAL_SCORE_EVENT = 'gc:local-score';
+
+export function isMeaningfulScore(s: Partial<MatchScore> | null | undefined): boolean {
+  if (!s || typeof s !== 'object') return false;
+  return Boolean(
+    (s.runs ?? 0) > 0 ||
+    (s.wickets ?? 0) > 0 ||
+    (s.overs ?? 0) > 0 ||
+    (s.inning ?? 1) > 1 ||
+    (typeof s.battingTeam === 'string' && s.battingTeam.trim() !== '') ||
+    (typeof s.batter1Name === 'string' && s.batter1Name.trim() !== '') ||
+    (typeof s.bowlerName === 'string' && s.bowlerName.trim() !== '') ||
+    (Array.isArray(s.lastBalls) && s.lastBalls.length > 0)
+  );
+}
+
+export function readCachedScore(matchId: string): MatchScore | null {
+  if (typeof window === 'undefined' || !matchId) return null;
+  try {
+    const raw = window.localStorage.getItem(`${SCORE_CACHE_PREFIX}${matchId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as MatchScore) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedScore(matchId: string, score: MatchScore) {
+  if (typeof window === 'undefined' || !matchId) return;
+  try {
+    window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(score));
+    window.dispatchEvent(new CustomEvent(LOCAL_SCORE_EVENT, { detail: { matchId, score } }));
+  } catch {}
+}
+
+export function clearCachedScore(matchId: string) {
+  if (typeof window === 'undefined' || !matchId) return;
+  try {
+    window.localStorage.removeItem(`${SCORE_CACHE_PREFIX}${matchId}`);
+    window.localStorage.removeItem(`gc:scorer-ui:${matchId}`);
+  } catch {}
+}
+
 // Shared socket per matchId - ref counted, safe disconnect
 const sockets = new Map<string, { socket: Socket; refs: number }>();
 
@@ -41,17 +86,23 @@ function releaseSocket(matchId: string) {
 export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) {
   // Only sync on watch page (video present). Scorer/admin panels stay realtime.
   const syncToVideo = opts?.syncToVideo === true;
-  const [score, setScore] = useState<MatchScore | null>(null);
+  const [score, setScore] = useState<MatchScore | null>(() => (!syncToVideo ? readCachedScore(matchId) : null));
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) return;
 
+    const cached = !syncToVideo ? readCachedScore(matchId) : null;
+    if (cached && isMeaningfulScore(cached)) {
+      setScore(cached);
+    }
+
     const socket = getSocket(matchId);
     let syncMode = false;
     let epochMs: number | null = null;
-    let latestLive: MatchScore | null = null;
-    let currentShown = false;
+    let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
+    let currentShown = Boolean(latestLive);
+    let active = true;
 
     const currentPlayhead = () => {
       const realT = getYtCurrentTime(matchId);
@@ -60,9 +111,22 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       return null;
     };
 
-    const commitScore = (s: MatchScore) => {
+    const commitScore = (s: MatchScore, opts?: { allowBlank?: boolean }) => {
+      if (!active) return;
+      // Never clobber an active in-progress score with a blank default score
+      // unless an explicit score:reset happened.
+      if (!opts?.allowBlank && !isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
+        return;
+      }
       currentShown = true;
       setScore(s);
+      if (isMeaningfulScore(s) || opts?.allowBlank) {
+        if (!syncToVideo) {
+          try {
+            window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(s));
+          } catch {}
+        }
+      }
     };
 
     const apply = () => {
@@ -87,8 +151,38 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     };
 
     const onScore = (s: MatchScore) => {
+      if (!isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
+        // Protect active score from cold/unseeded server default payload
+        return;
+      }
       latestLive = s;
       if (!syncMode) commitScore(s);
+    };
+
+    const onResetDone = (payload: { matchId?: string }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      clearCachedScore(matchId);
+      latestLive = null;
+      if (!syncToVideo) {
+        setScore((prev) => prev ? {
+          ...prev,
+          battingTeam: '', bowlingTeam: '',
+          runs: 0, wickets: 0, overs: 0, inning: 1, target: null,
+          batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
+          batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
+          bowlerName: '', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
+          lastBalls: [], crr: 0, rrr: 0, partnership: 0, partnershipBalls: 0,
+          last5OversRuns: 0, lastWicket: '', tossInfo: '',
+        } : prev);
+      }
+    };
+
+    const onLocalScore = (ev: Event) => {
+      if (syncToVideo) return;
+      const detail = (ev as CustomEvent<{ matchId: string; score: MatchScore }>).detail;
+      if (!detail || detail.matchId !== matchId) return;
+      latestLive = detail.score;
+      setScore(detail.score);
     };
 
     const onTimeline = (payload: { events?: any[]; epochMs?: number | null; matchId?: string }) => {
@@ -115,11 +209,28 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       }
     };
 
+    // Fast HTTP hydration for live_score (helps immediately on mount before socket finishes)
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
+    fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => {
+        if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
+        const dbScore = m.live_score as MatchScore;
+        if (!isMeaningfulScore(dbScore)) return;
+        if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) > (latestLive.seq ?? 0)) {
+          latestLive = dbScore;
+          if (!syncMode) commitScore(dbScore);
+        }
+      })
+      .catch(() => {});
+
     socket.on('score', onScore);
+    socket.on('score:reset:done', onResetDone);
     socket.on('score:timeline', onTimeline);
     socket.on('score:event', onEvent);
     socket.on('score:sync-mode', onSyncMode);
     socket.on('stream:epoch', onEpoch);
+    window.addEventListener(LOCAL_SCORE_EVENT, onLocalScore);
     if (socket.connected) socket.emit('join:match', matchId);
 
     const unsub = subscribeYtSync(matchId, () => {
@@ -134,11 +245,14 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     }, 1000);
 
     return () => {
+      active = false;
       socket.off('score', onScore);
+      socket.off('score:reset:done', onResetDone);
       socket.off('score:timeline', onTimeline);
       socket.off('score:event', onEvent);
       socket.off('score:sync-mode', onSyncMode);
       socket.off('stream:epoch', onEpoch);
+      window.removeEventListener(LOCAL_SCORE_EVENT, onLocalScore);
       unsub();
       clearInterval(iv);
       releaseSocket(matchId);

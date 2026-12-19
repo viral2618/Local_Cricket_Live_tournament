@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
+import { Toggle } from '@/components/Ui';
+import { applyFrost, readFrost } from '@/lib/frost';
 
 interface AuditLog { id: string; actor: string; action: string; target: string; detail?: string; created_at: string; }
 
@@ -22,6 +24,14 @@ export default function SettingsPage() {
   const [gcCut, setGcCut] = useState(50);
   const [saving, setSaving] = useState(false);
   const [qrUploading, setQrUploading] = useState(false);
+  const [frostOn, setFrostOn] = useState(true);
+
+  useEffect(() => {
+    setFrostOn(readFrost());
+    const sync = () => setFrostOn(readFrost());
+    window.addEventListener('gc-frost-change', sync);
+    return () => window.removeEventListener('gc-frost-change', sync);
+  }, []);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -85,7 +95,7 @@ export default function SettingsPage() {
   const sponsorShare = Math.max(0, adPrice - Math.round(adPrice * gcCut / 100));
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Settings & Audit Log"
         subtitle="Branding, ad payment QR, and audit trail."
@@ -95,6 +105,25 @@ export default function SettingsPage() {
       {msg && <div className="px-4 py-3 rounded-xl border border-[var(--gc-green)]/25 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] text-sm">{msg}</div>}
 
       <div className="flex flex-col gap-5">
+        <AdminCard title="Appearance">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[var(--gc-text)]">Winter frost &amp; snow caps</p>
+              <p className="text-[12.5px] text-[var(--gc-text-3)] mt-0.5">
+                Show detailed snow caps, corner frost and rare crystal flakes on this device.
+              </p>
+            </div>
+            <Toggle
+              on={frostOn}
+              label="Winter frost"
+              onChange={(v) => {
+                setFrostOn(v);
+                applyFrost(v);
+              }}
+            />
+          </div>
+        </AdminCard>
+
         <AdminCard title="App & Ad Payment Settings">
           <form onSubmit={saveSettings} className="flex flex-col gap-4">
             <div className="grid sm:grid-cols-2 gap-3">
@@ -120,11 +149,11 @@ export default function SettingsPage() {
                     <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) uploadQr(f); e.currentTarget.value=''; }} />
                     {qrUploading ? 'Uploading...' : 'Upload UPI QR'}
                   </label>
-                  <p className="text-[12px] text-[var(--gc-text-3)]">Per ad: Gullycast ₹{Math.round(adPrice * gcCut / 100)} · Sponsor ₹{sponsorShare}. Keep price low for local tournaments.</p>
+                  <p className="text-[12px] text-[var(--gc-text-3)] tabular-nums">Per ad: Gullycast ₹{Math.round(adPrice * gcCut / 100)} · Sponsor ₹{sponsorShare}. Keep price low for local tournaments.</p>
                 </div>
               </div>
             </div>
-            <button type="submit" disabled={saving} className="self-start px-4 py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40">{saving ? 'Saving...' : 'Save settings'}</button>
+            <button type="submit" disabled={saving} className="w-full sm:w-auto sm:self-start min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40">{saving ? 'Saving…' : 'Save settings'}</button>
           </form>
         </AdminCard>
 
@@ -134,14 +163,14 @@ export default function SettingsPage() {
           : (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
-                <thead><tr className="border-b border-[var(--gc-border)]"><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Actor</th><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Action</th><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Target</th><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Detail</th><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">When</th></tr></thead>
+                <thead><tr className="border-b border-[var(--gc-border)]"><th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Actor</th><th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Action</th><th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Target</th><th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Detail</th><th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">When</th></tr></thead>
                 <tbody>{logs.map((l) => (
                   <tr key={l.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                    <td className="py-3 text-[var(--gc-text-2)] text-sm">{l.actor}</td>
-                    <td className="py-3 text-[var(--gc-text)] font-medium">{l.action}</td>
-                    <td className="py-3 text-[var(--gc-text-2)] text-sm truncate max-w-[120px]">{l.target}</td>
-                    <td className="py-3 text-[var(--gc-text-2)] text-sm">{l.detail || '-'}</td>
-                    <td className="py-3 text-[var(--gc-text-3)] text-[11px]">{new Date(l.created_at).toLocaleString()}</td>
+                    <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{l.actor}</td>
+                    <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{l.action}</td>
+                    <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm truncate max-w-[160px]">{l.target}</td>
+                    <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm min-w-[160px]">{l.detail || '—'}</td>
+                    <td className="py-3 text-right text-[var(--gc-text-3)] text-xs tabular-nums whitespace-nowrap">{new Date(l.created_at).toLocaleString()}</td>
                   </tr>
                 ))}</tbody>
               </table>

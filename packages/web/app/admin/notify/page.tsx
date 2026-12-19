@@ -92,13 +92,11 @@ export default function AdminNotifyPage() {
   return (
     <>
       <Watermark />
-      <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] font-sans">
-        <div className="relative flex flex-col min-h-screen">
-          <main className="relative max-w-[1180px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-            <AdminSubHeader
-              title="Test Alert"
-              subtitle="Send one test alert to one member, by email. Their phone or web island shows exactly what a real event would."
-            />
+      <main className="relative max-w-[1280px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6 text-[var(--gc-text)] font-sans">
+        <AdminSubHeader
+          title="Test Alert"
+          subtitle="Send one test alert to one member, by email. Their phone or web island shows exactly what a real event would."
+        />
 
             <form onSubmit={send} className="max-w-2xl bg-[var(--gc-surface)] border border-[var(--gc-glass-line)] rounded-2xl p-4 sm:p-5 flex flex-col gap-5">
 
@@ -127,9 +125,9 @@ export default function AdminNotifyPage() {
                       type="button"
                       onClick={() => setType(e.type)}
                       aria-pressed={type === e.type}
-                      className={`rounded-full px-3.5 py-1.5 text-[13px] font-medium border transition-colors ${
+                      className={`min-h-[38px] rounded-xl px-3.5 py-2 text-[13px] font-medium border transition-colors ${
                         type === e.type
-                          ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/40 text-[var(--gc-ochre-ink)]'
+                          ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/50 text-[var(--gc-ochre-ink)] font-semibold'
                           : 'bg-transparent border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)]/30'
                       }`}
                     >
@@ -177,7 +175,7 @@ export default function AdminNotifyPage() {
                 <div className="flex items-start gap-3">
                   <span className="w-9 h-9 rounded-lg shrink-0 grid place-items-center" style={{ background: 'var(--gc-ochre-tint)', color: 'var(--gc-ochre-ink)' }}>
                     {/* the disc chip — same family as the island's */}
-                    <span className="w-6 h-6 rounded-full grid place-items-center text-[10px] font-semibold" style={{ background: 'var(--gc-ochre)', color: 'var(--gc-ochre-ink)' }}>GC</span>
+                    <span className="w-6 h-6 rounded-full grid place-items-center text-[10px] font-bold" style={{ background: 'var(--gc-ochre)', color: 'var(--gc-bg)' }}>GC</span>
                   </span>
                   <div className="min-w-0">
                     <p className="text-[14px] font-semibold leading-snug">{preview.t}</p>
@@ -206,9 +204,7 @@ export default function AdminNotifyPage() {
               </div>
             </form>
 
-          </main>
-        </div>
-      </div>
+      </main>
     </>
   );
 }

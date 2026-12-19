@@ -53,7 +53,7 @@ export default function NotificationsPage() {
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Push Notifications"
         subtitle={'Send your own alerts: "Match starts in 10 minutes", "Final tonight". Pick who gets it: followers of a team, or people near a turf.'}
@@ -75,7 +75,7 @@ export default function NotificationsPage() {
           <form onSubmit={sendNotification} className="flex flex-col gap-3">
             <input className={inputCls} placeholder="Title (e.g. Match starts in 10 minutes)" value={title} onChange={e => setTitle(e.target.value)} />
             <textarea className={inputCls} placeholder="Body (e.g. Don't miss the final tonight!)" value={body} onChange={e => setBody(e.target.value)} rows={2} />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select className={selectCls} value={type} onChange={e => setType(e.target.value as any)}>
                 <option value="match_started">Match Started</option>
                 <option value="match_ended">Match Ended</option>
@@ -92,9 +92,9 @@ export default function NotificationsPage() {
               <option value="">-- Select Match (for team followers) --</option>
               {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
             </select>
-            <p className="text-[var(--gc-text-3)] text-[11px] mt-1">Audience "Team Followers" requires selecting a match.</p>
-            <button type="submit" disabled={sending || !title || !body} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {sending ? 'Sending...' : '+ Send Notification'}
+            <p className="text-[var(--gc-text-3)] text-xs">Audience &quot;Team Followers&quot; requires selecting a match.</p>
+            <button type="submit" disabled={sending || !title || !body} className="w-full sm:w-auto sm:self-start min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40 disabled:cursor-not-allowed">
+              {sending ? 'Sending…' : '+ Send Notification'}
             </button>
           </form>
         </AdminCard>
@@ -110,20 +110,20 @@ export default function NotificationsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Title</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Type</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Audience</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Sent</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Recipients</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Title</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Type</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Audience</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Sent</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Recipients</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {notifications.map((n, i) => (
+                  {notifications.map((n) => (
                     <tr key={n.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3 text-[var(--gc-text)] font-medium">{n.title}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{n.type}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{n.audience}</td>
-                      <td className="py-3 text-[var(--gc-text-3)] text-[11px]">{new Date(n.sent_at).toLocaleString()}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{n.title}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{n.type}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{n.audience}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-3)] text-xs tabular-nums whitespace-nowrap">{new Date(n.sent_at).toLocaleString()}</td>
                       <td className="py-3 text-right text-[var(--gc-text-2)] text-sm tabular-nums">{n.sent_count}</td>
                     </tr>
                   ))}

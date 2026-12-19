@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
 import { TeamAvatar } from './Photo';
 import TrialBanner from './TrialBanner';
+import { SnowCap } from './WinterFrost';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 
@@ -224,6 +225,7 @@ export default function AppShell({
       {/* ── desktop: notch capsule hugging the top edge — on scroll it tucks
          into a floating pill ── */}
       <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'}>
+        <SnowCap variant="navbar" sparkles />
         <Link href="/home" aria-label="GullyCast home" className="shrink-0 pl-2"><Wordmark size="sm" /></Link>
 
         <nav aria-label="Main" className="gc-linkrow">
@@ -344,6 +346,7 @@ export default function AppShell({
 
       {/* ── mobile: crisp solid bottom dock — 1-tap instant response ── */}
       <nav aria-label="Main" className="gc-dock">
+        <SnowCap variant="dock" icicles={false} />
         <div className="gc-linkrow">
           {NAV.map((item) => {
             const on = item.key === activeKey;

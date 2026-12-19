@@ -146,7 +146,7 @@ export default function ScorersPage() {
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Scorers & Roles"
         subtitle="Invite friends as scorers or camera operators for one match. They get an email with the match details and see it on their home screen after logging in."
@@ -175,11 +175,11 @@ export default function ScorersPage() {
         {/* Invite scorer */}
         <AdminCard title="Invite Scorer / Camera Operator">
           <form onSubmit={addScorer} className="flex flex-col gap-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input className={inputCls} placeholder="Name" value={name} onChange={e => setName(e.target.value)} />
               <input className={inputCls} type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <select className={selectCls} value={role} onChange={e => setRole(e.target.value as any)}>
                 <option value="scorer">Scorer</option>
                 <option value="camera">Camera Operator</option>
@@ -189,9 +189,9 @@ export default function ScorersPage() {
                 {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
               </select>
             </div>
-            <p className="text-[var(--gc-text-3)] text-[11px] mt-1">Pick a match to send the invite email straight away. Without a match they are added, but no email goes out until you assign one.</p>
-            <button type="submit" disabled={creating || !name || !email} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {creating ? 'Inviting...' : '+ Invite'}
+            <p className="text-[var(--gc-text-3)] text-xs">Pick a match to send the invite email straight away. Without a match they are added, but no email goes out until you assign one.</p>
+            <button type="submit" disabled={creating || !name || !email} className="w-full sm:w-auto sm:self-start min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40 disabled:cursor-not-allowed">
+              {creating ? 'Inviting…' : '+ Invite'}
             </button>
           </form>
         </AdminCard>
@@ -207,38 +207,38 @@ export default function ScorersPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Name</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Email</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Role</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Match</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Status</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Actions</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Name</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Email</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Role</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Match</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Status</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {scorers.map((s, i) => (
+                  {scorers.map((s) => (
                     <tr key={s.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3 text-[var(--gc-text)] font-medium">{s.name}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{s.email}</td>
-                      <td className="py-3">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${s.role === 'scorer' ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border-[var(--gc-ochre)]/20'}`}>
+                      <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{s.name}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{s.email}</td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <span className={`text-[11px] font-semibold uppercase tracking-[0.04em] ${s.role === 'scorer' ? 'text-[var(--gc-green-ink)]' : 'text-[var(--gc-ochre-ink)]'}`}>
                           {s.role === 'scorer' ? 'Scorer' : 'Camera'}
                         </span>
                       </td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm">
                         <select
                           value={s.match_id || ''}
                           onChange={e => assignMatch(s, e.target.value)}
                           disabled={savingMatchId === s.id}
                           aria-label={`Match for ${s.name}`}
-                          className="max-w-[220px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-2 py-1.5 text-[12.5px] text-[var(--gc-text-2)] outline-none focus:border-[var(--gc-ochre)]/60 disabled:opacity-50"
+                          className="min-h-[36px] max-w-[220px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--gc-text-2)] outline-none focus:border-[var(--gc-ochre)]/60 disabled:opacity-50"
                         >
                           <option value="">No match</option>
                           {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}
                         </select>
                       </td>
-                      <td className="py-3">
-                        <button onClick={() => toggleActive(s.id, s.is_active)} className={`px-2 py-1 rounded border text-[10px] font-medium transition-all ${s.is_active ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : 'bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border-[var(--gc-live)]/20'}`}>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <button onClick={() => toggleActive(s.id, s.is_active)} className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${s.is_active ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/25' : 'bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border-[var(--gc-live)]/25'}`}>
                           {s.is_active ? 'Active' : 'Inactive'}
                         </button>
                       </td>
@@ -249,7 +249,7 @@ export default function ScorersPage() {
                           title={s.match_id ? 'Send the assignment email again' : 'Assign a match first'}
                           className="text-[var(--gc-text-2)] text-xs font-medium hover:text-[var(--gc-ochre-ink)] disabled:opacity-35 disabled:cursor-not-allowed mr-3"
                         >
-                          {resendingId === s.id ? 'Sending...' : 'Resend email'}
+                          {resendingId === s.id ? 'Sending…' : 'Resend email'}
                         </button>
                         <button
                           onClick={() => removeScorer(s.id)}

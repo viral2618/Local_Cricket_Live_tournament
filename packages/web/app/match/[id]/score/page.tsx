@@ -16,12 +16,13 @@ interface Match {
   team_away?: string;
   venue?: string;
   status?: string;
+  created_by?: string;
 }
 
 export default function ScorerScorePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const { _hasHydrated, isAuthenticated, token } = useAuthStore();
+  const { _hasHydrated, isAuthenticated, token, user } = useAuthStore();
   const { assignments, loading: assignmentsLoading } = useMyAssignments();
   const [match, setMatch] = useState<Match | null>(null);
   const [loading, setLoading] = useState(true);
@@ -44,13 +45,17 @@ export default function ScorerScorePage() {
   }, [id, token]);
 
   const assignment = assignments.find((a) => a.match_id === id);
-  const canScore = !!assignment && assignment.role === 'scorer' && assignment.match_status !== 'completed';
+  const isOwnerAdmin = user?.role === 'admin' && (!match?.created_by || match.created_by === user.id);
+  const isAssignedScorer = !!assignment && assignment.role === 'scorer';
+  const canScore = (isOwnerAdmin || isAssignedScorer) && (match?.status || assignment?.match_status) !== 'completed';
 
   return (
     <AppShell>
       <main className="mx-auto w-full max-w-[1120px] px-4 sm:px-5 py-7 pb-24 lg:pb-10 flex flex-col gap-5">
         <header className="flex flex-col gap-1">
-          <p className="text-[12px] font-semibold uppercase tracking-[.08em] text-[var(--gc-text-3)]">Scorer panel</p>
+          <p className="text-[12px] font-semibold uppercase tracking-[.08em] text-[var(--gc-text-3)]">
+            {isOwnerAdmin ? 'Admin scoring' : 'Scorer panel'}
+          </p>
           <h1 className="gc-h2 text-[clamp(24px,3.2vw,34px)] text-[var(--gc-text)]">
             {match?.title || 'Match scoring'}
           </h1>
@@ -62,15 +67,15 @@ export default function ScorerScorePage() {
 
         {error && <Notice tone="red" icon="alert">{error}</Notice>}
 
-        {loading || assignmentsLoading ? (
+        {loading || (assignmentsLoading && !isOwnerAdmin) ? (
           <div className="gc-card p-10 flex justify-center">
             <PitchLoader sm text="Loading scorer panel…" sub="Verifying scorer credentials & match controls" />
           </div>
-        ) : !assignment ? (
+        ) : !isOwnerAdmin && !assignment ? (
           <div className="gc-card">
             <EmptyState art="shield" title="No scorer access" text="This match is not assigned to your account. Ask the organiser to add you with this same email." />
           </div>
-        ) : assignment.role !== 'scorer' ? (
+        ) : !isOwnerAdmin && assignment?.role !== 'scorer' ? (
           <div className="gc-card">
             <EmptyState art="camera" title="Camera assignment" text="This assignment is for camera operation. Scoring controls are only for scorer assignments." />
           </div>
@@ -79,7 +84,7 @@ export default function ScorerScorePage() {
             {!canScore && <Notice tone="ochre" icon="info">This match is completed. Scoring is locked.</Notice>}
             <ScoreControl
               matchId={id}
-              matchTitle={match?.title || assignment.match_title || 'Match'}
+              matchTitle={match?.title || assignment?.match_title || 'Match'}
               teamHome={match?.team_home}
               teamAway={match?.team_away}
             />

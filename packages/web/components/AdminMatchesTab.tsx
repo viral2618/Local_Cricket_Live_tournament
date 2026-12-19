@@ -6,6 +6,8 @@ import { AdminCard, inputCls, selectCls, statusBadge } from './AdminShared';
 import { teamColor, teamInitials } from './Photo';
 import { PitchLoader } from './Ui';
 
+import AdminSetupWizard from './AdminSetupWizard';
+
 interface Match {
   id: string; title: string; venue: string; status: string;
   match_date: string; streaming_enabled: boolean;
@@ -21,6 +23,9 @@ interface Props {
   onToggleStreaming: (id: string, current: boolean) => void;
   onDeleteMatch: (id: string) => void;
   onGoToStreams: (matchId: string) => void;
+  onScoreMatch: (matchId: string) => void;
+  onOpenAds: (matchId: string) => void;
+  onMatchesChanged: () => void;
 }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -52,8 +57,9 @@ function MiniCover({ homeName, awayName, homeSrc, awaySrc }: { homeName: string;
 export default function AdminMatchesTab({
   matches, loading, token,
   onUpdateStatus, onToggleStreaming, onDeleteMatch,
-  onGoToStreams,
+  onGoToStreams, onScoreMatch, onOpenAds, onMatchesChanged,
 }: Props) {
+  const [showQuickForm, setShowQuickForm] = useState(false);
   // Create match form state (inline, no side panel)
   const [mTitle, setMTitle] = useState('');
   const [mVenue, setMVenue] = useState('');
@@ -116,6 +122,7 @@ export default function AdminMatchesTab({
       setMTeamHome(''); setMTeamAway('');
       setMLogoHomeFile(null); setMLogoAwayFile(null);
       setMLogoHomePreview(''); setMLogoAwayPreview('');
+      onMatchesChanged();
     } catch (e: any) { setErr(e.message); } finally { setMLoading(false); }
   }
 
@@ -124,8 +131,27 @@ export default function AdminMatchesTab({
       {msg && <div className="px-4 py-3 rounded-xl border border-[var(--gc-green)]/25 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] text-sm">{msg}</div>}
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
-      {/* Create form */}
-      <AdminCard title="Create New Match">
+      {/* Guided setup flow: Tournament/Normal -> Teams Sheet (max 11) -> Captain-based Match -> Ads (skip) -> Scorer */}
+      <AdminSetupWizard
+        token={token}
+        onMatchCreated={() => onMatchesChanged()}
+        onOpenAds={onOpenAds}
+        onScoreMyself={onScoreMatch}
+      />
+
+      {/* Quick manual create toggle (kept collapsed so guided flow stays clean) */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowQuickForm((v) => !v)}
+          className="text-xs font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"
+        >
+          {showQuickForm ? 'Hide quick match form' : 'Or create a quick blank match without roster'}
+        </button>
+      </div>
+
+      {showQuickForm && (
+      <AdminCard title="Quick Create Match">
         <form onSubmit={createMatch} className="flex flex-col gap-3">
           <input className={inputCls} placeholder="Match Title (auto-filled from team names, or type custom)" value={mTitle} onChange={e => setMTitle(e.target.value)} />
           <input className={inputCls} placeholder="Venue (e.g. Wankhede Stadium)" value={mVenue} onChange={e => setMVenue(e.target.value)} />
@@ -183,12 +209,17 @@ export default function AdminMatchesTab({
           </button>
         </form>
       </AdminCard>
+      )}
 
       {/* Matches list */}
       <div className="flex flex-col gap-3">
-        <div className="flex items-center justify-between px-1">
-          <span className="text-[var(--gc-text-3)] text-xs uppercase tracking-widest">All Matches</span>
-          <span className="text-[var(--gc-text-3)] text-xs tabular-nums">{matches.length} total</span>
+        <div className="flex items-center justify-between px-0.5">
+          <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">
+            All Matches
+          </h2>
+          <span className="text-[12.5px] text-[var(--gc-text-3)] tabular-nums">
+            {matches.length} total
+          </span>
         </div>
 
         {loading ? (
@@ -196,72 +227,155 @@ export default function AdminMatchesTab({
             <PitchLoader sm text="Loading matches…" />
           </div>
         ) : matches.length === 0 ? (
-          <div className="text-center py-12 text-[var(--gc-text-3)] text-sm">No matches yet. Create one above.</div>
+          <div className="text-center py-12 rounded-2xl border border-dashed border-[var(--gc-border)] text-[var(--gc-text-3)] text-sm">
+            No matches yet. Create one using the setup flow above.
+          </div>
         ) : (
-          matches.map((m, i) => {
-            const lu = logoUploads[m.id] || {};
-            const teams = m.title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-            const t1 = teams?.[1]?.trim() || 'Home';
-            const t2 = teams?.[2]?.trim() || 'Away';
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {matches.map((m, i) => {
+              const lu = logoUploads[m.id] || {};
+              const teams = m.title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+              const t1 = teams?.[1]?.trim() || 'Home';
+              const t2 = teams?.[2]?.trim() || 'Away';
 
-            return (
-              <div key={m.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden opacity-0 animate-float-up" style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'forwards' }}>
-                <div className={`h-[2px] ${m.status === 'live' ? 'bg-[var(--gc-live)]' : m.status === 'upcoming' ? 'bg-[var(--gc-ochre)]' : 'bg-[var(--gc-border-strong)]'}`} />
-
-                <div className="px-4 py-4 flex flex-col gap-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[var(--gc-text)] font-semibold text-sm truncate">{m.title}</p>
-                      <p className="text-[var(--gc-text-3)] text-xs mt-0.5 truncate">{m.venue}</p>
+              return (
+                <article
+                  key={m.id}
+                  className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden flex flex-col opacity-0 animate-float-up"
+                  style={{ animationDelay: `${i * 40}ms`, animationFillMode: 'forwards' }}
+                >
+                  {/* Compact top header row with cover thumbnail */}
+                  <div className="p-4 flex flex-col sm:flex-row gap-4">
+                    <div className="w-full sm:w-[148px] shrink-0">
+                      <MiniCover
+                        homeName={t1}
+                        awayName={t2}
+                        homeSrc={lu.homePreview || m.team_logo_home || undefined}
+                        awaySrc={lu.awayPreview || m.team_logo_away || undefined}
+                      />
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <select value={m.status} onChange={e => onUpdateStatus(m.id, e.target.value)} className={`text-xs px-2.5 py-1.5 rounded-lg border outline-none transition-all ${STATUS_STYLE[m.status] || selectCls}`}>
-                        <option value="live">Live</option>
-                        <option value="upcoming">Upcoming</option>
-                        <option value="completed">Completed</option>
-                      </select>
+                    <div className="flex-1 min-w-0 flex flex-col justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap mb-1">
+                          {statusBadge(m.status)}
+                          {m.venue && (
+                            <>
+                              <span aria-hidden="true" className="text-[var(--gc-text-3)] text-[11px]">·</span>
+                              <span className="text-[12px] text-[var(--gc-text-3)] truncate">{m.venue}</span>
+                            </>
+                          )}
+                        </div>
+                        <h3 className="text-[15.5px] font-semibold text-[var(--gc-text)] leading-snug break-words">
+                          {m.title}
+                        </h3>
+                      </div>
 
-                      <button onClick={() => onToggleStreaming(m.id, m.streaming_enabled ?? true)} className={`text-xs px-2.5 py-1.5 rounded-lg border transition-all ${(m.streaming_enabled ?? true) ? 'bg-[var(--gc-slate-tint)] border-[var(--gc-slate)]/25 text-[var(--gc-slate-ink)] hover:bg-[var(--gc-live-tint)] hover:border-[var(--gc-live)]/25 hover:text-[var(--gc-maroon-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:bg-[var(--gc-slate-tint)] hover:border-[var(--gc-slate)]/25 hover:text-[var(--gc-slate-ink)]'}`}>
-                        {(m.streaming_enabled ?? true) ? 'Stream ON' : 'Stream OFF'}
-                      </button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <select
+                          aria-label={`Status for ${m.title}`}
+                          value={m.status}
+                          onChange={e => onUpdateStatus(m.id, e.target.value)}
+                          className={`min-h-[38px] text-xs font-medium px-2.5 rounded-lg border outline-none transition-colors ${STATUS_STYLE[m.status] || selectCls}`}
+                        >
+                          <option value="live">Live</option>
+                          <option value="upcoming">Upcoming</option>
+                          <option value="completed">Completed</option>
+                        </select>
 
-                      <button onClick={() => onGoToStreams(m.id)} className="text-xs px-2.5 py-1.5 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-all">+ Stream</button>
-
-                      <button onClick={() => onDeleteMatch(m.id)} className="w-7 h-7 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] flex items-center justify-center transition-all">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => onToggleStreaming(m.id, m.streaming_enabled ?? true)}
+                          className={`min-h-[38px] text-xs font-medium px-3 rounded-lg border whitespace-nowrap transition-colors ${
+                            (m.streaming_enabled ?? true)
+                              ? 'bg-[var(--gc-slate-tint)] border-[var(--gc-slate)]/25 text-[var(--gc-slate-ink)] hover:bg-[var(--gc-live-tint)] hover:border-[var(--gc-live)]/25 hover:text-[var(--gc-maroon-ink)]'
+                              : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:bg-[var(--gc-slate-tint)] hover:border-[var(--gc-slate)]/25 hover:text-[var(--gc-slate-ink)]'
+                          }`}
+                        >
+                          {(m.streaming_enabled ?? true) ? 'Stream ON' : 'Stream OFF'}
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="border-t border-[var(--gc-border)] pt-3 flex flex-col gap-2">
-                    <p className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Team Logos</p>
-                    <div className="flex items-center gap-3 flex-wrap">
+                  {/* Clean hairline-separated action bar + logo uploaders */}
+                  <div className="mt-auto px-4 py-3 border-t border-[var(--gc-border)] flex flex-wrap items-center justify-between gap-3 bg-[color-mix(in_oklab,var(--gc-bg)_35%,transparent)]">
+                    <div className="flex items-center gap-3 flex-wrap min-w-0">
                       {(['home', 'away'] as const).map(side => {
                         const label = side === 'home' ? t1 : t2;
                         const existing = side === 'home' ? m.team_logo_home : m.team_logo_away;
                         const preview = side === 'home' ? lu.homePreview : lu.awayPreview;
                         return (
-                          <label key={side} className="flex items-center gap-2 cursor-pointer group">
-                            <div className="w-10 h-10 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] group-hover:border-[var(--gc-ochre)]/50 overflow-hidden flex items-center justify-center flex-shrink-0 transition-all">
-                              {(preview || existing) ? <img src={preview || existing} alt={label} className="w-full h-full object-contain p-0.5" /> : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>}
+                          <label key={side} className="flex items-center gap-2 cursor-pointer group min-w-0">
+                            <div className="w-8 h-8 rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] group-hover:border-[var(--gc-ochre)]/60 overflow-hidden flex items-center justify-center shrink-0 transition-colors">
+                              {(preview || existing) ? (
+                                <img src={preview || existing} alt={label} className="w-full h-full object-contain p-0.5" />
+                              ) : (
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="1.5">
+                                  <rect x="3" y="3" width="18" height="18" rx="2" />
+                                  <circle cx="8.5" cy="8.5" r="1.5" />
+                                  <polyline points="21 15 16 10 5 21" />
+                                </svg>
+                              )}
                             </div>
-                            <span className="text-[var(--gc-text-3)] text-xs group-hover:text-[var(--gc-text)] transition-colors">{label}</span>
-                            <input type="file" accept="image/*" className="hidden" onChange={e => e.target.files?.[0] && uploadTeamLogo(m.id, side, e.target.files[0])} />
+                            <span className="text-[12px] text-[var(--gc-text-3)] group-hover:text-[var(--gc-text)] transition-colors truncate max-w-[96px]">
+                              {label}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={e => e.target.files?.[0] && uploadTeamLogo(m.id, side, e.target.files[0])}
+                            />
                           </label>
                         );
                       })}
                       {(lu.homeTemp || lu.awayTemp) && (
-                        <button onClick={() => saveTeamLogos(m.id)} disabled={lu.uploading} className="text-xs bg-[var(--gc-ochre)] hover:opacity-85 disabled:opacity-40 text-[var(--gc-bg)] font-bold px-3 py-1.5 rounded-lg transition-all">
-                          {lu.uploading ? 'Uploading...' : 'Save Logos'}
+                        <button
+                          type="button"
+                          onClick={() => saveTeamLogos(m.id)}
+                          disabled={lu.uploading}
+                          className="min-h-[34px] text-xs bg-[var(--gc-ochre)] hover:opacity-85 disabled:opacity-40 text-[var(--gc-bg)] font-semibold px-3 rounded-lg transition-opacity"
+                        >
+                          {lu.uploading ? 'Uploading…' : 'Save logos'}
                         </button>
                       )}
                     </div>
-                    <MiniCover homeName={t1} awayName={t2} homeSrc={lu.homePreview || m.team_logo_home || undefined} awaySrc={lu.awayPreview || m.team_logo_away || undefined} />
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onScoreMatch(m.id)}
+                        className="min-h-[38px] text-xs px-3.5 rounded-lg bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/30 text-[var(--gc-green-ink)] hover:brightness-110 font-semibold whitespace-nowrap transition-all"
+                      >
+                        Score
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGoToStreams(m.id)}
+                        className="min-h-[38px] text-xs px-3 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-glass-lens)] border border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] whitespace-nowrap transition-colors"
+                      >
+                        + Stream
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete ${m.title}`}
+                        onClick={() => onDeleteMatch(m.id)}
+                        className="w-[38px] h-[38px] rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] flex items-center justify-center transition-colors"
+                      >
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polyline points="3 6 5 6 21 6" />
+                          <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                          <path d="M10 11v6" />
+                          <path d="M14 11v6" />
+                          <path d="M9 6V4h6v2" />
+                        </svg>
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
-            );
-          })
+                </article>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

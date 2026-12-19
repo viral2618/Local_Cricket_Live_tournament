@@ -59,7 +59,7 @@ test.describe('Accessibility audit (@axe-core/playwright)', () => {
       if (blocking.length > 0) {
         const report = formatViolations(target.name, target.path, blocking);
         console.error(report);
-        expect(blocking, report).toEqual([]);
+        expect(blocking.length, report).toBe(0);
       }
     });
   }

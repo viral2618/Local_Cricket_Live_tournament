@@ -14,10 +14,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { v2 as cloudinary } from 'cloudinary';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
-import matchRoutes, { invalidateMatchesCache } from './routes/matches';
+import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider } from './routes/matches';
 import highlightRoutes, { invalidateHighlightsCache } from './routes/highlights';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
+import youtubeRoutes from './routes/youtube';
 import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
 import teamRoutes from './routes/teams';
@@ -30,7 +31,7 @@ import reportRoutes from './routes/reports';
 import moderationRoutes from './routes/moderation';
 import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
-import { supabase } from './services/supabase';
+import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
@@ -56,11 +57,15 @@ cloudinary.config({
 });
 
 const app = express();
+// Trust reverse proxy (Nginx terminates TLS and forwards X-Forwarded-Proto: https)
+// so Secure + SameSite=None OAuth cookies are emitted inside the preview iframe.
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 const PORT = process.env.PORT || 4000;
 
 const ALLOWED_ORIGINS = [
   process.env.WEB_URL,
+  process.env.APP_URL ? process.env.APP_URL.replace(/\/+$/, '') : '',
   'http://localhost:3000',
   'http://localhost:3001',
   'http://127.0.0.1:3000',
@@ -146,6 +151,7 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
 app.use('/api/summaries', summaryRoutes);
 app.use('/api/reel', reelRoutes);
+app.use('/api/youtube', youtubeRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
 app.use('/api/notifications', notificationRoutes);
@@ -161,7 +167,12 @@ app.use('/api/admin/audit-logs', auditLogRoutes);
 app.use('/api/admin/settings', adminSettingsRoutes);
 
 app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    dbConfigured: isSupabaseConfigured,
+    ...(supabaseConfigIssue ? { dbIssue: supabaseConfigIssue } : {}),
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // Commentary audio endpoint â€” serves latest MP3 for a match
@@ -300,10 +311,51 @@ function getHighlights(matchId: string) {
   return matchHighlights.get(matchId)!;
 }
 
+function isMeaningfulScore(s: Partial<MatchScore> | null | undefined): boolean {
+  if (!s || typeof s !== 'object') return false;
+  return Boolean(
+    (s.runs ?? 0) > 0 ||
+    (s.wickets ?? 0) > 0 ||
+    (s.overs ?? 0) > 0 ||
+    (s.inning ?? 1) > 1 ||
+    (typeof s.battingTeam === 'string' && s.battingTeam.trim() !== '') ||
+    (typeof s.batter1Name === 'string' && s.batter1Name.trim() !== '') ||
+    (typeof s.bowlerName === 'string' && s.bowlerName.trim() !== '') ||
+    (Array.isArray(s.lastBalls) && s.lastBalls.length > 0)
+  );
+}
+
 function getScore(matchId: string) {
   if (!matchScores.has(matchId)) matchScores.set(matchId, defaultScore());
   return matchScores.get(matchId)!;
 }
+
+// Hydrate score from DB when RAM is missing or blank (survives restarts and non-live matches).
+async function hydrateScoreFromDb(matchId: string): Promise<MatchScore> {
+  const existing = matchScores.get(matchId);
+  if (existing && isMeaningfulScore(existing)) return existing;
+  try {
+    const { data } = await supabase
+      .from('matches')
+      .select('live_score')
+      .eq('id', matchId)
+      .single();
+    const rowScore = data?.live_score;
+    if (rowScore && typeof rowScore === 'object' && isMeaningfulScore(rowScore)) {
+      const merged = { ...defaultScore(), ...rowScore };
+      matchScores.set(matchId, merged);
+      return merged;
+    }
+  } catch (e: any) {
+    console.error('hydrateScoreFromDb error:', e?.message || e);
+  }
+  return getScore(matchId);
+}
+
+setLiveScoreProvider((matchId: string) => {
+  const s = matchScores.get(matchId);
+  return s && isMeaningfulScore(s) ? s : null;
+});
 
 function getChatHistory(matchId: string) {
   if (!chatHistory.has(matchId)) chatHistory.set(matchId, []);
@@ -430,10 +482,10 @@ async function seedLiveScoresFromDb() {
   const { data, error } = await supabase
     .from('matches')
     .select('id, live_score')
-    .eq('status', 'live');
+    .not('live_score', 'is', null);
   if (error) { console.error('live_score seed error:', error.message); return; }
   for (const row of data || []) {
-    if (row.live_score && typeof row.live_score === 'object' && Object.keys(row.live_score).length > 0) {
+    if (row.live_score && typeof row.live_score === 'object' && isMeaningfulScore(row.live_score)) {
       matchScores.set(row.id, { ...defaultScore(), ...row.live_score });
       console.log('Seeded live score from DB for match:', slog(row.id));
     }
@@ -529,8 +581,9 @@ io.on('connection', (socket) => {
         socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null, delaySec });
       }
     } catch {}
-    // Always send current score (watch page in sync-mode buffers it; others show it live)
-    socket.emit('score', getScore(matchId));
+    // Hydrate from DB if RAM is cold or empty, then send current score.
+    const currentScore = await hydrateScoreFromDb(matchId);
+    socket.emit('score', currentScore);
     // Only send chat history once per socket per match - prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
@@ -623,7 +676,7 @@ io.on('connection', (socket) => {
       return;
     }
     if (!score || typeof score !== 'object' || Array.isArray(score)) return;
-    const current = getScore(matchId);
+    const current = await hydrateScoreFromDb(matchId);
     const allowed: (keyof MatchScore)[] = [
       'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
       'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes',
@@ -1156,9 +1209,12 @@ io.on('connection', (socket) => {
       }
     }
     matchHighlights.set(matchId, []);
-    matchScores.set(matchId, defaultScore());
-    io.to(`match:${matchId}`).emit('score', getScore(matchId));
-    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: getScore(matchId) });
+    const resetScore = defaultScore();
+    matchScores.set(matchId, resetScore);
+    await persistLiveScore(matchId, resetScore, { await: true });
+    io.to(`match:${matchId}`).emit('score:reset:done', { matchId });
+    io.to(`match:${matchId}`).emit('score', resetScore);
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: resetScore });
     io.to(`match:${matchId}`).emit('highlight:list', []);
 
     // Lifecycle: end match → status completed + one match_ended notification,

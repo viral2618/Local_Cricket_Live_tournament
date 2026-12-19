@@ -113,9 +113,9 @@ export default function AdminGuide() {
           ))}
 
           <p className="text-[11.5px] text-[var(--gc-text-3)] px-2 pt-1 leading-relaxed">
-            Tip: AI Commentary Score tab ke andar on/off hota hai, ad breaks Advertise tab se chalte hain, aur
+            Tip: AI Commentary Score tab ke andar on/off hota hai, ad breaks Ads tab se chalte hain, aur
             Setup tab pe <b>YouTube/HLS stream URL</b> add karo. Iss guide ko wapas
-            kholne ke liye navbar ke <span className="text-[var(--gc-ochre-ink)] font-bold">?</span> button use karo.
+            kholne ke liye <span className="text-[var(--gc-ochre-ink)] font-bold">Pages → Admin guide</span> use karo.
           </p>
         </div>
 

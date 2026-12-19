@@ -1,9 +1,17 @@
 import type { NextConfig } from "next";
 
+const rawApiUrl = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+const safeApiUrl = /your-api\.up\.railway\.app|yourdomain\.com/i.test(rawApiUrl) ? '' : rawApiUrl;
+
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  env: {
+    NEXT_PUBLIC_API_URL: safeApiUrl,
+  },
   allowedDevOrigins: [
+    'ais-dev-4uqdq5nhntmuudkg4r6xnz-389206883088.asia-southeast1.run.app',
+    'ais-pre-4uqdq5nhntmuudkg4r6xnz-389206883088.asia-southeast1.run.app',
     'ais-dev-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
     'ais-pre-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
   ],

@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { teamColor, teamInitials } from './Photo';
 import { CricketArt, TeamDisc } from './CricketCover';
+import { SnowCap } from './WinterFrost';
 import { ballChipText } from '@/lib/scoring';
 
 /* ------------------------------------------------------------------ STATUS */
@@ -417,7 +418,8 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
   const act = action ?? (live ? 'Watch live' : done ? 'Scorecard' : 'View match');
 
   return (
-    <article className={`gc-mc ${wide ? 'gc-mc--wide' : ''}`}>
+    <article className={`gc-mc gc-frost-card ${wide ? 'gc-mc--wide' : ''}`}>
+      <SnowCap variant={wide ? 'wide' : 'card'} sparkles={wide && live} />
       <Link href={href} className="gc-mc__sheet" aria-label={`${match.home} vs ${match.away}`} />
 
       <div className="gc-mc__status">

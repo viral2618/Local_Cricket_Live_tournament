@@ -81,10 +81,10 @@ export default function RootLayout({
       className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} h-full antialiased`}
     >
       <head>
-        {/* apply the saved theme before first paint — every page, no flash */}
+        {/* apply the saved theme and frost preference before first paint — every page, no flash */}
         <script
           dangerouslySetInnerHTML={{
-            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}}catch(e){}",
+            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');document.documentElement.dataset.frost=f==='off'?'off':'on'}catch(e){}",
           }}
         />
         {/* <head>'s viewport meta comes from the typed `viewport` export below

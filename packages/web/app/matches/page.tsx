@@ -180,8 +180,8 @@ export default function MatchesPage() {
             </div>
           </header>
 
-          {/* the filter strip rides under the navbar in glass */}
-          <div className="sticky top-[52px] z-30 -mx-4 sm:-mx-5 px-4 sm:px-5 py-2.5 gc-glass border-y border-[var(--gc-border)]">
+          {/* the filter strip clears the mobile top edge and the desktop floating notch cleanly */}
+          <div className="sticky top-0 lg:top-[68px] z-30 -mx-4 px-4 sm:-mx-5 sm:px-5 lg:mx-0 lg:px-3 py-2.5 lg:rounded-2xl bg-[var(--gc-bg)]/95 lg:bg-[var(--gc-surface)]/92 lg:backdrop-blur-xl border-y lg:border border-[var(--gc-border)] lg:shadow-[0_10px_28px_rgba(4,6,11,0.26)]">
             <div className="flex gap-2 overflow-x-auto no-scrollbar">
               {FILTERS.map((f) => (
                 <Chip

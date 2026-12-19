@@ -101,6 +101,8 @@ export interface BallOutcome {
   wicketFell: boolean;
   /** auto-populated dismissal string ('' jab koi naam nahi tha) */
   dismissedName: string;
+  /** which slot holds the dismissed batter after any over-end rotation */
+  dismissedSlot: 'batter1' | 'batter2' | null;
   /** over khatam (6 legal balls) — bowler change prompt chahiye */
   overComplete: boolean;
   /** pehli innings khatam — openers/bowler re-select honge */
@@ -123,6 +125,7 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
       updated: score,
       wicketFell: false,
       dismissedName: '',
+      dismissedSlot: null,
       overComplete: false,
       inningSwitched: false,
       matchOver: score.inning === 2,
@@ -265,10 +268,14 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
 
   const freeHitNext = box ? isNoBall : false;
 
+  const dismissedSlot: 'batter1' | 'batter2' | null =
+    isWicket ? (overComplete ? 'batter2' : 'batter1') : null;
+
   return {
     updated,
     wicketFell: isWicket,
     dismissedName,
+    dismissedSlot,
     overComplete,
     inningSwitched,
     matchOver,

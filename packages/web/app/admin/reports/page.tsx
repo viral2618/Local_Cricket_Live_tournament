@@ -37,7 +37,7 @@ export default function ReportsPage() {
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Reports & Numbers"
         subtitle="Viewers per match, peak minute, ad views and taps, new users per day. One page, no charts you do not need."
@@ -46,20 +46,20 @@ export default function ReportsPage() {
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
 
       <div className="flex flex-col gap-5">
-        {/* Stats cards */}
+        {/* Stats grid — flat single-elevation row */}
         <AdminCard title="Overview">
-          <div className="grid sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-6 pt-1">
             {[
-              { label: 'Total Matches', value: stats?.total_matches ?? 0, color: 'var(--gc-ochre-ink)' },
-              { label: 'Live Matches', value: stats?.live_matches ?? 0, color: 'var(--gc-live-ink)' },
-              { label: 'Total Viewers', value: stats?.total_viewers ?? 0, color: 'var(--gc-green-ink)' },
-              { label: 'New Users', value: stats?.new_users ?? 0, color: 'var(--gc-green-ink)' },
-              { label: 'Ad Views', value: stats?.ad_views ?? 0, color: 'var(--gc-ochre-ink)' },
-              { label: 'Ad Taps', value: stats?.ad_taps ?? 0, color: 'var(--gc-live-ink)' },
+              { label: 'Total Matches', value: stats?.total_matches ?? 0 },
+              { label: 'Live Matches', value: stats?.live_matches ?? 0 },
+              { label: 'Total Viewers', value: stats?.total_viewers ?? 0 },
+              { label: 'New Users', value: stats?.new_users ?? 0 },
+              { label: 'Ad Views', value: stats?.ad_views ?? 0 },
+              { label: 'Ad Taps', value: stats?.ad_taps ?? 0 },
             ].map((s, i) => (
-              <div key={i} className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4">
-                <div className="text-[11px] text-[var(--gc-text-3)] uppercase tracking-wider font-semibold">{s.label}</div>
-                <div className="text-[32px] font-anton font-bold tracking-[-0.02em] text-[var(--gc-text)] leading-none">{s.value}</div>
+              <div key={i} className="border-t border-[var(--gc-border)] pt-3">
+                <div className="text-[11px] text-[var(--gc-text-3)] uppercase tracking-[0.06em] font-semibold">{s.label}</div>
+                <div className="text-[32px] font-anton tabular-nums text-[var(--gc-text)] leading-none mt-1.5">{s.value}</div>
               </div>
             ))}
           </div>
@@ -76,20 +76,20 @@ export default function ReportsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Match</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Viewers</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Peak Minute</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Ad Views</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Ad Taps</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Match</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Viewers</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Peak Minute</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Ad Views</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Ad Taps</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {recent.map((m, i) => (
+                  {recent.map((m) => (
                     <tr key={m.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3 text-[var(--gc-text)] font-medium">{m.title}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm tabular-nums">{m.viewers}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{m.peak_minute}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm tabular-nums">{m.ad_views}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{m.title}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums">{m.viewers}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums">{m.peak_minute}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums">{m.ad_views}</td>
                       <td className="py-3 text-right text-[var(--gc-text-2)] text-sm tabular-nums">{m.ad_taps}</td>
                     </tr>
                   ))}

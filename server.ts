@@ -9,6 +9,18 @@ const dotenv = require(require.resolve('dotenv', {
 
 dotenv.config({ path: path.resolve(__dirname, 'packages/api/.env'), override: true });
 dotenv.config({ path: path.resolve(__dirname, 'packages/web/.env.local'), override: true });
+
+// Guard against placeholder env values copied from .env.example so browser
+// requests use the same-origin unified server instead of dead example domains.
+if (/your-api\.up\.railway\.app|yourdomain\.com/i.test(process.env.NEXT_PUBLIC_API_URL || '')) {
+  process.env.NEXT_PUBLIC_API_URL = '';
+}
+if (/yourdomain\.com/i.test(process.env.NEXT_PUBLIC_SITE_URL || '')) {
+  process.env.NEXT_PUBLIC_SITE_URL = process.env.APP_URL || '';
+}
+if (/yourdomain\.com/i.test(process.env.NEXT_PUBLIC_WEB_URL || '')) {
+  process.env.NEXT_PUBLIC_WEB_URL = process.env.APP_URL || '';
+}
 process.env.PORT = '3000';
 
 const next = require(require.resolve('next', {

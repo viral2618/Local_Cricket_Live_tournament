@@ -62,7 +62,7 @@ export default function ModerationPage() {
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Moderation"
         subtitle="Report button on comments and chat. A single queue where you hide a comment or ban a user."
@@ -82,25 +82,25 @@ export default function ModerationPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Type</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Content</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Reported By</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Status</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Actions</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Type</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Content</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Reported By</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Status</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {reports.map((r) => (
                     <tr key={r.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.type === 'comment' ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border-[var(--gc-ochre)]/20' : r.type === 'chat' ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-3)] border-[var(--gc-border)]'}`}>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <span className={`text-[11px] font-semibold uppercase tracking-[0.04em] ${r.type === 'comment' ? 'text-[var(--gc-ochre-ink)]' : r.type === 'chat' ? 'text-[var(--gc-green-ink)]' : 'text-[var(--gc-text-2)]'}`}>
                           {r.type === 'comment' ? 'Comment' : r.type === 'chat' ? 'Chat' : 'User'}
                         </span>
                       </td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm truncate max-w-[200px]">{r.content}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{r.reported_by}</td>
-                      <td className="py-3">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.status === 'open' ? 'bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border-[var(--gc-live)]/20' : r.status === 'resolved' ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'}`}>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm truncate max-w-[240px]">{r.content}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{r.reported_by}</td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <span className={`text-[11px] font-semibold uppercase tracking-[0.04em] ${r.status === 'open' ? 'text-[var(--gc-live-ink)]' : r.status === 'resolved' ? 'text-[var(--gc-green-ink)]' : 'text-[var(--gc-text-3)]'}`}>
                           {r.status === 'open' ? 'Open' : r.status === 'resolved' ? 'Resolved' : 'Dismissed'}
                         </span>
                       </td>

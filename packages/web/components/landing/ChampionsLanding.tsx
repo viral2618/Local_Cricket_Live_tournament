@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
 
 interface ShowcaseCard {
   id: string;
@@ -142,7 +143,12 @@ export default function ChampionsLanding() {
         {/* ════════════════════════════════════════════════════════════════════
             SECTION 1: HERO ("Play Like Champions" / Full-Width "gullycast")
            ════════════════════════════════════════════════════════════════════ */}
-        <section className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between">
+        <div className="relative">
+          <SnowCap variant="hero" sparkles />
+          <section className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between">
+            <SnowFlurries variant="landing" className="z-20" />
+            <CornerFrost corner="tr" size={74} tone="light" className="z-20 hidden sm:block" />
+            <CornerFrost corner="bl" size={58} tone="light" className="z-20 hidden sm:block" />
 
           {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone */}
           <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
@@ -289,7 +295,8 @@ export default function ChampionsLanding() {
               </text>
             </svg>
           </div>
-        </section>
+          </section>
+        </div>
 
 
         {/* ════════════════════════════════════════════════════════════════════
@@ -382,7 +389,10 @@ export default function ChampionsLanding() {
                       <span className="w-2 h-2 rounded-full border border-slate-400 bg-white" />
                     </div>
 
-                    <div className="relative rounded-[16px] bg-white p-3.5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.12)] border border-slate-200/80 transition-shadow group-hover:shadow-[0_20px_42px_-14px_rgba(15,23,42,0.18)] flex flex-col">
+                    <div className="gc-landing-light-card relative rounded-[16px] bg-white p-3.5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.12)] border border-slate-200/80 transition-shadow group-hover:shadow-[0_20px_42px_-14px_rgba(15,23,42,0.18)] flex flex-col">
+                      {(card.id === 'broadcast' || card.id === 'arena') && (
+                        <SnowCap variant="card" icicles={false} />
+                      )}
                       {/* Card Lanyard Punch Slot */}
                       <div className="mx-auto w-7 h-1 rounded-full bg-slate-200 mb-2.5" aria-hidden="true" />
 

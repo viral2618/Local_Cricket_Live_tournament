@@ -43,9 +43,9 @@ export default function TournamentsPage() {
     } catch (e: any) { setErr(e.message); setCreating(false); }
   }
 
-  async function toggleStatus(id: string, current: string) {
+  async function updateStatus(id: string, nextStatus: string) {
     try {
-      await apiFetch(`/api/admin/tournaments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: current === 'upcoming' ? 'completed' : 'upcoming' }) }, token || undefined);
+      await apiFetch(`/api/admin/tournaments/${id}`, { method: 'PATCH', body: JSON.stringify({ status: nextStatus }) }, token || undefined);
       loadTournaments();
     } catch (e: any) { setErr(e.message); }
   }
@@ -53,7 +53,7 @@ export default function TournamentsPage() {
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Tournaments"
         subtitle="Group matches into a tournament with points table, fixtures, sponsor. Ads can be linked to a whole tournament."
@@ -64,7 +64,7 @@ export default function TournamentsPage() {
       <div className="flex flex-col gap-5">
         {/* Create tournament */}
         <AdminCard title="Create Tournament">
-          <form onSubmit={createTournament} className="flex flex-col gap-3">
+          <form onSubmit={createTournament} className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <input className={inputCls} placeholder="Tournament name (e.g. Andheri Premier League)" value={name} onChange={e => setName(e.target.value)} />
             <input className={inputCls} placeholder="Sponsor (optional)" value={sponsor} onChange={e => setSponsor(e.target.value)} />
             <select className={selectCls} value={status} onChange={e => setStatus(e.target.value as any)}>
@@ -72,9 +72,11 @@ export default function TournamentsPage() {
               <option value="live">Live</option>
               <option value="completed">Completed</option>
             </select>
-            <button type="submit" disabled={creating || !name} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {creating ? 'Creating...' : '+ Create Tournament'}
-            </button>
+            <div className="md:col-span-3">
+              <button type="submit" disabled={creating || !name.trim()} className="w-full sm:w-auto min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40 disabled:cursor-not-allowed">
+                {creating ? 'Creating…' : '+ Create Tournament'}
+              </button>
+            </div>
           </form>
         </AdminCard>
 
@@ -89,26 +91,33 @@ export default function TournamentsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Tournament</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Sponsor</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Status</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Matches</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Actions</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Tournament</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Sponsor</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Status</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Matches</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tournaments.map((t) => (
                     <tr key={t.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3 text-[var(--gc-text)] font-medium">{t.name}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{t.sponsor || '—'}</td>
-                      <td className="py-3">
-                        <button onClick={() => toggleStatus(t.id, t.status)} className={`px-2 py-1 rounded border text-[10px] font-medium transition-all ${t.status === 'live' ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : t.status === 'completed' ? 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]' : 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border-[var(--gc-ochre)]/20'}`}>
-                          {t.status === 'upcoming' ? 'Upcoming' : t.status === 'live' ? 'Live' : 'Completed'}
-                        </button>
+                      <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{t.name}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{t.sponsor || '—'}</td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <select
+                          aria-label={`Status for ${t.name}`}
+                          value={t.status}
+                          onChange={e => updateStatus(t.id, e.target.value)}
+                          className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium outline-none transition-colors ${t.status === 'live' ? 'bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border-[var(--gc-live)]/25' : t.status === 'completed' ? 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]' : 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] border-[var(--gc-ochre)]/25'}`}
+                        >
+                          <option value="upcoming">Upcoming</option>
+                          <option value="live">Live</option>
+                          <option value="completed">Completed</option>
+                        </select>
                       </td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm tabular-nums">{t.match_count}</td>
-                      <td className="py-3 text-right">
-                        <Link href="/matches" className="text-[var(--gc-text-3)] text-xs hover:text-[var(--gc-ochre-ink)]">Fixtures</Link>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums">{t.match_count}</td>
+                      <td className="py-3 text-right whitespace-nowrap">
+                        <Link href="/matches" className="text-[var(--gc-text-2)] text-xs font-medium hover:text-[var(--gc-ochre-ink)] transition-colors">Fixtures</Link>
                       </td>
                     </tr>
                   ))}

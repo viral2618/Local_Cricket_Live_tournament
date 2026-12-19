@@ -10,6 +10,7 @@ import { Button, Segmented, Select, SectionHead, Toggle } from '@/components/Ui'
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import { CAST, CAST_IDS, COMMENTATOR_KEY, readCommentatorId, CommentatorBust, type CastId } from '@/components/CommentatorCast';
+import { applyFrost, readFrost } from '@/lib/frost';
 import pkg from '../../package.json';
 
 const VOICES = [
@@ -71,6 +72,7 @@ export default function ProfilePage() {
   const { user, isAdmin, logout } = useAuthStore();
   const router = useRouter();
   const [theme, setTheme] = useState<'dark' | 'daylight'>('dark');
+  const [frostOn, setFrostOn] = useState(true);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [matches, setMatches] = useState<{ status: string }[]>([]);
   const [turfs, setTurfs] = useState<unknown[]>([]);
@@ -144,7 +146,11 @@ export default function ProfilePage() {
     try {
       const t = localStorage.getItem('gc-theme');
       if (t === 'daylight' || t === 'dark') setTheme(t);
+      setFrostOn(readFrost());
     } catch { /* private mode */ }
+    const syncFrost = () => setFrostOn(readFrost());
+    window.addEventListener('gc-frost-change', syncFrost);
+    return () => window.removeEventListener('gc-frost-change', syncFrost);
   }, []);
 
   /* the real PWA install prompt, when the browser offers one */
@@ -298,6 +304,21 @@ export default function ProfilePage() {
                   />
                 </div>
                 <p className="gc-hint mt-1.5">Daylight is easier to read in bright outdoor sun.</p>
+              </div>
+
+              <div className="px-4 py-3 border-t border-[var(--gc-border)] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[14.5px] font-semibold">Winter frost</p>
+                  <p className="text-[12.5px] text-[var(--gc-text-3)]">Snow caps, frost corners and subtle drifting crystals.</p>
+                </div>
+                <Toggle
+                  on={frostOn}
+                  label="Winter frost"
+                  onChange={(v) => {
+                    setFrostOn(v);
+                    applyFrost(v);
+                  }}
+                />
               </div>
             </section>
           </div>

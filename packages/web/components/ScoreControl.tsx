@@ -1,12 +1,13 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
-import { useLiveScore, useScoreSocket, MatchScore } from '@/hooks/useLiveScore';
+import { useLiveScore, useScoreSocket, MatchScore, writeCachedScore, clearCachedScore, isMeaningfulScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import {
   applyBall, isBoxCricketType, isNoBallBall, ballChipText,
   NO_BALL_VARIANTS, FREE_HIT_CODES,
 } from '@/lib/scoring';
+import PlayerSheet, { MAX_TEAM_PLAYERS } from './PlayerSheet';
 
 const BALLS: Record<string, string> = {
   '0': 'bg-[var(--gc-sunken)] text-[var(--gc-text-3)] border border-[var(--gc-border)]',
@@ -108,8 +109,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const socketRef = useScoreSocket(matchId);
   const [summaryReady, setSummaryReady] = useState(false);
   const [bowlerPrompt, setBowlerPrompt] = useState(false);
+  const [pendingBowlerPrompt, setPendingBowlerPrompt] = useState(false);
   const [newBowlerName, setNewBowlerName] = useState('');
   const [batterPrompt, setBatterPrompt] = useState(false);
+  const [dismissedSlot, setDismissedSlot] = useState<'batter1' | 'batter2'>('batter1');
+  const [dismissedBatterLabel, setDismissedBatterLabel] = useState('');
   const [newBatterName, setNewBatterName] = useState('');
   const [matchOver, setMatchOver] = useState(false);
   const [ytVideoId, setYtVideoId] = useState('');
@@ -127,7 +131,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   useEffect(() => { if (score?.batter1Name) setLocalBatter1(score.batter1Name); }, [score?.batter1Name]);
   useEffect(() => { if (score?.batter2Name) setLocalBatter2(score.batter2Name); }, [score?.batter2Name]);
   useEffect(() => { if (score?.bowlerName) setLocalBowler(score.bowlerName); }, [score?.bowlerName]);
-  // Track dismissed batters — array so it persists correctly across renders
+  // Track dismissed batters — persisted in localStorage per matchId
   const [dismissedBatters, setDismissedBatters] = useState<string[]>([]);
 
   // ── Opener + Bowler selection before 1st ball of each inning ──
@@ -140,14 +144,14 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [inning2Opener2, setInning2Opener2] = useState('');
   const [inning2Bowler, setInning2Bowler] = useState('');
 
-  // ── NEW: Setup wizard state ──
+  // ── Setup wizard state ──
   // step: 'toss' | 'playing11' | 'playing' — shown only when score is fresh
   const [setupStep, setSetupStep] = useState<'toss' | 'playing11' | 'playing'>('toss');
   const [tossWinner, setTossWinner] = useState('');
   const [tossBatFirst, setTossBatFirst] = useState('');
-  // playing 11 — 11 slots each
-  const [p11Home, setP11Home] = useState<string[]>(Array(11).fill(''));
-  const [p11Away, setP11Away] = useState<string[]>(Array(11).fill(''));
+  // Customizable row-based playing XI sheets (max 11 players each)
+  const [p11Home, setP11Home] = useState<string[]>(['', '', '']);
+  const [p11Away, setP11Away] = useState<string[]>(['', '', '']);
   // parsed lists
   const [homeSquad, setHomeSquad] = useState<string[]>([]);
   const [awaySquad, setAwaySquad] = useState<string[]>([]);
@@ -156,26 +160,72 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   // true when squads were already saved to DB for this match — skip playing11 step
   const [squadsAlreadySaved, setSquadsAlreadySaved] = useState(false);
 
+  const uiCacheHydrated = useRef(false);
+  const uiStorageKey = `gc:scorer-ui:${matchId}`;
+
+  // Restore persisted scorer UI state when returning from /home or refreshing
+  useEffect(() => {
+    uiCacheHydrated.current = false;
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem(uiStorageKey) : null;
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (Array.isArray(saved.dismissedBatters)) setDismissedBatters(saved.dismissedBatters);
+        if (saved.openerStep === 'select' || saved.openerStep === 'playing') setOpenerStep(saved.openerStep);
+        if (saved.inning2OpenerStep === 'select' || saved.inning2OpenerStep === 'playing') setInning2OpenerStep(saved.inning2OpenerStep);
+        if (saved.setupStep === 'toss' || saved.setupStep === 'playing11' || saved.setupStep === 'playing') setSetupStep(saved.setupStep);
+        if (typeof saved.tossWinner === 'string') setTossWinner(saved.tossWinner);
+        if (typeof saved.tossBatFirst === 'string') setTossBatFirst(saved.tossBatFirst);
+        if (typeof saved.battingTeamInning1 === 'string') setBattingTeamInning1(saved.battingTeamInning1);
+        if (typeof saved.ytVideoId === 'string') setYtVideoId(saved.ytVideoId);
+      }
+    } catch {}
+    uiCacheHydrated.current = true;
+  }, [uiStorageKey]);
+
+  // Save scorer UI state on change so leaving to /home never resets progress
+  useEffect(() => {
+    if (!uiCacheHydrated.current || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(uiStorageKey, JSON.stringify({
+        dismissedBatters,
+        openerStep,
+        inning2OpenerStep,
+        setupStep,
+        tossWinner,
+        tossBatFirst,
+        battingTeamInning1,
+        ytVideoId,
+      }));
+    } catch {}
+  }, [uiStorageKey, dismissedBatters, openerStep, inning2OpenerStep, setupStep, tossWinner, tossBatFirst, battingTeamInning1, ytVideoId]);
+
   const { token } = useAuthStore();
 
   // Load squads from DB on mount — bypass cache
   // If squads already exist in DB, skip playing11 step entirely
   useEffect(() => {
-  fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/matches/${matchId}`)
+  fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/matches/${matchId}`, { cache: 'no-store' })
   .then(r => r.json())
   .then((m: any) => {
   if (m.home_squad?.length) {
   setHomeSquad(m.home_squad);
-  setP11Home(m.home_squad.concat(Array(Math.max(0, 11 - m.home_squad.length)).fill('')));
+  setP11Home(m.home_squad.slice(0, MAX_TEAM_PLAYERS));
   }
   if (m.away_squad?.length) {
   setAwaySquad(m.away_squad);
-  setP11Away(m.away_squad.concat(Array(Math.max(0, 11 - m.away_squad.length)).fill('')));
+  setP11Away(m.away_squad.slice(0, MAX_TEAM_PLAYERS));
   }
   // Squads already saved — skip playing11 step on next fresh match start
   if (m.home_squad?.length || m.away_squad?.length) {
   setSquadsAlreadySaved(true);
+  if (m.live_score && isMeaningfulScore(m.live_score)) {
   setSetupStep('playing');
+  }
+  }
+  if (m.live_score && isMeaningfulScore(m.live_score)) {
+  setSetupStep('playing');
+  if (m.live_score.batter1Name) setOpenerStep('playing');
   }
   }).catch(() => {});
   }, [matchId]);
@@ -189,10 +239,14 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     if (!score) return;
     const last = score.lastBalls[score.lastBalls.length - 1];
     setFreeHit(!!last && isBoxCricketType(score.matchType) && isNoBallBall(last));
+    if (isMeaningfulScore(score)) {
+      setSetupStep('playing');
+      if (score.batter1Name) setOpenerStep('playing');
+    }
   }, [score]);
 
   // Is this a fresh match (no balls bowled yet)?
-  const isFresh = !!score && score.runs === 0 && score.wickets === 0 && score.overs === 0 && score.inning === 1 && !score.battingTeam;
+  const isFresh = !!score && !isMeaningfulScore(score);
 
   // battingSquad = home squad if batting team matches teamHome, else away squad
   // Use score.battingTeam directly — no dependency on battingTeamInning1
@@ -305,8 +359,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (undoStack.current.length > 60) undoStack.current.shift();
       setUndoCount(undoStack.current.length);
     }
+    // Optimistically save to localStorage and notify mounted score hooks right away
+    // so navigating away to /home and coming back never loses the latest ball.
+    const stamped: MatchScore = { ...updated, seq: (updated.seq ?? 0) + 1 };
+    writeCachedScore(matchId, stamped);
     const clientEventId = (typeof crypto !== 'undefined' && 'randomUUID' in crypto) ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    socketRef.current?.emit('score:update', { matchId, score: { ...updated, clientEventId } });
+    socketRef.current?.emit('score:update', { matchId, score: { ...stamped, clientEventId } });
   }
 
   function undoLastBall() {
@@ -316,56 +374,86 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setFreeHit(false);
     setBatterPrompt(false);
     setBowlerPrompt(false);
+    setPendingBowlerPrompt(false);
+    setDismissedBatterLabel('');
     setMatchOver(false);
+    writeCachedScore(matchId, prev);
     socketRef.current?.emit('score:update', { matchId, score: prev });
   }
+
   function field(key: keyof MatchScore, value: any) {
   if (!score) return;
   push({ ...score, [key]: value });
   }
 
+  function finishBatterPrompt(nextName?: string) {
+    if (nextName && score) {
+      const trimmed = nextName.trim();
+      if (trimmed) {
+        const patch =
+          dismissedSlot === 'batter2'
+            ? { batter2Name: trimmed, batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0 }
+            : { batter1Name: trimmed, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 };
+        push({ ...score, ...patch });
+      }
+    }
+    setNewBatterName('');
+    setDismissedBatterLabel('');
+    setBatterPrompt(false);
+    // If wicket happened on the final ball of the over, ask for the next bowler AFTER new batter is chosen.
+    if (pendingBowlerPrompt) {
+      setPendingBowlerPrompt(false);
+      setBowlerPrompt(true);
+    }
+  }
+
   function addBall(ball: string) {
     if (!score || matchOver) return;
-    if (bowlerPrompt) return;
+    if (batterPrompt || bowlerPrompt) return;
 
     const prev = structuredClone(score);
-    // Scoring by the pure engine in lib/scoring.ts — single source of truth.
-    // Box Cricket: NB variants (foot/line/direct/net) → free hit; free hit → +1 bonus, no wicket.
     const outcome = applyBall(score, ball, { box: isBoxCricket, freeHit });
 
     push(outcome.updated, prev);
+    setFreeHit(outcome.freeHitNext);
 
-  // A no ball makes the next ball a free hit (Box Cricket); engine bata deta hai
-  setFreeHit(outcome.freeHitNext);
+    const dismissedPlayer = outcome.dismissedName;
+    if (dismissedPlayer) {
+      setDismissedBatters(prevList => prevList.includes(dismissedPlayer) ? prevList : [...prevList, dismissedPlayer]);
+    }
 
-  // Track dismissed batters for the new-batter dropdown
-  const dismissedPlayer = outcome.dismissedName;
-  if (dismissedPlayer) {
-  setDismissedBatters(prev => prev.includes(dismissedPlayer) ? prev : [...prev, dismissedPlayer]);
-  }
+    if (outcome.inningSwitched) {
+      setDismissedBatters([]);
+      setInning2OpenerStep('select');
+      setInning2Opener1(''); setInning2Opener2(''); setInning2Bowler('');
+      setBatterPrompt(false);
+      setBowlerPrompt(false);
+      setPendingBowlerPrompt(false);
+    } else if (outcome.matchOver) {
+      setMatchOver(true);
+      setBatterPrompt(false);
+      setBowlerPrompt(false);
+      setPendingBowlerPrompt(false);
+    } else if (outcome.wicketFell) {
+      // ONLY show the new-batter prompt for the player who actually got out.
+      // If the over also ended on this wicket ball, queue the bowler prompt for right after.
+      setDismissedSlot(outcome.dismissedSlot || 'batter1');
+      setDismissedBatterLabel(dismissedPlayer);
+      setNewBatterName('');
+      setBatterPrompt(true);
+      setBowlerPrompt(false);
+      setPendingBowlerPrompt(outcome.overComplete);
+    } else if (outcome.overComplete) {
+      // Normal over end — ONLY prompt for the next bowler.
+      setNewBowlerName('');
+      setBowlerPrompt(true);
+      setBatterPrompt(false);
+      setPendingBowlerPrompt(false);
+    }
 
-  if (outcome.inningSwitched) {
-  setDismissedBatters([]);
-  // Show 2nd inning opener selection instead of bowlerPrompt
-  setInning2OpenerStep('select');
-  setInning2Opener1(''); setInning2Opener2(''); setInning2Bowler('');
-  setBatterPrompt(false);
-  } else if (outcome.matchOver) {
-  setMatchOver(true);
-  } else if (outcome.overComplete) {
-  // Only prompt bowler if inning is NOT over
-  setBowlerPrompt(true);
-  }
-
-  // Batter prompt only if wicket fell and match/inning is not over
-  if (outcome.wicketFell && !outcome.matchOver && !outcome.inningSwitched) {
-  setBatterPrompt(true);
-  }
-
-  // Emit highlight for 4, 6, W
-  if (outcome.highlight) {
-  emitHighlight(outcome.highlight, score.batter1Name || 'Batter');
-  }
+    if (outcome.highlight) {
+      emitHighlight(outcome.highlight, score.batter1Name || 'Batter');
+    }
   }
 
   if (!score) return (
@@ -595,7 +683,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </div>
   );
 
-  // Step 2: Playing 11
+  // Step 2: Playing 11 (row-based sheet, max 11 players per team — NO comma separation)
   if (setupStep === 'playing11') {
   const batFirst = tossBatFirst || t1;
   const bowlFirst = batFirst === t1 ? t2 : t1;
@@ -603,51 +691,37 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <div className="flex flex-col gap-4">
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-4">
   <div className="flex flex-col gap-1">
-  <span className="gc-h3 text-[var(--gc-text)]">Playing XI</span>
-  <span className="text-[var(--gc-text-3)] text-xs">Add as many players as you like. 4v4, 5v5, 6v6 and 11v11 all work. Separate with commas </span>
+  <span className="gc-h3 text-[var(--gc-text)]">Playing XI Sheet</span>
+  <span className="text-[var(--gc-text-3)] text-xs">Add player rows as needed (max {MAX_TEAM_PLAYERS} per team — works for 4v4, 6v6, or 11v11).</span>
   </div>
-  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-  <div className="flex flex-col gap-1.5">
-  <label className="text-[var(--gc-green-ink)] text-xs font-semibold">{batFirst} (Bat First)</label>
-  <textarea
-  className="w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-xs text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-green)] resize-none h-24"
-  placeholder="e.g. Rohit, Virat, Dhoni, Hardik"
-  value={p11Home.filter(Boolean).join(', ')}
-  onChange={e => {
-  const vals = e.target.value.split(',').map(s => s.trimStart());
-  setP11Home(vals);
-  }}
+  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+  <PlayerSheet
+  label={`${batFirst} (Bat First)`}
+  accent="green"
+  players={p11Home}
+  onChange={setP11Home}
+  maxPlayers={MAX_TEAM_PLAYERS}
   />
-  <p className="text-[var(--gc-text-3)] text-[10px]">{p11Home.filter(Boolean).length} players</p>
-  </div>
-  <div className="flex flex-col gap-1.5">
-  <label className="text-[var(--gc-slate-ink)] text-xs font-semibold">{bowlFirst} (Bowl First)</label>
-  <textarea
-  className="w-full bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2.5 text-xs text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-slate)] resize-none h-24"
-  placeholder="e.g. Warner, Smith, Maxwell"
-  value={p11Away.filter(Boolean).join(', ')}
-  onChange={e => {
-  const vals = e.target.value.split(',').map(s => s.trimStart());
-  setP11Away(vals);
-  }}
+  <PlayerSheet
+  label={`${bowlFirst} (Bowl First)`}
+  accent="slate"
+  players={p11Away}
+  onChange={setP11Away}
+  maxPlayers={MAX_TEAM_PLAYERS}
   />
-  <p className="text-[var(--gc-text-3)] text-[10px]">{p11Away.filter(Boolean).length} players</p>
-  </div>
   </div>
   <button
   onClick={() => {
-  const squad1 = p11Home.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
-  const squad2 = p11Away.flatMap(s => s.split(',')).map(s => s.trim()).filter(Boolean);
+  const squad1 = p11Home.map(s => s.trim()).filter(Boolean).slice(0, MAX_TEAM_PLAYERS);
+  const squad2 = p11Away.map(s => s.trim()).filter(Boolean).slice(0, MAX_TEAM_PLAYERS);
   setHomeSquad(squad1);
   setAwaySquad(squad2);
   setBattingTeamInning1(batFirst);
   setSquadsAlreadySaved(true);
-  // Save squads to DB
   apiFetch(`/api/matches/${matchId}/squad`, {
   method: 'PATCH',
   body: JSON.stringify({ home_squad: squad1, away_squad: squad2 }),
   }, token ?? undefined).catch(() => {});
-  // Push initial score with teams + toss info
   push({
   ...score,
   battingTeam: batFirst,
@@ -656,7 +730,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   });
   setSetupStep('playing');
   }}
-  className="w-full py-3 rounded-2xl bg-[var(--gc-green)] text-[var(--gc-text)] font-bold text-sm  transition-all hover:brightness-110">
+  className="w-full py-3 rounded-2xl bg-[var(--gc-green)] text-[var(--gc-text)] font-bold text-sm transition-all hover:brightness-110">
   Start the match
   </button>
   </div>
@@ -675,21 +749,25 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   return (
   <div className="flex flex-col gap-4">
 
-  {/* New batter - inline */}
+  {/* Targeted prompt: ONLY new batter on a wicket */}
   {batterPrompt && score && (
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-live)]/40 rounded-2xl p-4 flex flex-col gap-3">
     <div className="flex items-center justify-between gap-2">
       <div>
-        <p className="text-[11px] font-semibold uppercase tracking-[.08em] text-[var(--gc-live-ink)]">Wicket</p>
-        <p className="text-[var(--gc-text)] font-semibold text-sm">Next batter</p>
+        <p className="text-[11px] font-semibold uppercase tracking-[.08em] text-[var(--gc-live-ink)]">
+          Wicket{dismissedBatterLabel ? ` · Out: ${dismissedBatterLabel}` : ''}
+        </p>
+        <p className="text-[var(--gc-text)] font-semibold text-sm">
+          Choose new batter{pendingBowlerPrompt ? ' (next bowler after this)' : ''}
+        </p>
       </div>
-      <button type="button" onClick={() => { setBatterPrompt(false); setNewBatterName(''); }} className="text-xs text-[var(--gc-text-3)] hover:text-[var(--gc-text)] px-2 py-1 rounded-lg">Cancel</button>
+      <button type="button" onClick={() => finishBatterPrompt()} className="text-xs text-[var(--gc-text-3)] hover:text-[var(--gc-text)] px-2 py-1 rounded-lg">Skip</button>
     </div>
     {battingSquad.length > 0 && (
       <div className="flex flex-wrap gap-2">
-        {battingSquad.filter(p => !dismissedBatters.includes(p) && p !== score.batter2Name).map((player, i) => (
+        {battingSquad.filter(p => !dismissedBatters.includes(p) && p !== (dismissedSlot === 'batter2' ? score.batter1Name : score.batter2Name)).map((player, i) => (
           <button key={`batter-${i}-${player}`} type="button"
-            onClick={() => { push({ ...score, batter1Name: player, batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setBatterPrompt(false); setNewBatterName(''); }}
+            onClick={() => finishBatterPrompt(player)}
             className="px-3 py-2 rounded-xl bg-[var(--gc-raised)] hover:bg-[var(--gc-green-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-green)] text-[var(--gc-text)] text-sm font-medium transition-all">
             {player}
           </button>
@@ -698,11 +776,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     )}
     <div className="flex gap-2">
       <input value={newBatterName} onChange={e => setNewBatterName(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && newBatterName.trim()) { push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setNewBatterName(''); setBatterPrompt(false); } }}
-        placeholder="Or type batter name"
+        onKeyDown={e => { if (e.key === 'Enter' && newBatterName.trim()) finishBatterPrompt(newBatterName); }}
+        placeholder="Or type new batter name"
         className="flex-1 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-[var(--gc-text)] text-sm outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)]" />
       <button type="button" disabled={!newBatterName.trim()}
-        onClick={() => { if (!newBatterName.trim()) return; push({ ...score, batter1Name: newBatterName.trim(), batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0 }); setNewBatterName(''); setBatterPrompt(false); }}
+        onClick={() => finishBatterPrompt(newBatterName)}
         className="px-4 py-2 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] disabled:opacity-40 text-[var(--gc-text)] text-sm font-semibold">Set</button>
     </div>
   </div>
@@ -731,8 +809,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   </div>
   )}
 
-  {/* Bowler change - inline */}
-  {bowlerPrompt && score && (
+  {/* Targeted prompt: ONLY next bowler when over completes (never stacked with batter prompt) */}
+  {!batterPrompt && bowlerPrompt && score && (
   <div className="bg-[var(--gc-surface)] border border-[var(--gc-brand)]/40 rounded-2xl p-4 flex flex-col gap-3">
     <div className="flex items-center justify-between gap-2">
       <div>
@@ -786,6 +864,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   <button
   onClick={() => {
   setSummaryReady(false);
+  clearCachedScore(matchId);
+  setDismissedBatters([]);
+  setBatterPrompt(false);
+  setBowlerPrompt(false);
+  setPendingBowlerPrompt(false);
+  setSetupStep('toss');
+  setOpenerStep('select');
   socketRef.current?.emit('score:reset', { matchId, matchTitle: endMatchTitle.trim() || matchTitle });
   setEndMatchPrompt(false);
   setEndMatchTitle('');
@@ -930,9 +1015,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       {isBoxCricket && !freeHit && <span className="text-xs text-[var(--gc-text-3)]">Box Cricket Mode</span>}
     </div>
 
-    {bowlerPrompt && (
+    {!batterPrompt && bowlerPrompt && (
       <div className="text-sm rounded-xl border border-dashed border-[var(--gc-brand)]/40 bg-[var(--gc-brand-tint)] px-3 py-2 text-[var(--gc-text-2)]">
-        Over complete. Pick the next bowler first.
+        Over complete. Pick the next bowler above.
       </div>
     )}
 
@@ -1006,9 +1091,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">
         Swap strike
       </button>
-      <button onClick={() => { setBowlerPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">End over</button>
-      <button onClick={() => { setNewBatterName(''); setBatterPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">Change batter</button>
-      <button onClick={() => { setNewBowlerName(''); setBowlerPrompt(true); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">Change bowler</button>
+      <button onClick={() => { setBowlerPrompt(true); setBatterPrompt(false); }} className="px-3 py-2 rounded-xl text-sm font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]">End over</button>
     </div>
   </div>
 

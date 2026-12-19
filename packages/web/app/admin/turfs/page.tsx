@@ -62,7 +62,7 @@ export default function TurfsPage() {
   const curMin = now.getHours() * 60 + now.getMinutes();
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Turfs & Bookings"
         subtitle="List turfs with price per hour, photos and opening hours. Later, take bookings and show free slots."
@@ -85,8 +85,8 @@ export default function TurfsPage() {
               <input className={inputCls} type="number" step="any" placeholder="Latitude (e.g. 19.0760)" value={lat} onChange={e => setLat(e.target.value)} />
               <input className={inputCls} type="number" step="any" placeholder="Longitude (e.g. 72.8777)" value={lng} onChange={e => setLng(e.target.value)} />
             </div>
-            <button type="submit" disabled={creating || !name || !address || !price || !lat || !lng} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {creating ? 'Adding...' : '+ Add Turf'}
+            <button type="submit" disabled={creating || !name || !address || !price || !lat || !lng} className="w-full sm:w-auto sm:self-start min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40 disabled:cursor-not-allowed">
+              {creating ? 'Adding…' : '+ Add Turf'}
             </button>
           </form>
         </AdminCard>
@@ -102,12 +102,12 @@ export default function TurfsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Turf</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Address</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Price/hr</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Hours</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Status</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right">Actions</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Turf</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Address</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Price/hr</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Hours</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Status</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -117,16 +117,16 @@ export default function TurfsPage() {
                     const openNow = o != null && c != null ? (c > o ? curMin >= o && curMin < c : curMin >= o || curMin < c) : null;
                     return (
                       <tr key={t.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                        <td className="py-3 text-[var(--gc-text)] font-medium">{t.name}</td>
-                        <td className="py-3 text-[var(--gc-text-2)] text-sm">{t.address}</td>
-                        <td className="py-3 text-[var(--gc-text-2)] text-sm tabular-nums">₹{t.price_per_hour}</td>
-                        <td className="py-3 text-[var(--gc-text-2)] text-sm">{t.opening_time} - {t.closing_time}</td>
-                        <td className="py-3">
-                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${openNow ? 'bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border-[var(--gc-green)]/20' : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)]'}`}>
+                        <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{t.name}</td>
+                        <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm min-w-[180px]">{t.address}</td>
+                        <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums whitespace-nowrap">₹{t.price_per_hour}</td>
+                        <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums whitespace-nowrap">{t.opening_time} – {t.closing_time}</td>
+                        <td className="py-3 pr-4 whitespace-nowrap">
+                          <span className={`text-[11px] font-semibold uppercase tracking-[0.04em] ${openNow ? 'text-[var(--gc-green-ink)]' : 'text-[var(--gc-text-3)]'}`}>
                             {openNow ? 'Open' : 'Closed'}
                           </span>
                         </td>
-                        <td className="py-3 text-right">
+                        <td className="py-3 text-right whitespace-nowrap">
                           <button
                             onClick={() => deleteTurf(t.id)}
                             onBlur={() => setConfirmId('')}

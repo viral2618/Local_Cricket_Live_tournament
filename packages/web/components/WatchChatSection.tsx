@@ -2,6 +2,7 @@
 
 import LiveChat from '@/components/LiveChat';
 import { Icon } from '@/components/Icon';
+import { CornerFrost } from '@/components/WinterFrost';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 
 interface Props {
@@ -16,7 +17,8 @@ export default function WatchChatSection({ chatMessages, chatConnected, onChatSe
   return (
     <div className="flex flex-col h-full min-h-0 bg-[var(--gc-bg)]">
 
-      <header className="flex items-center gap-2 px-4 h-[52px] border-b border-[var(--gc-border)] shrink-0">
+      <header className="relative gc-frost-rim flex items-center gap-2 px-4 h-[52px] border-b border-[var(--gc-border)] shrink-0 overflow-hidden">
+        <CornerFrost corner="tr" size={34} />
         <Icon name="users" size={17} className="text-[var(--gc-text-2)]" />
         <h2
           className="text-[var(--gc-text)]"

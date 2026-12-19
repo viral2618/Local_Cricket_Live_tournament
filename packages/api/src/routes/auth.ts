@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { z } from 'zod';
-import { supabase } from '../services/supabase';
+import { supabase, isSupabaseConfigured, supabaseConfigIssue } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
 import { sendEmail } from '../services/email';
@@ -82,6 +82,11 @@ async function sendVerificationEmail(to: string, verifyUrl: string) {
 
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      error: `Database not configured: ${supabaseConfigIssue}. Update SUPABASE_URL and SUPABASE_SERVICE_KEY in environment variables.`,
+    });
+  }
   const parsed = authSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
@@ -118,6 +123,11 @@ router.post('/register', async (req, res) => {
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      error: `Database not configured: ${supabaseConfigIssue}. Update SUPABASE_URL and SUPABASE_SERVICE_KEY in environment variables.`,
+    });
+  }
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
 

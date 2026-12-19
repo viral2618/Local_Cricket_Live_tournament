@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
+import PlayerSheet, { MAX_TEAM_PLAYERS } from '@/components/PlayerSheet';
 
 interface Team { id: string; name: string; captain: string; logo_url?: string; squad: string[]; created_at: string; }
 
@@ -16,8 +17,7 @@ export default function TeamsPage() {
   const [captain, setCaptain] = useState('');
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState('');
-  const [squad, setSquad] = useState<string[]>([]);
-  const [squadInput, setSquadInput] = useState('');
+  const [squad, setSquad] = useState<string[]>(['', '', '']);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
@@ -43,30 +43,37 @@ export default function TeamsPage() {
       if (logoFile) {
         const form = new FormData(); form.append('logo', logoFile);
         const res = await fetch(`${API}/api/admin/teams/upload-logo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
-        const json = await res.json(); if (res.ok) logoUrl = json.logo_url || '';
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(json.error || 'Logo upload failed');
+        logoUrl = json.logo_url || '';
       }
-      await apiFetch('/api/admin/teams', { method: 'POST', body: JSON.stringify({ name, captain, logo_url: logoUrl || undefined, squad: squad.filter(Boolean) }) }, token || undefined);
-      setName(''); setCaptain(''); setLogoFile(null); setLogoPreview(''); setSquad([]); setSquadInput('');
+      const cleanedSquad = squad.map(p => p.trim()).filter(Boolean).slice(0, MAX_TEAM_PLAYERS);
+      const effectiveCaptain = captain.trim() || cleanedSquad[0] || '';
+      const finalSquad = effectiveCaptain && !cleanedSquad.includes(effectiveCaptain) && cleanedSquad.length < MAX_TEAM_PLAYERS
+        ? [effectiveCaptain, ...cleanedSquad]
+        : cleanedSquad;
+      await apiFetch('/api/admin/teams', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: name.trim(),
+          captain: effectiveCaptain,
+          logo_url: logoUrl || undefined,
+          squad: finalSquad,
+        }),
+      }, token || undefined);
+      setName(''); setCaptain(''); setLogoFile(null); setLogoPreview(''); setSquad(['', '', '']);
       setCreating(false);
       loadTeams();
     } catch (e: any) { setErr(e.message); setCreating(false); }
   }
 
-  function addSquadPlayer() {
-    const p = squadInput.trim();
-    if (!p || squad.includes(p)) return;
-    setSquad([...squad, p]);
-    setSquadInput('');
-  }
-  function removeSquadPlayer(p: string) { setSquad(squad.filter(x => x !== p)); }
-
   if (!isAdmin) return null;
 
   return (
-    <div className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
       <AdminSubHeader
         title="Teams & Players"
-        subtitle="Add teams once with logo, captain and squad. Pick them while creating a match instead of typing names every time."
+        subtitle="Add teams once with logo, captain and up to 11 players in a clean sheet. Selecting a captain when creating a match auto-assigns their entire squad."
       />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}
@@ -74,14 +81,16 @@ export default function TeamsPage() {
       <div className="flex flex-col gap-5">
         {/* Create team */}
         <AdminCard title="Add New Team">
-          <form onSubmit={createTeam} className="flex flex-col gap-3">
-            <input className={inputCls} placeholder="Team name" value={name} onChange={e => setName(e.target.value)} />
-            <input className={inputCls} placeholder="Captain name" value={captain} onChange={e => setCaptain(e.target.value)} />
-            <label className="flex items-center gap-2 cursor-pointer group">
+          <form onSubmit={createTeam} className="flex flex-col gap-4">
+            <div className="grid sm:grid-cols-2 gap-3">
+              <input className={inputCls} placeholder="Team name (e.g. Royal XI)" value={name} onChange={e => setName(e.target.value)} />
+              <input className={inputCls} placeholder="Captain name (or tap C in sheet)" value={captain} onChange={e => setCaptain(e.target.value)} />
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer group w-fit">
               <div className="w-12 h-12 rounded-xl bg-[var(--gc-glass-field)] border border-[var(--gc-border)] group-hover:border-[var(--gc-ochre)]/50 overflow-hidden flex items-center justify-center flex-shrink-0 transition-all">
                 {logoPreview ? <img src={logoPreview} alt="logo" className="w-full h-full object-contain p-1" /> : <span className="text-[10px] text-[var(--gc-text-3)]">Logo</span>}
               </div>
-              <span className="text-[var(--gc-text-3)] text-xs group-hover:text-[var(--gc-text)]">Team logo</span>
+              <span className="text-[var(--gc-text-3)] text-xs group-hover:text-[var(--gc-text)]">Upload team logo (optional)</span>
               <input type="file" accept="image/*" className="hidden" onChange={e => {
                 const f = e.target.files?.[0];
                 if (!f) return;
@@ -90,30 +99,18 @@ export default function TeamsPage() {
               }} />
             </label>
 
-            <div className="flex flex-col gap-2">
-              <label className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Squad players</label>
-              <div className="flex gap-2">
-                <input
-                  className={inputCls}
-                  placeholder="Player name"
-                  value={squadInput}
-                  onChange={e => setSquadInput(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addSquadPlayer(); } }}
-                />
-                <button type="button" onClick={addSquadPlayer} className="min-h-[44px] px-4 py-2.5 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-medium transition-all hover:bg-[var(--gc-raised)]">Add</button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {squad.map((p, i) => (
-                  <span key={i} className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] text-xs flex-shrink-0">
-                    {p}
-                    <button type="button" onClick={() => removeSquadPlayer(p)} className="ml-1 text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)]">×</button>
-                  </span>
-                ))}
-                {squad.length === 0 && <span className="text-[var(--gc-text-3)] text-xs">No players added yet</span>}
-              </div>
-            </div>
-            <button type="submit" disabled={creating || !name} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed">
-              {creating ? 'Creating...' : '+ Create Team'}
+            <PlayerSheet
+              label="Playing Squad (up to 11 players)"
+              accent="ochre"
+              players={squad}
+              onChange={setSquad}
+              captain={captain}
+              onCaptainChange={setCaptain}
+              maxPlayers={MAX_TEAM_PLAYERS}
+            />
+
+            <button type="submit" disabled={creating || !name.trim()} className="w-full sm:w-auto sm:self-start min-h-[42px] px-5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-semibold text-sm transition-opacity disabled:opacity-40 disabled:cursor-not-allowed">
+              {creating ? 'Creating…' : '+ Save Team'}
             </button>
           </form>
         </AdminCard>
@@ -129,32 +126,28 @@ export default function TeamsPage() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--gc-border)]">
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Logo</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Team</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Captain</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Squad</th>
-                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase">Created</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Logo</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Team</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Captain</th>
+                    <th className="pb-3 pr-4 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase whitespace-nowrap">Squad</th>
+                    <th className="pb-3 text-[var(--gc-text-3)] text-[11px] font-semibold uppercase text-right whitespace-nowrap">Created</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {teams.map((t, i) => (
+                  {teams.map((t) => (
                     <tr key={t.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
-                      <td className="py-3">
-                        <div className="w-10 h-10 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-bg)] grid place-items-center text-[9px] font-black flex-shrink-0 overflow-hidden">
+                      <td className="py-3 pr-4">
+                        <div className="w-10 h-10 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-bg)] grid place-items-center text-[11px] font-bold shrink-0 overflow-hidden">
                           {t.logo_url ? <img src={t.logo_url} alt="" className="w-full h-full object-contain" /> : <span>{t.name[0]?.toUpperCase()}</span>}
                         </div>
                       </td>
-                      <td className="py-3 text-[var(--gc-text)] font-medium">{t.name}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">{t.captain}</td>
-                      <td className="py-3 text-[var(--gc-text-2)] text-sm">
-                        <div className="flex flex-wrap gap-1">
-                          {t.squad.slice(0, 4).map((p, j) => (
-                            <span key={j} className="text-[10px] text-[var(--gc-text-3)] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded px-1.5 py-0.5">{p}</span>
-                          ))}
-                          {t.squad.length > 4 && <span className="text-[10px] text-[var(--gc-text-3)]">+{t.squad.length - 4} more</span>}
-                        </div>
+                      <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{t.name}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm whitespace-nowrap">{t.captain || '—'}</td>
+                      <td className="py-3 pr-4 text-[var(--gc-text-2)] text-xs min-w-[180px]">
+                        <span>{t.squad.slice(0, 4).join(', ')}</span>
+                        {t.squad.length > 4 && <span className="text-[var(--gc-text-3)] tabular-nums"> +{t.squad.length - 4} more</span>}
                       </td>
-                      <td className="py-3 text-[var(--gc-text-3)] text-[11px]">{new Date(t.created_at).toLocaleDateString()}</td>
+                      <td className="py-3 text-right text-[var(--gc-text-3)] text-xs tabular-nums whitespace-nowrap">{new Date(t.created_at).toLocaleDateString()}</td>
                     </tr>
                   ))}
                 </tbody>

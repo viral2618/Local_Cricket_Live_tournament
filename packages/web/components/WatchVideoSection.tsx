@@ -12,6 +12,7 @@ import StreamOffScreen from '@/components/StreamOffScreen';
 import { Icon, type IconName } from '@/components/Icon';
 import { quickNote } from '@/components/Feedback';
 import { BallChip } from '@/components/Ui';
+import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 import type { WatchTab } from '@/app/match/[id]/watch/page';
@@ -162,7 +163,8 @@ function ScoreLine({ score }: { score: MatchScore }) {
 /* one shallow box in the side column */
 function Box({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="gc-card p-5">
+    <div className="gc-card gc-frost-card p-5">
+      <SnowCap variant="card" icicles={false} />
       <h3 className="text-[13.5px] font-semibold text-[var(--gc-text-3)]">{label}</h3>
       {children}
     </div>
@@ -214,7 +216,9 @@ export default function WatchVideoSection(props: Props) {
     <div className="flex flex-col w-full min-w-0">
 
       {/* -- match head: crumb, big title, actions -- */}
-      <div className="max-w-[1080px] w-full mx-auto px-4 sm:px-6">
+      <div className="relative overflow-hidden">
+        <SnowFlurries />
+        <div className="relative z-[1] max-w-[1080px] w-full mx-auto px-4 sm:px-6">
 
         <p className="pt-3 pb-2 text-[13px] text-[var(--gc-text-3)] flex items-center gap-2 min-w-0">
           <button
@@ -281,11 +285,15 @@ export default function WatchVideoSection(props: Props) {
         </div>
 
         {score && !adBreak && <ScoreLine score={score} />}
+        </div>
       </div>
 
       {/* player — centered stage keeps 16:9 pure and keeps laptop tabs reachable */}
-      <div className="relative w-full bg-black">
-        <div className="w-full max-w-[900px] mx-auto">
+      <div className="relative w-full bg-black gc-frost-rim">
+        <div className="relative w-full max-w-[900px] mx-auto">
+          <SnowCap variant="player" sparkles />
+          <CornerFrost corner="tl" size={44} className="z-10 hidden sm:block" />
+          <CornerFrost corner="tr" size={44} className="z-10 hidden sm:block" />
           {streamingEnabled && hasStreams ? (
             <>
               <VideoPlayer
@@ -354,7 +362,8 @@ export default function WatchVideoSection(props: Props) {
         {/* live: commentary list at the left, live pitch info in a side column */}
         {activeTab === 'score' && (
           <div className="flex flex-col gap-4">
-            <div className="gc-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+            <div className="gc-card gc-frost-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
+              <SnowCap variant="wide" icicles={false} />
               <div className="flex-1 min-w-0">
                 <p className="gc-h3 text-[var(--gc-text)]">Highlights & clips</p>
                 <p className="text-[13px] text-[var(--gc-text-3)] mt-0.5">4s, 6s, wickets - captured from live stream timing.</p>

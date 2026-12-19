@@ -6,11 +6,10 @@ import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
-import { AdminSidebar, AdminMobileNav, AdminAlerts, inputCls, selectCls, AdminCard, statusBadge, TABS } from '@/components/AdminShared';
+import { AdminSubNav, AdminAlerts, type AdminTabKey } from '@/components/AdminShared';
 import AdminMatchesTab from '@/components/AdminMatchesTab';
 import AdminStreamsTab from '@/components/AdminStreamsTab';
 import { AdminScoreTab, AdminSetupTab, AdminAdsTab } from '@/components/AdminOtherTabs';
-import AdminGuide from '@/components/AdminGuide';
 
 interface Match { id: string; title: string; venue: string; status: string; match_date: string; streaming_enabled: boolean; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Stream { id: string; match_id: string; camera_name: string; rtmp_key: string; hls_url: string; stream_key: string; is_active: boolean; }
@@ -61,11 +60,20 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (param && ['matches', 'streams', 'score', 'setup', 'advertise'].includes(param)) {
+      setTab(param as AdminTabKey);
+    }
+  }, []);
+
+  useEffect(() => {
     if (!_hasHydrated) return;
     if (!isAuthenticated()) { router.replace('/login'); return; }
     if (user?.role !== 'admin') { router.replace('/home'); return; }
     loadAll(); loadAds();
-  }, [_hasHydrated, user]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [_hasHydrated, user, token]);
 
   async function loadAll() {
     setLoading(true);
@@ -81,7 +89,14 @@ export default function AdminPage() {
   }
 
   async function loadAds() {
-    try { setAds(await apiFetch('/api/advertisements/all', {}, token || undefined)); } catch {}
+    try {
+      const [list, cfg] = await Promise.all([
+        apiFetch('/api/advertisements/all', { cache: 'no-store' }, token || undefined),
+        apiFetch('/api/advertisements/payment-config', { cache: 'no-store' }, token || undefined).catch(() => null),
+      ]);
+      setAds(Array.isArray(list) ? list : []);
+      if (cfg) setAdPayment(cfg);
+    } catch {}
   }
 
   async function createStream(e: React.FormEvent) {
@@ -139,7 +154,10 @@ export default function AdminPage() {
     const remaining = 10 - ads.length;
     const picked = Array.from(files).slice(0, remaining);
     if (!picked.length) { setErr('Max 10 ads allowed.'); return; }
-    setAdSlots(picked.map(file => ({ file, preview: URL.createObjectURL(file), title: '', link: '', sponsor: '', matchId: adMatchId || '', tempId: '', uploading: false, saved: false })));
+    setAdSlots(prev => {
+      prev.forEach(s => { try { URL.revokeObjectURL(s.preview); } catch {} });
+      return picked.map(file => ({ file, preview: URL.createObjectURL(file), title: '', link: '', sponsor: '', matchId: adMatchId || '', tempId: '', uploading: false, saved: false }));
+    });
   }
   async function uploadAllSlots() {
     const API = process.env.NEXT_PUBLIC_API_URL || '';
@@ -190,32 +208,44 @@ export default function AdminPage() {
   if (!isAuthenticated() || user?.role !== 'admin') return null;
 
   const liveCount = matches.filter(m => m.status === 'live').length;
+  const activeStreamCount = streams.filter(s => s.is_active).length;
 
   return (
-    <>
-      <AdminGuide />
-      <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] lg:flex">
-        <AdminSidebar active={tab} onChange={t => setTab(t as Tab)} email={user.email} onHelp={() => window.dispatchEvent(new Event('gc-admin-guide-open'))} liveCount={liveCount} onHome={() => router.push('/home')} />
-        <div className="flex-1 min-w-0">
-          <AdminMobileNav active={tab} onChange={t => setTab(t as Tab)} onHelp={() => window.dispatchEvent(new Event('gc-admin-guide-open'))} />
-          <main className="max-w-[1180px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 flex flex-col gap-5">
-            <header className="flex flex-wrap items-end justify-between gap-4 pb-5 border-b border-[var(--gc-border)]">
-              <div className="min-w-0">
-                <h1 className="font-anton text-[clamp(32px,4.8vw,48px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]">{TAB_META[tab].title}</h1>
-                <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl">{TAB_META[tab].sub}</p>
-              </div>
-              {tab === 'matches' && (
-                <div className="flex gap-2 shrink-0">
-                  <button className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-sm transition-all hover:bg-[var(--gc-glass-lens)]" onClick={() => router.push('/home')}>
-                    Home
-                  </button>
-                </div>
-              )}
-            </header>
+      <main className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-6">
+          <div className="min-w-0">
+            <h1
+              className="font-anton text-[clamp(30px,4.5vw,44px)] leading-[0.96] tracking-[0.01em] text-[var(--gc-text)]"
+              style={{ textWrap: 'balance' }}
+            >
+              {TAB_META[tab].title}
+            </h1>
+            <p className="text-[14px] text-[var(--gc-text-2)] mt-1.5 max-w-2xl leading-relaxed">
+              {TAB_META[tab].sub}
+            </p>
+          </div>
+          <div className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums shrink-0 flex-wrap">
+            <span>{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
+            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+            <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>
+              {liveCount} live
+            </span>
+            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+            <span>{activeStreamCount} active {activeStreamCount === 1 ? 'stream' : 'streams'}</span>
+          </div>
+        </header>
 
-            <AdminAlerts msg={msg} err={err} onClearMsg={() => setMsg('')} onClearErr={() => setErr('')} />
+        <AdminSubNav
+          active={tab}
+          onChange={t => setTab(t as Tab)}
+          email={user.email}
+          onHelp={() => window.dispatchEvent(new Event('gc-admin-guide-open'))}
+          liveCount={liveCount}
+        />
 
-            <div className="flex flex-col gap-5">
+        <AdminAlerts msg={msg} err={err} onClearMsg={() => setMsg('')} onClearErr={() => setErr('')} />
+
+        <div className="flex flex-col gap-6">
               {tab === 'matches' && (
                 <AdminMatchesTab
                   matches={matches} loading={loading}
@@ -224,6 +254,9 @@ export default function AdminPage() {
                   onToggleStreaming={toggleStreaming}
                   onDeleteMatch={deleteMatch}
                   onGoToStreams={id => { setTab('streams'); setSMatchId(id); }}
+                  onScoreMatch={id => { setSelectedMatchForScore(id); setTab('score'); }}
+                  onOpenAds={id => { setAdMatchId(id); setTab('advertise'); }}
+                  onMatchesChanged={loadAll}
                 />
               )}
               {tab === 'streams' && (
@@ -239,6 +272,8 @@ export default function AdminPage() {
                   onDelete={deleteStream}
                   onUpdateUrl={updateStreamUrl}
                   onForceReload={forceReloadStream}
+                  token={token}
+                  onStreamCreated={loadAll}
                 />
               )}
               {tab === 'score' && <AdminScoreTab matches={matches} selected={selectedMatchForScore} onSelect={setSelectedMatchForScore} />}
@@ -260,11 +295,8 @@ export default function AdminPage() {
                   setAdSlots={setAdSlots}
                 />
               )}
-            </div>
-          </main>
         </div>
-      </div>
-    </>
+      </main>
   );
 }
 
