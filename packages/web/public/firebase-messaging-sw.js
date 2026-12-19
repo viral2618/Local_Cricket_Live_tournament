@@ -35,7 +35,7 @@ messaging.onBackgroundMessage((payload) => {
     body: body || '',
     icon: tpl.icon,
     badge: tpl.badge,
-    tag: tpl.tag,
+    tag: data.tag || tpl.tag,
     vibrate: tpl.vibrate,
     data: { url: data.url || '/' },
     requireInteraction: type === 'match_started' || type === 'match_ended',

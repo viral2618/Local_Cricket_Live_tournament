@@ -7,6 +7,8 @@ import { Icon, type IconName } from '@/components/Icon';
 import { Button, Chip, EmptyState, PitchLoader, SkeletonCard, Stitch } from '@/components/Ui';
 import NotificationTester from '@/components/NotificationTester';
 import { apiFetch } from '@/lib/api';
+import { registerDevicePush } from '@/lib/firebase-messaging';
+import { useAuthStore } from '@/store/authStore';
 
 type Kind = 'start' | 'end' | 'remind';
 
@@ -86,9 +88,13 @@ function AlertRow({ a, unread, onOpen }: { a: Alert; unread: boolean; onOpen: ()
 
 export default function AlertsPage() {
   const router = useRouter();
+  const { user, token } = useAuthStore();
   const [tab, setTab] = useState<'all' | 'match' | 'test'>('all');
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushState, setPushState] = useState<'idle' | 'ready' | 'error'>('idle');
+  const [pushMsg, setPushMsg] = useState('');
   const [readIds, setReadIds] = useState<Set<string>>(() => {
     if (typeof window === 'undefined') return new Set();
     try {
@@ -100,6 +106,38 @@ export default function AlertsPage() {
   useEffect(() => {
     try { localStorage.setItem('gc-alerts-read', JSON.stringify(Array.from(readIds))); } catch {}
   }, [readIds]);
+
+  /* If permission is already granted on this PWA, silently link the device token to the signed-in account */
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (Notification.permission === 'granted') {
+      registerDevicePush(token || undefined).then((r) => {
+        if (r.ok) {
+          setPushState('ready');
+          setPushMsg(user?.email ? `Push alerts active on this device for ${user.email}.` : 'Push alerts active on this device.');
+        }
+      });
+    }
+  }, [token, user?.email]);
+
+  async function enableDevicePush() {
+    if (pushBusy) return;
+    setPushBusy(true);
+    setPushMsg('');
+    const res = await registerDevicePush(token || undefined);
+    setPushBusy(false);
+    if (res.ok) {
+      setPushState('ready');
+      setPushMsg(
+        res.linkedUser && user?.email
+          ? `Device registered for ${user.email}. Real production pushes will land right here!`
+          : 'Device registered for push alerts. Sign in so admin test pushes sent to your email reach this device.'
+      );
+    } else {
+      setPushState('error');
+      setPushMsg(res.reason || 'Could not enable push alerts on this device.');
+    }
+  }
 
   useEffect(() => {
     apiFetch('/api/matches')
@@ -165,6 +203,40 @@ export default function AlertsPage() {
             </Button>
           </div>
         </header>
+
+        {/* Real PWA Device Push Registration Banner */}
+        <div className="gc-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <span
+              className="w-10 h-10 rounded-[11px] shrink-0 grid place-items-center"
+              style={{
+                background: pushState === 'ready' ? 'var(--gc-green-tint)' : 'var(--gc-ochre-tint)',
+                color: pushState === 'ready' ? 'var(--gc-green-ink)' : 'var(--gc-ochre-ink)',
+              }}
+            >
+              <Icon name={pushState === 'ready' ? 'checkCircle' : 'bell'} size={18} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[14px] font-bold text-[var(--gc-text)]">
+                {pushState === 'ready' ? 'PWA Push Alerts Active' : 'Enable Real Push Alerts on This Device'}
+              </p>
+              <p className="text-[12.5px] text-[var(--gc-text-2)] mt-0.5 leading-snug">
+                {pushMsg || (user?.email
+                  ? `Tap once to register this PWA device for ${user.email} so real live match & admin test pushes arrive.`
+                  : 'Sign in and tap once to link this PWA device for real live match notifications.')}
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            variant={pushState === 'ready' ? 'secondary' : 'primary'}
+            loading={pushBusy}
+            onClick={enableDevicePush}
+            className="shrink-0"
+          >
+            {pushState === 'ready' ? 'Re-sync device' : 'Enable Push'}
+          </Button>
+        </div>
 
         <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
           <Chip on={tab === 'all'} count={alerts.length} onClick={() => setTab('all')}>All</Chip>

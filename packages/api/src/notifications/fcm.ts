@@ -81,6 +81,10 @@ function parseServiceAccount(raw: string): admin.ServiceAccount & { private_key?
   };
 }
 
+export function isFirebaseReady(): boolean {
+  return initialized;
+}
+
 export function initFirebase() {
   if (initialized) return;
   const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -129,7 +133,13 @@ async function sendChunk(
       data,
       notification: { title, body },
       webpush: {
-        notification: { title, body, icon: '/favicon.svg', badge: '/favicon.svg' },
+        notification: {
+          title,
+          body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          ...(data?.tag ? { tag: data.tag } : {}),
+        },
         fcmOptions: { link: data?.url || '/' },
       },
       android: { priority: 'high', notification: { sound: 'default' } },

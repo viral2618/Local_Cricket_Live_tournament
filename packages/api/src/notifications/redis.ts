@@ -79,10 +79,15 @@ export async function saveToken(matchId: string, token: string, userId?: string)
   memSave('all', token);
 
   if (userId) {
+    memSave(`user:${userId}`, token);
     const dbMatchId = matchId === 'all' ? null : matchId;
-    supabase.from('fcm_tokens')
-      .upsert({ user_id: userId, token, match_id: dbMatchId }, { onConflict: 'user_id,token' })
-      .then(({ error }: any) => { if (error) console.warn('[FCM DB] saveToken failed:', error.message); });
+    try {
+      const { error } = await supabase.from('fcm_tokens')
+        .upsert({ user_id: userId, token, match_id: dbMatchId }, { onConflict: 'user_id,token' });
+      if (error) console.warn('[FCM DB] saveToken failed:', error.message);
+    } catch (e: any) {
+      console.warn('[FCM DB] saveToken exception:', e?.message || e);
+    }
   }
 
   await mockRedis.sadd(`${TOKEN_PREFIX}${matchId}`, token);
@@ -93,14 +98,20 @@ export async function removeToken(matchId: string, token: string, userId?: strin
   memTokens.get(matchId)?.delete(token);
 
   if (userId) {
-    supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token)
-      .then(({ error }: any) => { if (error) console.warn('[FCM DB] removeToken failed:', error.message); });
+    memTokens.get(`user:${userId}`)?.delete(token);
+    try {
+      const { error } = await supabase.from('fcm_tokens').delete().eq('user_id', userId).eq('token', token);
+      if (error) console.warn('[FCM DB] removeToken failed:', error.message);
+    } catch (e: any) {
+      console.warn('[FCM DB] removeToken exception:', e?.message || e);
+    }
   }
 
   await mockRedis.srem(`${TOKEN_PREFIX}${matchId}`, token);
 }
 
 export async function removeAllTokensForUser(userId: string): Promise<void> {
+  memTokens.delete(`user:${userId}`);
   const { data } = await supabase.from('fcm_tokens').select('token, match_id').eq('user_id', userId);
   if (data && data.length > 0) {
     for (const row of data as any[]) {
@@ -117,6 +128,11 @@ export async function removeStaleTokens(tokens: string[]): Promise<void> {
   if (tokens.length === 0) return;
   for (const [, set] of memTokens) tokens.forEach((t) => set.delete(t));
   await mockRedis.srem(`${TOKEN_PREFIX}all`, ...tokens);
+  try {
+    await supabase.from('fcm_tokens').delete().in('token', tokens);
+  } catch (e: any) {
+    console.warn('[FCM DB] removeStaleTokens failed:', e?.message || e);
+  }
 }
 
 export async function getTokensForMatch(matchId: string): Promise<string[]> {
@@ -124,12 +140,16 @@ export async function getTokensForMatch(matchId: string): Promise<string[]> {
 }
 
 export async function getTokensForUser(userId: string): Promise<string[]> {
+  const unique = new Set<string>(memTokens.get(`user:${userId}`) || []);
   try {
     const { data } = await supabase.from('fcm_tokens').select('token').eq('user_id', userId);
-    return ((data || []) as { token: string }[]).map((r) => r.token).filter(Boolean);
+    for (const row of (data || []) as { token: string }[]) {
+      if (row.token) unique.add(row.token);
+    }
   } catch {
-    return [];
+    // keep any cached tokens
   }
+  return Array.from(unique);
 }
 
 export async function* streamAllTokens(): AsyncGenerator<string[]> {

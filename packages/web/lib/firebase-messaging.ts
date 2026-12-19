@@ -42,32 +42,68 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
   return messaging;
 }
 
-// Register firebase-messaging-sw.js and wait until fully active via navigator.serviceWorker.ready
+const FCM_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
+
+// Register firebase-messaging-sw.js on its own dedicated scope so it never
+// collides with the root PWA service worker (/sw.js on scope '/').
 async function getFCMServiceWorker(): Promise<ServiceWorkerRegistration | undefined> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return undefined;
   try {
-    await navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' });
-    // navigator.serviceWorker.ready resolves only when a SW is fully activated — no race condition
-    const reg = await navigator.serviceWorker.ready;
-    console.log('[FCM] SW ready and active');
+    const reg = await navigator.serviceWorker.register('/firebase-messaging-sw.js', {
+      scope: FCM_SW_SCOPE,
+    });
+    if (reg.active) return reg;
+    const worker = reg.installing || reg.waiting;
+    if (worker) {
+      await new Promise<void>((resolve) => {
+        const timeout = window.setTimeout(resolve, 4000);
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'activated' || worker.state === 'redundant') {
+            window.clearTimeout(timeout);
+            resolve();
+          }
+        });
+      });
+    }
     return reg;
   } catch (e: any) {
-    console.error('[FCM] SW registration failed:', e.message);
+    console.error('[FCM] SW registration failed:', e?.message || e);
     return undefined;
   }
 }
 
-export async function requestNotificationPermission(matchId?: string, authToken?: string): Promise<string | null> {
-  const msg = await getFirebaseMessaging();
-  if (!msg) {
-    console.log('[FCM] Messaging not supported or initialized in this environment');
-    return null;
+export interface PushRegisterResult {
+  ok: boolean;
+  reason?: string;
+  token?: string;
+  linkedUser?: boolean;
+}
+
+export async function registerDevicePush(
+  authToken?: string,
+  matchId?: string
+): Promise<PushRegisterResult> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    return { ok: false, reason: 'Notifications are not supported in this browser. On iPhone, install Gullycast to your Home Screen first.' };
   }
 
-  const permission = await Notification.requestPermission();
-  console.log('[FCM] Notification permission:', permission);
-  if (permission !== 'granted') return null;
+  const msg = await getFirebaseMessaging();
+  if (!msg) {
+    return { ok: false, reason: 'Firebase Cloud Messaging is not supported in this browser or Firebase web config is missing.' };
+  }
+
+  let permission = Notification.permission;
+  if (permission === 'default') {
+    permission = await Notification.requestPermission();
+  }
+  if (permission !== 'granted') {
+    return { ok: false, reason: 'Notification permission was denied. Enable notifications in your browser or phone settings.' };
+  }
 
   const swReg = await getFCMServiceWorker();
+  if (!swReg) {
+    return { ok: false, reason: 'Could not register the push service worker on this device.' };
+  }
 
   try {
     const token = await getToken(msg, {
@@ -76,11 +112,8 @@ export async function requestNotificationPermission(matchId?: string, authToken?
     });
 
     if (!token) {
-      console.error('[FCM] getToken returned empty — check VAPID key and SW');
-      return null;
+      return { ok: false, reason: 'Could not obtain a push token. Verify NEXT_PUBLIC_FIREBASE_VAPID_KEY is configured.' };
     }
-
-    console.log('[FCM] Got token:', token.slice(0, 20) + '...');
 
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
     const res = await fetch(`${apiUrl}/api/notifications/subscribe`, {
@@ -91,19 +124,25 @@ export async function requestNotificationPermission(matchId?: string, authToken?
       },
       body: JSON.stringify({ token, matchId }),
     });
-    console.log('[FCM] Subscribe response:', res.status);
-
-    return token;
+    if (!res.ok) {
+      return { ok: false, reason: `Server rejected token registration (${res.status}).` };
+    }
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, token, linkedUser: Boolean(data?.linkedUser) };
   } catch (e: any) {
     if (e?.code === 'messaging/invalid-vapid-key') {
-      console.error('[FCM] Invalid VAPID key — regenerate it in Firebase Console > Project Settings > Cloud Messaging > Web Push certificates');
-    } else if (e?.code === 'messaging/permission-blocked') {
-      console.warn('[FCM] Notification permission blocked by user');
-    } else {
-      console.error('[FCM] getToken failed:', e.message);
+      return { ok: false, reason: 'Invalid Firebase VAPID key configured on this site.' };
     }
-    return null;
+    if (e?.code === 'messaging/permission-blocked') {
+      return { ok: false, reason: 'Notification permission is blocked in browser settings.' };
+    }
+    return { ok: false, reason: e?.message || 'Failed to register device for push alerts.' };
   }
+}
+
+export async function requestNotificationPermission(matchId?: string, authToken?: string): Promise<string | null> {
+  const result = await registerDevicePush(authToken, matchId);
+  return result.ok ? (result.token ?? null) : null;
 }
 
 export async function onForegroundMessage(callback: (payload: any) => void) {
