@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
+import { HeroSantaScene, IcedGullycastWordmark, WetCardSurface } from '@/components/SantaFestive';
 
 interface ShowcaseCard {
   id: string;
@@ -143,19 +144,19 @@ export default function ChampionsLanding() {
         {/* ════════════════════════════════════════════════════════════════════
             SECTION 1: HERO ("Play Like Champions" / Full-Width "gullycast")
            ════════════════════════════════════════════════════════════════════ */}
-        <div className="relative">
+        <div className="relative z-20">
           <SnowCap variant="hero" sparkles />
           <section className="relative rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] overflow-hidden bg-[#0c0e14] text-white shadow-[0_24px_60px_-15px_rgba(0,0,0,0.35)] min-h-[550px] sm:min-h-[670px] lg:min-h-[750px] flex flex-col justify-between">
             <SnowFlurries variant="landing" className="z-20" />
             <CornerFrost corner="tr" size={74} tone="light" className="z-20 hidden sm:block" />
             <CornerFrost corner="bl" size={58} tone="light" className="z-20 hidden sm:block" />
 
-          {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone */}
+          {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone (face positioned right) */}
           <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
             <img
               src="/assets/aistudio/hero_pink_clean.png"
               alt="Play Like Champions"
-              className="w-full h-full object-cover object-[center_20%] scale-[1.02]"
+              className="w-full h-full object-cover md:object-[25%_18%] lg:object-[16%_18%] xl:object-[0%_18%] scale-[1.02]"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
             <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-transparent to-[#090b10]/35" />
@@ -172,6 +173,9 @@ export default function ChampionsLanding() {
             <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
           </div>
 
+          {/* Santa flight trail across Virat Kohli hero + parachuting gifts + kids collecting */}
+          <HeroSantaScene />
+
           {/* ── TOP HEADER ROW (PlayStation-style "LET'S GO CHAMP" Badge) ── */}
           <div className="relative z-30 px-4 sm:px-9 lg:px-12 pt-4 sm:pt-7 flex items-start justify-between gap-4">
             <Link
@@ -181,30 +185,10 @@ export default function ChampionsLanding() {
             >
               <PlayStationChampBadge />
             </Link>
-
-            {/* Floating Video Lifestyle Card (Desktop/Tablet) */}
-            <Link
-              href="/matches"
-              className="hidden md:flex items-center gap-3.5 p-2 pr-4 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/25 max-w-[305px] shadow-xl hover:bg-white/22 transition-colors"
-            >
-              <div className="relative w-[104px] h-[66px] rounded-xl overflow-hidden shrink-0 bg-black/30">
-                <img
-                  src="/assets/aistudio/video_thumb.png"
-                  alt="Gullycast Broadcast Preview"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <p
-                className="text-[12px] leading-[1.35] font-normal text-white/95"
-                style={{ ...LANDING_SANS, letterSpacing: '-0.015em' }}
-              >
-                Gullycast Offers More Than Just A Scoreboard &mdash; It&rsquo;s A Broadcast.
-              </p>
-            </Link>
           </div>
 
           {/* ── HERO CENTER CONTENT ── */}
-          <div className="relative z-20 px-4 sm:px-9 lg:px-12 pt-8 sm:pt-10 pb-[96px] sm:pb-[160px] lg:pb-[210px] flex-1 flex flex-col justify-end md:justify-center">
+          <div className="relative z-20 px-4 sm:px-9 lg:px-12 pt-8 sm:pt-10 pb-[112px] sm:pb-[195px] lg:pb-[240px] flex-1 flex flex-col justify-end md:justify-center">
             <div className="max-w-[600px] relative z-20">
               <h1
                 className="text-[40px] sm:text-[64px] lg:text-[80px] text-white select-none"
@@ -261,51 +245,29 @@ export default function ChampionsLanding() {
 
             {/* Registered Trademark label */}
             <div
-              className="hidden sm:flex items-center gap-1 absolute left-[52%] bottom-[148px] lg:bottom-[198px] z-20 text-white/90 text-[11px]"
+              className="hidden sm:flex items-center gap-1 absolute left-[52%] bottom-[172px] lg:bottom-[224px] z-20 text-white/90 text-[11px]"
               style={{ ...LANDING_SANS, fontWeight: 400, letterSpacing: '-0.01em' }}
             >
               <span className="text-[10px]">®</span>
               <span>Local Cricket Broadcast</span>
             </div>
           </div>
-
-          {/* Full-Width Responsive Translucent "gullycast" Bottom Wordmark */}
-          <div
-            aria-hidden="true"
-            className="absolute bottom-[-8px] sm:bottom-[-16px] lg:bottom-[-24px] inset-x-0 z-10 pointer-events-none select-none px-2 sm:px-4 overflow-hidden flex items-end justify-center"
-          >
-            <svg
-              viewBox="0 0 1200 225"
-              className="w-full h-auto block overflow-visible"
-              preserveAspectRatio="xMidYMax meet"
-            >
-              <text
-                x="600"
-                y="196"
-                textAnchor="middle"
-                fill="rgba(255, 255, 255, 0.34)"
-                style={{
-                  ...LANDING_SANS,
-                  fontSize: '252px',
-                  fontWeight: 600,
-                  letterSpacing: '-13px',
-                }}
-              >
-                gullycast
-              </text>
-            </svg>
-          </div>
           </section>
+
+          {/* Full-Width Melting-Ice "gullycast" Bottom Wordmark — icicles overhang onto card below */}
+          <IcedGullycastWordmark fontStyle={LANDING_SANS} />
         </div>
 
 
         {/* ════════════════════════════════════════════════════════════════════
             SECTION 2: USER'S SCREENSHOT UIs IN HANGING CARDS
            ════════════════════════════════════════════════════════════════════ */}
-        <section className="mt-4 sm:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-4 sm:px-10 lg:px-14 pt-8 sm:pt-10 pb-7 sm:pb-8 overflow-hidden">
+        <section className="relative z-10 mt-4 sm:mt-6 lg:mt-7 rounded-[24px] sm:rounded-[34px] lg:rounded-[40px] bg-white text-[#111318] border border-black/[0.05] shadow-[0_14px_40px_-24px_rgba(0,0,0,0.12)] px-4 sm:px-10 lg:px-14 pt-12 sm:pt-20 lg:pt-[108px] pb-7 sm:pb-8 overflow-hidden">
+          {/* Realistic wet sheen, meltwater puddles, beads & synced splash ripples */}
+          <WetCardSurface />
 
           {/* Header Row */}
-          <div className="flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
+          <div className="relative z-[3] flex flex-col md:flex-row md:items-start justify-between gap-4 sm:gap-6">
             <div>
               <div className="flex items-center gap-2 text-[9.5px] tracking-[0.16em] uppercase text-slate-400 font-medium mb-2.5 sm:mb-3">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#a78bfa]" />
@@ -389,7 +351,7 @@ export default function ChampionsLanding() {
                       <span className="w-2 h-2 rounded-full border border-slate-400 bg-white" />
                     </div>
 
-                    <div className="gc-landing-light-card relative rounded-[16px] bg-white p-3.5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.12)] border border-slate-200/80 transition-shadow group-hover:shadow-[0_20px_42px_-14px_rgba(15,23,42,0.18)] flex flex-col">
+                    <div className="gc-landing-light-card gc-wet-mini-card relative rounded-[16px] bg-white p-3.5 shadow-[0_14px_34px_-14px_rgba(15,23,42,0.12)] border border-slate-200/80 transition-shadow group-hover:shadow-[0_20px_42px_-14px_rgba(15,23,42,0.18)] flex flex-col">
                       {(card.id === 'broadcast' || card.id === 'arena') && (
                         <SnowCap variant="card" icicles={false} />
                       )}

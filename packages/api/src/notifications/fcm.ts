@@ -1,22 +1,116 @@
+import crypto from 'crypto';
 import admin from 'firebase-admin';
 
 let initialized = false;
 
+function normalizePrivateKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  let key = raw.trim();
+  if (!key) return null;
+
+  // Strip accidental wrapping quotes from env-var paste
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1).trim();
+  }
+
+  // Collapse double-escaped and literal \n / \r sequences into real newlines
+  key = key
+    .replace(/\\\\r\\\\n/g, '\n')
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n');
+
+  // Re-wrap PEM header, 64-char base64 body lines, and footer cleanly for OpenSSL 3
+  const match = key.match(
+    /(-----BEGIN (?:RSA )?PRIVATE KEY-----)([\s\S]*?)(-----END (?:RSA )?PRIVATE KEY-----)/
+  );
+  if (!match) return null;
+
+  const [, header, body, footer] = match;
+  const cleanedBody = body.replace(/\s+/g, '');
+  if (!cleanedBody) return null;
+
+  const wrappedBody = cleanedBody.match(/.{1,64}/g)?.join('\n') || cleanedBody;
+  return `${header}\n${wrappedBody}\n${footer}\n`;
+}
+
+function parseServiceAccount(raw: string): admin.ServiceAccount & { private_key?: string } | null {
+  let text = raw.trim();
+  if (!text) return null;
+
+  // Support single-quoted raw env values
+  if (text.startsWith("'") && text.endsWith("'")) {
+    text = text.slice(1, -1).trim();
+  }
+
+  // Try direct JSON parse (handles double-stringified JSON too)
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(text);
+    if (typeof parsed === 'string') {
+      parsed = JSON.parse(parsed);
+    }
+  } catch {
+    // Support base64-encoded service account JSON
+    if (!text.startsWith('{')) {
+      try {
+        const decoded = Buffer.from(text, 'base64').toString('utf8').trim();
+        parsed = JSON.parse(decoded);
+      } catch {
+        return null;
+      }
+    } else {
+      return null;
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object') return null;
+  const account = parsed as Record<string, unknown>;
+  const normalizedKey = normalizePrivateKey(account.private_key ?? account.privateKey);
+  if (!normalizedKey) return null;
+
+  return {
+    ...(account as admin.ServiceAccount),
+    private_key: normalizedKey,
+  };
+}
+
 export function initFirebase() {
   if (initialized) return;
-  const serviceAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-  if (!serviceAccount) {
+  const serviceAccountRaw = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!serviceAccountRaw) {
     console.warn('[FCM] FIREBASE_SERVICE_ACCOUNT_JSON not set — push notifications disabled');
     return;
   }
+
+  const serviceAccount = parseServiceAccount(serviceAccountRaw);
+  if (!serviceAccount?.private_key) {
+    console.warn('[FCM] Invalid FIREBASE_SERVICE_ACCOUNT_JSON format or private key — push notifications disabled');
+    return;
+  }
+
+  try {
+    // Pre-validate with OpenSSL 3 before calling firebase-admin
+    crypto.createPrivateKey(serviceAccount.private_key);
+  } catch {
+    console.warn('[FCM] Could not decode Firebase private key (check FIREBASE_SERVICE_ACCOUNT_JSON) — push notifications disabled');
+    return;
+  }
+
   try {
     admin.initializeApp({
-      credential: admin.credential.cert(JSON.parse(serviceAccount)),
+      credential: admin.credential.cert(serviceAccount),
     });
     initialized = true;
     console.log('[FCM] Firebase Admin initialized');
   } catch (e: any) {
-    console.error('[FCM] Init failed:', e.message);
+    console.warn('[FCM] Init skipped:', e?.message || e);
   }
 }
 

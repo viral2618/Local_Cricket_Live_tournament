@@ -7,6 +7,7 @@ import { Icon, Wordmark, type IconName } from './Icon';
 import { TeamAvatar } from './Photo';
 import TrialBanner from './TrialBanner';
 import { SnowCap } from './WinterFrost';
+import { SantaDockRider } from './SantaFestive';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 
@@ -346,6 +347,7 @@ export default function AppShell({
 
       {/* ── mobile: crisp solid bottom dock — 1-tap instant response ── */}
       <nav aria-label="Main" className="gc-dock">
+        <SantaDockRider />
         <SnowCap variant="dock" icicles={false} />
         <div className="gc-linkrow">
           {NAV.map((item) => {
