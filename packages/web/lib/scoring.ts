@@ -31,6 +31,16 @@ export interface MatchScore {
   seq: number;
   freeHit?: boolean;
   legalBalls?: number;
+  matchOver?: boolean;
+  isInningOver?: boolean;
+  resultText?: string;
+  result?: string;
+  winner?: string;
+  extras?: number;
+  wides?: number;
+  noBalls?: number;
+  byes?: number;
+  legByes?: number;
 }
 
 export const WICKET_CAP = 10;
@@ -151,7 +161,11 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
   const inningsAlreadyOver = score.wickets >= WICKET_CAP || score.overs >= score.totalOvers || chaseAlreadyWon;
   if (inningsAlreadyOver) {
     return {
-      updated: score,
+      updated: {
+        ...score,
+        matchOver: score.inning === 2,
+        isInningOver: true,
+      },
       wicketFell: false,
       dismissedName: '',
       dismissedSlot: null,
@@ -276,6 +290,8 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
   const matchOver = isInningOver && isInning2;
   const inningSwitched = isInningOver && score.inning === 1;
 
+  const freeHitNext = box ? isNoBall : false;
+
   if (inningSwitched) {
     const firstInningRuns = updated.runs;
     updated = {
@@ -284,6 +300,10 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
       battingTeam: score.bowlingTeam,
       bowlingTeam: score.battingTeam,
       runs: 0, wickets: 0, overs: 0,
+      legalBalls: 0,
+      freeHit: false,
+      matchOver: false,
+      isInningOver: false,
       lastBalls: [],
       target: firstInningRuns + 1,
       batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
@@ -292,9 +312,15 @@ export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts):
       partnership: 0, partnershipBalls: 0,
       crr: 0, rrr: 0, lastWicket: '',
     };
+  } else {
+    updated = {
+      ...updated,
+      legalBalls: newLegalBalls,
+      freeHit: freeHitNext,
+      matchOver,
+      isInningOver,
+    };
   }
-
-  const freeHitNext = box ? isNoBall : false;
 
   const dismissedSlot: 'batter1' | 'batter2' | null =
     isWicket ? (overComplete ? 'batter2' : 'batter1') : null;

@@ -232,6 +232,18 @@ export interface MatchScore {
   lastWicket: string;
   tossInfo: string;
   seq: number;
+  freeHit?: boolean;
+  legalBalls?: number;
+  matchOver?: boolean;
+  isInningOver?: boolean;
+  resultText?: string;
+  result?: string;
+  winner?: string;
+  extras?: number;
+  wides?: number;
+  noBalls?: number;
+  byes?: number;
+  legByes?: number;
 }
 
 const defaultScore = (): MatchScore => ({
@@ -247,6 +259,10 @@ const defaultScore = (): MatchScore => ({
   last5OversRuns: 0,
   lastWicket: '', tossInfo: '',
   seq: 0,
+  freeHit: false,
+  legalBalls: 0,
+  matchOver: false,
+  isInningOver: false,
 });
 
 const matchScores = new Map<string, MatchScore>();
@@ -682,7 +698,9 @@ io.on('connection', (socket) => {
       'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes',
       'batter2Name','batter2Runs','batter2Balls','batter2Fours','batter2Sixes',
       'bowlerName','bowlerOvers','bowlerRuns','bowlerWickets',
-      'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo'
+      'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo',
+      'freeHit','legalBalls','matchOver','isInningOver','resultText','result','winner',
+      'extras','wides','noBalls','byes','legByes'
     ];
     const incoming: Partial<MatchScore> = {};
     for (const k of allowed) {
@@ -725,6 +743,24 @@ io.on('connection', (socket) => {
     updated.last5OversRuns = Math.floor(num(updated.last5OversRuns, current.last5OversRuns, 0, 9999));
     updated.crr = num(updated.crr, current.crr, 0, 999);
     updated.rrr = num(updated.rrr, current.rrr, 0, 999);
+    const toBalls = (ov: number) => {
+      const whole = Math.floor(ov + 1e-9);
+      return whole * 6 + Math.round((ov - whole) * 10);
+    };
+    updated.legalBalls = updated.legalBalls !== undefined
+      ? Math.floor(num(updated.legalBalls, toBalls(updated.overs), 0, 600))
+      : toBalls(updated.overs);
+    updated.freeHit = Boolean(updated.freeHit);
+    updated.matchOver = Boolean(updated.matchOver);
+    updated.isInningOver = Boolean(updated.isInningOver);
+    if (updated.resultText !== undefined) updated.resultText = str(updated.resultText, '', 160);
+    if (updated.result !== undefined) updated.result = str(updated.result, '', 160);
+    if (updated.winner !== undefined) updated.winner = str(updated.winner, '', 60);
+    if (updated.extras !== undefined) updated.extras = Math.floor(num(updated.extras, 0, 0, 999));
+    if (updated.wides !== undefined) updated.wides = Math.floor(num(updated.wides, 0, 0, 999));
+    if (updated.noBalls !== undefined) updated.noBalls = Math.floor(num(updated.noBalls, 0, 0, 999));
+    if (updated.byes !== undefined) updated.byes = Math.floor(num(updated.byes, 0, 0, 999));
+    if (updated.legByes !== undefined) updated.legByes = Math.floor(num(updated.legByes, 0, 0, 999));
     if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-20).map((b: any) => String(b).slice(0, 8));
     else updated.lastBalls = current.lastBalls;
     // Increment seq if lastBalls changed â€” triggers overlay on clients
@@ -735,8 +771,8 @@ io.on('connection', (socket) => {
     if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
     // Auto calculate RRR
     if (updated.target && updated.overs < updated.totalOvers) {
-      const ballsLeft = (updated.totalOvers - updated.overs) * 6;
-      const runsNeeded = updated.target - updated.runs;
+      const ballsLeft = Math.max(0, toBalls(updated.totalOvers) - updated.legalBalls);
+      const runsNeeded = Math.max(0, updated.target - updated.runs);
       updated.rrr = ballsLeft > 0 ? parseFloat(((runsNeeded / ballsLeft) * 6).toFixed(2)) : 0;
     }
     matchScores.set(matchId, updated);
