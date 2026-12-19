@@ -1,14 +1,22 @@
 import { initializeApp, getApps } from 'firebase/app';
+import { getInstallations, deleteInstallations } from 'firebase/installations';
 import { getMessaging, getToken, deleteToken, onMessage, isSupported, Messaging } from 'firebase/messaging';
 
+function cleanEnv(raw?: string): string {
+  if (!raw) return '';
+  return raw.trim().replace(/^["']|["']$/g, '').replace(/[\r\n]/g, '').trim();
+}
+
 const firebaseConfig = {
-  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
-  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  apiKey: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_API_KEY),
+  authDomain: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN),
+  projectId: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID),
+  storageBucket: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET),
+  messagingSenderId: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID),
+  appId: cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_APP_ID),
 };
+
+const VAPID_KEY = cleanEnv(process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY);
 
 function getFirebaseApp() {
   if (getApps().length > 0) return getApps()[0];
@@ -21,7 +29,7 @@ let isBrowserSupported = false;
 
 export async function getFirebaseMessaging(): Promise<Messaging | null> {
   if (typeof window === 'undefined') return null;
-  if (!process.env.NEXT_PUBLIC_FIREBASE_API_KEY) return null;
+  if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) return null;
   if (!supportedChecked) {
     supportedChecked = true;
     try {
@@ -87,6 +95,22 @@ async function getUnifiedPushServiceWorker(): Promise<{
   }
 }
 
+async function resetPushAndInstallations(msg: Messaging, swReg: ServiceWorkerRegistration) {
+  await deleteToken(msg).catch(() => {});
+  try {
+    const inst = getInstallations(getFirebaseApp());
+    await deleteInstallations(inst).catch(() => {});
+  } catch {
+    // ignore if installations cannot be deleted
+  }
+  if (swReg.pushManager) {
+    const sub = await swReg.pushManager.getSubscription().catch(() => null);
+    if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
+  }
+}
+
 export interface PushRegisterResult {
   ok: boolean;
   reason?: string;
@@ -107,11 +131,25 @@ export async function registerDevicePush(
     };
   }
 
+  if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId || !firebaseConfig.messagingSenderId) {
+    return {
+      ok: false,
+      reason: 'Firebase web environment variables (NEXT_PUBLIC_FIREBASE_*) are missing in this deployment.',
+    };
+  }
+
+  if (!VAPID_KEY || VAPID_KEY.length < 65 || !VAPID_KEY.startsWith('B')) {
+    return {
+      ok: false,
+      reason: `NEXT_PUBLIC_FIREBASE_VAPID_KEY is missing or malformed in this deployment (len=${VAPID_KEY.length}). Copy the Web Push certificate Key Pair from Firebase Console → Project Settings → Cloud Messaging into Vercel Environment Variables and redeploy.`,
+    };
+  }
+
   const msg = await getFirebaseMessaging();
   if (!msg) {
     return {
       ok: false,
-      reason: 'Push notifications are not supported in this browser or Firebase web config is missing.',
+      reason: 'Push notifications are not supported in this browser.',
     };
   }
 
@@ -132,23 +170,36 @@ export async function registerDevicePush(
   }
 
   try {
-    // CRITICAL: Firebase Web SDK caches the old FCM token in IndexedDB even if the
-    // old Service Worker was unregistered or its PushSubscription was dropped!
-    // Force a fresh token whenever we migrated SWs, when /sw.js has no active
-    // pushManager subscription yet, or when the user explicitly taps Re-sync.
+    // Clear stale IndexedDB token / mismatched PushSubscription when migrating SWs or forcing re-sync
     const existingSub = swReg.pushManager ? await swReg.pushManager.getSubscription().catch(() => null) : null;
-    const mustRefresh = Boolean(options?.forceRefresh || migratedLegacy || !existingSub);
-    if (mustRefresh) {
-      await deleteToken(msg).catch(() => {});
-      if (existingSub && options?.forceRefresh) {
-        await existingSub.unsubscribe().catch(() => {});
-      }
+    if (options?.forceRefresh || migratedLegacy || !existingSub) {
+      await resetPushAndInstallations(msg, swReg);
     }
 
-    const token = await getToken(msg, {
-      vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
-      serviceWorkerRegistration: swReg,
-    });
+    let token: string | null = null;
+    try {
+      token = await getToken(msg, {
+        vapidKey: VAPID_KEY,
+        serviceWorkerRegistration: swReg,
+      });
+    } catch (firstErr: any) {
+      // Self-heal ONCE on `messaging/token-subscribe-failed` (401 auth credential error
+      // caused by stale/corrupted Firebase Installations auth token or old VAPID PushSubscription)
+      const code = firstErr?.code || '';
+      const message = String(firstErr?.message || '');
+      if (
+        code === 'messaging/token-subscribe-failed' ||
+        /missing required authentication credential|token-subscribe-failed/i.test(message)
+      ) {
+        await resetPushAndInstallations(msg, swReg);
+        token = await getToken(msg, {
+          vapidKey: VAPID_KEY,
+          serviceWorkerRegistration: swReg,
+        });
+      } else {
+        throw firstErr;
+      }
+    }
 
     if (!token) {
       return { ok: false, reason: 'Could not obtain a push token. Verify NEXT_PUBLIC_FIREBASE_VAPID_KEY is configured.' };
@@ -163,7 +214,7 @@ export async function registerDevicePush(
       };
     }
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const apiUrl = cleanEnv(process.env.NEXT_PUBLIC_API_URL);
     const res = await fetch(`${apiUrl}/api/notifications/subscribe`, {
       method: 'POST',
       headers: {
@@ -194,6 +245,12 @@ export async function registerDevicePush(
     }
     if (e?.code === 'messaging/permission-blocked') {
       return { ok: false, reason: 'Notification permission is blocked in browser settings.' };
+    }
+    if (e?.code === 'messaging/token-subscribe-failed') {
+      return {
+        ok: false,
+        reason: `FCM rejected subscription for project "${firebaseConfig.projectId}" (VAPID ${VAPID_KEY.slice(0, 8)}… len ${VAPID_KEY.length}). Check that NEXT_PUBLIC_FIREBASE_VAPID_KEY in Vercel matches Firebase Console → Cloud Messaging → Web Push certificates for "${firebaseConfig.projectId}" (and redeploy), or clear site data for this PWA.`,
+      };
     }
     return { ok: false, reason: e?.message || 'Failed to register device for push alerts.' };
   }
@@ -268,11 +325,11 @@ export async function onForegroundMessage(callback: (payload: any) => void) {
 export async function deleteNotificationToken(authToken: string): Promise<void> {
   try {
     const msg = await getFirebaseMessaging();
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+    const apiUrl = cleanEnv(process.env.NEXT_PUBLIC_API_URL);
     if (msg) {
       const { reg: swReg } = await getUnifiedPushServiceWorker();
       const token = await getToken(msg, {
-        vapidKey: process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY,
+        vapidKey: VAPID_KEY,
         serviceWorkerRegistration: swReg,
       }).catch(() => null);
       if (token) {
