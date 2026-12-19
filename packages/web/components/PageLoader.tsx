@@ -49,13 +49,6 @@ export default function PageLoader() {
       aria-label="Loading Gullycast"
     >
       <div className="gc-load">
-        <img
-          src="/gullycast-icon.webp"
-          alt="Gullycast"
-          width={64}
-          height={64}
-          className="w-16 h-16 rounded-[16px] object-cover ring-1 ring-white/20 shadow-[0_12px_32px_-8px_rgba(0,0,0,0.65)] mb-2"
-        />
         <div className="gc-load__pitch" aria-hidden="true">
           <span className="gc-load__ball" />
           <span className="gc-load__stumps">

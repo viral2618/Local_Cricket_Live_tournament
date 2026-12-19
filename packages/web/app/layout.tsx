@@ -70,7 +70,7 @@ const jsonLd = {
 };
 
 export const viewport: Viewport = {
-  themeColor: '#061326',
+  themeColor: '#142038',
   width: 'device-width',
   initialScale: 1,
 };

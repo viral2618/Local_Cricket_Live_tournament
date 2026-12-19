@@ -133,38 +133,23 @@ export function Icon({ name, size = 20, label, className = '', strokeWidth, ...r
   );
 }
 
-/* Wordmark — photorealistic 3D Gullycast emblem paired with a crisp
-   broadcast display wordmark. Automatically adapts between dark (chalk) and
-   daylight (indigo dusk) themes via html[data-theme], with zero flicker. */
-const WORDMARK_PX = { sm: 22, md: 30, lg: 42 } as const;
-
-export function BrandEmblem({
-  size = 28,
-  priority = false,
-  className = '',
-}: {
-  size?: number;
-  priority?: boolean;
-  className?: string;
-}) {
-  return (
-    <span
-      className={`gc-brand__emblem ${className}`}
-      style={{ width: size, height: size, borderRadius: Math.max(5, Math.round(size * 0.24)) }}
-    >
-      <Image
-        src="/gullycast-icon.webp"
-        alt=""
-        width={size}
-        height={size}
-        priority={priority}
-        draggable={false}
-        unoptimized
-        className="w-full h-full object-cover block"
-      />
-    </span>
-  );
-}
+/* Wordmark — the official brand SVGs from /public/logos. Each comes in two
+   colour-ways: the light file (dusk ink) sits on paper, the dark file (chalk)
+   sits on dusk. variant 'auto' flips on the html data-theme attribute that is
+   set before first paint; --dark/--light pin one file regardless of theme.
+   admin selects the organiser lockup that carries the tape "Admin" pill. */
+const WORDMARK_RATIOS = { user: 3622 / 920, admin: 4291 / 920 } as const;
+const WORDMARK_SRC = {
+  user: {
+    dark: '/logos/gullycast-wordmark-user-dark.svg',
+    light: '/logos/gullycast-wordmark-user-light.svg',
+  },
+  admin: {
+    dark: '/logos/gullycast-wordmark-admin-dark.svg',
+    light: '/logos/gullycast-wordmark-admin-light.svg',
+  },
+} as const;
+const WORDMARK_PX = { sm: 20, md: 28, lg: 42 } as const;
 
 export function Wordmark({
   size = 'md',
@@ -181,33 +166,33 @@ export function Wordmark({
   priority?: boolean;
   className?: string;
 }) {
+  const kind = admin ? 'admin' : 'user';
   const h = height ?? WORDMARK_PX[size];
-  const emblemSize = Math.max(18, Math.round(h * 1.08));
-  const fontSize = Math.max(14, Math.round(h * 0.86));
-  const label = admin ? 'Gullycast Admin' : 'Gullycast';
-
+  const w = Math.round(h * WORDMARK_RATIOS[kind]);
+  const alt = admin ? 'Gullycast Admin' : 'Gullycast';
   return (
     <span
-      role="img"
-      aria-label={label}
-      className={`gc-brand${variant !== 'auto' ? ` gc-brand--${variant}` : ''} ${className}`}
-      style={{ gap: Math.max(6, Math.round(h * 0.28)) }}
+      className={`gc-logo${variant !== 'auto' ? ` gc-logo--${variant}` : ''} ${className}`}
+      style={{ width: w, height: h }}
     >
-      <BrandEmblem size={emblemSize} priority={priority} />
-      <span
-        className="gc-brand__word"
-        style={{ fontSize, lineHeight: 1 }}
-      >
-        gully<span className="gc-brand__accent">cast</span>
-      </span>
-      {admin && (
-        <span
-          className="gc-brand__admin"
-          style={{ fontSize: Math.max(8, Math.round(h * 0.34)) }}
-        >
-          ADMIN
-        </span>
-      )}
+      <Image
+        className="gc-logo__dark"
+        src={WORDMARK_SRC[kind].dark}
+        alt={alt}
+        width={w}
+        height={h}
+        priority={priority}
+        draggable={false}
+      />
+      <Image
+        className="gc-logo__light"
+        src={WORDMARK_SRC[kind].light}
+        alt={alt}
+        width={w}
+        height={h}
+        priority={priority}
+        draggable={false}
+      />
     </span>
   );
 }
