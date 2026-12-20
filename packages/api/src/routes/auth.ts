@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
-import { sendEmail } from '../services/email';
+import { sendEmail, isEmailConfigured } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
 import { parseCookieHeader } from '../services/youtubeOAuth';
 
@@ -78,6 +78,57 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
+const forgotPasswordSchema = z.object({
+  email: z.string().email(),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().min(20),
+  password: z.string().min(8).regex(/[A-Z]/, 'Need uppercase').regex(/[0-9]/, 'Need number'),
+});
+
+function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+function resetSecretFor(passwordHash: string): string {
+  return `${process.env.JWT_SECRET!}:reset:${passwordHash || ''}`;
+}
+
+function signResetToken(userId: string, email: string, passwordHash: string): string {
+  return jwt.sign(
+    { sub: userId, email, purpose: 'password_reset' },
+    resetSecretFor(passwordHash),
+    {
+      expiresIn: '30m',
+      algorithm: 'HS256',
+      issuer: 'cricket-live-reset',
+      audience: 'cricket-live-client',
+    }
+  );
+}
+
+function resetEmailHtml(resetUrl: string): string {
+  return `<!doctype html>
+<html>
+<body style="margin:0;padding:0;background:#1a2140;font-family:Arial,Helvetica,sans-serif;color:#1a2140;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#efece2;padding:32px 16px;">
+    <tr><td align="center">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid rgba(26,33,64,0.12);border-radius:16px;padding:32px;">
+        <tr><td style="font-size:20px;font-weight:700;letter-spacing:-0.02em;padding-bottom:20px;">Gullycast</td></tr>
+        <tr><td style="font-size:16px;line-height:1.6;padding-bottom:16px;">We received a request to reset your Gullycast password. Tap the button below to choose a new password.</td></tr>
+        <tr><td style="padding-bottom:24px;">
+          <a href="${resetUrl}" style="display:inline-block;background:#1a2140;color:#f2f6ff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:10px;">Reset password</a>
+        </td></tr>
+        <tr><td style="font-size:13px;line-height:1.6;color:#6b7390;padding-bottom:8px;">This link expires in 30 minutes and can only be used once. If you didn&rsquo;t request this, you can safely ignore this email.</td></tr>
+        <tr><td style="font-size:12px;line-height:1.6;color:#a9acc4;word-break:break-all;">${resetUrl}</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
 function signToken(payload: object) {
   return jwt.sign(payload, process.env.JWT_SECRET!, {
     expiresIn: '10d',
@@ -131,7 +182,8 @@ router.post('/register', async (req, res) => {
   const parsed = authSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-  const { email, password, role, inviteCode } = parsed.data;
+  const { password, role, inviteCode } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
   if (role === 'admin') {
     const expected = (process.env.ADMIN_INVITE_CODE || '').trim();
     if (!expected) {
@@ -184,7 +236,8 @@ router.post('/login', async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
 
-  const { email, password } = parsed.data;
+  const { password } = parsed.data;
+  const email = normalizeEmail(parsed.data.email);
 
   if (!checkRateLimit(email)) {
     return res.status(429).json({ error: 'Too many login attempts. Try again in 15 minutes.' });
@@ -243,9 +296,10 @@ router.get('/verify-email', async (req, res) => {
 
 // POST /api/auth/resend-verification
 router.post('/resend-verification', async (req, res) => {
-  const { email } = req.body;
-  if (!email) return res.status(400).json({ error: 'Email required' });
-  if (!checkRateLimit(`resend:${String(email).toLowerCase()}`, 5, 15 * 60 * 1000)) {
+  const rawEmail = typeof req.body?.email === 'string' ? normalizeEmail(req.body.email) : '';
+  if (!rawEmail) return res.status(400).json({ error: 'Email required' });
+  const email = rawEmail;
+  if (!checkRateLimit(`resend:${email}`, 5, 15 * 60 * 1000)) {
     return res.status(200).json({ message: 'If that email exists and is unverified, a new link has been sent.' });
   }
 
@@ -291,7 +345,7 @@ router.post('/oauth/google', async (req, res) => {
   const { data: { user: sbUser }, error } = await anonClient.auth.getUser(access_token);
   if (error || !sbUser) return res.status(401).json({ error: 'Invalid OAuth token' });
 
-  const email = sbUser.email?.trim();
+  const email = sbUser.email ? normalizeEmail(sbUser.email) : '';
   if (!email) return res.status(400).json({ error: 'Google account did not return an email' });
 
   // Look up existing user first so signing in with Google never wipes an existing
@@ -327,12 +381,121 @@ router.post('/oauth/google', async (req, res) => {
   res.json({ token, user, handoffCode });
 });
 
+// POST /api/auth/forgot-password — send single-use stateless reset link (no DB migration required)
+router.post('/forgot-password', async (req, res) => {
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      error: `Database not configured: ${supabaseConfigIssue}. Update SUPABASE_URL and SUPABASE_SERVICE_KEY in environment variables.`,
+    });
+  }
+  if (!isEmailConfigured()) {
+    return res.status(503).json({
+      error: 'Password reset emails are not configured on the server yet. Please sign in with Google or contact the organiser.',
+    });
+  }
+  const parsed = forgotPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+
+  const email = normalizeEmail(parsed.data.email);
+  const ip = req.ip || 'unknown';
+  const neutralMsg = 'If an account exists for that email, we sent a password reset link.';
+
+  if (!checkRateLimit(`forgot-ip:${ip}`, 15, 15 * 60 * 1000) || !checkRateLimit(`forgot:${email}`, 5, 15 * 60 * 1000)) {
+    return res.json({ message: neutralMsg });
+  }
+
+  const { data: user } = await supabase
+    .from('users')
+    .select('id, email, password_hash')
+    .eq('email', email)
+    .maybeSingle();
+
+  if (!user) {
+    return res.json({ message: neutralMsg });
+  }
+
+  const resetToken = signResetToken(user.id, user.email, user.password_hash || '');
+  const resetUrl = `${webBaseUrl(req)}/reset-password?token=${encodeURIComponent(resetToken)}`;
+  const emailResult = await sendEmail({
+    to: user.email,
+    subject: 'Reset your Gullycast password',
+    html: resetEmailHtml(resetUrl),
+    text: `Reset your Gullycast password using this link (valid for 30 minutes, single use): ${resetUrl}\n\nIf you did not request this, you can safely ignore this email.`,
+  });
+
+  if (!emailResult.ok) {
+    console.warn(`[Email] password reset email failed for ${user.email.replace(/[\r\n]/g, '')}:`, emailResult.error);
+  }
+
+  return res.json({ message: neutralMsg });
+});
+
+// POST /api/auth/reset-password — verify single-use reset JWT & update password hash
+router.post('/reset-password', async (req, res) => {
+  if (!isSupabaseConfigured) {
+    return res.status(503).json({
+      error: `Database not configured: ${supabaseConfigIssue}. Update SUPABASE_URL and SUPABASE_SERVICE_KEY in environment variables.`,
+    });
+  }
+  const ip = req.ip || 'unknown';
+  if (!checkRateLimit(`reset-ip:${ip}`, 10, 15 * 60 * 1000)) {
+    return res.status(429).json({ error: 'Too many attempts. Please wait a few minutes and try again.' });
+  }
+
+  const parsed = resetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Password must be at least 8 characters and include 1 uppercase letter and 1 number.' });
+  }
+
+  const { token, password } = parsed.data;
+  const decoded = jwt.decode(token) as { sub?: string; purpose?: string } | null;
+  if (!decoded || typeof decoded.sub !== 'string' || decoded.purpose !== 'password_reset') {
+    return res.status(400).json({ error: 'Invalid or expired reset link. Please request a new one.' });
+  }
+
+  const { data: user, error: userErr } = await supabase
+    .from('users')
+    .select('id, email, password_hash')
+    .eq('id', decoded.sub)
+    .maybeSingle();
+
+  if (userErr || !user) {
+    return res.status(400).json({ error: 'Invalid or expired reset link. Please request a new one.' });
+  }
+
+  try {
+    jwt.verify(token, resetSecretFor(user.password_hash || ''), {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live-reset',
+      audience: 'cricket-live-client',
+    });
+  } catch {
+    return res.status(400).json({ error: 'Invalid or expired reset link. Please request a new one.' });
+  }
+
+  const newHash = await bcrypt.hash(password, 12);
+  const { error: updateErr } = await supabase
+    .from('users')
+    .update({ password_hash: newHash, email_verified: true })
+    .eq('id', user.id);
+
+  if (updateErr) {
+    return res.status(500).json({ error: 'Failed to update password. Please try again.' });
+  }
+
+  loginAttempts.delete(normalizeEmail(user.email));
+  return res.json({ message: 'Password updated! You can now sign in with your new password.' });
+});
+
 // GET /api/auth/oauth/session — consume single-use HttpOnly handoff cookie after popup OAuth
 router.get('/oauth/session', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const cookies = parseCookieHeader(req.headers.cookie);
   const code = cookies[OAUTH_HANDOFF_COOKIE];
-  const isHttps = (process.env.APP_URL || '').startsWith('https://') || req.secure;
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  const isHttps = (process.env.APP_URL || '').startsWith('https://') || req.secure || forwardedProto === 'https';
   res.clearCookie(OAUTH_HANDOFF_COOKIE, {
     httpOnly: true,
     secure: isHttps,

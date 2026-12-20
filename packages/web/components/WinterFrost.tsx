@@ -399,38 +399,73 @@ export const SnowCap = memo(function SnowCap({
         aria-hidden="true"
         className={`gc-snow-cap gc-snow-cap--wide pointer-events-none select-none ${className}`}
       >
-        <svg viewBox="0 0 520 28" preserveAspectRatio="none" className="gc-snow-cap__svg">
+        <svg viewBox="0 0 520 34" preserveAspectRatio="none" className="gc-snow-cap__svg">
           <IceDefs snowGrad={snowGrad} subGrad={subGrad} bellyGrad={bellyGrad} iceGrad={iceGrad} />
+          {/* Wet contact shadow grounding ice shelf onto frosted glass edge */}
           <path
-            d="M4,11.5 C46,6 92,13.5 142,9.2 C198,5 256,14.5 316,9.2 C376,5 436,12.5 486,8.2 C502,7 510,9 516,11.5 L516,14.5 C484,11.5 436,15 376,11.5 C316,16 256,8 198,12.5 C142,16 92,9 46,14.5 L4,14.5 Z"
+            d="M2,11 C42,6 88,13.5 140,9.5 C196,5.2 254,14.8 314,9.6 C374,4.8 434,13 488,8.5 C504,7.2 512,9 518,11.8 L518,16.5 C484,12.5 436,16.5 376,12.4 C316,17.2 256,8.8 198,13.8 C142,17.2 92,9.8 46,15.2 L2,15.5 Z"
             fill={`url(#${bellyGrad})`}
           />
+          {/* Translucent wet meltwater skirt dripping slightly down onto the glass */}
           <path
-            d="M0,10 C22,2 56,0.8 88,5.5 C122,10.2 158,1.8 204,3.4 C248,5 282,10.8 328,5 C372,-0.6 418,2.4 456,6 C482,8.4 502,3 520,10 L520,11.8 C478,8.8 430,13.2 380,9.4 C328,5.5 274,13.2 222,9.2 C168,5.2 114,12.6 62,9 C36,7.2 16,9.6 0,11.6 Z"
+            d="M0,10.2 C24,3.2 58,2 92,6.2 C126,10.4 162,2.6 206,4 C250,5.4 284,11.6 330,5.8 C374,0.6 420,3.4 458,7 C484,9.4 502,4.4 520,10.4 L520,14.4 C478,10.6 430,15.6 380,11.4 C328,7.2 274,15.6 222,11.2 C168,7.2 114,14.8 62,10.8 C36,9 16,11.4 0,13.6 Z"
+            fill={`url(#${subGrad})`}
+          />
+          {/* Thick sculpted frosted glacier crust */}
+          <path
+            d="M0,10 C22,1.8 56,0.6 88,5.5 C122,10.2 158,1.6 204,3.2 C248,4.8 282,10.8 328,4.8 C372,-0.8 418,2.2 456,5.8 C482,8.4 502,2.8 520,10 L520,12 C478,9 430,13.5 380,9.6 C328,5.6 274,13.5 222,9.4 C168,5.2 114,12.8 62,9 C36,7.2 16,9.8 0,11.8 Z"
             fill={`url(#${snowGrad})`}
           />
+          {/* Dual glossy wet refraction streaks */}
           <path
-            d="M18,7.2 C44,2.2 70,2 92,5.6 M152,4.8 C180,2.4 208,2.8 232,5.8 M336,4.4 C370,1.2 406,2.2 434,5.4"
+            d="M16,7.2 C44,2 70,1.8 92,5.6 M150,4.6 C180,2.1 208,2.5 232,5.8 M334,4.2 C368,1 406,2 434,5.4 M466,6.8 C486,4.2 500,5 510,7.4"
             fill="none"
             stroke="#ffffff"
-            strokeWidth="1.35"
+            strokeWidth="1.55"
             strokeLinecap="round"
-            opacity="0.94"
+            opacity="0.96"
           />
+          <path
+            d="M28,9.4 C62,6.4 96,10.2 136,7.2 M214,8.6 C262,5.8 304,10.8 352,6.8 M404,8.2 C442,5.6 472,9.2 504,7.8"
+            fill="none"
+            stroke="rgba(224, 246, 255, 0.72)"
+            strokeWidth="0.9"
+            strokeLinecap="round"
+          />
+          {/* Micro trapped air bubbles inside ice crust */}
+          <g fill="#ffffff" opacity="0.82">
+            <circle cx="42" cy="5.4" r="0.9" />
+            <circle cx="116" cy="7.2" r="0.7" />
+            <circle cx="198" cy="5.8" r="1.05" />
+            <circle cx="294" cy="7.4" r="0.75" />
+            <circle cx="386" cy="4.8" r="1" />
+            <circle cx="468" cy="6.6" r="0.8" />
+          </g>
           {icicles && (
             <g>
-              <MeltIcicle x={86} top={10.4} w={4.2} len={13} fillId={iceGrad} />
-              <MeltIcicle x={354} top={10.2} w={4.6} len={15} fillId={iceGrad} />
-              <MeltIcicle x={362} top={10.6} w={2.5} len={7.5} fillId={iceGrad} />
-              <MeltIcicle x={468} top={10.2} w={3.8} len={10.5} fillId={iceGrad} />
+              <MeltIcicle x={54} top={10.2} w={4.4} len={13.5} fillId={iceGrad} />
+              <MeltIcicle x={62} top={10.8} w={2.5} len={7.8} fillId={iceGrad} bead={false} />
+              <MeltIcicle x={148} top={10.4} w={3.6} len={11.5} fillId={iceGrad} />
+              <MeltIcicle x={252} top={10.8} w={4.2} len={14} fillId={iceGrad} />
+              <MeltIcicle x={354} top={10.2} w={5.2} len={18.5} fillId={iceGrad} />
+              <MeltIcicle x={364} top={10.8} w={2.9} len={9.5} fillId={iceGrad} />
+              <MeltIcicle x={464} top={10.4} w={4.2} len={12.8} fillId={iceGrad} />
             </g>
           )}
         </svg>
+        <MeltDroplets
+          size="sm"
+          points={[
+            { left: '10.4%', top: '19px', variant: 1 },
+            { left: '68.1%', top: '24px', variant: 3 },
+          ]}
+        />
         {sparkles && (
           <FrostSparkles
             points={[
-              { left: '16%', top: '0px', size: 8, delay: '1.2s' },
-              { left: '72%', top: '-1px', size: 9, delay: '4.4s' },
+              { left: '14%', top: '-1px', size: 9, delay: '1.1s' },
+              { left: '48%', top: '0px', size: 8, delay: '3.4s' },
+              { left: '72%', top: '-2px', size: 10, delay: '4.8s' },
             ]}
           />
         )}
@@ -490,39 +525,58 @@ export const SnowCap = memo(function SnowCap({
     );
   }
 
-  // Default: 'card' — realistic sculpted drift with glass icicles
+  // Default: 'card' — realistic sculpted melting-ice drift with wet melt skirt & glass icicles
   return (
     <span
       aria-hidden="true"
       className={`gc-snow-cap gc-snow-cap--card pointer-events-none select-none ${className}`}
     >
-      <svg viewBox="0 0 320 22" preserveAspectRatio="none" className="gc-snow-cap__svg">
+      <svg viewBox="0 0 320 26" preserveAspectRatio="none" className="gc-snow-cap__svg">
         <IceDefs snowGrad={snowGrad} subGrad={subGrad} bellyGrad={bellyGrad} iceGrad={iceGrad} />
+        {/* Soft ambient shadow on top glass bezel */}
         <path
-          d="M2,9 C28,5 58,11.5 92,7.8 C128,4 166,11.5 206,7.8 C244,4 280,10.5 318,8.8 L318,12 C280,13 244,7.5 206,11 C166,14.5 128,7.5 92,11 C58,14.5 28,8.5 2,12 Z"
+          d="M2,9.2 C28,5 58,11.8 92,8 C128,4 166,11.8 206,8 C244,4 280,10.8 318,9 L318,13.5 C280,14.5 244,8.6 206,12.2 C166,15.8 128,8.6 92,12.2 C58,15.8 28,9.6 2,13.2 Z"
           fill={`url(#${bellyGrad})`}
         />
+        {/* Translucent wet meltwater lip */}
         <path
-          d="M0,8.5 C18,1.8 46,0.8 74,4.8 C100,8.6 132,1.6 168,2.8 C202,4 228,8.8 262,4.4 C286,1.4 306,2.8 320,8 L320,9.8 C284,7.4 244,11.4 204,8 C164,4.6 122,11 82,7.6 C50,5 24,8.8 0,10 Z"
+          d="M0,8.8 C20,2.8 48,1.8 76,5.8 C102,9.6 134,2.8 170,4 C204,5.2 230,9.8 264,5.6 C288,2.6 306,4 320,8.8 L320,11.8 C284,8.8 244,13.2 204,9.6 C164,6.2 122,12.8 82,9.2 C50,6.6 24,10.4 0,11.8 Z"
+          fill={`url(#${subGrad})`}
+        />
+        {/* Frosted sculpted ice crest */}
+        <path
+          d="M0,8.4 C18,1.6 46,0.6 74,4.8 C100,8.6 132,1.5 168,2.7 C202,3.9 228,8.8 262,4.3 C286,1.3 306,2.7 320,8 L320,9.9 C284,7.4 244,11.4 204,8 C164,4.6 122,11 82,7.6 C50,5 24,8.8 0,10 Z"
           fill={`url(#${snowGrad})`}
         />
+        {/* Glossy liquid specular highlight */}
         <path
-          d="M16,5.8 C36,1.8 56,1.8 72,4.6 M124,4 C146,2 168,2.4 186,4.6 M258,4.4 C276,2 294,2.2 308,5"
+          d="M16,5.6 C36,1.6 56,1.6 72,4.6 M124,3.8 C146,1.8 168,2.2 186,4.6 M258,4.2 C276,1.8 294,2 308,5"
           fill="none"
           stroke="#ffffff"
-          strokeWidth="1.2"
+          strokeWidth="1.35"
           strokeLinecap="round"
-          opacity="0.95"
+          opacity="0.96"
         />
-        <circle cx="52" cy="4.4" r="0.65" fill="#ffffff" opacity="0.8" />
-        <circle cx="272" cy="4.6" r="0.7" fill="#ffffff" opacity="0.8" />
+        <g fill="#ffffff" opacity="0.84">
+          <circle cx="52" cy="4.4" r="0.75" />
+          <circle cx="154" cy="4.2" r="0.8" />
+          <circle cx="272" cy="4.6" r="0.85" />
+        </g>
         {icicles && (
           <g>
-            <MeltIcicle x={268} top={9} w={3.8} len={10.5} fillId={iceGrad} />
-            <MeltIcicle x={63} top={8.4} w={3} len={7} fillId={iceGrad} />
+            <MeltIcicle x={58} top={8.6} w={3.4} len={9.2} fillId={iceGrad} />
+            <MeltIcicle x={162} top={8.8} w={2.8} len={7.6} fillId={iceGrad} bead={false} />
+            <MeltIcicle x={264} top={9} w={4.2} len={13} fillId={iceGrad} />
+            <MeltIcicle x={272} top={9.4} w={2.4} len={6.8} fillId={iceGrad} bead={false} />
           </g>
         )}
       </svg>
+      {drips && icicles && (
+        <MeltDroplets
+          size="sm"
+          points={[{ left: '82.5%', top: '18px', variant: 2 }]}
+        />
+      )}
     </span>
   );
 });

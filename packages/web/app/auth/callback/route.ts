@@ -2,7 +2,13 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { NextRequest, NextResponse } from 'next/server';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:3000';
+function resolveApiUrl(): string {
+  const raw = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || '').trim();
+  if (!raw || /your-api\.up\.railway\.app|yourdomain\.com/i.test(raw)) {
+    return 'http://127.0.0.1:3000';
+  }
+  return raw.replace(/\/+$/, '');
+}
 const OAUTH_HANDOFF_COOKIE = 'gc_oauth_handoff';
 
 function renderPopupHtml(
@@ -24,7 +30,7 @@ function renderPopupHtml(
       (function () {
         var msg = ${safeJson};
         try {
-          if (window.opener) {
+          if (window.opener && !window.opener.closed) {
             window.opener.postMessage(msg, window.location.origin);
             window.close();
             return;
@@ -54,8 +60,9 @@ function errorResponse(webUrl: string, message: string, status = 400): NextRespo
 
 export async function GET(request: NextRequest) {
   const origin = new URL(request.url).origin;
+  const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0].trim();
   const webUrl = (process.env.APP_URL || process.env.NEXT_PUBLIC_WEB_URL || origin).replace(/\/+$/, '');
-  const isHttps = webUrl.startsWith('https://');
+  const isHttps = webUrl.startsWith('https://') || forwardedProto === 'https';
   const { searchParams } = new URL(request.url);
 
   // Supabase server-side error
@@ -104,7 +111,7 @@ export async function GET(request: NextRequest) {
 
   // Exchange Supabase token for our app JWT + single-use handoff code
   try {
-    const apiRes = await fetch(`${API_URL}/api/auth/oauth/google`, {
+    const apiRes = await fetch(`${resolveApiUrl()}/api/auth/oauth/google`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ access_token: data.session.access_token }),

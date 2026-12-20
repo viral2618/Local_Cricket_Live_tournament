@@ -36,23 +36,23 @@ interface Notice {
 
 interface ResRow { team: string; runs: number; wkts: number }
 
-const EV: Record<EventType, { ev: string; icon: IconName; tint: string; ink: string; cta: string }> = {
-  six:               { ev: 's', icon: 'bolt',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Watch live' },
-  four:              { ev: 'f', icon: 'bolt',    tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Watch live' },
-  wicket:            { ev: 'w', icon: 'stumps',  tint: 'var(--gc-live-tint)',   ink: 'var(--gc-live-ink)',   cta: 'Watch live' },
-  match_started:     { ev: 'l', icon: 'play',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Open match' },
-  match_ended:       { ev: 'r', icon: 'trophy',  tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'View result' },
-  upcoming_reminder: { ev: 'c', icon: 'clock',   tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open match' },
-  special_moment:    { ev: 'm', icon: 'sparkle', tint: 'var(--gc-plum-tint)',   ink: 'var(--gc-plum-ink)',   cta: 'Watch moment' },
-  custom:            { ev: 'a', icon: 'bell',    tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open arena' },
+const EV: Record<EventType, { ev: string; label: string; icon: IconName; tint: string; ink: string; cta: string }> = {
+  six:               { ev: 's', label: 'Maximum Six',    icon: 'bolt',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Watch live' },
+  four:              { ev: 'f', label: 'Boundary Four',  icon: 'bolt',    tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Watch live' },
+  wicket:            { ev: 'w', label: 'Wicket Fallen',  icon: 'stumps',  tint: 'var(--gc-live-tint)',   ink: 'var(--gc-live-ink)',   cta: 'Watch live' },
+  match_started:     { ev: 'l', label: 'Match Live',     icon: 'play',    tint: 'var(--gc-green-tint)',  ink: 'var(--gc-green-ink)',  cta: 'Open match' },
+  match_ended:       { ev: 'r', label: 'Final Result',   icon: 'trophy',  tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'View result' },
+  upcoming_reminder: { ev: 'c', label: 'Match Reminder', icon: 'clock',   tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open match' },
+  special_moment:    { ev: 'm', label: 'Special Moment', icon: 'sparkle', tint: 'var(--gc-plum-tint)',   ink: 'var(--gc-plum-ink)',   cta: 'Watch moment' },
+  custom:            { ev: 'a', label: 'Broadcast Alert', icon: 'bell',   tint: 'var(--gc-ochre-tint)',  ink: 'var(--gc-ochre-ink)',  cta: 'Open arena' },
 };
 
 /* wicket and six settle back into the chip and stay, like a live activity */
 const STAYS: ReadonlySet<EventType> = new Set(['wicket', 'six']);
 
-/* compact first, open 450ms later, settle at 4800 (the mockup's timing) */
+/* compact first, open 450ms later, settle at 5200 so users can read detailed info */
 const EXPAND_MS = 450;
-const SETTLE_MS = 4800;
+const SETTLE_MS = 5400;
 /* safeguard so a settled chip never outlives the match moment */
 const STAY_MS = 26000;
 /* keep at most this many waiting behind the one that is showing */
@@ -63,6 +63,11 @@ const QUEUE_MAX = 3;
 function scoreIn(text: string): string | null {
   const m = /\b\d{1,3}\/\d{1,2}\b/.exec(text || '');
   return m ? m[0] : null;
+}
+
+function oversIn(text: string): string | null {
+  const m = /\b(\d{1,2}(?:\.\d)?)\s*(?:ov(?:er)?s?)\b/i.exec(text || '');
+  return m ? `${m[1]} ov` : null;
 }
 
 function livePiece(n: Notice): string {
@@ -120,13 +125,38 @@ function settleMs(n: Notice): number {
   if (n.type === 'upcoming_reminder' && n.startsAt) {
     return Math.max(SETTLE_MS, n.startsAt - Date.now() + 1600);
   }
-  if (n.type === 'match_ended') return 5800;
+  if (n.type === 'match_ended') return 6400;
   return SETTLE_MS;
 }
 
 /* ---------- the six designed bodies ---------- */
 
+function NoticeHeader({ n, onDismiss }: { n: Notice; onDismiss: () => void }) {
+  const st = EV[n.type] ?? EV.match_started;
+  return (
+    <span className="gc-island__head">
+      <span className="gc-island__meta">
+        <span className="gc-island__kicker" style={{ color: st.ink }}>
+          <Icon name={st.icon} size={12} strokeWidth={2.2} />
+          <span>{st.label}</span>
+        </span>
+        <span className="gc-island__time">{n.preview ? 'Preview' : 'Just now'}</span>
+      </span>
+      <button
+        type="button"
+        aria-label="Close notification"
+        className="gc-island__x"
+        onClick={(e) => { e.stopPropagation(); onDismiss(); }}
+      >
+        <Icon name="x" size={13} strokeWidth={2.4} />
+      </button>
+    </span>
+  );
+}
+
 function StumpsBody({ n }: { n: Notice }) {
+  const sc = scoreIn(n.body);
+  const ov = oversIn(n.body);
   return (
     <span className="gc-island__wk">
       <svg className="gc-island__stumps" viewBox="0 0 84 74" aria-hidden="true">
@@ -137,15 +167,22 @@ function StumpsBody({ n }: { n: Notice }) {
         <rect className="b2" x="42" y="4" width="22" height="6" rx="3" />
       </svg>
       <span className="gc-island__wk-col">
-        <b className="gc-island__wk-t">Wicket!</b>
+        <b className="gc-island__wk-t">{n.title || 'Wicket!'}</b>
         <span className="gc-island__wk-b">{n.body || 'Timber. The stumps are everywhere.'}</span>
-        {scoreIn(n.body) && <b className="gc-island__wk-s">{scoreIn(n.body)}</b>}
+        {(sc || ov) && (
+          <span className="gc-island__scoreline">
+            {sc && <b className="gc-island__wk-s">{sc}</b>}
+            {ov && <span className="gc-island__ov">{ov}</span>}
+          </span>
+        )}
       </span>
     </span>
   );
 }
 
 function ArcBody({ n, kind }: { n: Notice; kind: 'six' | 'four' }) {
+  const sc = scoreIn(n.body);
+  const ov = oversIn(n.body);
   return (
     <>
       <span className={`gc-island__sky gc-island__sky--${kind}`}>
@@ -157,11 +194,20 @@ function ArcBody({ n, kind }: { n: Notice; kind: 'six' | 'four' }) {
           </circle>
         </svg>
         <b className="gc-island__num">{kind === 'six' ? '6' : '4'}</b>
+        <span className="gc-island__arc-copy">
+          <b className="gc-island__arc-title">{n.title}</b>
+          <span className="gc-island__foot-b">{n.body || (kind === 'six' ? 'Into the crowd.' : 'Through the gap.')}</span>
+        </span>
       </span>
-      <span className="gc-island__foot">
-        <span className="gc-island__foot-b">{n.body || (kind === 'six' ? 'Into the crowd.' : 'Through the gap.')}</span>
-        {scoreIn(n.body) && <b className="gc-island__foot-s">{scoreIn(n.body)}</b>}
-      </span>
+      {(sc || ov) && (
+        <span className="gc-island__foot">
+          <span className="gc-island__foot-b">Score update</span>
+          <span className="gc-island__scoreline">
+            {sc && <b className="gc-island__foot-s">{sc}</b>}
+            {ov && <span className="gc-island__ov">{ov}</span>}
+          </span>
+        </span>
+      )}
     </>
   );
 }
@@ -546,6 +592,7 @@ export default function NotificationToast() {
         {/* full card, mounted only while open so every animation restarts */}
         {state === 'full' && (
           <span className="gc-island__frame" key={active.id}>
+            <NoticeHeader n={active} onDismiss={dismiss} />
             <FullBody n={active} remaining={remaining} />
             <span className="gc-island__pills">
               <button
@@ -563,6 +610,14 @@ export default function NotificationToast() {
                 {st.cta}
               </button>
             </span>
+            <span
+              className="gc-island__progress"
+              aria-hidden="true"
+              style={{
+                background: st.ink,
+                animationDuration: `${Math.max(1800, settleMs(active) - EXPAND_MS)}ms`,
+              }}
+            />
           </span>
         )}
       </div>

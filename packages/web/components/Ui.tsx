@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { teamColor, teamInitials } from './Photo';
 import { CricketArt, TeamDisc } from './CricketCover';
-import { SnowCap } from './WinterFrost';
+import { CornerFrost, SnowCap } from './WinterFrost';
 import { ballChipText } from '@/lib/scoring';
 
 /* ------------------------------------------------------------------ STATUS */
@@ -419,7 +419,16 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
 
   return (
     <article className={`gc-mc gc-frost-card ${wide ? 'gc-mc--wide' : ''}`}>
-      <SnowCap variant={wide ? 'wide' : 'card'} sparkles={wide && live} />
+      <SnowCap variant={wide ? 'wide' : 'card'} sparkles={wide && live} drips={!wide} />
+      <span className="gc-ice-drops" aria-hidden="true">
+        <i className="gc-ice-bead gc-ice-bead--1" />
+        <i className="gc-ice-bead gc-ice-bead--2" />
+        <i className="gc-ice-bead gc-ice-bead--3" />
+        {wide && <i className="gc-ice-bead gc-ice-bead--4" />}
+        {wide && <i className="gc-ice-bead gc-ice-bead--5" />}
+      </span>
+      <CornerFrost corner="tl" size={wide ? 62 : 46} className="rounded-tl-[inherit]" />
+      <CornerFrost corner="tr" size={wide ? 54 : 40} className="rounded-tr-[inherit]" />
       <Link href={href} className="gc-mc__sheet" aria-label={`${match.home} vs ${match.away}`} />
 
       <div className="gc-mc__status">
@@ -434,7 +443,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
           <span>Finished</span>
         )}
         {!live && !upcoming && match.doneNote && (
-          <span>{match.doneNote}</span>
+          <span className="truncate">{match.doneNote}</span>
         )}
         {match.viewers != null && match.viewers > 0 && (
           <span className="gc-mc__watch">{match.viewers.toLocaleString()} watching</span>
@@ -448,7 +457,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
         </p>
       )}
 
-      <div>
+      <div className="min-w-0">
         <McTeam
           name={match.home}
           score={match.homeScore}
@@ -469,10 +478,10 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
 
       {done && match.result && <p className="gc-mc__result">{match.result}</p>}
 
-      <div className="gc-mc__foot">
+      <div className={`gc-mc__foot ${wide && live ? 'gc-mc__foot--wide' : ''}`}>
         {wide && live ? (
           <>
-            <div className="min-w-0">
+            <div className="gc-mc__overwrap">
               <div className="gc-mc__over">
                 {balls.map((b, i) => (
                   <span
@@ -491,7 +500,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
               </div>
               {match.chase && <p className="gc-mc__chase">{match.chase}</p>}
             </div>
-            <span className="gc-mc__keep flex items-center gap-2.5">
+            <span className="gc-mc__keep gc-mc__actions">
               {secondary && (
                 <Link className="gc-mc__act" href={secondary.href}>{secondary.label}</Link>
               )}

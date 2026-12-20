@@ -9,7 +9,7 @@ import { supabase } from '@/lib/supabase';
 import { anim, useCountUp } from '@/lib/motion';
 
 type Tab = 'user' | 'admin';
-type Mode = 'login' | 'signup';
+type Mode = 'login' | 'signup' | 'forgot';
 
 function StatVal({ val, label, delay }: { val: string; label: string; delay: number }) {
   const shown = useCountUp(val);
@@ -125,6 +125,7 @@ function AuthPageInner() {
   const isAdmin = tab === 'admin';
   const popupRef = useRef<Window | null>(null);
   const pollRef = useRef<number | null>(null);
+  const oauthConsumedRef = useRef(false);
 
   const stopPopupPoll = useCallback(() => {
     if (pollRef.current !== null) {
@@ -134,8 +135,10 @@ function AuthPageInner() {
   }, []);
 
   const consumeOAuthSession = useCallback(async (silent = false) => {
+    if (oauthConsumedRef.current) return false;
+    oauthConsumedRef.current = true;
     try {
-      const res = await fetch('/api/auth/oauth/session', { credentials: 'include' });
+      const res = await fetch('/api/auth/oauth/session', { credentials: 'include', cache: 'no-store' });
       if (!res.ok) {
         if (!silent) {
           const body = await res.json().catch(() => ({}));
@@ -190,7 +193,12 @@ function AuthPageInner() {
   // Show OAuth error if redirected back from failed OAuth
   useEffect(() => {
     const oauthErr = searchParams.get('oauth_error');
-    if (oauthErr) setError(decodeURIComponent(oauthErr));
+    if (oauthErr) {
+      setError(oauthErr.slice(0, 220));
+    }
+    if (searchParams.get('forgot') === '1') {
+      setMode('forgot');
+    }
   }, [searchParams]);
 
   // Scorer invite emails carry ?email= so the right address is already typed.
@@ -212,16 +220,22 @@ function AuthPageInner() {
     e.preventDefault();
     setError(''); setInfo(''); setLoading(true);
     try {
-      if (mode === 'signup') {
+      if (mode === 'forgot') {
+        const res = await apiFetch('/api/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        });
+        setInfo(res?.message || 'If an account exists for that email, we sent a password reset link.');
+      } else if (mode === 'signup') {
         await apiFetch('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ email, password, role: isAdmin ? 'admin' : 'viewer' }),
+          body: JSON.stringify({ email: email.trim().toLowerCase(), password, role: isAdmin ? 'admin' : 'viewer' }),
         });
         setInfo('Account created! Check your email to verify.');
       } else {
         const { token, user } = await apiFetch('/api/auth/login', {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
         });
         setAuth(token, user);
         if (isAdmin) {
@@ -247,6 +261,7 @@ function AuthPageInner() {
     setError('');
     setInfo('');
     setLoading(true);
+    oauthConsumedRef.current = false;
     stopPopupPoll();
 
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -293,7 +308,7 @@ function AuthPageInner() {
 
       {/* ── form column ── */}
       <main className="flex-1 flex items-center justify-center p-5 sm:p-8 overflow-y-auto">
-        <div className="w-full max-w-[400px] flex flex-col gap-5 py-8">
+        <div className="gc-card w-full max-w-[432px] p-6 sm:p-8 flex flex-col gap-5 my-4">
 
           {/* mobile logo — flips to the organiser lockup on the admin tab */}
           <div className="flex lg:hidden items-center justify-center mb-1 opacity-0 animate-float-up" style={anim(0)}>
@@ -320,24 +335,28 @@ function AuthPageInner() {
             style={anim(120)}
           >
             <h1 className="gc-h1">
-              {isAdmin
-                ? mode === 'login' ? 'Organiser sign in' : 'Create organiser account'
-                : mode === 'login' ? 'Welcome back' : 'Create your account'}
+              {mode === 'forgot'
+                ? 'Reset password'
+                : isAdmin
+                  ? mode === 'login' ? 'Organiser sign in' : 'Create organiser account'
+                  : mode === 'login' ? 'Welcome back' : 'Create your account'}
             </h1>
             <p className="text-[13.5px] text-[var(--gc-text-2)]">
-              {isAdmin
-                ? mode === 'login' ? 'Sign in to run today\u2019s broadcast.' : 'Register as an organiser to run matches.'
-                : mode === 'login' ? 'Sign in to watch your local cricket, live.' : 'Free forever. Made for the ground.'}
+              {mode === 'forgot'
+                ? 'Enter your email and we\u2019ll send you a secure reset link.'
+                : isAdmin
+                  ? mode === 'login' ? 'Sign in to run today\u2019s broadcast.' : 'Register as an organiser to run matches.'
+                  : mode === 'login' ? 'Sign in to watch your local cricket, live.' : 'Free forever. Made for the ground.'}
             </p>
           </div>
 
           {/* admin notice */}
-          {isAdmin && (
+          {isAdmin && mode !== 'forgot' && (
             <Notice tone="ochre" icon="shield">Restricted area — organiser credentials only.</Notice>
           )}
 
           {/* Google */}
-          {!isAdmin && (
+          {!isAdmin && mode !== 'forgot' && (
             <div className="flex flex-col gap-5 opacity-0 animate-float-up" style={anim(180)}>
               <button
                 onClick={handleGoogle} disabled={loading}
@@ -386,55 +405,71 @@ function AuthPageInner() {
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor="password" className="gc-label">Password</label>
-                {mode === 'login' && !isAdmin && (
-                  <button type="button" className="text-[12.5px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors">
-                    Forgot password?
+            {mode !== 'forgot' && (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="password" className="gc-label">Password</label>
+                  {mode === 'login' && (
+                    <button
+                      type="button"
+                      onClick={() => { setMode('forgot'); setError(''); setInfo(''); setPassword(''); }}
+                      className="text-[12.5px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
+                <div className="relative gc-fwrap">
+                  <span className="gc-ficon absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    <Icon name="lock" size={15} />
+                  </span>
+                  <input
+                    id="password" type={showPass ? 'text' : 'password'}
+                    placeholder={mode === 'signup' ? 'Min 8 chars, 1 uppercase, 1 number' : '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    value={password} onChange={e => setPassword(e.target.value)} required
+                    className="gc-input pl-9! pr-11!"
+                  />
+                  <button
+                    type="button" onClick={() => setShowPass(!showPass)}
+                    aria-label={showPass ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"
+                  >
+                    {/* icon pops softly on every toggle */}
+                    <span key={showPass ? 'show' : 'hide'} className="animate-pop-soft inline-flex">
+                      <Icon name={showPass ? 'eyeOff' : 'eye'} size={16} />
+                    </span>
                   </button>
+                </div>
+
+                {mode === 'signup' && password.length > 0 && (
+                  <PasswordStrength level={(pwCount as 0 | 1 | 2 | 3)} label={pwLabel} />
                 )}
               </div>
-              <div className="relative gc-fwrap">
-                <span className="gc-ficon absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
-                  <Icon name="lock" size={15} />
-                </span>
-                <input
-                  id="password" type={showPass ? 'text' : 'password'}
-                  placeholder={mode === 'signup' ? 'Min 8 chars, 1 uppercase, 1 number' : '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'}
-                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                  value={password} onChange={e => setPassword(e.target.value)} required
-                  className="gc-input pl-9! pr-11!"
-                />
-                <button
-                  type="button" onClick={() => setShowPass(!showPass)}
-                  aria-label={showPass ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors"
-                >
-                  {/* icon pops softly on every toggle */}
-                  <span key={showPass ? 'show' : 'hide'} className="animate-pop-soft inline-flex">
-                    <Icon name={showPass ? 'eyeOff' : 'eye'} size={16} />
-                  </span>
-                </button>
-              </div>
-
-              {mode === 'signup' && password.length > 0 && (
-                <PasswordStrength level={(pwCount as 0 | 1 | 2 | 3)} label={pwLabel} />
-              )}
-            </div>
+            )}
 
             {/* the CTA — one loud button on the whole page; the arrow nudges on hover */}
             <button type="submit" disabled={loading} className={`${ctaClass} group w-full min-h-[50px]! px-6 text-[16px]! mt-1`}>
               {loading ? (
                 <>
                   <span className="gc-spin" aria-hidden="true" />
-                  <span>{mode === 'login' ? 'Signing in\u2026' : 'Creating account\u2026'}</span>
+                  <span>
+                    {mode === 'forgot'
+                      ? 'Sending link\u2026'
+                      : mode === 'login'
+                        ? 'Signing in\u2026'
+                        : 'Creating account\u2026'}
+                  </span>
                 </>
               ) : (
                 <>
-                  <span>{mode === 'login'
-                    ? isAdmin ? 'Sign in to organise' : 'Sign in'
-                    : isAdmin ? 'Create organiser account' : 'Create free account'}</span>
+                  <span>
+                    {mode === 'forgot'
+                      ? 'Send reset link'
+                      : mode === 'login'
+                        ? isAdmin ? 'Sign in to organise' : 'Sign in'
+                        : isAdmin ? 'Create organiser account' : 'Create free account'}
+                  </span>
                   <span className="inline-flex transition-transform duration-200 ease-out group-hover:translate-x-1">
                     <Icon name="arrowR" size={18} strokeWidth={2.5} />
                   </span>
@@ -446,7 +481,14 @@ function AuthPageInner() {
 
           {/* switch mode */}
           <div className="flex flex-col gap-2 text-center opacity-0 animate-float-up" style={anim(300)}>
-            {mode === 'login' ? (
+            {mode === 'forgot' ? (
+              <p className="text-[13.5px] text-[var(--gc-text-2)]">
+                Remembered your password?{' '}
+                <button type="button" onClick={() => switchMode('login')} className="font-bold text-[var(--gc-brand)] hover:text-[var(--gc-brand-press)] transition-colors cursor-pointer">
+                  Back to sign in
+                </button>
+              </p>
+            ) : mode === 'login' ? (
               <>
                 <p className="text-[13.5px] text-[var(--gc-text-2)]">
                   New to Gullycast?{' '}
