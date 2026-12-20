@@ -1,4 +1,5 @@
 import Groq from 'groq-sdk';
+import { getGeminiClient } from './gemini';
 
 let groqClient: Groq | null = null;
 function getGroq(): Groq | null {
@@ -7,7 +8,7 @@ function getGroq(): Groq | null {
   return groqClient;
 }
 
-interface ScoreContext {
+export interface ScoreContext {
   ball: string;
   batter: string;
   bowler: string;
@@ -29,59 +30,96 @@ function sanitizeForPrompt(value: string, maxLen = 50): string {
   return value.replace(/[^\w\s\-\.]/g, '').slice(0, maxLen);
 }
 
+// Remove inline TTS expression tags so UI ticker & fallback TTS stay clean.
+export function stripSpeechTags(text: string): string {
+  return text
+    .replace(/<(?:laugh|gasp|breath|chuckle|sigh|cheer)>/gi, ' ')
+    .replace(/\|(?:yeah|mhm|haha|arre|ooh|wah)\|/gi, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function buildHinglishPrompt(ctx: ScoreContext): { system: string; user: string } {
+  const ballDesc: Record<string, string> = {
+    '0': 'DOT BALL (zero run — bowler ne band kar diya)',
+    '1': 'SINGLE (1 run — pyaar se chori kiya)',
+    '2': 'DOUBLE (2 runs — bhag ke nikala)',
+    '3': 'TRIPLE (3 runs — marathon daud gaye)',
+    '4': 'CHAUKA / FOUR (boundary! bullet shot)',
+    '6': 'CHHAKKA / SIX (maximum! stadium ke bahar)',
+    'W': 'WICKET OUT (gaya bhai, danda/catch! big drama)',
+    'WD': 'WIDE BALL (bowler bhatak gaya)',
+    'NB': 'NO BALL (pair bahar, free hit alert)',
+  };
+
+  const safeBatter = sanitizeForPrompt(ctx.batter || 'Batter');
+  const safeBowler = sanitizeForPrompt(ctx.bowler || 'Bowler');
+  const safeBattingTeam = sanitizeForPrompt(ctx.battingTeam || 'Team A', 60);
+  const safeBowlingTeam = sanitizeForPrompt(ctx.bowlingTeam || 'Team B', 60);
+  const safeBall = ballDesc[ctx.ball] ?? sanitizeForPrompt(ctx.ball, 10);
+  const safeLastBalls = ctx.lastBalls.slice(-3).map((b) => sanitizeForPrompt(b, 5)).join(', ') || 'match shuru';
+
+  const situation =
+    ctx.inning === 2 && ctx.target
+      ? `Chase chal raha hai: target ${ctx.target}, abhi ${Math.max(0, ctx.target - ctx.runs)} run chahiye ${Math.max(0, Math.round((ctx.totalOvers - ctx.overs) * 6))} balls mein (RRR ${ctx.rrr}).`
+      : `First innings, run rate ${ctx.crr}.`;
+
+  const system = `Tu ek mast, hilarious, real Indian comedy cricket commentator hai — bilkul gully cricket aur IPL Hindi comedy box jaisa!
+RULES (strict):
+- SIRF Hinglish mein bol (Hindi words in English/Roman letters, e.g. "Arre bhai sahab!", "Kya shot maara hai!", "Ball gayi padosi ki chhat pe!", "Umpire bhi hasne laga!"). BILKUL pure English commentary mat de.
+- Tone: Funny, expressive, natural insaan jaisa — halki si desi comedy, masti aur excitement. Koi boring robot line nahi.
+- Vocal expression tags sirf 1-2 jagah naturally use kar: <laugh>, <gasp>, <breath>. (Example: 6 pe "<gasp> Arre bhai sahab! ...", funny dot/wide pe "<laugh>").
+- Sirf 1 se 2 chhote punchy sentences (max 28 words total).
+- Batter aur bowler ka naam naturally bol.
+- No emojis, no hashtags, no markdown (**bold** etc.), sirf spoken Hinglish line.`;
+
+  const user = `Ball: ${safeBall}
+Batter: ${safeBatter}
+Bowler: ${safeBowler}
+Score: ${safeBattingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs}/${ctx.totalOvers} overs (vs ${safeBowlingTeam})
+Situation: ${situation}
+Last 3 balls: ${safeLastBalls}
+
+Is ball ki ek zordaar, funny, real-feeling Hinglish comedy commentary line bol:`;
+
+  return { system, user };
+}
+
 export async function generateCommentary(ctx: ScoreContext): Promise<string> {
+  const { system, user } = buildHinglishPrompt(ctx);
+
+  // Primary: Google Gemini (gemini-helium via Interactions API)
+  const gemini = getGeminiClient();
+  if (gemini) {
+    try {
+      const interaction = await gemini.interactions.create({
+        model: 'gemini-helium',
+        input: user,
+        system_instruction: system,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+      });
+      const text = (interaction.output_text || '').replace(/[*_#`]/g, '').trim();
+      if (text) return text;
+    } catch (e: any) {
+      console.warn('[CMT] Gemini text failed:', e?.message || e);
+    }
+  }
+
+  // Fallback: Groq with the exact same comedy Hinglish persona
   const groq = getGroq();
   if (!groq) return '';
 
-  const ballDesc: Record<string, string> = {
-    '0': 'dot ball — no run',
-    '1': 'single run',
-    '2': 'two runs',
-    '3': 'three runs',
-    '4': 'FOUR — boundary!',
-    '6': 'SIX — maximum!',
-    'W': 'WICKET!',
-    'WD': 'wide ball',
-    'NB': 'no ball',
-  };
-
-  const safeBatter      = sanitizeForPrompt(ctx.batter || 'Batter');
-  const safeBowler      = sanitizeForPrompt(ctx.bowler || 'Bowler');
-  const safeBattingTeam = sanitizeForPrompt(ctx.battingTeam || 'Team A', 60);
-  const safeBowlingTeam = sanitizeForPrompt(ctx.bowlingTeam || 'Team B', 60);
-  const safeBall        = ballDesc[ctx.ball] ?? sanitizeForPrompt(ctx.ball, 10);
-  const safeLastBalls   = ctx.lastBalls.slice(-3).map(b => sanitizeForPrompt(b, 5)).join(', ') || 'match start';
-
-  const situation = ctx.inning === 2 && ctx.target
-    ? `Chasing ${ctx.target}, need ${ctx.target - ctx.runs} more in ${Math.round((ctx.totalOvers - ctx.overs) * 6)} balls. RRR: ${ctx.rrr}`
-    : `First innings, CRR: ${ctx.crr}`;
-
-  const prompt = `You are an energetic IPL-style cricket commentator. Give 1-2 sentences of live commentary for this ball.
-
-Ball: ${safeBall}
-Batter: ${safeBatter}
-Bowler: ${safeBowler}
-Score: ${safeBattingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs} overs (${ctx.totalOvers} over match)
-${situation}
-Last 3 balls: ${safeLastBalls}
-
-Rules:
-- Be energetic and dramatic for 4s, 6s, wickets
-- Be brief and factual for dot balls and singles
-- Mention batter/bowler names naturally
-- No hashtags, no emojis, plain text only
-- Max 2 sentences`;
-
-  // reasoning_effort not yet in installed groq-sdk typings — cast keeps runtime value
   const params = {
     model: 'openai/gpt-oss-20b',
-    messages: [{ role: 'user' as const, content: prompt }],
-    max_tokens: 200,
-    temperature: 0.8,
+    messages: [
+      { role: 'system' as const, content: system },
+      { role: 'user' as const, content: user },
+    ],
+    max_tokens: 180,
+    temperature: 0.9,
     reasoning_effort: 'low' as const,
   };
   const response = await groq.chat.completions.create(params as any);
-
-  // Strip markdown artifacts (gpt-oss tends to wrap output in **bold**)
   return (response.choices[0]?.message?.content?.trim() || '').replace(/[*_#`]/g, '');
 }

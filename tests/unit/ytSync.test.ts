@@ -3,9 +3,12 @@ import {
   clearTimeline,
   getYtCurrentTime,
   hasTimeline,
+  pushCommentaryEvent,
   pushTimelineEvent,
+  resolveSyncedCommentaryAt,
   resolveSyncedScore,
   resolveSyncedScoreAt,
+  setCommentaryTimeline,
   setTimeline,
   setYtCurrentTime,
   subscribeYtSync,
@@ -77,5 +80,41 @@ describe('ytSync timeline engine', () => {
     pushTimelineEvent(MATCH_A, { ytSeconds: 15, scoredAt: 2000, score: makeScore(1, 1, '1') });
     expect(resolveSyncedScoreAt(MATCH_A, 20)?.runs).toBe(1);
     expect(resolveSyncedScoreAt(MATCH_A, 55)?.runs).toBe(6);
+  });
+
+  it('keeps score and clip-keyed commentary aligned across 4 viewer playheads and deduplicates events', () => {
+    setTimeline(MATCH_A, [
+      { ytSeconds: 0, scoredAt: 1000, score: makeScore(0, 0) },
+      { ytSeconds: 3600, scoredAt: 2000, score: makeScore(1, 1, '1') },
+      { ytSeconds: 3620, scoredAt: 3000, score: makeScore(5, 2, '4') },
+      { ytSeconds: 3640, scoredAt: 4000, score: makeScore(11, 3, '6') },
+      { ytSeconds: 3655, scoredAt: 5000, score: makeScore(11, 4, 'W') },
+    ]);
+    setCommentaryTimeline(MATCH_A, [
+      { id: 'c1', seq: 1, ytSeconds: 3600, text: 'Single', audioUrl: `/commentary/${MATCH_A}/audio.mp3?clip=c1` },
+      { id: 'c2', seq: 2, ytSeconds: 3620, text: 'Four!', audioUrl: `/commentary/${MATCH_A}/audio.mp3?clip=c2` },
+      { id: 'c3', seq: 3, ytSeconds: 3640, text: 'Six!', audioUrl: `/commentary/${MATCH_A}/audio.mp3?clip=c3` },
+    ]);
+    pushCommentaryEvent(MATCH_A, { id: 'c4', seq: 4, ytSeconds: 3655, text: 'Wicket!', audioUrl: `/commentary/${MATCH_A}/audio.mp3?clip=c4` });
+    // Duplicate push by id must be ignored
+    pushCommentaryEvent(MATCH_A, { id: 'c4', seq: 4, ytSeconds: 3655, text: 'Wicket duplicate', audioUrl: `/commentary/${MATCH_A}/audio.mp3?clip=c4` });
+
+    // Live (0s behind)
+    expect(resolveSyncedScoreAt(MATCH_A, 3656)?.wickets).toBe(1);
+    expect(resolveSyncedCommentaryAt(MATCH_A, 3656)?.id).toBe('c4');
+    expect(resolveSyncedCommentaryAt(MATCH_A, 3656)?.text).toBe('Wicket!');
+
+    // 10s behind live
+    expect(resolveSyncedScoreAt(MATCH_A, 3646)?.runs).toBe(11);
+    expect(resolveSyncedScoreAt(MATCH_A, 3646)?.wickets).toBe(0);
+    expect(resolveSyncedCommentaryAt(MATCH_A, 3646)?.id).toBe('c3');
+
+    // 25s behind live
+    expect(resolveSyncedScoreAt(MATCH_A, 3631)?.runs).toBe(5);
+    expect(resolveSyncedCommentaryAt(MATCH_A, 3631)?.id).toBe('c2');
+
+    // 50s behind live
+    expect(resolveSyncedScoreAt(MATCH_A, 3606)?.runs).toBe(1);
+    expect(resolveSyncedCommentaryAt(MATCH_A, 3606)?.id).toBe('c1');
   });
 });

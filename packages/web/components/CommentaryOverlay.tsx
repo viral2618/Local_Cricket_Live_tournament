@@ -18,9 +18,25 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const [unlocked, setUnlocked] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const latestAudioBaseUrl = useRef<string>('');
+  const latestAudioUrlRef = useRef<string>('');
+  const lastVoiceRef = useRef<string>(voice);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[charId] ?? CAST.virat;
+
+  const buildAudioUrl = (rawAudioUrl: string, selectedVoice: string) => {
+    const trimmed = rawAudioUrl.trim();
+    if (!trimmed) return '';
+    const abs = /^https?:\/\//i.test(trimmed) ? trimmed : `${API}${trimmed}`;
+    try {
+      const u = new URL(abs, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
+      u.searchParams.set('voice', selectedVoice);
+      if (!u.searchParams.has('clip')) u.searchParams.set('t', String(Date.now()));
+      return /^https?:\/\//i.test(trimmed) ? u.toString() : `${API}${u.pathname}${u.search}`;
+    } catch {
+      const sep = abs.includes('?') ? '&' : '?';
+      return `${abs}${sep}voice=${encodeURIComponent(selectedVoice)}`;
+    }
+  };
 
   useEffect(() => {
     const syncChar = () => setCharId(readCommentatorId());
@@ -45,7 +61,16 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     if (!audio) return;
     audio.src = SILENCE_MP3;
     audio.play()
-      .then(() => { audio.pause(); setUnlocked(true); })
+      .then(() => {
+        audio.pause();
+        setUnlocked(true);
+        const pendingUrl = latestAudioUrlRef.current;
+        if (pendingUrl && enabled) {
+          audio.src = buildAudioUrl(pendingUrl, voice);
+          audio.load();
+          audio.play().catch(() => setSpeaking(false));
+        }
+      })
       .catch(() => setUnlocked(true));
   };
 
@@ -62,6 +87,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   useEffect(() => {
     if (!latest) {
       if (timerRef.current) clearTimeout(timerRef.current);
+      latestAudioUrlRef.current = '';
       setVisible(false);
       setSpeaking(false);
       setText('');
@@ -79,9 +105,9 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
 
     const audio = audioRef.current;
     if (!audio) return;
-    const baseUrl = latest.audioUrl.split('?')[0];
-    latestAudioBaseUrl.current = baseUrl;
-    const fullUrl = `${API}${baseUrl}?t=${Date.now()}&voice=${encodeURIComponent(voice)}`;
+    latestAudioUrlRef.current = latest.audioUrl;
+    const fullUrl = buildAudioUrl(latest.audioUrl, voice);
+    if (!fullUrl) return;
     audio.pause();
     audio.src = fullUrl;
     audio.load();
@@ -92,11 +118,14 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
 
   useEffect(() => {
-    const base = latestAudioBaseUrl.current;
-    if (!base || !enabled || !unlocked) return;
+    if (lastVoiceRef.current === voice) return;
+    lastVoiceRef.current = voice;
+    const pendingUrl = latestAudioUrlRef.current;
+    if (!pendingUrl || !enabled || !unlocked) return;
     const audio = audioRef.current;
     if (!audio) return;
-    const fullUrl = `${API}${base}?t=${Date.now()}&voice=${encodeURIComponent(voice)}`;
+    const fullUrl = buildAudioUrl(pendingUrl, voice);
+    if (!fullUrl) return;
     audio.pause();
     audio.src = fullUrl;
     audio.load();

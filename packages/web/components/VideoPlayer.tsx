@@ -37,7 +37,7 @@ function detectType(url: string): 'hls' | 'mjpeg' | 'youtube' {
   return 'mjpeg';
 }
 
-function getYouTubeEmbedUrl(url: string): string {
+function getYouTubeEmbedUrl(url: string, origin: string): string {
   try {
   const u = new URL(url);
   let videoId: string | null = null;
@@ -48,10 +48,12 @@ function getYouTubeEmbedUrl(url: string): string {
   videoId = u.pathname.slice(1).split('?')[0];
   }
   if (!videoId) return '';
-  /* Keep every YouTube branding surface off the player. `widget_referrer`
-     hides the "watch on YouTube" badge, `modestbranding` hides the logo strip,
-     and the branded plate in the player covers the remaining corner watermark. */
-  return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&widget_referrer=${typeof window !== 'undefined' ? window.location.origin : ''}&cc_load_policy=0&vq=hd720&hd=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}`;
+  /* Keep every YouTube branding surface off the player while letting ABR pick
+     a smooth bitrate across mobile and multi-tab viewers (no forced vq=hd720). */
+  const originParams = origin
+    ? `&widget_referrer=${encodeURIComponent(origin)}&origin=${encodeURIComponent(origin)}`
+    : '';
+  return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&cc_load_policy=0${originParams}`;
   } catch { return ''; }
 }
 
@@ -83,7 +85,14 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const ytMutedRef = useRef(true);
   const [ytBehindSec, setYtBehindSec] = useState(0);
   const [quality, setQuality] = useState('AUTO');
+  const qualityRef = useRef('AUTO');
+  useEffect(() => { qualityRef.current = quality; }, [quality]);
   const [showQuality, setShowQuality] = useState(false);
+
+  const [mountedOrigin, setMountedOrigin] = useState<string | null>(null);
+  useEffect(() => {
+    setMountedOrigin(window.location.origin);
+  }, []);
 
   const activeStream = streams.find((s) => s.key === activeCam);
 
@@ -93,9 +102,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   return {
   resolvedUrl: resolveUrl(raw),
   streamType: type,
-  ytEmbedUrl: type === 'youtube' ? getYouTubeEmbedUrl(raw) : '',
+  ytEmbedUrl: type === 'youtube' && mountedOrigin !== null ? getYouTubeEmbedUrl(raw, mountedOrigin) : '',
   };
-  }, [activeStream?.hls_url]);
+  }, [activeStream?.hls_url, mountedOrigin]);
 
   const isMjpeg = streamType === 'mjpeg';
   const isYT = streamType === 'youtube';
@@ -264,6 +273,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const ytPlayerStateRef = useRef<number | null>(null);
   const userPausedYtRef = useRef(false);
   const lastAutoSeekAtRef = useRef(0);
+  const lastInfoAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
 
   const postYtCommand = useCallback((func: string, args: unknown[] | string = []) => {
@@ -282,19 +292,42 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
   }, []);
 
+  const ytQualityAppliedRef = useRef(false);
+  const ytQualityMap: Record<string, string> = useMemo(() => ({
+    AUTO: 'default',
+    '1080p': 'hd1080',
+    '720p': 'hd720',
+    '480p': 'large',
+    '360p': 'medium',
+  }), []);
+
+  const applyYtQuality = useCallback((label: string) => {
+    const q = ytQualityMap[label] ?? 'default';
+    if (q === 'default') {
+      postYtCommand('setPlaybackQualityRange', ['medium', 'hd1080']);
+      postYtCommand('setPlaybackQuality', ['default']);
+    } else {
+      postYtCommand('setPlaybackQualityRange', [q, q]);
+      postYtCommand('setPlaybackQuality', [q]);
+    }
+  }, [postYtCommand, ytQualityMap]);
+
   const pinYtToLive = useCallback((reason: 'initial' | 'drift' | 'resume' | 'visibility' | 'manual'): boolean => {
     const dur = ytDurationRef.current;
     const win = iframeRef.current?.contentWindow;
     if (dur !== null && Number.isFinite(dur) && dur > 60 && win) {
-      const target = Math.max(0, dur - 0.5);
+      // Leave a safe buffer behind YouTube's DVR edge so seekTo never lands past
+      // the latest playable segment and causes an infinite rebuffer loop.
+      const margin = reason === 'manual' ? 4 : 6;
+      const target = Math.max(0, dur - margin);
       postYtCommand('seekTo', [target, true]);
       postYtCommand('playVideo', []);
       lastAutoSeekAtRef.current = Date.now();
       userPausedYtRef.current = false;
       ytPausedRef.current = false;
       setYtPaused(false);
-      setYtBehindSec(0);
-      if (matchId) setYtCurrentTime(matchId, dur);
+      // Do NOT artificially jump ytCurrentTime here — wait for YouTube's real
+      // infoDelivery.currentTime so score & commentary stay locked to actual video.
       return true;
     }
     if (reason === 'manual' && iframeRef.current) {
@@ -317,9 +350,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       setYtPaused(false);
     }
     return false;
-  }, [matchId, postYtCommand]);
+  }, [postYtCommand]);
 
-  // --- YT <-> score auto-sync + live-edge pinning ---
+  // --- YT <-> score auto-sync + gentle live-edge pinning ---
   // Listen to YouTube iframe postMessage for real currentTime & live DVR duration.
   useEffect(() => {
     if (!isYT || !matchId) return;
@@ -328,7 +361,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     ytPlayerStateRef.current = null;
     userPausedYtRef.current = false;
     lastAutoSeekAtRef.current = 0;
+    lastInfoAtRef.current = 0;
     ytHasPinnedInitialRef.current = false;
+    ytQualityAppliedRef.current = false;
     setYtBehindSec(0);
 
     const onMsg = (e: MessageEvent) => {
@@ -338,39 +373,61 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       if (!d || typeof d !== 'object') return;
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
 
+      let gotInfo = false;
       const dur = info?.duration;
       if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
         ytDurationRef.current = dur;
+        gotInfo = true;
       }
       const pState = info?.playerState;
       if (typeof pState === 'number') {
         ytPlayerStateRef.current = pState;
+        gotInfo = true;
+        // Prefer crisp YouTube HD automatically on fast connections once playing starts,
+        // without forcing slow/data-saver phones to stall.
+        if (pState === 1 && !ytQualityAppliedRef.current) {
+          ytQualityAppliedRef.current = true;
+          const q = qualityRef.current;
+          if (q !== 'AUTO') {
+            applyYtQuality(q);
+          } else {
+            const conn = (navigator as any)?.connection;
+            const slow = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '3g';
+            if (!slow) {
+              postYtCommand('setPlaybackQualityRange', ['large', 'hd1080']);
+              postYtCommand('setPlaybackQuality', ['hd720']);
+            }
+          }
+        }
       }
 
       const rawTime = info?.currentTime ?? (d.event === 'infoDelivery' ? d.info?.currentTime : undefined) ?? d.currentTime;
       if (typeof rawTime === 'number' && isFinite(rawTime) && rawTime >= 0) {
         ytTimeRef.current = rawTime;
         setYtCurrentTime(matchId, rawTime);
+        gotInfo = true;
       }
+      if (gotInfo) lastInfoAtRef.current = Date.now();
 
-      // Only pin to live edge when YouTube reports a real live DVR duration (> 60s).
+      // Normal YouTube Live DVR buffer hovers ~10–18s behind info.duration.
+      // Only auto-seek on genuine large drift so viewers never hit a rebuffer loop.
       const liveDur = ytDurationRef.current;
       const curTime = ytTimeRef.current;
       if (liveDur !== null && liveDur > 60 && curTime !== null) {
         const lag = Math.max(0, liveDur - curTime);
-        setYtBehindSec(lag > 12 ? Math.round(lag) : 0);
+        setYtBehindSec(lag > 25 ? Math.round(lag) : 0);
 
         if (!ytHasPinnedInitialRef.current) {
           ytHasPinnedInitialRef.current = true;
-          if (!userPausedYtRef.current && lag > 8) {
+          if (!userPausedYtRef.current && lag > 30) {
             pinYtToLive('initial');
           }
         } else if (
           !userPausedYtRef.current &&
           document.visibilityState === 'visible' &&
-          lag > 12 &&
-          ytPlayerStateRef.current !== 3 &&
-          Date.now() - lastAutoSeekAtRef.current > 12000
+          lag > 35 &&
+          ytPlayerStateRef.current === 1 &&
+          Date.now() - lastAutoSeekAtRef.current > 45000
         ) {
           pinYtToLive('drift');
         }
@@ -379,6 +436,8 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
 
     const queryPlayer = () => {
       if (document.visibilityState !== 'visible' || ytPausedRef.current) return;
+      // Skip polling if YouTube is already pushing infoDelivery updates natively.
+      if (lastInfoAtRef.current > 0 && Date.now() - lastInfoAtRef.current < 1800) return;
       postYtCommand('getCurrentTime', []);
       postYtCommand('getDuration', []);
       postYtCommand('getPlayerState', []);
@@ -390,7 +449,12 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       postYtCommand('getCurrentTime', []);
       const dur = ytDurationRef.current;
       const cur = ytTimeRef.current;
-      if (dur !== null && dur > 60 && (cur === null || dur - cur > 6)) {
+      if (
+        dur !== null &&
+        dur > 60 &&
+        (cur === null || dur - cur > 25) &&
+        Date.now() - lastAutoSeekAtRef.current > 15000
+      ) {
         pinYtToLive('visibility');
       } else {
         postYtCommand('playVideo', []);
@@ -401,9 +465,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     document.addEventListener('visibilitychange', onVisibleOrOnline);
     window.addEventListener('online', onVisibleOrOnline);
     sendYtHandshake();
-    const t1 = setTimeout(sendYtHandshake, 450);
-    const t2 = setTimeout(sendYtHandshake, 1400);
-    const poll = setInterval(queryPlayer, 1000);
+    const t1 = setTimeout(sendYtHandshake, 600);
+    const t2 = setTimeout(sendYtHandshake, 1800);
+    const poll = setInterval(queryPlayer, 2000);
     return () => {
       window.removeEventListener('message', onMsg);
       document.removeEventListener('visibilitychange', onVisibleOrOnline);
@@ -415,7 +479,8 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   }, [isYT, matchId, ytEmbedUrl, sendYtHandshake, postYtCommand, pinYtToLive]);
 
   // Report player time to server ONLY for authenticated admin/co-streamer
-  // so delayed viewers never pollute the shared stream epoch.
+  // when actively playing with a valid DVR duration, so buffering or second tabs
+  // never pollute the shared stream epoch.
   useEffect(() => {
     if (!isYT || !matchId) return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) return;
@@ -433,22 +498,23 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     let lastSent = -1;
     const report = () => {
       try {
-        const t = getYtCurrentTime(matchId);
+        if (ytPlayerStateRef.current !== 1) return;
         const dur = ytDurationRef.current;
-        const effective = dur !== null && isFinite(dur) && dur > (t ?? 0) && dur <= 86400 ? dur : t;
-        if (typeof effective === 'number' && isFinite(effective) && effective > 0 && Math.abs(effective - lastSent) >= 1) {
-          lastSent = effective;
+        if (dur === null || !isFinite(dur) || dur <= 15 || dur > 86400) return;
+        const t = getYtCurrentTime(matchId);
+        if (Math.abs(dur - lastSent) >= 2) {
+          lastSent = dur;
           s.emit('stream:time:report', {
             matchId,
-            ytSeconds: typeof t === 'number' && isFinite(t) ? t : effective,
-            duration: dur ?? undefined,
+            ytSeconds: typeof t === 'number' && isFinite(t) ? t : dur,
+            duration: dur,
             url: activeUrl,
           });
         }
       } catch {}
     };
-    const iv = setInterval(report, 2500);
-    const t0 = setTimeout(report, 1200);
+    const iv = setInterval(report, 5000);
+    const t0 = setTimeout(report, 2500);
     return () => {
       clearInterval(iv);
       clearTimeout(t0);
@@ -578,6 +644,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   {/* YouTube iframe — rendered as background, all YouTube chrome masked */}
   {isYT && (
   <>
+  {ytEmbedUrl && (
   <iframe
   ref={iframeRef}
   src={ytEmbedUrl}
@@ -589,6 +656,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   aria-hidden="true"
   style={{ border: 'none', zIndex: 1, pointerEvents: 'none' }}
   />
+  )}
   {/* Click overlay: first tap unmutes, then toggles play/pause */}
   <div
   className="absolute inset-0 cursor-pointer"
@@ -658,7 +726,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   )}
 
   {/* HLS video */}
-  {!isMjpeg && (
+  {!isMjpeg && !isYT && (
   <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted={muted} playsInline />
   )}
 
@@ -885,15 +953,48 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     pinYtToLive('manual');
   }}
   className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors shrink-0 ${
-    ytBehindSec > 12 || ytPaused
+    ytBehindSec > 25 || ytPaused
       ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)] text-[var(--gc-live-ink)]'
       : 'bg-white/10 hover:bg-white/15 border-white/10 text-white'
   }`}
   title="Jump to live edge"
   >
   <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" />
-  {ytBehindSec > 12 ? `Go live (-${ytBehindSec}s)` : 'Go live'}
+  {ytBehindSec > 25 ? `Go live (-${ytBehindSec}s)` : 'Go live'}
   </button>
+
+  {/* Quality picker — crisp YouTube HD selection */}
+  <div className="relative shrink-0">
+  <button
+  type="button"
+  onClick={(e) => { e.stopPropagation(); setShowQuality((v) => !v); }}
+  className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-bold transition-colors"
+  title="Video quality"
+  >
+  {quality === 'AUTO' ? 'HD' : quality}
+  </button>
+  {showQuality && (
+  <div
+    onClick={(e) => e.stopPropagation()}
+    className="absolute bottom-11 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-xl overflow-hidden shadow-2xl w-28 z-20"
+  >
+  {['AUTO', '1080p', '720p', '480p', '360p'].map((q) => (
+  <button
+    key={q}
+    type="button"
+    onClick={() => {
+      setQuality(q);
+      setShowQuality(false);
+      applyYtQuality(q);
+    }}
+    className={`w-full px-3.5 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}
+  >
+    {q === 'AUTO' ? 'Auto (HD)' : q}
+  </button>
+  ))}
+  </div>
+  )}
+  </div>
 
   <button
   onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}

@@ -1,5 +1,5 @@
 export type YtSyncEvent = { ytSeconds: number; score: any; scoredAt: number };
-export type YtCommentaryEvent = { ytSeconds: number | null; text: string; audioUrl: string; scoredAt?: number; matchId?: string };
+export type YtCommentaryEvent = { id?: string; seq?: number; ytSeconds: number | null; text: string; audioUrl: string; scoredAt?: number; matchId?: string };
 
 const timelines = new Map<string, YtSyncEvent[]>();
 const commentaryTimelines = new Map<string, YtCommentaryEvent[]>();
@@ -38,9 +38,13 @@ export function setTimeline(matchId: string, events: YtSyncEvent[]) {
 export function pushTimelineEvent(matchId: string, ev: YtSyncEvent) {
   if (!ev || typeof ev.ytSeconds !== 'number') return;
   const arr = timelines.get(matchId) || [];
+  const seq = ev.score?.seq;
+  if (typeof seq === 'number' && arr.some((x) => x.ytSeconds === ev.ytSeconds && x.score?.seq === seq)) {
+    return;
+  }
   arr.push(ev);
   if (arr.length > 400) arr.splice(0, arr.length - 400);
-  arr.sort((a, b) => a.ytSeconds - b.ytSeconds);
+  arr.sort((a, b) => a.ytSeconds - b.ytSeconds || (a.score?.seq ?? 0) - (b.score?.seq ?? 0));
   timelines.set(matchId, arr);
   notify(matchId);
 }
@@ -93,9 +97,13 @@ export function setCommentaryTimeline(matchId: string, events: YtCommentaryEvent
 export function pushCommentaryEvent(matchId: string, ev: YtCommentaryEvent) {
   if (!ev || typeof ev.ytSeconds !== 'number') return;
   const arr = commentaryTimelines.get(matchId) || [];
+  const exists = ev.id
+    ? arr.some((x) => x.id === ev.id)
+    : arr.some((x) => x.ytSeconds === ev.ytSeconds && x.audioUrl === ev.audioUrl);
+  if (exists) return;
   arr.push(ev);
   if (arr.length > 200) arr.splice(0, arr.length - 200);
-  arr.sort((a, b) => (a.ytSeconds as number) - (b.ytSeconds as number));
+  arr.sort((a, b) => (a.ytSeconds as number) - (b.ytSeconds as number) || (a.seq ?? 0) - (b.seq ?? 0));
   commentaryTimelines.set(matchId, arr);
   notify(matchId);
 }

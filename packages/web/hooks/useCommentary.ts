@@ -12,6 +12,8 @@ import {
 } from '@/lib/ytSync';
 
 export interface CommentaryEvent {
+  id?: string;
+  seq?: number;
   text: string;
   audioUrl: string;
   matchId: string;
@@ -27,7 +29,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
   const syncToVideo = opts?.syncToVideo === true;
   const [latest, setLatest] = useState<CommentaryEvent | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const [voice, setVoiceState] = useState('en-IN-PrabhatNeural');
+  const [voice, setVoiceState] = useState('Puck');
   const [voices, setVoices] = useState<Record<string, TtsVoice>>({});
   const socketRef = useRef<any>(null);
 
@@ -52,10 +54,10 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
         }
         return;
       }
-      const key = `${ev.ytSeconds}:${ev.audioUrl}`;
+      const key = ev.id || `${ev.ytSeconds}:${ev.audioUrl}`;
       if (key === lastShownKey) return;
       lastShownKey = key;
-      setLatest({ text: ev.text, audioUrl: ev.audioUrl, matchId, ytSeconds: ev.ytSeconds });
+      setLatest({ id: ev.id, seq: ev.seq, text: ev.text, audioUrl: ev.audioUrl, matchId, ytSeconds: ev.ytSeconds });
     };
 
     const onConnect = () => {
@@ -84,6 +86,8 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
         setYtSyncActive(matchId, true);
         if (typeof data.ytSeconds === 'number') {
           pushCommentaryEvent(matchId, {
+            id: data.id,
+            seq: data.seq,
             ytSeconds: data.ytSeconds,
             text: data.text,
             audioUrl: data.audioUrl,

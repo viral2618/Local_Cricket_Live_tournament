@@ -6,7 +6,7 @@ dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 import http from 'http';
 import express from 'express';
 import jwt from 'jsonwebtoken';
-import { generateCommentary } from './services/commentary';
+import { generateCommentary, stripSpeechTags } from './services/commentary';
 import { textToSpeech, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
@@ -129,7 +129,6 @@ app.use(express.json({ limit: '50kb' }));
 
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
@@ -175,33 +174,56 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Commentary audio endpoint â€” serves latest MP3 for a match
-// Optional ?voice= param lets users fetch audio in their preferred voice
+// Commentary audio endpoint — serves exact audio clip for a match (?clip=id&voice=...)
+// Supports both Gemini 3.8 TTS WAV (audio/wav) and Edge/Google fallback MP3 (audio/mpeg).
+// Falls back to the latest clip when ?clip is omitted so older clients keep working.
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
+  const clipId = typeof req.query.clip === 'string' && req.query.clip.length <= 80 ? req.query.clip : '';
   const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
   const serverVoice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+  const targetVoice = requestedVoice ?? serverVoice;
 
-  // If user requests a different voice than server voice, generate on-the-fly
+  const matchClips = commentaryClipCache.get(matchId);
+  const clip = clipId ? matchClips?.get(clipId) : undefined;
+  if (clip) {
+    const cached = clip.audioByVoice.get(targetVoice);
+    if (cached) {
+      res.setHeader('Content-Type', cached.mimeType);
+      res.setHeader('Content-Length', cached.buffer.length);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.end(cached.buffer);
+    }
+    try {
+      const rendered = await textToSpeech(clip.speechText, targetVoice);
+      clip.audioByVoice.set(targetVoice, { buffer: rendered.buffer, mimeType: rendered.mimeType });
+      res.setHeader('Content-Type', rendered.mimeType);
+      res.setHeader('Content-Length', rendered.buffer.length);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      return res.end(rendered.buffer);
+    } catch { return res.status(500).end(); }
+  }
+
+  // If user requests a different voice than server voice, generate on-the-fly from latest text
   if (requestedVoice && requestedVoice !== serverVoice) {
     const textCache = commentaryTextCache.get(matchId);
     if (!textCache) return res.status(404).end();
     try {
-      const buf = await textToSpeech(textCache, requestedVoice);
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Content-Length', buf.length);
+      const rendered = await textToSpeech(textCache, requestedVoice);
+      res.setHeader('Content-Type', rendered.mimeType);
+      res.setHeader('Content-Length', rendered.buffer.length);
       res.setHeader('Cache-Control', 'no-store');
-      return res.end(buf);
+      return res.end(rendered.buffer);
     } catch { return res.status(500).end(); }
   }
 
-  const buf = commentaryAudioCache.get(matchId);
-  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} bufSize=${buf?.length ?? 'NOT FOUND'}`);
-  if (!buf) return res.status(404).end();
-  res.setHeader('Content-Type', 'audio/mpeg');
-  res.setHeader('Content-Length', buf.length);
+  const latest = commentaryAudioCache.get(matchId);
+  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} clip=${slog(clipId)} bufSize=${latest?.buffer.length ?? 'NOT FOUND'}`);
+  if (!latest) return res.status(404).end();
+  res.setHeader('Content-Type', latest.mimeType);
+  res.setHeader('Content-Length', latest.buffer.length);
   res.setHeader('Cache-Control', 'no-store');
-  res.end(buf);
+  res.end(latest.buffer);
 });
 
 // â”€â”€ Full IPL-style score structure â”€â”€
@@ -272,17 +294,27 @@ const matchScores = new Map<string, MatchScore>();
 // Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 // Per-match timeline of commentary events tagged with YT stream seconds (for spoiler-free delayed playback)
-const matchCommentaryTimeline = new Map<string, { ytSeconds: number; scoredAt: number; text: string; audioUrl: string }[]>();
+const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
-// Commentary state â€” per match
+// Commentary state — per match
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
 const commentaryVoice = new Map<string, string>(); // per-match selected voice
 
-// Commentary audio cache â€” store latest audio buffer per match, served via HTTP
-const commentaryAudioCache = new Map<string, Buffer>();
-// Commentary text cache â€” store latest commentary text per match for user voice re-render
+// Commentary audio cache — keep the latest 25 clips per match keyed by clipId so
+// delayed viewers always hear the exact audio matching the ball on their screen.
+interface CommentaryAudioBlob {
+  buffer: Buffer;
+  mimeType: string;
+}
+interface CommentaryClipEntry {
+  speechText: string;
+  audioByVoice: Map<string, CommentaryAudioBlob>;
+}
+const MAX_COMMENTARY_CLIPS = 25;
+const commentaryClipCache = new Map<string, Map<string, CommentaryClipEntry>>();
+const commentaryAudioCache = new Map<string, CommentaryAudioBlob>();
 const commentaryTextCache = new Map<string, string>();
 
 async function loadChatHistory(matchId: string) {
@@ -889,20 +921,44 @@ io.on('connection', (socket) => {
               });
               console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
               if (text) {
-                const audioBuffer = await textToSpeech(text, voice);
-                console.log(`[CMT] audio size=${audioBuffer.length}`);
+                const displayText = stripSpeechTags(text);
+                const rendered = await textToSpeech(text, voice);
+                console.log(`[CMT] audio provider=${rendered.provider} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
+                const clipId = `${Date.now()}-${snap.seq}`;
+                let clips = commentaryClipCache.get(matchId);
+                if (!clips) {
+                  clips = new Map();
+                  commentaryClipCache.set(matchId, clips);
+                }
+                const audioByVoice = new Map<string, CommentaryAudioBlob>();
+                audioByVoice.set(voice, { buffer: rendered.buffer, mimeType: rendered.mimeType });
+                clips.set(clipId, { speechText: text, audioByVoice });
+                while (clips.size > MAX_COMMENTARY_CLIPS) {
+                  const oldest = clips.keys().next().value;
+                  if (!oldest) break;
+                  clips.delete(oldest);
+                }
                 commentaryTextCache.set(matchId, text);
-                commentaryAudioCache.set(matchId, audioBuffer);
-                const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
+                commentaryAudioCache.set(matchId, { buffer: rendered.buffer, mimeType: rendered.mimeType });
+                const audioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
                 const cYtSeconds = scoreEvent ? scoreEvent.ytSeconds : null;
+                const scoredAt = Date.now();
                 if (typeof cYtSeconds === 'number') {
                   const ctl = matchCommentaryTimeline.get(matchId) || [];
-                  ctl.push({ ytSeconds: cYtSeconds, scoredAt: Date.now(), text, audioUrl });
+                  ctl.push({ id: clipId, seq: snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl });
                   if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
                   matchCommentaryTimeline.set(matchId, ctl);
                 }
-                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId, ytSeconds: cYtSeconds });
-                console.log(`[CMT] emitted commentary:audio`);
+                io.to(`match:${matchId}`).emit('commentary:audio', {
+                  id: clipId,
+                  seq: snap.seq,
+                  text: displayText,
+                  audioUrl,
+                  matchId,
+                  ytSeconds: cYtSeconds,
+                  scoredAt,
+                });
+                console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider}`);
               }
             } catch (e: any) {
               console.error('[CMT] error:', e.message);
@@ -953,9 +1009,11 @@ io.on('connection', (socket) => {
       return;
     }
     commentaryEnabled.set(matchId, enabled);
+    const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
     console.log(`[CMT] toggle matchId=${slog(matchId)} enabled=${enabled}`);
-    socket.emit('commentary:state', { enabled });
-    io.to(`match:${matchId}`).emit('commentary:state', { enabled });
+    const payload = { enabled, voice, voices: TTS_VOICES };
+    socket.emit('commentary:state', payload);
+    io.to(`match:${matchId}`).emit('commentary:state', payload);
   });
 
   socket.on('commentary:state:get', ({ matchId }: { matchId: string }) => {
@@ -1227,8 +1285,10 @@ io.on('connection', (socket) => {
       const implied = Date.now() - Math.floor((effectiveYt + delaySec) * 1000);
       const existing = await getStreamEpoch(url);
 
-      // Immediate calibration on first authoritative probe when >10s off or explicitly synced
-      if (force || !existing || (effectiveYt >= 5 && Math.abs(existing - implied) > 10000)) {
+      // Immediate calibration when missing, explicitly forced, or real stream time jumped forward (e.g. 1hr+ live feed).
+      // Never let an unforced auto-report from a lagging/buffering tab drag an established epoch backwards by >10s.
+      const pullsElapsedForward = existing !== null && implied < existing - 10000;
+      if (force || !existing || (effectiveYt >= 5 && pullsElapsedForward)) {
         epochSamples.set(url, [implied]);
         await setStreamEpoch(url, implied, { manual: false });
         const epochSeconds = Math.floor((Date.now() - implied) / 1000);
@@ -1236,11 +1296,14 @@ io.on('connection', (socket) => {
         return;
       }
 
+      // Ignore noisy samples that disagree backwards by >60s against an already-established epoch
+      if (implied - existing > 60000) return;
+
       const arr = epochSamples.get(url) || [];
       arr.push(implied);
       if (arr.length > 15) arr.shift();
       epochSamples.set(url, arr);
-      if (arr.length < 2) return;
+      if (arr.length < 3) return;
       const sorted = arr.slice().sort((a: number, b: number) => a - b);
       const median = sorted[Math.floor(sorted.length / 2)];
       if (Math.abs(existing - median) > 3000) {
@@ -1334,6 +1397,11 @@ io.on('connection', (socket) => {
       }
     }
     matchHighlights.set(matchId, []);
+    matchScoreTimeline.delete(matchId);
+    matchCommentaryTimeline.delete(matchId);
+    commentaryClipCache.delete(matchId);
+    commentaryAudioCache.delete(matchId);
+    commentaryTextCache.delete(matchId);
     const resetScore = defaultScore();
     matchScores.set(matchId, resetScore);
     await persistLiveScore(matchId, resetScore, { await: true });

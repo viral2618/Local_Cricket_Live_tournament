@@ -10,13 +10,13 @@ export default function PageLoader() {
   const [isOut, setIsOut] = useState(false);
   const isFirstMount = useRef(true);
 
-  // Initial site mount — hold for ~1.2s for one complete cricket bowl-out cycle
+  // Initial site mount — quick crisp reveal so preview and first load never stall
   useEffect(() => {
     setMounted(true);
     const timer = setTimeout(() => {
       setIsOut(true);
-      setTimeout(() => setVisible(false), 420);
-    }, 1200);
+      setTimeout(() => setVisible(false), 320);
+    }, 350);
 
     return () => clearTimeout(timer);
   }, []);

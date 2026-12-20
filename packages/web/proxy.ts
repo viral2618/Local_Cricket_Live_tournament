@@ -10,6 +10,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  const cookies = request.cookies.getAll();
+  const hasSupabaseSession = cookies.some((c) => c.name.startsWith('sb-'));
+  if (!hasSupabaseSession) {
+    return response;
+  }
+
   const supabase = createServerClient(
     supabaseUrl,
     supabaseAnonKey,
@@ -30,7 +36,7 @@ export async function proxy(request: NextRequest) {
   );
 
   // Refresh session — keeps PKCE verifier cookie alive
-  await supabase.auth.getUser();
+  await supabase.auth.getUser().catch(() => null);
 
   return response;
 }

@@ -114,7 +114,7 @@ export default function RootLayout({
         <SpeedInsights />
         <Analytics />
         <Script id="sw-register" strategy="afterInteractive">
-          {`if('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); }`}
+          {`if('serviceWorker' in navigator && window.self === window.top) { navigator.serviceWorker.register('/sw.js').catch(function(){}); }`}
         </Script>
         {GA_ID && (
           <>

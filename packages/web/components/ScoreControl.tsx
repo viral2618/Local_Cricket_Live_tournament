@@ -409,12 +409,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     };
 
     window.addEventListener('message', onMsg);
-    const poll = setInterval(sendProbeHandshake, 650);
-    const t0 = setTimeout(sendProbeHandshake, 300);
+    const poll = setInterval(sendProbeHandshake, 1200);
+    const t0 = setTimeout(sendProbeHandshake, 600);
     const maxTimeout = setTimeout(() => {
       finishProbe();
       setYtProbeRunKey(null);
-    }, 9500);
+    }, 7000);
 
     return () => {
       window.removeEventListener('message', onMsg);
@@ -1118,7 +1118,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     <iframe
       key={ytProbeRunKey.key}
       ref={ytProbeIframeRef}
-      src={`https://www.youtube.com/embed/${probeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}`}
+      src={`https://www.youtube.com/embed/${probeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
       onLoad={() => {
         const win = ytProbeIframeRef.current?.contentWindow;
         if (!win) return;
@@ -1156,8 +1156,31 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       }}
       className="w-full accent-[var(--gc-brand)] cursor-pointer"
     />
+    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+      {[
+        { label: '0s (Scoring from YT)', value: 0 },
+        { label: '15s', value: 15 },
+        { label: '20s (Ground live)', value: 20 },
+      ].map((p) => (
+        <button
+          key={p.value}
+          type="button"
+          onClick={() => {
+            setSyncDelaySec(p.value);
+            socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: p.value });
+          }}
+          className={`text-[10px] font-semibold px-2.5 py-1 rounded-md border transition-colors ${
+            syncDelaySec === p.value
+              ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
+              : 'bg-[var(--gc-raised)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+          }`}
+        >
+          {p.label}
+        </button>
+      ))}
+    </div>
     <p className="text-[10px] text-[var(--gc-text-3)]">
-      Viewers hold new scores for ~{syncDelaySec}s so scoreboard updates match YouTube live video timing.
+      Viewers hold new scores for ~{syncDelaySec}s so scoreboard & commentary match YouTube live video timing.
     </p>
   </div>
   </div>
