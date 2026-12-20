@@ -1,304 +1,647 @@
 'use client';
 
-import { useLiveScore } from '@/hooks/useLiveScore';
-import type { MatchScore } from '@/hooks/useLiveScore';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
+import { useLiveScore, type MatchScore } from '@/hooks/useLiveScore';
 
-interface Props { matchId: string; teamA?: string; teamB?: string; syncToVideo?: boolean; score?: MatchScore | null; }
-type EventType = 'SIX' | 'WICKET' | 'WIDE' | 'WIN' | null;
+interface Props {
+  matchId: string;
+  teamA?: string;
+  teamB?: string;
+  syncToVideo?: boolean;
+  score?: MatchScore | null;
+}
 
-const DURATION = 2000; /* flat broadcast graphics: short, about two seconds */
+type EventType = 'SIX' | 'FOUR' | 'WICKET' | 'WIDE' | 'NOBALL' | 'WIN' | null;
 
 const DISPLAY = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
 
-/* ── muted confetti for SIX and WIN: flat blocks, no glow ── */
-function Confetti({ tone }: { tone: 'plum' | 'gold' }) {
-  const colors = tone === 'plum'
-    ? ['#7a4e8c', '#9a6cb4', '#b98fd0', '#5e3670']
-    : ['#d9a441', '#e8bc6a', '#f0d194', '#b07f2a'];
+const DURATIONS: Record<Exclude<EventType, null | 'WIN'>, number> = {
+  SIX: 2700,
+  FOUR: 2450,
+  WICKET: 2750,
+  WIDE: 2100,
+  NOBALL: 2300,
+};
 
-  const pieces = Array.from({ length: 24 }, (_, i) => ({
-    color: colors[i % colors.length],
-    fallY: `${110 + Math.random() * 150}px`,
-    fallX: `${(Math.random() - 0.5) * 220}px`,
-    fallR: `${(Math.random() - 0.5) * 600}deg`,
-    left: `${12 + Math.random() * 76}%`,
-    delay: `${Math.random() * 0.35}s`,
-    size: `${6 + Math.random() * 6}px`,
-    square: i % 3 === 0,
-  }));
+/* Deterministic spark vectors so animations never re-roll during renders */
+const SIX_SPARKS = [
+  { x: '-54px', y: '-42px', d: '0.18s', s: 4 },
+  { x: '-26px', y: '-62px', d: '0.22s', s: 3 },
+  { x: '8px', y: '-66px', d: '0.15s', s: 4 },
+  { x: '38px', y: '-52px', d: '0.20s', s: 3 },
+  { x: '62px', y: '-26px', d: '0.24s', s: 4 },
+  { x: '-64px', y: '-14px', d: '0.26s', s: 3 },
+  { x: '22px', y: '-34px', d: '0.28s', s: 3 },
+  { x: '-14px', y: '-36px', d: '0.19s', s: 3 },
+];
 
-  return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none">
-      {pieces.map((p, i) => (
-        <span
-          key={i}
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            left: p.left,
-            top: '-12px',
-            width: p.size,
-            height: p.size,
-            background: p.color,
-            borderRadius: p.square ? '1px' : '50%',
-            opacity: 0.7,
-            animation: `confetti-fall 1.6s linear ${p.delay} forwards`,
-            '--fall-y': p.fallY,
-            '--fall-x': p.fallX,
-            '--fall-r': p.fallR,
-          } as React.CSSProperties}
-        />
-      ))}
-    </div>
-  );
+const FOUR_SPARKS = [
+  { x: '34px', y: '-18px', d: '0.20s', s: 3 },
+  { x: '52px', y: '-8px', d: '0.24s', s: 3 },
+  { x: '66px', y: '-22px', d: '0.18s', s: 4 },
+  { x: '44px', y: '8px', d: '0.28s', s: 3 },
+  { x: '26px', y: '-28px', d: '0.22s', s: 3 },
+];
+
+function detectBallEvent(code: string | undefined): Exclude<EventType, null | 'WIN'> | null {
+  if (!code) return null;
+  const upper = code.trim().toUpperCase();
+  if (upper === '6') return 'SIX';
+  if (upper === '4') return 'FOUR';
+  if (upper === 'W' || upper === 'OUT') return 'WICKET';
+  if (upper === 'WD' || upper.startsWith('WD+')) return 'WIDE';
+  if (upper === 'NB' || upper.startsWith('NB+')) return 'NOBALL';
+  return null;
 }
 
-/* ── flying stumps for WICKET ── */
-function FlyingStumps() {
-  const stumps = [
-    { sx: '-58px', sy: '22px', sr: '-140deg', left: '44%' },
-    { sx: '0px', sy: '-70px', sr: '10deg', left: '48.5%' },
-    { sx: '58px', sy: '18px', sr: '145deg', left: '53%' },
-  ];
+/* Realistic wooden cricket stumps + tumbling bails SVG for WICKET */
+function ShatteredWicket() {
   return (
-    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-      {stumps.map((s, i) => (
-        <span
-          key={i}
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            left: s.left,
-            display: 'flex',
-            gap: '3px',
-            animation: `stump-fly 1.4s cubic-bezier(.25,.46,.45,.94) ${i * 0.05}s forwards`,
-            '--sx': s.sx, '--sy': s.sy, '--sr': s.sr,
-          } as React.CSSProperties}
-        >
-          {[0, 1, 2].map((j) => (
-            <span key={j} style={{ width: 7, height: 42, borderRadius: 2, background: '#d9c39b' }} />
-          ))}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/* ── the flat broadcast band: one solid colour block, condensed type ── */
-function Band({
-  word, sub, bg, edge, ink, children,
-}: {
-  word: string; sub: string; bg: string; edge: string; ink: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="absolute inset-0 pointer-events-none overflow-hidden">
-      <div
-        className="absolute left-0 right-0"
+    <svg
+      viewBox="0 0 96 76"
+      className="w-12 h-10 sm:w-16 sm:h-12 shrink-0 overflow-visible"
+      aria-hidden="true"
+    >
+      {/* Shadow base */}
+      <ellipse cx="48" cy="68" rx="28" ry="4" fill="rgba(0,0,0,0.42)" />
+      {/* Off stump */}
+      <g
         style={{
-          top: '34%', height: '32%',
-          background: bg,
-          borderTop: `2px solid ${edge}`,
-          borderBottom: `2px solid ${edge}`,
-          display: 'grid',
-          placeItems: 'center',
+          transformOrigin: '30px 66px',
+          animation: 'gc-bc-stump-left 720ms cubic-bezier(.16,.84,.3,1) 80ms forwards',
         }}
       >
-        <span
-          className="gc-live-dot"
-          aria-hidden="true"
-          style={{ position: 'absolute', left: 16, top: '50%', transform: 'translateY(-50%)', background: edge }}
+        <rect x="27" y="18" width="6" height="48" rx="2.5" fill="#e9d3ab" />
+        <rect x="27" y="18" width="2.2" height="48" rx="1" fill="#f8ecd4" opacity="0.65" />
+      </g>
+      {/* Middle stump */}
+      <g
+        style={{
+          transformOrigin: '48px 66px',
+          animation: 'gc-bc-stump-mid 760ms cubic-bezier(.16,.84,.3,1) 40ms forwards',
+        }}
+      >
+        <rect x="45" y="16" width="6" height="50" rx="2.5" fill="#e9d3ab" />
+        <rect x="45" y="16" width="2.2" height="50" rx="1" fill="#f8ecd4" opacity="0.65" />
+      </g>
+      {/* Leg stump */}
+      <g
+        style={{
+          transformOrigin: '66px 66px',
+          animation: 'gc-bc-stump-right 720ms cubic-bezier(.16,.84,.3,1) 100ms forwards',
+        }}
+      >
+        <rect x="63" y="18" width="6" height="48" rx="2.5" fill="#e9d3ab" />
+        <rect x="63" y="18" width="2.2" height="48" rx="1" fill="#f8ecd4" opacity="0.65" />
+      </g>
+      {/* Left bail */}
+      <rect
+        x="29"
+        y="13"
+        width="17"
+        height="4"
+        rx="2"
+        fill="#f3c53a"
+        style={{
+          transformOrigin: '37px 15px',
+          animation: 'gc-bc-bail-l 860ms cubic-bezier(.2,.78,.32,1) 60ms forwards',
+        }}
+      />
+      {/* Right bail */}
+      <rect
+        x="50"
+        y="13"
+        width="17"
+        height="4"
+        rx="2"
+        fill="#f3c53a"
+        style={{
+          transformOrigin: '58px 15px',
+          animation: 'gc-bc-bail-r 880ms cubic-bezier(.2,.78,.32,1) 60ms forwards',
+        }}
+      />
+      {/* Impact red leather ball */}
+      <circle
+        cx="48"
+        cy="34"
+        r="5.5"
+        fill="#e8452c"
+        stroke="#fff3ef"
+        strokeWidth="1.2"
+        style={{
+          transformOrigin: '48px 34px',
+          animation: 'gc-bc-ball-dot 620ms ease-out forwards',
+        }}
+      />
+    </svg>
+  );
+}
+
+/* Broadcast trajectory arc behind SIX / FOUR */
+function TrajectoryArc({ variant }: { variant: 'SIX' | 'FOUR' }) {
+  const isSix = variant === 'SIX';
+  return (
+    <svg
+      viewBox="0 0 420 140"
+      className="absolute inset-x-0 bottom-0 w-full h-[58%] pointer-events-none overflow-visible"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={`gc-arc-${variant}`} x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor={isSix ? 'rgba(243,197,58,0.1)' : 'rgba(95,196,138,0.12)'} />
+          <stop offset="55%" stopColor={isSix ? '#f3c53a' : '#5fc48a'} />
+          <stop offset="100%" stopColor={isSix ? '#e0c7ff' : '#d8ffea'} />
+        </linearGradient>
+      </defs>
+      {isSix ? (
+        <path
+          d="M 18 128 Q 165 -26 404 42"
+          fill="none"
+          stroke={`url(#gc-arc-${variant})`}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray="420"
+          style={{ animation: 'gc-bc-arc-draw 2500ms cubic-bezier(.16,.84,.3,1) forwards' }}
         />
-        <span
+      ) : (
+        <path
+          d="M 12 126 Q 210 108 408 82"
+          fill="none"
+          stroke={`url(#gc-arc-${variant})`}
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray="420"
+          style={{ animation: 'gc-bc-arc-draw 2250ms cubic-bezier(.16,.84,.3,1) forwards' }}
+        />
+      )}
+    </svg>
+  );
+}
+
+interface StingConfig {
+  badge: string;
+  headline: string;
+  detail: string;
+  context: string;
+  bg: string;
+  accent: string;
+  accentSoft: string;
+  ink: string;
+  subInk: string;
+  duration: number;
+}
+
+function getStingConfig(
+  event: Exclude<EventType, null | 'WIN'>,
+  score: MatchScore
+): StingConfig {
+  const batter = score.batter1Name
+    ? `${score.batter1Name} ${score.batter1Runs} (${score.batter1Balls})`
+    : score.battingTeam || '';
+  const scoreSnap = `${score.runs}/${score.wickets} · ${score.overs} ov`;
+
+  switch (event) {
+    case 'SIX':
+      return {
+        badge: '6',
+        headline: 'MAXIMUM',
+        detail: '+6 runs over the rope',
+        context: batter ? `${batter}  ·  ${scoreSnap}` : scoreSnap,
+        bg: 'linear-gradient(112deg, rgba(24,14,48,0.96) 0%, rgba(59,30,104,0.95) 56%, rgba(30,18,56,0.94) 100%)',
+        accent: '#f3c53a',
+        accentSoft: 'rgba(243,197,58,0.28)',
+        ink: '#ffffff',
+        subInk: '#e6d8ff',
+        duration: DURATIONS.SIX,
+      };
+    case 'FOUR':
+      return {
+        badge: '4',
+        headline: 'BOUNDARY',
+        detail: '+4 runs to the fence',
+        context: batter ? `${batter}  ·  ${scoreSnap}` : scoreSnap,
+        bg: 'linear-gradient(112deg, rgba(9,32,27,0.96) 0%, rgba(16,84,60,0.95) 56%, rgba(10,36,28,0.94) 100%)',
+        accent: '#5fc48a',
+        accentSoft: 'rgba(95,196,138,0.28)',
+        ink: '#ffffff',
+        subInk: '#ccf5de',
+        duration: DURATIONS.FOUR,
+      };
+    case 'WICKET':
+      return {
+        badge: 'W',
+        headline: 'WICKET',
+        detail: score.lastWicket || 'Batsman dismissed',
+        context: score.bowlerName
+          ? `${score.bowlerName} (${score.bowlerWickets}/${score.bowlerRuns})  ·  ${scoreSnap}`
+          : scoreSnap,
+        bg: 'linear-gradient(112deg, rgba(46,10,12,0.97) 0%, rgba(132,22,22,0.95) 58%, rgba(56,12,14,0.95) 100%)',
+        accent: '#ff6b57',
+        accentSoft: 'rgba(255,107,87,0.32)',
+        ink: '#ffffff',
+        subInk: '#ffd6cf',
+        duration: DURATIONS.WICKET,
+      };
+    case 'WIDE':
+      return {
+        badge: 'WD',
+        headline: 'WIDE BALL',
+        detail: '+1 extra run · Re-bowl',
+        context: scoreSnap,
+        bg: 'linear-gradient(112deg, rgba(42,30,8,0.96) 0%, rgba(114,80,14,0.94) 58%, rgba(44,31,8,0.94) 100%)',
+        accent: '#f3c53a',
+        accentSoft: 'rgba(243,197,58,0.28)',
+        ink: '#fffdf5',
+        subInk: '#ffe7a1',
+        duration: DURATIONS.WIDE,
+      };
+    case 'NOBALL':
+      return {
+        badge: 'NB',
+        headline: 'NO BALL',
+        detail: 'Free hit next · +1 extra',
+        context: scoreSnap,
+        bg: 'linear-gradient(112deg, rgba(46,20,8,0.97) 0%, rgba(140,52,18,0.94) 58%, rgba(48,22,8,0.94) 100%)',
+        accent: '#ff9654',
+        accentSoft: 'rgba(255,150,84,0.32)',
+        ink: '#fff9f5',
+        subInk: '#ffd8bf',
+        duration: DURATIONS.NOBALL,
+      };
+  }
+}
+
+/* Realistic lower-third TV broadcast event sting */
+function BroadcastEventSting({
+  event,
+  score,
+}: {
+  event: Exclude<EventType, null | 'WIN'>;
+  score: MatchScore;
+}) {
+  const cfg = getStingConfig(event, score);
+  const dur = `${cfg.duration}ms`;
+  const isWicket = event === 'WICKET';
+  const isSix = event === 'SIX';
+  const isFour = event === 'FOUR';
+  const isWide = event === 'WIDE';
+  const sparks = isSix ? SIX_SPARKS : isFour ? FOUR_SPARKS : [];
+
+  return (
+    <div
+      className="gc-bc-anim absolute inset-0 pointer-events-none overflow-hidden"
+      style={{
+        zIndex: 30,
+        animation: isWicket ? 'gc-bc-impact-jolt 420ms ease-out' : undefined,
+      }}
+    >
+      {/* Subtle lower edge atmospheric tint so the graphic sits naturally in the video */}
+      <div
+        className="absolute inset-x-0 bottom-0 h-[55%]"
+        style={{
+          background:
+            isWicket
+              ? 'linear-gradient(to top, rgba(90,10,12,0.62) 0%, rgba(90,10,12,0.16) 52%, transparent 100%)'
+              : isSix
+                ? 'linear-gradient(to top, rgba(28,12,56,0.58) 0%, rgba(28,12,56,0.14) 52%, transparent 100%)'
+                : isFour
+                  ? 'linear-gradient(to top, rgba(8,40,28,0.54) 0%, rgba(8,40,28,0.12) 52%, transparent 100%)'
+                  : 'linear-gradient(to top, rgba(16,14,10,0.48) 0%, transparent 100%)',
+          animation: `gc-bc-vignette ${dur} ease forwards`,
+        }}
+      />
+
+      {/* Trajectory arc for boundaries */}
+      {(isSix || isFour) && <TrajectoryArc variant={isSix ? 'SIX' : 'FOUR'} />}
+
+      {/* Lower-third broadcast plate */}
+      <div className="absolute inset-x-0 bottom-[10%] sm:bottom-[12%] flex justify-center px-3 sm:px-6">
+        <div
+          className="relative w-full max-w-[540px]"
           style={{
-            fontFamily: DISPLAY,
-            fontWeight: 700,
-            fontSize: 'clamp(56px, 13vw, 108px)',
-            lineHeight: 0.9,
-            letterSpacing: '.01em',
-            color: ink,
-            animation: `six-text-slam ${DURATION}ms cubic-bezier(.22,1,.36,1) forwards`,
+            animation: `gc-bc-plate-in ${dur} cubic-bezier(.16,1,.3,1) forwards`,
           }}
         >
-          {word}
-        </span>
-      </div>
+          {/* Wide umpire expanding lines */}
+          {isWide && (
+            <>
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute right-full mr-2.5 top-1/2 -translate-y-1/2 h-[3px] w-14 rounded-full origin-right"
+                style={{
+                  background: `linear-gradient(to left, ${cfg.accent}, transparent)`,
+                  animation: `gc-bc-wide-arm-l ${dur} cubic-bezier(.16,1,.3,1) forwards`,
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute left-full ml-2.5 top-1/2 -translate-y-1/2 h-[3px] w-14 rounded-full origin-left"
+                style={{
+                  background: `linear-gradient(to right, ${cfg.accent}, transparent)`,
+                  animation: `gc-bc-wide-arm-r ${dur} cubic-bezier(.16,1,.3,1) forwards`,
+                }}
+              />
+            </>
+          )}
 
-      <div
-        style={{
-          position: 'absolute',
-          left: 0, right: 0,
-          bottom: '19%',
-          textAlign: 'center',
-          fontFamily: DISPLAY,
-          fontWeight: 600,
-          fontSize: 14,
-          letterSpacing: '.16em',
-          textTransform: 'uppercase',
-          color: '#f3ece0',
-          animation: `six-sub-rise ${DURATION}ms ease forwards`,
-        }}
-      >
-        {sub}
-      </div>
+          {/* Main skewed broadcast plate */}
+          <div
+            className="relative overflow-hidden rounded-[12px] border flex items-center gap-3 sm:gap-4 px-3.5 sm:px-5 py-2.5 sm:py-3.5 shadow-[0_18px_48px_rgba(0,0,0,0.62)]"
+            style={{
+              background: cfg.bg,
+              borderColor: cfg.accentSoft,
+            }}
+          >
+            {/* Top metallic accent rule */}
+            <span
+              aria-hidden="true"
+              className="absolute top-0 left-0 right-0 h-[3px] origin-left"
+              style={{
+                background:
+                  event === 'NOBALL'
+                    ? `repeating-linear-gradient(125deg, ${cfg.accent} 0 10px, #2c1208 10px 18px)`
+                    : `linear-gradient(90deg, ${cfg.accent}, rgba(255,255,255,0.85), ${cfg.accent})`,
+                animation: `gc-bc-bar-sweep ${dur} cubic-bezier(.16,1,.3,1) forwards`,
+              }}
+            />
 
-      {children}
+            {/* Diagonal light sheen sweep */}
+            <span
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 w-[34%] pointer-events-none"
+              style={{
+                background: 'linear-gradient(90deg, transparent, rgba(255,255,255,0.28), transparent)',
+                animation: `gc-bc-sheen ${dur} ease-out forwards`,
+              }}
+            />
+
+            {/* Left graphic emblem */}
+            <div className="relative shrink-0 flex items-center justify-center min-w-[52px] sm:min-w-[68px]">
+              {/* Deterministic burst sparks for SIX / FOUR */}
+              {sparks.map((sp, i) => (
+                <span
+                  key={i}
+                  aria-hidden="true"
+                  className="absolute rounded-full pointer-events-none"
+                  style={{
+                    width: sp.s,
+                    height: sp.s,
+                    background: cfg.accent,
+                    ['--sp-x' as string]: sp.x,
+                    ['--sp-y' as string]: sp.y,
+                    animation: `gc-bc-spark 900ms cubic-bezier(.16,.84,.3,1) ${sp.d} forwards`,
+                  }}
+                />
+              ))}
+
+              {isWicket ? (
+                <ShatteredWicket />
+              ) : (
+                <span
+                  className="relative font-bold tabular-nums leading-[0.86] select-none"
+                  style={{
+                    fontFamily: DISPLAY,
+                    fontSize: event.length > 4 ? 'clamp(30px, 6vw, 42px)' : 'clamp(44px, 8.5vw, 62px)',
+                    color: cfg.accent,
+                    textShadow: '0 4px 18px rgba(0,0,0,0.45)',
+                    animation: `gc-bc-num-pop ${dur} cubic-bezier(.16,1,.3,1) forwards`,
+                  }}
+                >
+                  {cfg.badge}
+                </span>
+              )}
+            </div>
+
+            {/* Hairline separator */}
+            <span
+              aria-hidden="true"
+              className="w-px self-stretch my-1 shrink-0"
+              style={{ background: cfg.accentSoft }}
+            />
+
+            {/* Broadcast typography stack */}
+            <div className="min-w-0 flex-1 flex flex-col justify-center">
+              <div className="flex items-baseline gap-2.5 flex-wrap">
+                <span
+                  className="font-bold uppercase leading-none tracking-[0.06em]"
+                  style={{
+                    fontFamily: DISPLAY,
+                    fontSize: 'clamp(22px, 4.4vw, 34px)',
+                    color: cfg.ink,
+                  }}
+                >
+                  {cfg.headline}
+                </span>
+                <span
+                  className="text-[11px] sm:text-[12.5px] font-semibold leading-none truncate"
+                  style={{ color: cfg.subInk }}
+                >
+                  {cfg.detail}
+                </span>
+              </div>
+              <p
+                className="mt-1 text-[11px] sm:text-[12px] font-medium tabular-nums truncate opacity-90"
+                style={{ color: '#f1eee4' }}
+              >
+                {cfg.context}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-export default function ScoreOverlay(props: Props) {
+const ScoreOverlay = memo(function ScoreOverlay(props: Props) {
   if (props.score !== undefined) {
     return <ScoreOverlayInner {...props} score={props.score} />;
   }
   return <ScoreOverlayLive {...props} />;
-}
+});
+
+export default ScoreOverlay;
 
 function ScoreOverlayLive(props: Props) {
   const liveScore = useLiveScore(props.matchId, { syncToVideo: props.syncToVideo ?? false });
   return <ScoreOverlayInner {...props} score={liveScore} />;
 }
 
-function ScoreOverlayInner({ teamA = 'Team A', teamB = 'Team B', score }: Props & { score: MatchScore | null }) {
+const ScoreOverlayInner = memo(function ScoreOverlayInner({
+  teamA = 'Team A',
+  teamB = 'Team B',
+  score,
+}: Props & { score: MatchScore | null }) {
   const prevSeq = useRef<number>(-1);
+  const prevBallCount = useRef<number>(-1);
+  const prevLastBall = useRef<string | undefined>(undefined);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const [event, setEvent] = useState<EventType>(null);
+  const [eventKey, setEventKey] = useState(0);
   const [winnerName, setWinnerName] = useState('');
   const [winnerResult, setWinnerResult] = useState('');
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [key, setKey] = useState(0);
 
-  /* ball events: SIX, WICKET, WIDE */
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+  }, []);
+
+  /* Ball event detection: handles both seq increments and lastBalls updates */
   useEffect(() => {
     if (!score) return;
     const seq = score.seq ?? 0;
-    if (seq === 0 || seq === prevSeq.current) return;
-    prevSeq.current = seq;
+    const balls = score.lastBalls || [];
+    const count = balls.length;
+    const latest = count > 0 ? balls[count - 1] : undefined;
 
-    const curr = score.lastBalls;
-    const latest = curr[curr.length - 1];
-    const detected: EventType =
-      latest === '6' ? 'SIX' : latest === 'W' ? 'WICKET' : latest === 'WD' ? 'WIDE' : null;
-
-    if (detected) {
-      if (timerRef.current) clearTimeout(timerRef.current);
-      setEvent(detected);
-      setKey((k) => k + 1);
-      timerRef.current = setTimeout(() => setEvent(null), DURATION);
+    // Seed baseline on first mount so viewers joining mid-match don't get a stale flash
+    if (prevSeq.current === -1 && prevBallCount.current === -1) {
+      prevSeq.current = seq;
+      prevBallCount.current = count;
+      prevLastBall.current = latest;
+      return;
     }
-  }, [score?.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* win detection: the result card stays until dismissed */
+    const seqChanged = seq > 0 && seq !== prevSeq.current;
+    const ballChanged =
+      count > prevBallCount.current ||
+      (count > 0 && count === prevBallCount.current && latest !== prevLastBall.current);
+
+    prevSeq.current = seq;
+    prevBallCount.current = count;
+    prevLastBall.current = latest;
+
+    if (!seqChanged && !ballChanged) return;
+
+    const detected = detectBallEvent(latest);
+    if (!detected) return;
+
+    if (timerRef.current) clearTimeout(timerRef.current);
+    setEvent(detected);
+    setEventKey((k) => k + 1);
+    timerRef.current = setTimeout(() => setEvent(null), DURATIONS[detected]);
+  }, [score]);
+
+  /* Win detection: stays visible until dismissed */
   useEffect(() => {
     if (!score || score.inning !== 2 || !score.target) return;
     const chaseWon = score.runs >= score.target;
-    const defenceWon = (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < score.target;
+    const defenceWon =
+      (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < score.target;
 
     if (chaseWon) {
-      const margin = 10 - score.wickets;
-      setWinnerName(score.battingTeam);
+      const margin = Math.max(0, 10 - score.wickets);
+      setWinnerName(score.battingTeam || teamA);
       setWinnerResult(`won by ${margin} wicket${margin !== 1 ? 's' : ''}`);
     } else if (defenceWon) {
-      const margin = score.target - score.runs - 1;
-      setWinnerName(score.bowlingTeam);
+      const margin = Math.max(0, score.target - score.runs - 1);
+      setWinnerName(score.bowlingTeam || teamB);
       setWinnerResult(`won by ${margin} run${margin !== 1 ? 's' : ''}`);
     } else {
       return;
     }
     if (timerRef.current) clearTimeout(timerRef.current);
     setEvent('WIN');
-    setKey((k) => k + 1);
-  }, [score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target]); // eslint-disable-line react-hooks/exhaustive-deps
+    setEventKey((k) => k + 1);
+  }, [score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target, score?.battingTeam, score?.bowlingTeam, teamA, teamB]);
 
   if (!score) return null;
 
   return (
-    <div className="absolute inset-0 pointer-events-none">
-      {/* ── broadcast score pill, top right so it never overlaps the top-left LIVE badge ── */}
-      <div className="absolute top-3 right-3 hidden sm:flex items-center gap-3 px-3 py-2 rounded-[10px] bg-[rgba(21,18,16,.86)] border border-[rgba(243,236,224,.18)] animate-score-pill">
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[#f3ece0] text-xs font-semibold leading-none">{teamA}</span>
-          <span className="text-[#8b8073] text-[10px]">vs {teamB}</span>
+    <div className="absolute inset-0 pointer-events-none select-none">
+      {/* Compact top-right world-feed score bug (desktop/tablet; mobile uses strip below) */}
+      <div className="absolute top-3 right-3 hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] bg-[#0b1020]/88 backdrop-blur-sm border border-[#f1eee4]/16 shadow-lg">
+        <div className="flex flex-col min-w-0">
+          <span
+            className="text-[#f1eee4] text-[12px] font-bold uppercase leading-none tracking-[0.04em] truncate max-w-[110px]"
+            style={{ fontFamily: DISPLAY }}
+          >
+            {score.battingTeam || teamA}
+          </span>
+          <span className="text-[#a9acc4] text-[10px] leading-tight truncate max-w-[110px]">
+            {score.inning === 2 && score.target ? `Tgt ${score.target}` : `vs ${score.bowlingTeam || teamB}`}
+          </span>
         </div>
-        <div className="w-px h-6 bg-[rgba(243,236,224,.14)]" />
-        <div className="flex items-baseline gap-1">
-          <span className="text-[#f3ece0] gc-score text-lg leading-none">{score.runs}</span>
-          <span className="text-[#b8ac9c] text-sm">/{score.wickets}</span>
-        </div>
-        <div className="w-px h-6 bg-[rgba(243,236,224,.14)]" />
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[#b8ac9c] text-[10px] uppercase tracking-wider">Overs</span>
-          <span className="text-[#f3ece0] text-xs font-semibold tabular-nums">{score.overs}</span>
+        <span className="w-px h-6 bg-[#f1eee4]/16" aria-hidden="true" />
+        <div className="flex items-baseline gap-1.5 tabular-nums">
+          <span
+            className="text-[#ffffff] text-[20px] font-bold leading-none"
+            style={{ fontFamily: DISPLAY }}
+          >
+            {score.runs}/{score.wickets}
+          </span>
+          <span className="text-[#c3c6d8] text-[11px] font-semibold leading-none">
+            {score.overs}
+          </span>
         </div>
       </div>
 
-      {/* ── SIX: plum band, muted confetti ── */}
-      {event === 'SIX' && (
-        <div key={`six-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
-          <Confetti tone="plum" />
-          <Band word="SIX" sub="Maximum" bg="rgba(122,78,140,.92)" edge="#c9a3dd" ink="#fff8f2" />
-        </div>
+      {/* Live ball-event broadcast sting */}
+      {event && event !== 'WIN' && (
+        <BroadcastEventSting key={`${event}-${eventKey}`} event={event} score={score} />
       )}
 
-      {/* ── WICKET: maroon band, flying stumps ── */}
-      {event === 'WICKET' && (
-        <div key={`wicket-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
-          <FlyingStumps />
-          <Band word="OUT" sub="Wicket" bg="rgba(142,42,42,.92)" edge="#e07575" ink="#fff8f2" />
-        </div>
-      )}
-
-      {/* ── WIDE: ochre strip ── */}
-      {event === 'WIDE' && (
-        <div key={`wide-${key}`} className="absolute inset-0" style={{ zIndex: 30 }}>
-          <Band word="WIDE" sub="One extra run" bg="rgba(217,164,65,.94)" edge="#f0d194" ink="#2e2410" />
-        </div>
-      )}
-
-      {/* ── WIN: ochre-gold card that stays until dismissed ── */}
+      {/* Match Result championship card */}
       {event === 'WIN' && (
         <div
-          key={`win-${key}`}
-          className="absolute inset-0 grid place-items-center p-6"
-          style={{ zIndex: 32, background: 'rgba(21,18,16,.9)', pointerEvents: 'auto' }}
+          key={`win-${eventKey}`}
+          className="absolute inset-0 grid place-items-center p-4 sm:p-6 pointer-events-auto"
+          style={{ zIndex: 32, background: 'rgba(7,10,18,0.82)' }}
         >
           <div
-            className="w-full max-w-[300px] text-center rounded-[12px] px-5 py-6"
-            style={{ background: 'var(--gc-ochre)', color: '#241a08', border: '1px solid #f0d194' }}
+            className="gc-bc-anim w-full max-w-[340px] rounded-[16px] overflow-hidden border border-[#f3c53a]/40 shadow-[0_24px_64px_rgba(0,0,0,0.68)]"
+            style={{
+              background: 'linear-gradient(160deg, #1a2140 0%, #10152b 100%)',
+              animation: 'gc-bc-card-in 360ms cubic-bezier(.16,1,.3,1) forwards',
+            }}
           >
-            <svg
-              width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round"
-              className="mx-auto mb-3" aria-hidden="true"
-            >
-              <path d="M7 4h10v5a5 5 0 0 1-10 0V4Z" />
-              <path d="M7 6H4.5a1 1 0 0 0-1 1A3.5 3.5 0 0 0 7 10.5" />
-              <path d="M17 6h2.5a1 1 0 0 1 1 1A3.5 3.5 0 0 1 17 10.5" />
-              <path d="M12 14v3M8.5 20h7" />
-            </svg>
-            <div
-              style={{
-                fontFamily: DISPLAY, fontWeight: 600, fontSize: 12,
-                letterSpacing: '.14em', textTransform: 'uppercase', opacity: 0.75,
-              }}
-            >
-              Match result
+            <div className="h-[3px] w-full bg-[#f3c53a]" />
+            <div className="px-6 py-6 text-center text-[#f1eee4]">
+              <svg
+                width="42"
+                height="42"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#f3c53a"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="mx-auto mb-3"
+                aria-hidden="true"
+              >
+                <path d="M7 4h10v5a5 5 0 0 1-10 0V4Z" />
+                <path d="M7 6H4.5a1 1 0 0 0-1 1A3.5 3.5 0 0 0 7 10.5" />
+                <path d="M17 6h2.5a1 1 0 0 1 1 1A3.5 3.5 0 0 1 17 10.5" />
+                <path d="M12 14v3M8.5 20h7" />
+              </svg>
+              <p
+                className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#f3c53a]"
+                style={{ fontFamily: DISPLAY }}
+              >
+                Match result
+              </p>
+              <p
+                className="mt-1.5 text-[30px] font-bold leading-tight"
+                style={{ fontFamily: DISPLAY }}
+              >
+                {winnerName} win
+              </p>
+              <p className="mt-1 text-[14px] text-[#c3c6d8]">{winnerResult}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setEvent(null);
+                  setEventKey((k) => k + 1);
+                }}
+                className="mt-5 w-full min-h-[44px] rounded-[10px] bg-[#f3c53a] hover:bg-[#f7d45f] text-[#151b34] text-[14px] font-bold transition-colors cursor-pointer"
+              >
+                Dismiss
+              </button>
             </div>
-            <div style={{ fontFamily: DISPLAY, fontWeight: 700, fontSize: 28, lineHeight: 1.1, margin: '6px 0' }}>
-              {winnerName} win
-            </div>
-            <div style={{ fontSize: 14, opacity: 0.82 }}>{winnerResult}</div>
-
-            <button
-              onClick={() => { setEvent(null); setKey((k) => k + 1); }}
-              className="mt-5 w-full min-h-[44px] rounded-[10px] px-4 text-[14px] font-bold transition-colors"
-              style={{ background: 'rgba(36,26,8,.14)', color: '#241a08', border: '1px solid rgba(36,26,8,.3)' }}
-            >
-              Dismiss
-            </button>
           </div>
         </div>
       )}
     </div>
   );
-}
+});

@@ -16,7 +16,7 @@ export default function HighlightsNavbar({ matchId, matchTitle, matchEnded, isLi
 
   return (
   <nav className="gc-glass flex items-center justify-between px-4 md:px-5 h-14 border-b border-[var(--gc-glass-line)] sticky top-0 z-30 flex-shrink-0">
-  <SnowCap variant="strip" icicles={false} />
+  <SnowCap variant="strip" icicles drips />
 
   {/* Left — back */}
   <button

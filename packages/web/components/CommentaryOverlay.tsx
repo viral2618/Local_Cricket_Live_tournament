@@ -4,13 +4,13 @@ import { useCommentary } from '@/hooks/useCommentary';
 import Commentator from '@/components/Commentator';
 import { CAST, readCommentatorId, type CastId } from '@/components/CommentatorCast';
 
-interface Props { matchId: string; hasRightRail?: boolean; }
+interface Props { matchId: string; hasRightRail?: boolean; syncToVideo?: boolean; }
 
 // Silence MP3 — 0.1s silent audio to unlock iOS audio session
 const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4LjI5LjEwMAAAAAAAAAAAAAAA//tQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWGluZwAAAA8AAAACAAADQADMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM////////////////////////////////////////////////////////////////AAAAAExhdmM1OC41NQAAAAAAAAAAAAAAACQAAAAAAAAAA0BHkAAAAAAAAAAAAAAAAAAAAAD/+xBkAA==';
 
-export default function CommentaryOverlay({ matchId, hasRightRail = false }: Props) {
-  const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId);
+export default function CommentaryOverlay({ matchId, hasRightRail = false, syncToVideo = false }: Props) {
+  const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId, { syncToVideo });
   const [charId, setCharId] = useState<CastId>(() => readCommentatorId());
   const [visible, setVisible] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -60,7 +60,15 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false }: Pro
   }, [unlocked]);
 
   useEffect(() => {
-    if (!latest || !enabled) return;
+    if (!latest) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setVisible(false);
+      setSpeaking(false);
+      setText('');
+      if (audioRef.current) audioRef.current.pause();
+      return;
+    }
+    if (!enabled) return;
     setText(latest.text);
     setVisible(true);
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -115,7 +123,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false }: Pro
       {!unlocked && (
         <div
           className={`fixed top-[60px] left-0 ${
-            hasRightRail ? 'right-0 lg:right-[320px] xl:right-[340px]' : 'right-0'
+            hasRightRail ? 'right-0 lg:right-[340px] xl:right-[372px]' : 'right-0'
           } flex justify-center z-50 px-4 pointer-events-none`}
         >
           <button
@@ -132,7 +140,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false }: Pro
       {/* Sleek broadcast lower-third ticker — pinned to bottom, clear of right chat rail on desktop */}
       <div
         className={`fixed bottom-0 left-0 ${
-          hasRightRail ? 'right-0 lg:right-[320px] xl:right-[340px]' : 'right-0'
+          hasRightRail ? 'right-0 lg:right-[340px] xl:right-[372px]' : 'right-0'
         } z-50 pointer-events-none`}
         style={{
           transform: visible ? 'translateY(0)' : 'translateY(100%)',

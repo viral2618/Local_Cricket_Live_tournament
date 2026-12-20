@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { Icon, Wordmark } from '@/components/Icon';
@@ -123,6 +123,69 @@ function AuthPageInner() {
 
   const searchParams = useSearchParams();
   const isAdmin = tab === 'admin';
+  const popupRef = useRef<Window | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  const stopPopupPoll = useCallback(() => {
+    if (pollRef.current !== null) {
+      window.clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  }, []);
+
+  const consumeOAuthSession = useCallback(async (silent = false) => {
+    try {
+      const res = await fetch('/api/auth/oauth/session', { credentials: 'include' });
+      if (!res.ok) {
+        if (!silent) {
+          const body = await res.json().catch(() => ({}));
+          setError(body.error || 'Google sign-in could not be completed. Please try again.');
+          setShaking(true);
+        }
+        return false;
+      }
+      const { token, user } = await res.json();
+      if (token && user) {
+        setAuth(token, user);
+        router.push('/home');
+        return true;
+      }
+      return false;
+    } catch {
+      if (!silent) {
+        setError('Could not complete Google sign-in. Please try again.');
+        setShaking(true);
+      }
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [router, setAuth]);
+
+  useEffect(() => {
+    function onMessage(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      if (popupRef.current && event.source !== popupRef.current) return;
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'OAUTH_AUTH_SUCCESS') {
+        stopPopupPoll();
+        popupRef.current = null;
+        void consumeOAuthSession(false);
+      } else if (msg.type === 'OAUTH_AUTH_ERROR') {
+        stopPopupPoll();
+        popupRef.current = null;
+        setError(typeof msg.error === 'string' && msg.error ? msg.error : 'Google sign-in failed.');
+        setShaking(true);
+        setLoading(false);
+      }
+    }
+    window.addEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      stopPopupPoll();
+    };
+  }, [consumeOAuthSession, stopPopupPoll]);
 
   // Show OAuth error if redirected back from failed OAuth
   useEffect(() => {
@@ -181,15 +244,44 @@ function AuthPageInner() {
   }
 
   async function handleGoogle() {
-    setError(''); setLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
+    setError('');
+    setInfo('');
+    setLoading(true);
+    stopPopupPoll();
+
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        skipBrowserRedirect: true,
+      },
     });
-    if (error) {
-      fail(error.message.includes('not enabled') ? 'Google sign-in not configured yet.' : error.message);
+    if (error || !data?.url) {
+      fail(
+        error?.message?.includes('not enabled')
+          ? 'Google sign-in not configured yet.'
+          : error?.message || 'Could not start Google sign-in.'
+      );
       setLoading(false);
+      return;
     }
+
+    const popup = window.open(data.url, 'gc_google_login', 'width=600,height=700');
+    if (!popup) {
+      fail('Popup was blocked. Please allow popups for this site and try again.');
+      setLoading(false);
+      return;
+    }
+    popupRef.current = popup;
+
+    pollRef.current = window.setInterval(() => {
+      if (!popupRef.current || popupRef.current.closed) {
+        stopPopupPoll();
+        popupRef.current = null;
+        // Handle COOP severing window.opener or user closing popup after success
+        void consumeOAuthSession(true);
+      }
+    }, 500);
   }
 
   const ctaClass = isAdmin ? 'gc-btn gc-btn--ochre' : 'gc-btn gc-btn--primary';

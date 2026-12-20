@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScoreSocket } from './useLiveScore';
 
 export interface ChatMessage {
@@ -13,38 +13,51 @@ export function useChatMessages(matchId: string, onViewerCount?: (n: number) => 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [connected, setConnected] = useState(false);
   const socketRef = useScoreSocket(matchId);
+  const viewerCbRef = useRef(onViewerCount);
+
+  useEffect(() => {
+    viewerCbRef.current = onViewerCount;
+  }, [onViewerCount]);
 
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
 
     const onConnectChange = () => setConnected(socket.connected);
+    const onHistory = (msgs: ChatMessage[]) => setMessages(Array.isArray(msgs) ? msgs : []);
+    const onNewMsg = (msg: ChatMessage) =>
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msg.id)) return prev;
+        const next = prev.length >= 200 ? prev.slice(-199) : prev;
+        return [...next, msg];
+      });
+    const onViewers = (count: number) => viewerCbRef.current?.(count);
+
     setConnected(socket.connected);
     socket.emit('viewer:join', matchId);
 
     socket.on('connect', onConnectChange);
     socket.on('disconnect', onConnectChange);
-    socket.on('chat:history', (msgs: ChatMessage[]) => setMessages(msgs));
-    const onNewMsg = (msg: ChatMessage) =>
-      setMessages(prev => prev.some(m => m.id === msg.id) ? prev : [...prev, msg]);
+    socket.on('chat:history', onHistory);
     socket.on('chat:message', onNewMsg);
-    socket.on('viewers', (count: number) => onViewerCount?.(count));
+    socket.on('viewers', onViewers);
 
     return () => {
       socket.emit('viewer:leave', matchId);
       socket.off('connect', onConnectChange);
       socket.off('disconnect', onConnectChange);
-      socket.off('chat:history');
+      socket.off('chat:history', onHistory);
       socket.off('chat:message', onNewMsg);
-      socket.off('viewers');
+      socket.off('viewers', onViewers);
     };
-  }, [matchId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [matchId, socketRef]);
 
-  function sendMessage(message: string, username: string) {
+  const sendMessage = useCallback((message: string, username: string) => {
     const socket = socketRef.current;
-    if (!message.trim() || !socket) return;
-    socket.emit('chat:send', { matchId, message: message.trim(), username });
-  }
+    const trimmed = message.trim();
+    if (!trimmed || !socket) return;
+    socket.emit('chat:send', { matchId, message: trimmed, username });
+  }, [matchId, socketRef]);
 
   return { messages, connected, sendMessage };
 }

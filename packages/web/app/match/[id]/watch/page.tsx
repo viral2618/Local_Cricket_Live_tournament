@@ -45,7 +45,7 @@ function parseTab(raw: string | null): WatchTab {
 function WatchPageContent() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const { _hasHydrated } = useAuthStore();
+  const _hasHydrated = useAuthStore((s) => s._hasHydrated);
 
   const [streams, setStreams] = useState<Stream[]>([]);
   const [match, setMatch] = useState<Match | null>(null);
@@ -183,7 +183,8 @@ function WatchPageContent() {
     };
   }, [id, adKey, refreshStreams]);
 
-  const liveScore = useLiveScore(id, { syncToVideo: hasRealStream && !adBreak });
+  const syncToVideo = (loading || hasRealStream) && !adBreak;
+  const liveScore = useLiveScore(id, { syncToVideo });
   const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
     ? liveScore
     : (summaryScore || liveScore);
@@ -232,17 +233,19 @@ function WatchPageContent() {
             chatMessages={chatMessages}
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
+            syncToVideo={syncToVideo}
           />
         </div>
 
-        <CommentaryOverlay matchId={id} hasRightRail />
+        <CommentaryOverlay matchId={id} hasRightRail syncToVideo={syncToVideo} />
 
         {/* Right rail chat — desktop/laptop only (single chat per viewport) */}
-        <div className="hidden lg:flex flex-col w-[320px] xl:w-[340px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-bg)] min-h-0">
+        <div className="hidden lg:flex flex-col w-[340px] xl:w-[372px] flex-shrink-0 border-l border-[var(--gc-border)] bg-[var(--gc-surface)] min-h-0">
           <WatchChatSection
             chatMessages={chatMessages}
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
+            score={!adBreak ? score : null}
           />
         </div>
       </div>

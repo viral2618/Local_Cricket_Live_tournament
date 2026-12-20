@@ -1,13 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { Icon } from '@/components/Icon';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 
-/* Same muted team palette as the avatars, so a person's colour is stable
-   everywhere they appear. */
-const COLORS = ['#4f8a5b', '#5b7c99', '#d9a441', '#a85f82', '#7a4e8c', '#4f8c93', '#c2703c'];
+/* Muted stable palette for user avatars */
+const COLORS = ['#5fc48a', '#7da2c8', '#f3c53a', '#c97da0', '#a78bd8', '#68b2ba', '#de8652'];
 
 function userColor(name: string) {
   let hash = 0;
@@ -15,7 +14,51 @@ function userColor(name: string) {
   return COLORS[Math.abs(hash) % COLORS.length];
 }
 
-const MAX = 200;
+const MAX_LEN = 200;
+const MAX_VISIBLE_MSGS = 120;
+
+interface BubbleProps {
+  msg: ChatMessage;
+  isMe: boolean;
+  showAvatar: boolean;
+}
+
+const ChatBubble = memo(function ChatBubble({ msg, isMe, showAvatar }: BubbleProps) {
+  const color = userColor(msg.username);
+
+  return (
+    <div className={`flex items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
+      {showAvatar ? (
+        <span
+          className="w-7 h-7 rounded-full grid place-items-center text-[11px] font-bold shrink-0 mt-0.5"
+          style={{ background: `${color}26`, color }}
+          aria-hidden="true"
+        >
+          {msg.username.slice(0, 1).toUpperCase()}
+        </span>
+      ) : (
+        <span className="w-7 shrink-0" aria-hidden="true" />
+      )}
+
+      <div className={`flex flex-col gap-0.5 max-w-[80%] min-w-0 ${isMe ? 'items-end' : 'items-start'}`}>
+        {showAvatar && (
+          <span className="text-[11px] font-semibold px-0.5 truncate max-w-[180px]" style={{ color }}>
+            {isMe ? 'You' : msg.username}
+          </span>
+        )}
+        <div
+          className={`px-3 py-1.5 text-[13.5px] leading-[1.42] break-words border ${
+            isMe
+              ? 'bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] border-[var(--gc-brand-press)] rounded-[12px] rounded-tr-[4px]'
+              : 'bg-[var(--gc-raised)] text-[var(--gc-text)] border-[var(--gc-border)] rounded-[12px] rounded-tl-[4px]'
+          }`}
+        >
+          {msg.message}
+        </div>
+      </div>
+    </div>
+  );
+});
 
 interface Props {
   messages: ChatMessage[];
@@ -25,22 +68,29 @@ interface Props {
   showHeader?: boolean;
 }
 
-export default function LiveChat({ messages, connected, onSend, showHeader = true }: Props) {
-  const { user } = useAuthStore();
+function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props) {
+  const user = useAuthStore((s) => s.user);
   const [input, setInput] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevCountRef = useRef(0);
 
-  const me = user?.email?.split('@')[0] || 'Guest';
+  const me = useMemo(() => user?.email?.split('@')[0] || 'Guest', [user?.email]);
+  const visibleMessages = useMemo(
+    () => (messages.length > MAX_VISIBLE_MSGS ? messages.slice(-MAX_VISIBLE_MSGS) : messages),
+    [messages]
+  );
 
-  /* scroll only on new messages, never on the initial history load */
+  /* Only auto-scroll if a new message arrived AND the viewer is already near the bottom */
   useEffect(() => {
-    if (messages.length > prevCountRef.current) {
-      bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = listRef.current;
+    const isNearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    if (messages.length > prevCountRef.current && isNearBottom) {
+      bottomRef.current?.scrollIntoView({ behavior: 'auto' });
     }
     prevCountRef.current = messages.length;
-  }, [messages]);
+  }, [messages.length]);
 
   function sendMessage(e: React.FormEvent) {
     e.preventDefault();
@@ -51,108 +101,82 @@ export default function LiveChat({ messages, connected, onSend, showHeader = tru
     inputRef.current?.focus();
   }
 
-  const nearLimit = input.length > MAX * 0.9;
+  const nearLimit = input.length > MAX_LEN * 0.9;
 
   return (
-    <div className="flex flex-col h-full min-h-[300px] bg-[var(--gc-surface)] overflow-hidden">
-
+    <div className="flex flex-col h-full min-h-[280px] bg-[var(--gc-surface)] overflow-hidden">
       {showHeader && (
         <div className="px-4 h-[46px] border-b border-[var(--gc-border)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
             <Icon name="users" size={16} className="text-[var(--gc-text-2)]" />
-            <span className="text-[13.5px] font-semibold text-[var(--gc-text)]">Live chat</span>
+            <span className="text-[13.5px] font-semibold text-[var(--gc-text)]">Match chat</span>
           </div>
           <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--gc-text-3)]">
-            <i className={`w-[7px] h-[7px] rounded-full ${connected ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-text-3)]'}`} />
+            <i className={`w-[7px] h-[7px] rounded-full ${connected ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-ochre)]'}`} />
             {connected ? 'Connected' : 'Connecting'}
           </span>
         </div>
       )}
 
-      {/* messages */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 flex flex-col gap-1">
-        {messages.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full gap-3 text-center">
-            <span className="w-12 h-12 rounded-[10px] grid place-items-center bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[var(--gc-text-3)]">
-              <Icon name="users" size={22} />
+      {/* Messages */}
+      <div
+        ref={listRef}
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 flex flex-col gap-1.5"
+      >
+        {visibleMessages.length === 0 && (
+          <div className="flex flex-col items-center justify-center h-full gap-2.5 text-center px-4">
+            <span className="w-11 h-11 rounded-[12px] grid place-items-center bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[var(--gc-text-3)]">
+              <Icon name="users" size={20} />
             </span>
-            <p className="text-[13px] text-[var(--gc-text-3)] leading-[1.5]">
-              No messages yet.<br />Be the first to say something.
+            <p className="text-[13px] text-[var(--gc-text-3)] leading-relaxed">
+              No messages yet. Say hello to fans watching live.
             </p>
           </div>
         )}
 
-        {messages.map((msg, i) => {
-          const color = userColor(msg.username);
+        {visibleMessages.map((msg, i) => {
           const isMe = msg.username === me;
-          /* grouped avatars: consecutive messages from one person share an avatar */
-          const showAvatar = i === 0 || messages[i - 1].username !== msg.username;
-
-          return (
-            <div key={msg.id} className={`flex items-start gap-2 ${isMe ? 'flex-row-reverse' : ''}`}>
-              {showAvatar ? (
-                <span
-                  className="w-7 h-7 rounded-full grid place-items-center text-[11px] font-bold shrink-0 mt-0.5 border-2 border-[var(--gc-surface)]"
-                  style={{ background: `${color}33`, color }}
-                  aria-hidden="true"
-                >
-                  {msg.username.slice(0, 1).toUpperCase()}
-                </span>
-              ) : (
-                <span className="w-7 shrink-0" aria-hidden="true" />
-              )}
-
-              <div className={`flex flex-col gap-0.5 max-w-[78%] ${isMe ? 'items-end' : 'items-start'}`}>
-                {showAvatar && (
-                  <span className="text-[11.5px] font-semibold px-1" style={{ color }}>
-                    {isMe ? 'You' : msg.username}
-                  </span>
-                )}
-                <div
-                  className={`px-3 py-2 text-[14px] leading-[1.4] border ${
-                    isMe
-                      ? 'bg-[var(--gc-brand-press)] text-[#fff8f2] border-[var(--gc-brand-press)] rounded-[12px] rounded-tr-[4px]'
-                      : 'bg-[var(--gc-raised)] text-[var(--gc-text)] border-[var(--gc-border)] rounded-[12px] rounded-tl-[4px]'
-                  }`}
-                >
-                  {msg.message}
-                </div>
-              </div>
-            </div>
-          );
+          const showAvatar = i === 0 || visibleMessages[i - 1].username !== msg.username;
+          return <ChatBubble key={msg.id} msg={msg} isMe={isMe} showAvatar={showAvatar} />;
         })}
         <div ref={bottomRef} />
       </div>
 
-      {/* composer */}
-      <form onSubmit={sendMessage} className="px-3 py-3 border-t border-[var(--gc-border)] flex flex-col gap-1.5 shrink-0">
-        <div className="flex gap-2 items-end">
+      {/* Composer */}
+      <form
+        onSubmit={sendMessage}
+        className="px-3 py-2.5 border-t border-[var(--gc-border)] bg-[var(--gc-bg)]/50 flex flex-col gap-1.5 shrink-0"
+      >
+        <div className="flex gap-2 items-center">
           <input
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Write a message"
-            maxLength={MAX}
+            maxLength={MAX_LEN}
             aria-label="Write a message"
-            className="flex-1 min-h-[42px] px-3 rounded-[10px] bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] text-[14.5px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"
+            className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-[10px] bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] text-[14px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"
           />
           <button
             type="submit"
             disabled={!input.trim()}
             aria-label="Send message"
-            className="w-[42px] h-[42px] shrink-0 grid place-items-center rounded-[10px] bg-[var(--gc-brand-press)] text-[#fff8f2] disabled:bg-[var(--gc-border)] disabled:text-[var(--gc-text-3)] transition-colors"
+            className="w-[44px] h-[44px] shrink-0 grid place-items-center rounded-[10px] bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] disabled:bg-[var(--gc-border)] disabled:text-[var(--gc-text-3)] transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <Icon name="send" size={18} />
           </button>
         </div>
 
-        <div className="flex items-center justify-between text-[11px] text-[var(--gc-text-3)]">
-          <span>{connected ? 'Everyone in this match can see your message' : 'Reconnecting'}</span>
+        <div className="flex items-center justify-between text-[11px] text-[var(--gc-text-3)] px-0.5">
+          <span>{connected ? 'Live chat for this match' : 'Reconnecting'}</span>
           <span className={nearLimit ? 'text-[var(--gc-ochre-ink)] tabular-nums' : 'tabular-nums'}>
-            {input.length}/{MAX}
+            {input.length}/{MAX_LEN}
           </span>
         </div>
       </form>
     </div>
   );
 }
+
+const LiveChat = memo(LiveChatInner);
+export default LiveChat;

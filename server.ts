@@ -34,17 +34,10 @@ async function bootstrap() {
   const port = 3000;
   const hostname = '0.0.0.0';
 
-  const nextApp = next({
-    dev,
-    dir: path.resolve(__dirname, 'packages/web'),
-    hostname,
-    port,
-  });
-  const handle = nextApp.getRequestHandler();
+  let handle: ((req: http.IncomingMessage, res: http.ServerResponse) => Promise<void>) | null = null;
+  let prepareErr: unknown = null;
 
-  await nextApp.prepare();
-
-  const httpServer = http.createServer((req, res) => {
+  const httpServer = http.createServer(async (req, res) => {
     const url = req.url || '/';
     if (
       url.startsWith('/api/') ||
@@ -54,11 +47,38 @@ async function bootstrap() {
     ) {
       return apiApp(req, res);
     }
+    if (!handle) {
+      await preparePromise;
+      if (prepareErr || !handle) {
+        if (!res.headersSent) {
+          res.statusCode = 500;
+          res.end('Frontend failed to initialize');
+        }
+        return;
+      }
+    }
     return handle(req, res);
   });
 
+  const nextApp = next({
+    dev,
+    dir: path.resolve(__dirname, 'packages/web'),
+    hostname,
+    port,
+    httpServer,
+  });
+
+  const preparePromise = nextApp.prepare()
+    .then(() => {
+      handle = nextApp.getRequestHandler();
+    })
+    .catch((err: unknown) => {
+      prepareErr = err;
+      console.error('Next.js prepare failed:', err);
+      process.exit(1);
+    });
+
   io.attach(httpServer);
-  startApiRuntime();
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -74,6 +94,7 @@ async function bootstrap() {
 
   httpServer.listen(port, hostname, () => {
     console.log(`> Gullycast unified server ready on http://${hostname}:${port} (dev=${dev})`);
+    startApiRuntime();
   });
 }
 

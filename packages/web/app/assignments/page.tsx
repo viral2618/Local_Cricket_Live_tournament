@@ -19,7 +19,29 @@ export default function AssignmentsPage() {
     if (!isAuthenticated()) router.replace('/login');
   }, [_hasHydrated]);
 
-  if (!_hasHydrated) return null;
+  if (!_hasHydrated) {
+    return (
+      <AppShell liveCount={0}>
+        <main className="mx-auto w-full max-w-[900px] px-4 sm:px-5 py-7 pb-24 lg:pb-10 flex flex-col gap-6">
+          <header>
+            <h1 className="gc-h2 text-[clamp(26px,3.5vw,34px)] text-[var(--gc-text)]">Your assignments</h1>
+            <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">Loading your matches…</p>
+          </header>
+          <div className="gc-card p-4" aria-busy="true">
+            {[0, 1].map((i) => (
+              <div key={i} className={`flex items-center gap-3 py-4 ${i > 0 ? 'border-t border-[var(--gc-border)]' : ''}`}>
+                <span className="w-10 h-10 rounded-full bg-[var(--gc-raised)] animate-pulse shrink-0" />
+                <div className="flex-1 flex flex-col gap-2">
+                  <span className="h-3.5 w-2/5 rounded bg-[var(--gc-raised)] animate-pulse" />
+                  <span className="h-3 w-3/5 rounded bg-[var(--gc-raised)] animate-pulse" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </main>
+      </AppShell>
+    );
+  }
 
   const live = assignments.filter((a) => a.match_status === 'live').length;
 

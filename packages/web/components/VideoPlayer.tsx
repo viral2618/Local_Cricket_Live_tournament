@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { memo, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { setYtCurrentTime, getYtCurrentTime } from '@/lib/ytSync';
 import { appSocket } from '@/lib/appSocket';
 import Hls from 'hls.js';
@@ -55,7 +55,7 @@ function getYouTubeEmbedUrl(url: string): string {
   } catch { return ''; }
 }
 
-export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId }: Props) {
+function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -239,18 +239,39 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
     };
     window.addEventListener('message', onMsg);
     sendYtHandshake();
-    const t1 = setTimeout(sendYtHandshake, 400);
-    const t2 = setTimeout(sendYtHandshake, 1200);
+    const t1 = setTimeout(sendYtHandshake, 450);
+    const t2 = setTimeout(sendYtHandshake, 1400);
     const poll = setInterval(() => {
-      try { iframeRef.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
-      sendYtHandshake();
-    }, 500);
-    return () => { window.removeEventListener('message', onMsg); clearTimeout(t1); clearTimeout(t2); clearInterval(poll); };
+      if (document.visibilityState !== 'visible') return;
+      try {
+        iframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }),
+          '*'
+        );
+      } catch {}
+    }, 750);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearInterval(poll);
+    };
   }, [isYT, matchId, ytEmbedUrl, sendYtHandshake]);
 
-  // Report player time to server so it can auto-calibrate the epoch (no manual mark).
+  // Report player time to server ONLY for authenticated admin/co-streamer
+  // so delayed viewers never pollute the shared stream epoch.
   useEffect(() => {
     if (!isYT || !matchId) return;
+    let role = '';
+    try {
+      const raw = localStorage.getItem('cricket-auth');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        role = String(parsed?.state?.user?.role || '');
+      }
+    } catch {}
+    if (role !== 'admin' && role !== 'co-streamer') return;
+
     const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
     const s = appSocket(API_URL);
     let lastSent = -1;
@@ -308,6 +329,10 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   else { videoRef.current.pause(); setPaused(true); }
   }
 
+  useEffect(() => () => {
+    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+  }, []);
+
   function showCtrl() {
   setShowControls(true);
   if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
@@ -362,7 +387,7 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   const isPlaying = status === 'playing';
 
   return (
-  <div className="flex flex-col gap-0 w-full overflow-hidden bg-black sm:rounded-2xl sm:border sm:border-white/10 sm:shadow-2xl sm:shadow-black/50">
+  <div className="flex flex-col gap-0 w-full overflow-hidden bg-[#070a12]">
 
   {/* ── Main Player ── */}
   <div
@@ -733,3 +758,6 @@ export default function VideoPlayer({ streams, scoreOverlay, reloadKey, matchId 
   </div>
   );
 }
+
+const VideoPlayer = memo(VideoPlayerInner);
+export default VideoPlayer;

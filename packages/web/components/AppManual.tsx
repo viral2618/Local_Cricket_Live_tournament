@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
@@ -18,12 +18,12 @@ type Feature = {
 const FEATURES: Feature[] = [
   { icon: 'video',    title: 'Live Streaming',      badge: 'LIVE',      color: '#ff4757', desc: 'Watch a multi-camera live match with the score on screen.' },
   { icon: 'scoreboard', title: 'Ball-by-Ball Score', badge: 'REAL-TIME', color: '#00c878', desc: 'Runs, wickets and overs after every ball, updated live.' },
-  { icon: 'radio',    title: 'AI Commentary',       badge: 'VOICE',     color: '#e0633f', desc: 'A spoken call after every ball, in six voices.' },
+  { icon: 'radio',    title: 'AI Commentary',       badge: 'VOICE',     color: '#f58a6c', desc: 'A spoken call after every ball, in six voices.' },
   { icon: 'users',    title: 'Live Chat',           badge: 'CHAT',      color: '#7b93c4', desc: 'Talk to other fans while you watch the same match.' },
-  { icon: 'sparkle',  title: 'Highlights and Reels', badge: 'VIDEO',    color: '#8a5cf6', desc: 'Sixes, fours and wickets, cut into a reel you can share.' },
+  { icon: 'sparkle',  title: 'Highlights and Reels', badge: 'VIDEO',    color: '#b69cff', desc: 'Sixes, fours and wickets, cut into a reel you can share.' },
   { icon: 'scoreboard',    title: 'Match Report',        badge: 'STATS',     color: '#ffc53d', desc: 'Full scorecard, playing eleven and a plain-English summary.' },
   { icon: 'pin',      title: 'Nearby Turfs',        badge: 'MAP',       color: '#16a8c9', desc: 'Cricket turfs near you, with price and opening hours.' },
-  { icon: 'bats',     title: 'Challenge a Team',    badge: 'SOCIAL',    color: '#8a5cf6', desc: 'Find teams within 25 km and send them a challenge.' },
+  { icon: 'bats',     title: 'Challenge a Team',    badge: 'SOCIAL',    color: '#b69cff', desc: 'Find teams within 25 km and send them a challenge.' },
   { icon: 'bell',     title: 'Live Alerts',         badge: 'ALERTS',    color: '#d0517d', desc: 'Get a notification the moment a match goes live.' },
   { icon: 'shield',   title: 'Organiser Mode',      badge: 'ADMIN',     color: '#f0ad14', desc: 'Create matches, run the score console and manage cameras.' },
 ];
@@ -109,7 +109,12 @@ function ManualModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
 
-        <div className="overflow-y-auto flex-1 px-4 pb-4 flex flex-col gap-2">
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Gullycast features"
+          className="overflow-y-auto flex-1 px-4 pb-4 flex flex-col gap-2"
+        >
           {FEATURES.map((f) => (
             <div
               key={f.title}

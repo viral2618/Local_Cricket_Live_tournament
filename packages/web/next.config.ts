@@ -6,10 +6,17 @@ const safeApiUrl = /your-api\.up\.railway\.app|yourdomain\.com/i.test(rawApiUrl)
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  experimental: {
+    turbopackFileSystemCacheForDev: false,
+  },
   env: {
     NEXT_PUBLIC_API_URL: safeApiUrl,
   },
   allowedDevOrigins: [
+    '127.0.0.1',
+    'localhost',
+    'ais-dev-ptymepognv5guza4mgl5nd-59179244837.asia-southeast1.run.app',
+    'ais-pre-ptymepognv5guza4mgl5nd-59179244837.asia-southeast1.run.app',
     'ais-dev-4uqdq5nhntmuudkg4r6xnz-389206883088.asia-southeast1.run.app',
     'ais-pre-4uqdq5nhntmuudkg4r6xnz-389206883088.asia-southeast1.run.app',
     'ais-dev-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',

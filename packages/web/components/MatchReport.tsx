@@ -1,6 +1,5 @@
 'use client';
 import { MatchScore } from '@/hooks/useLiveScore';
-import * as XLSX from 'xlsx';
 
 interface Props {
   score: MatchScore;
@@ -37,7 +36,8 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
   const team2Score = `${score.runs}/${score.wickets}`;
   const team2Overs = `${score.overs}`;
 
-  function downloadReport() {
+  async function downloadReport() {
+    const XLSX = await import('xlsx');
     const wb = XLSX.utils.book_new();
     const filename = `match-report-${matchTitle.replace(/\s+/g, '-').toLowerCase()}.xlsx`;
 

@@ -506,7 +506,7 @@ function TurfCard({ turf }: { turf: Turf }) {
         <div className="gch-tgo">
           <span className="price tabular-nums">&#8377;{turf.price_per_hour}</span>
           <a href={directions} target="_blank" rel="noreferrer" aria-label={`Directions to ${turf.name}`}>Directions</a>
-          <Link href="/turfs" aria-label={`See ${turf.name} on the map`}>On map</Link>
+          <Link href="/turfs">On map<span className="sr-only"> for {turf.name}</span></Link>
         </div>
       </div>
     </article>
@@ -519,13 +519,12 @@ function ChallengeBoard() {
     <Link
       href="/chat"
       className="gch-challenge gch-lift group"
-      aria-label="Open the Challenge Arena"
     >
       <span className="min-w-0">
         <p>Challenge a team</p>
         <small>Set up a game against teams waiting in the Challenge Arena.</small>
       </span>
-      <span className="gch-lift group-hover:scale-[1.02] transition-transform shrink-0 inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[var(--gc-brand)] text-[var(--gc-on-brand)] font-semibold text-[14.5px] tracking-[.01em] shadow-[var(--gc-shadow-brand)]">
+      <span className="gch-lift group-hover:scale-[1.02] transition-transform shrink-0 inline-flex items-center justify-center h-11 px-5 rounded-xl bg-[var(--gc-brand)] text-[var(--gc-brand-on)] font-semibold text-[14.5px] tracking-[.01em] shadow-[var(--gc-shadow-brand)]">
         Open arena
       </span>
     </Link>

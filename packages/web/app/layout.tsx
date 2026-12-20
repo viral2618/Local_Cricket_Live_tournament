@@ -92,7 +92,7 @@ export default function RootLayout({
         {/* apply the saved theme and frost preference before first paint — every page, no flash */}
         <script
           dangerouslySetInnerHTML={{
-            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');document.documentElement.dataset.frost=f==='off'?'off':'on'}catch(e){}",
+            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var lowEnd=(navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on'}catch(e){}",
           }}
         />
         {/* <head>'s viewport and manifest links come from Next.js typed exports */}

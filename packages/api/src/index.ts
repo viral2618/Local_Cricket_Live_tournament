@@ -271,6 +271,8 @@ const defaultScore = (): MatchScore => ({
 const matchScores = new Map<string, MatchScore>();
 // Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
+// Per-match timeline of commentary events tagged with YT stream seconds (for spoiler-free delayed playback)
+const matchCommentaryTimeline = new Map<string, { ytSeconds: number; scoredAt: number; text: string; audioUrl: string }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
 // Commentary state â€” per match
@@ -596,8 +598,10 @@ io.on('connection', (socket) => {
           await setStreamEpoch(sUrl, ep, { manual: false });
         }
         const tl = matchScoreTimeline.get(matchId) || [];
+        const ctl = matchCommentaryTimeline.get(matchId) || [];
         socket.emit('score:sync-mode', { matchId, mode: 'yt' });
         socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null, delaySec });
+        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-100) });
       }
     } catch {}
     // Hydrate from DB if RAM is cold or empty, then send current score.
@@ -879,7 +883,14 @@ io.on('connection', (socket) => {
                 commentaryTextCache.set(matchId, text);
                 commentaryAudioCache.set(matchId, audioBuffer);
                 const audioUrl = `/commentary/${matchId}/audio.mp3?t=${Date.now()}`;
-                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId });
+                const cYtSeconds = scoreEvent ? scoreEvent.ytSeconds : null;
+                if (typeof cYtSeconds === 'number') {
+                  const ctl = matchCommentaryTimeline.get(matchId) || [];
+                  ctl.push({ ytSeconds: cYtSeconds, scoredAt: Date.now(), text, audioUrl });
+                  if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
+                  matchCommentaryTimeline.set(matchId, ctl);
+                }
+                io.to(`match:${matchId}`).emit('commentary:audio', { text, audioUrl, matchId, ytSeconds: cYtSeconds });
                 console.log(`[CMT] emitted commentary:audio`);
               }
             } catch (e: any) {

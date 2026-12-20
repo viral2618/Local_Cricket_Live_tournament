@@ -259,10 +259,10 @@ export default function AppShell({
         </nav>
 
         {liveCount > 0 && (
-          <Link href="/matches" className="gc-notch__live" aria-label={`${liveCount} matches live right now`}>
+          <Link href="/matches" className="gc-notch__live">
             <i className="gc-live-dot" aria-hidden="true" />
             <b>{liveCount}</b>
-            live
+            {' '}live<span className="sr-only"> matches right now</span>
           </Link>
         )}
 
@@ -331,7 +331,9 @@ export default function AppShell({
           aria-label="Your profile"
           className="shrink-0 transition-transform active:scale-95 mr-0.5"
         >
-          <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
+          <span aria-hidden="true" className="inline-flex">
+            <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
+          </span>
         </Link>
       </header>
 
@@ -348,7 +350,7 @@ export default function AppShell({
       {/* ── mobile: crisp solid bottom dock — 1-tap instant response ── */}
       <nav aria-label="Main" className="gc-dock">
         <SantaDockRider />
-        <SnowCap variant="dock" icicles={false} />
+        <SnowCap variant="dock" icicles drips />
         <div className="gc-linkrow">
           {NAV.map((item) => {
             const on = item.key === activeKey;

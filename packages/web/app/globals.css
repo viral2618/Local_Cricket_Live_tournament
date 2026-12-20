@@ -27,6 +27,7 @@
   --gc-brand: #f3c53a;
   --gc-brand-press: #f7d45f;
   --gc-brand-deep: #d9a929;
+  --gc-brand-on: #151b34;
   --gc-live: #e8452c;
   --gc-green: #5fc48a;
   --gc-ochre: #f3c53a;
@@ -36,7 +37,7 @@
   --gc-rust: #e0633f;
 
   /* readable text inks (contrast-checked against --gc-bg and --gc-surface) */
-  --gc-live-ink: #f0654e;
+  --gc-live-ink: #ff9c8a;
   --gc-green-ink: #7cd4a6;
   --gc-ochre-ink: #f3c53a;
   --gc-slate-ink: #b6c3de;
@@ -108,6 +109,7 @@
   --gc-brand: #1a2140;
   --gc-brand-press: #232b53;
   --gc-brand-deep: #101531;
+  --gc-brand-on: #f2f6ff;
 
   --gc-live-ink: #c22d13;
   --gc-green-ink: #1f7a4b;
@@ -1174,7 +1176,7 @@ table th {
 }
 /* the pressed shade of the brand keeps ice text at 4.9:1 AA; #3d7bff itself
    stays for large marks and 3px+ rules. Glow is on this one CTA only. */
-.gc-btn--primary { background: var(--gc-brand-press); color: #f2f6ff; box-shadow: var(--gc-glow-brand); }
+.gc-btn--primary { background: var(--gc-brand-press); color: var(--gc-brand-on); box-shadow: var(--gc-glow-brand); }
 .gc-btn--primary:hover { background: var(--gc-brand-deep); }
 .gc-btn--secondary {
   background: var(--gc-raised);
@@ -1543,102 +1545,136 @@ table th {
 .delay-700 { animation-delay: 700ms; }
 
 /* ============================================================================
-   CELEBRATION KEYFRAMES
-   Solid colour bands and short motion instead of radial flashes and glow.
-   These names are referenced by components/ScoreOverlay.tsx.
+   BROADCAST EVENT STING KEYFRAMES (compositor-only: transform, opacity)
+   Used by components/ScoreOverlay.tsx for realistic TV-grade overlays.
    ========================================================================= */
 
-@keyframes six-bg-flash {
+@keyframes gc-bc-plate-in {
+  0% { opacity: 0; transform: translate3d(0, 26px, 0) scale(0.96); }
+  12% { opacity: 1; transform: translate3d(0, -2px, 0) scale(1.01); }
+  20%, 84% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+  100% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.98); }
+}
+@keyframes gc-bc-num-pop {
+  0% { opacity: 0; transform: translate3d(-18px, 0, 0) scale(1.28) skewX(-8deg); }
+  14% { opacity: 1; transform: translate3d(2px, 0, 0) scale(0.97) skewX(-8deg); }
+  22%, 86% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) skewX(-8deg); }
+  100% { opacity: 0; transform: translate3d(0, -6px, 0) scale(0.96) skewX(-8deg); }
+}
+@keyframes gc-bc-sheen {
+  0%, 16% { transform: translate3d(-140%, 0, 0) skewX(-22deg); opacity: 0; }
+  24% { opacity: 0.55; }
+  48% { transform: translate3d(240%, 0, 0) skewX(-22deg); opacity: 0; }
+  100% { transform: translate3d(240%, 0, 0) skewX(-22deg); opacity: 0; }
+}
+@keyframes gc-bc-bar-sweep {
+  0% { transform: scaleX(0); opacity: 0.9; }
+  16% { transform: scaleX(1); opacity: 1; }
+  84% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(1); opacity: 0; }
+}
+@keyframes gc-bc-arc-draw {
+  0% { stroke-dashoffset: 420; opacity: 0.2; }
+  10% { opacity: 1; }
+  44% { stroke-dashoffset: 0; opacity: 1; }
+  80% { stroke-dashoffset: 0; opacity: 0.65; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+@keyframes gc-bc-ball-dot {
+  0% { opacity: 0; transform: scale(0.4); }
+  12% { opacity: 1; transform: scale(1); }
+  45% { opacity: 1; transform: scale(1.25); }
+  75% { opacity: 0; transform: scale(1.8); }
+  100% { opacity: 0; }
+}
+@keyframes gc-bc-vignette {
   0% { opacity: 0; }
-  8% { opacity: 1; }
-  85% { opacity: 1; }
+  12% { opacity: 1; }
+  78% { opacity: 1; }
   100% { opacity: 0; }
 }
-@keyframes six-text-slam {
-  0% { opacity: 0; transform: scale(1.22); }
-  60% { opacity: 1; transform: scale(0.97); }
-  100% { opacity: 1; transform: scale(1); }
+@keyframes gc-bc-impact-jolt {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  10% { transform: translate3d(-5px, 2px, 0); }
+  20% { transform: translate3d(5px, -2px, 0); }
+  30% { transform: translate3d(-3px, 1px, 0); }
+  40% { transform: translate3d(2px, -1px, 0); }
+  50% { transform: translate3d(0, 0, 0); }
 }
-@keyframes six-sub-rise {
-  0%, 40% { opacity: 0; transform: translateY(10px); }
-  65%, 85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; }
+@keyframes gc-bc-stump-left {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(-24px, -12px, 0) rotate(-38deg); opacity: 0.2; }
 }
-@keyframes six-ring-pulse {
-  0% { transform: scale(0.5); opacity: 0.85; }
-  100% { transform: scale(2.4); opacity: 0; }
+@keyframes gc-bc-stump-mid {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(3px, -28px, 0) rotate(14deg); opacity: 0.2; }
 }
-@keyframes confetti-fall {
-  0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
-  100% {
-    transform: translateY(var(--fall-y)) translateX(var(--fall-x)) rotate(var(--fall-r));
-    opacity: 0.15;
+@keyframes gc-bc-stump-right {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(26px, -10px, 0) rotate(42deg); opacity: 0.2; }
+}
+@keyframes gc-bc-bail-l {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(-30px, -36px, 0) rotate(-220deg); opacity: 0; }
+}
+@keyframes gc-bc-bail-r {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(34px, -34px, 0) rotate(240deg); opacity: 0; }
+}
+@keyframes gc-bc-spark {
+  0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0; }
+  14% { opacity: 1; }
+  100% { transform: translate3d(var(--sp-x), var(--sp-y), 0) scale(0.2); opacity: 0; }
+}
+@keyframes gc-bc-wide-arm-l {
+  0% { transform: scaleX(0); opacity: 0; }
+  18% { transform: scaleX(1); opacity: 1; }
+  82% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(0.4); opacity: 0; }
+}
+@keyframes gc-bc-wide-arm-r {
+  0% { transform: scaleX(0); opacity: 0; }
+  18% { transform: scaleX(1); opacity: 1; }
+  82% { transform: scaleX(1); opacity: 1; }
+  100% { transform: scaleX(0.4); opacity: 0; }
+}
+@keyframes gc-bc-card-in {
+  0% { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.95); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gc-bc-anim,
+  .gc-bc-anim * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
-@keyframes wicket-bg-flash {
+/* Legacy keyframe aliases kept for compatibility */
+@keyframes six-bg-flash {
   0% { opacity: 0; }
-  6% { opacity: 1; }
-  80% { opacity: 1; }
+  10%, 84% { opacity: 1; }
   100% { opacity: 0; }
 }
-@keyframes wicket-text-drop {
-  0% { opacity: 0; transform: translateY(-14px) scale(1.06); }
-  40% { opacity: 1; transform: translateY(4px) scale(0.98); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+@keyframes six-text-slam {
+  0% { opacity: 0; transform: scale(1.18); }
+  60% { opacity: 1; transform: scale(0.98); }
+  100% { opacity: 1; transform: scale(1); }
 }
-@keyframes wicket-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(6px); }
-  55% { transform: translateX(-4px); }
-  80% { transform: translateX(2px); }
+@keyframes six-sub-rise {
+  0%, 35% { opacity: 0; transform: translateY(8px); }
+  65%, 85% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; }
+}
+@keyframes confetti-fall {
+  0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(var(--fall-y)) translateX(var(--fall-x)) rotate(var(--fall-r)); opacity: 0.15; }
 }
 @keyframes stump-fly {
   0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
   100% { opacity: 0; transform: translate(var(--sx), var(--sy)) rotate(var(--sr)); }
-}
-@keyframes wicket-sub-rise {
-  0%, 40% { opacity: 0; transform: translateY(10px); }
-  65%, 85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; }
-}
-
-@keyframes wide-bg-flash {
-  0% { opacity: 0; }
-  8% { opacity: 1; }
-  80% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@keyframes wide-text-slide {
-  0% { opacity: 0; transform: translateX(-40px); }
-  40% { opacity: 1; transform: translateX(0); }
-  100% { opacity: 1; transform: translateX(0); }
-}
-@keyframes wide-arrow-ping {
-  0% { transform: scaleX(0.3); opacity: 0; }
-  40% { transform: scaleX(1); opacity: 1; }
-  100% { transform: scaleX(1); opacity: 1; }
-}
-@keyframes wide-sub-rise {
-  0%, 40% { opacity: 0; transform: translateY(8px); }
-  65%, 85% { opacity: 1; transform: translateY(0); }
-  100% { opacity: 0; }
-}
-
-@keyframes win-bg-flash {
-  0% { opacity: 0; }
-  5% { opacity: 1; }
-  100% { opacity: 0.85; }
-}
-@keyframes win-trophy-bounce {
-  0% { opacity: 0; transform: scale(0.6) rotate(-8deg); }
-  30% { transform: scale(1.05) rotate(4deg); }
-  100% { opacity: 1; transform: scale(1) rotate(0deg); }
-}
-@keyframes win-name-rise {
-  0% { opacity: 0; transform: translateY(20px); }
-  45% { opacity: 1; transform: translateY(-3px); }
-  100% { opacity: 1; transform: translateY(0); }
 }
 @keyframes win-result-rise {
   0%, 50% { opacity: 0; transform: translateY(10px); }
@@ -1849,7 +1885,7 @@ table th {
     color var(--gc-t-fast) var(--gc-ease),
     transform var(--gc-t-fast) var(--gc-ease);
 }
-.gc-btn--primary { background: var(--gc-brand-press); color: #f2f6ff; box-shadow: var(--gc-glow-brand); }
+.gc-btn--primary { background: var(--gc-brand-press); color: var(--gc-brand-on); box-shadow: var(--gc-glow-brand); }
 .gc-btn--primary:hover:not(:disabled) { background: var(--gc-brand-deep); }
 .gc-btn--secondary { background: var(--gc-raised); color: var(--gc-text); border-color: var(--gc-border-strong); }
 .gc-btn--secondary:hover:not(:disabled) { background: var(--gc-surface); border-color: var(--gc-text-3); }
@@ -4230,15 +4266,18 @@ body {
 [data-frost="off"] .gc-snow-cap,
 [data-frost="off"] .gc-frost-corner,
 [data-frost="off"] .gc-snow-flurries,
-[data-frost="off"] .gc-landing-snow {
+[data-frost="off"] .gc-landing-snow,
+[data-frost="off"] .gc-nav-melt-layer {
   display: none !important;
 }
 [data-frost="off"] .gc-frost-card {
   border-top-color: var(--gc-border);
   box-shadow: none;
 }
-[data-frost="off"] .gc-frost-rim {
+[data-frost="off"] .gc-frost-rim,
+[data-frost="off"] .gc-ice-rim-glow {
   border-top-color: var(--gc-border);
+  background-image: none;
 }
 
 .gc-snow-cap {
@@ -4256,27 +4295,43 @@ body {
   overflow: visible;
 }
 
-/* Desktop floating capsule navbar */
+/* Desktop floating capsule navbar (>=1024px) — hangs flush from bottom lip so links stay 100% clear */
 .gc-snow-cap--navbar {
-  left: 16px;
-  right: 16px;
-  top: -1px;
-  height: 21px;
-  transition: top 340ms var(--gc-ease), left 340ms var(--gc-ease), right 340ms var(--gc-ease);
+  left: 28px;
+  right: 28px;
+  top: calc(100% - 1px);
+  height: 24px;
+  z-index: 4;
+  transition: left 340ms var(--gc-ease), right 340ms var(--gc-ease), height 340ms var(--gc-ease);
 }
 .gc-notch.is-compact .gc-snow-cap--navbar {
-  left: 26px;
-  right: 26px;
-  top: -8px;
-  height: 20px;
+  left: 34px;
+  right: 34px;
+  top: calc(100% - 1px);
+  height: 21px;
 }
 
-/* Mobile floating bottom dock */
+/* Mobile floating bottom dock (<640px) */
 .gc-snow-cap--dock {
-  left: 22px;
-  right: 22px;
+  left: 20px;
+  right: 20px;
   top: -7px;
-  height: 13px;
+  height: 17px;
+  z-index: 1;
+}
+.gc-dock .gc-linkrow {
+  position: relative;
+  z-index: 2;
+}
+
+/* Tablet floating bottom dock (640px–1023px) — proportioned so ice never stretches thick */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .gc-snow-cap--dock {
+    left: 28px;
+    right: 28px;
+    top: -8px;
+    height: 19px;
+  }
 }
 
 /* Standard & Admin cards */
@@ -4284,7 +4339,7 @@ body {
   left: 12px;
   right: 12px;
   top: -7px;
-  height: 16px;
+  height: 18px;
 }
 
 /* Wide featured match cards */
@@ -4292,15 +4347,16 @@ body {
   left: 16px;
   right: 16px;
   top: -8px;
-  height: 21px;
+  height: 23px;
 }
 
-/* Top rim strip for sticky bars (e.g. Highlights navbar bottom lip) */
+/* Top rim strip for sticky bars (Highlights navbar, Watch top bar, Watch chat header) */
 .gc-snow-cap--strip {
   left: 0;
   right: 0;
   top: 100%;
-  height: 10px;
+  height: 18px;
+  z-index: 12;
 }
 
 /* Watch page centered player stage */
@@ -4308,7 +4364,7 @@ body {
   left: 0;
   right: 0;
   top: -10px;
-  height: 26px;
+  height: 30px;
   z-index: 15;
 }
 
@@ -4317,8 +4373,72 @@ body {
   left: 28px;
   right: 28px;
   top: -11px;
-  height: 28px;
+  height: 32px;
   z-index: 25;
+}
+
+/* Pure-CSS GPU meltwater droplets under icicle tips (navbar, dock, strips) */
+.gc-nav-melt-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.gc-nav-drop {
+  position: absolute;
+  display: block;
+  width: 3.5px;
+  height: 5.5px;
+  margin-left: -1.75px;
+  border-radius: 50% 50% 50% 50% / 64% 64% 36% 36%;
+  background: radial-gradient(
+    circle at 38% 60%,
+    #ffffff 0%,
+    #d4f0ff 52%,
+    rgba(116, 186, 238, 0.88) 100%
+  );
+  box-shadow: 0 1px 2px rgba(14, 42, 78, 0.34);
+  transform-origin: center top;
+  will-change: transform, opacity;
+  animation-name: gc-nav-melt-drip;
+  animation-timing-function: cubic-bezier(0.54, 0.04, 0.86, 0.48);
+  animation-iteration-count: infinite;
+}
+.gc-nav-drop--sm {
+  width: 2.8px;
+  height: 4.5px;
+  margin-left: -1.4px;
+}
+.gc-nav-drop--1 { animation-duration: 5.6s; animation-delay: -0.4s; }
+.gc-nav-drop--2 { animation-duration: 6.5s; animation-delay: -2.1s; }
+.gc-nav-drop--3 { animation-duration: 5.9s; animation-delay: -3.7s; }
+.gc-nav-drop--4 { animation-duration: 7.1s; animation-delay: -1.5s; }
+
+@keyframes gc-nav-melt-drip {
+  0% {
+    transform: translate3d(0, -1px, 0) scale(0.3);
+    opacity: 0;
+  }
+  18% {
+    transform: translate3d(0, 0, 0) scale(0.92);
+    opacity: 0.9;
+  }
+  34% {
+    transform: translate3d(0, 1.5px, 0) scale(1.08, 1.2);
+    opacity: 0.96;
+  }
+  58% {
+    transform: translate3d(0, 18px, 0) scale(0.84, 1.32);
+    opacity: 0.8;
+  }
+  65% {
+    transform: translate3d(0, 24px, 0) scale(1.25, 0.25);
+    opacity: 0;
+  }
+  100% {
+    transform: translate3d(0, 24px, 0) scale(0.3);
+    opacity: 0;
+  }
 }
 
 /* White landing showcase cards always use crisp daylight ice shading */
@@ -4339,6 +4459,22 @@ body {
 /* Subtle top frost tint only — never override position or box-shadow */
 .gc-frost-rim {
   border-top-color: var(--gc-frost-border);
+}
+
+/* Chilled glass inner top specular edge for watch scoreboard / tabs / chat header */
+.gc-ice-rim-glow {
+  border-top-color: var(--gc-frost-border);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(210, 238, 255, 0.08) 28%,
+    rgba(232, 246, 255, 0.14) 50%,
+    rgba(210, 238, 255, 0.08) 72%,
+    transparent 100%
+  );
+  background-size: 100% 2px;
+  background-repeat: no-repeat;
+  background-position: top center;
 }
 
 /* Rare quiet crest crystal glint */
@@ -4394,6 +4530,7 @@ body {
   .gc-santa-dock-track,
   .gc-hero-santa,
   .gc-ice-melt-drops,
+  .gc-nav-melt-layer,
   .gc-wet-ripple {
     display: none;
   }

@@ -11,10 +11,21 @@ const hasValidConfig =
   !isPlaceholder(supabaseAnonKey) &&
   /^https?:\/\//i.test((supabaseUrl || '').trim());
 
+const isHttps =
+  typeof window !== 'undefined' ? window.location.protocol === 'https:' : true;
+
 // createBrowserClient stores PKCE code verifier in cookies (not localStorage)
-// so it survives cross-origin redirects from Google -> Supabase -> your app
+// so it survives cross-origin redirects from Google -> Supabase -> our app.
+// Use unpartitioned SameSite=None; Secure on HTTPS so the iframe and OAuth popup
+// share the same PKCE cookie jar.
 export const supabase = hasValidConfig
-  ? createBrowserClient(supabaseUrl!.trim(), supabaseAnonKey!.trim())
+  ? createBrowserClient(supabaseUrl!.trim(), supabaseAnonKey!.trim(), {
+      cookieOptions: {
+        path: '/',
+        sameSite: isHttps ? 'none' : 'lax',
+        secure: isHttps,
+      },
+    })
   : ({
         auth: {
           signInWithOAuth: async () => ({

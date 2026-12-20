@@ -1,11 +1,11 @@
 'use client';
 
+import dynamic from 'next/dynamic';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
 import VideoPlayer, { type Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
 import ScoreHistory from '@/components/ScoreHistory';
-import MatchReport from '@/components/MatchReport';
 import LiveChat from '@/components/LiveChat';
 import AdBanner from '@/components/AdBanner';
 import StreamOffScreen from '@/components/StreamOffScreen';
@@ -17,7 +17,22 @@ import type { MatchScore } from '@/hooks/useLiveScore';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 import type { WatchTab } from '@/app/match/[id]/watch/page';
 
-interface AdItem { id: string; image_url: string; link_url: string | null; title: string; }
+// Lazy-load MatchReport so the xlsx library never weighs down initial watch page load
+const MatchReport = dynamic(() => import('@/components/MatchReport'), {
+  ssr: false,
+  loading: () => (
+    <div className="py-10 text-center text-[13.5px] text-[var(--gc-text-3)]">
+      Loading match report…
+    </div>
+  ),
+});
+
+interface AdItem {
+  id: string;
+  image_url: string;
+  link_url: string | null;
+  title: string;
+}
 
 interface Props {
   matchId: string;
@@ -42,140 +57,437 @@ interface Props {
   chatMessages: ChatMessage[];
   chatConnected: boolean;
   onChatSend: (message: string, username: string) => void;
+  syncToVideo: boolean;
 }
 
-/* Four destinations in the tab strip, plus Highlights lives on its own page.
-   Icons next to labels so nothing depends on colour alone. */
 const TABS: { key: WatchTab; label: string; icon: IconName }[] = [
-  { key: 'score',   label: 'Live',      icon: 'activity' },
+  { key: 'score', label: 'Live', icon: 'activity' },
   { key: 'history', label: 'Scorecard', icon: 'scoreboard' },
-  { key: 'chat',    label: 'Chat',      icon: 'users' },
-  { key: 'report',  label: 'Report',    icon: 'trophy' },
+  { key: 'chat', label: 'Chat', icon: 'users' },
+  { key: 'report', label: 'Report', icon: 'trophy' },
 ];
 
-/* -- the big scoreboard line --
-   Two giant scores like a painted board: the finished first innings and the
-   chase in progress, with "need X off Y" between them while there is a
-   contest on. One number only while the first innings is being played. */
-function ScoreLine({ score }: { score: MatchScore }) {
-  const oversLeft = score.totalOvers - score.overs;
-  const ballsLeft = Math.max(0, Math.round(oversLeft * 6));
-  const target = score.target ?? null;
-  const runsNeeded = target !== null ? target - score.runs : null;
-  const chaseWon = score.inning === 2 && target !== null && score.runs >= target;
-  const defendingWon = score.inning === 2 && target !== null
-    && (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < target;
-  const rrrTone = score.rrr > 12 ? 'var(--gc-live-ink)'
-    : score.rrr > 9 ? 'var(--gc-ochre-ink)' : 'var(--gc-green-ink)';
+const DISPLAY_FONT = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
 
-  const Overs = ({ text }: { text: string }) => (
-    <span
-      className="text-[var(--gc-text-3)] tabular-nums"
-      style={{ fontSize: 'clamp(15px, 1.6vw, 18px)', fontWeight: 600, letterSpacing: 0 }}
-    >
-      {text}
-    </span>
-  );
+function calcOversToBalls(overs: number): number {
+  const whole = Math.floor(overs);
+  const part = Math.round((overs - whole) * 10);
+  return whole * 6 + part;
+}
+
+function calcStrikeRate(runs: number, balls: number): string {
+  if (!balls || balls <= 0) return '—';
+  return ((runs / balls) * 100).toFixed(1);
+}
+
+function calcProjected(score: MatchScore): number | null {
+  if (score.inning !== 1 || score.overs <= 0 || score.totalOvers <= 0) return null;
+  const ballsBowled = calcOversToBalls(score.overs);
+  if (ballsBowled <= 0) return null;
+  return Math.round((score.runs / ballsBowled) * score.totalOvers * 6);
+}
+
+/* ── Broadcast Scoreboard Band — flush beneath the video stage, zero card clutter ── */
+const BroadcastScoreboard = memo(function BroadcastScoreboard({
+  score,
+  teamA,
+  teamB,
+  matchEnded,
+}: {
+  score: MatchScore;
+  teamA: string;
+  teamB: string;
+  matchEnded: boolean;
+}) {
+  const totalBalls = Math.max(1, score.totalOvers * 6);
+  const bowledBalls = Math.min(totalBalls, calcOversToBalls(score.overs));
+  const ballsLeft = Math.max(0, totalBalls - bowledBalls);
+  const target = score.target ?? null;
+  const isChase = score.inning === 2 && target !== null;
+  const runsNeeded = isChase ? Math.max(0, target - score.runs) : null;
+  const chaseWon = isChase && score.runs >= target;
+  const defendingWon =
+    isChase && (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < target;
+  const projected = calcProjected(score);
+
+  const progressRatio = isChase && target && target > 0
+    ? Math.min(1, Math.max(0.03, score.runs / target))
+    : Math.min(1, Math.max(0.03, bowledBalls / totalBalls));
+
+  const recentBalls = (score.lastBalls || []).slice(-6);
+  const remainingSlots = Math.max(0, 6 - recentBalls.length);
+
+  const rrrColor =
+    score.rrr > 12
+      ? 'var(--gc-live-ink)'
+      : score.rrr > 9
+        ? 'var(--gc-ochre-ink)'
+        : 'var(--gc-green-ink)';
 
   return (
-    <div className="border-y border-[var(--gc-border)]">
-      <div className="flex items-end gap-4 sm:gap-8 flex-wrap py-3.5 min-w-0">
+    <section
+      aria-label="Live scoreboard"
+      className="gc-ice-rim-glow w-full bg-[var(--gc-surface)] border-t border-b border-[var(--gc-border)]"
+    >
+      <div className="mx-auto w-full max-w-[1200px] px-4 sm:px-6 py-4 sm:py-5">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1.05fr)_minmax(0,0.85fr)] md:items-center md:gap-6">
+          {/* Primary Score Anchor */}
+          <div className="flex items-end gap-5 sm:gap-7 min-w-0">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[12px] text-[var(--gc-text-3)] mb-0.5">
+                <span className="font-semibold text-[var(--gc-text)] truncate max-w-[180px] sm:max-w-[240px]">
+                  {score.battingTeam || teamA}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap">
+                  {score.inning === 2 ? '2nd innings' : '1st innings'}
+                </span>
+              </div>
+              <div className="flex items-baseline gap-2.5">
+                <span
+                  data-testid="live-score"
+                  className="gc-score text-[var(--gc-text)] tabular-nums leading-[0.95]"
+                  style={{
+                    fontFamily: DISPLAY_FONT,
+                    fontWeight: 700,
+                    fontSize: 'clamp(42px, 5vw, 60px)',
+                    letterSpacing: '-0.02em',
+                  }}
+                >
+                  {score.runs}/{score.wickets}
+                </span>
+                <span className="text-[14px] sm:text-[15px] font-medium text-[var(--gc-text-3)] tabular-nums whitespace-nowrap">
+                  {score.overs} / {score.totalOvers} ov
+                </span>
+              </div>
+            </div>
 
-        {/* first innings, shown once it is in the book */}
-        {score.inning === 2 && target !== null && (
-          <div className="min-w-0">
-            <p className="text-[12px] text-[var(--gc-text-3)] truncate max-w-[200px]">{score.bowlingTeam}</p>
-            <div className="flex items-baseline gap-2">
-              <span
-                className="gc-score text-[var(--gc-text-2)]"
-                style={{ fontSize: 'clamp(34px, 4.2vw, 54px)', letterSpacing: '-.02em', lineHeight: 0.95 }}
-              >
-                {target - 1}
+            {isChase && (
+              <div className="min-w-0 pl-5 border-l border-[var(--gc-border)] shrink-0">
+                <p className="text-[11.5px] text-[var(--gc-text-3)] truncate max-w-[120px]">
+                  {score.bowlingTeam || teamB}
+                </p>
+                <p
+                  className="text-[var(--gc-text-2)] font-bold tabular-nums leading-none mt-1"
+                  style={{ fontFamily: DISPLAY_FONT, fontSize: 'clamp(24px, 2.8vw, 32px)' }}
+                >
+                  {Math.max(0, target - 1)}
+                </p>
+                <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums mt-0.5">
+                  Target {target}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Match Situation & GPU-composited Progress Bar */}
+          <div className="min-w-0 flex flex-col gap-2.5 lg:border-x lg:border-[var(--gc-border)] lg:px-6">
+            {chaseWon ? (
+              <p className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gc-green-ink)]">
+                <Icon name="trophy" size={16} />
+                {score.battingTeam || teamA} won by {Math.max(0, 10 - score.wickets)}{' '}
+                {10 - score.wickets === 1 ? 'wicket' : 'wickets'}
+              </p>
+            ) : defendingWon ? (
+              <p className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gc-green-ink)]">
+                <Icon name="trophy" size={16} />
+                {score.bowlingTeam || teamB} won by {Math.max(0, (target ?? 0) - score.runs - 1)}{' '}
+                {(target ?? 0) - score.runs - 1 === 1 ? 'run' : 'runs'}
+              </p>
+            ) : isChase ? (
+              <p className="text-[14px] font-medium text-[var(--gc-text)] leading-snug">
+                Need{' '}
+                <strong className="tabular-nums text-[var(--gc-ochre-ink)]">{runsNeeded}</strong>{' '}
+                runs from{' '}
+                <strong className="tabular-nums text-[var(--gc-ochre-ink)]">{ballsLeft}</strong>{' '}
+                balls
+              </p>
+            ) : (
+              <p className="text-[14px] font-medium text-[var(--gc-text-2)] leading-snug">
+                {matchEnded
+                  ? 'First innings complete'
+                  : projected !== null
+                    ? (
+                      <>
+                        Projected{' '}
+                        <strong className="tabular-nums text-[var(--gc-text)]">{projected}</strong>{' '}
+                        at current rate
+                      </>
+                    )
+                    : 'Match in progress'}
+              </p>
+            )}
+
+            <div className="h-[4px] w-full rounded-full bg-[var(--gc-sunken)] overflow-hidden">
+              <div
+                className="h-full w-full origin-left rounded-full transition-transform duration-300 ease-out"
+                style={{
+                  transform: `scaleX(${progressRatio})`,
+                  background: isChase ? 'var(--gc-ochre)' : 'var(--gc-brand)',
+                }}
+              />
+            </div>
+
+            <div className="flex items-center gap-2.5 text-[12.5px] text-[var(--gc-text-3)] flex-wrap tabular-nums">
+              <span>
+                CRR <strong className="text-[var(--gc-text)] font-semibold">{score.crr.toFixed(2)}</strong>
               </span>
-              <Overs text={`${score.totalOvers} ov`} />
+              {isChase && !chaseWon && !defendingWon && score.rrr > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    RRR{' '}
+                    <strong className="font-semibold" style={{ color: rrrColor }}>
+                      {score.rrr.toFixed(2)}
+                    </strong>
+                  </span>
+                </>
+              )}
+              {score.partnership > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    P&apos;ship{' '}
+                    <strong className="text-[var(--gc-text-2)] font-semibold">
+                      {score.partnership}
+                    </strong>{' '}
+                    ({score.partnershipBalls})
+                  </span>
+                </>
+              )}
+              {score.last5OversRuns > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Last 5{' '}
+                    <strong className="text-[var(--gc-text-2)] font-semibold">
+                      {score.last5OversRuns}
+                    </strong>
+                  </span>
+                </>
+              )}
             </div>
           </div>
-        )}
 
-        {/* the innings being played — the biggest thing on the screen */}
-        <div className="min-w-0">
-          <p className="text-[12.5px] text-[var(--gc-text-2)] font-semibold truncate max-w-[240px]">
-            {score.battingTeam} batting
-          </p>
-          <div className="flex items-baseline gap-2">
-            <span
-              className="gc-score text-[var(--gc-text)]"
-              style={{ fontSize: 'clamp(42px, 5.2vw, 72px)', letterSpacing: '-.03em', lineHeight: 0.95 }}
-            >
-              {score.runs}/{score.wickets}
-            </span>
-            <Overs text={`${score.overs} ov`} />
+          {/* Recent Deliveries (Unboxed) */}
+          <div className="min-w-0 flex flex-col gap-2 md:col-span-2 lg:col-span-1 pt-3 md:pt-0 border-t border-[var(--gc-border)] md:border-t-0">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-[var(--gc-text-3)]">
+              <span className="font-semibold text-[var(--gc-text-2)]">This over</span>
+              {score.lastWicket && (
+                <span className="truncate max-w-[180px]" title={score.lastWicket}>
+                  Last wicket: {score.lastWicket}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {recentBalls.length > 0 ? (
+                <>
+                  {recentBalls.map((b, i) => (
+                    <BallChip key={`${i}-${b}`} code={b} size="sm" />
+                  ))}
+                  {!matchEnded &&
+                    Array.from({ length: remainingSlots }).map((_, i) => (
+                      <span
+                        key={`slot-${i}`}
+                        aria-hidden="true"
+                        className="w-7 h-7 rounded-full border border-dashed border-[var(--gc-border-strong)]"
+                      />
+                    ))}
+                </>
+              ) : (
+                <span className="text-[13px] text-[var(--gc-text-3)]">Waiting for first ball</span>
+              )}
+            </div>
           </div>
         </div>
+      </div>
+    </section>
+  );
+});
 
-        {/* the ask, or the result */}
-        <div className="pb-2 min-w-0">
-          {chaseWon ? (
-            <span className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--gc-green-ink)]">
-              <Icon name="trophy" size={18} />
-              {score.battingTeam} won by {10 - score.wickets} wickets
-            </span>
-          ) : defendingWon ? (
-            <span className="inline-flex items-center gap-2 text-[15px] font-bold text-[var(--gc-green-ink)]">
-              <Icon name="trophy" size={18} />
-              {score.bowlingTeam} won by {target! - score.runs - 1} runs
-            </span>
-          ) : score.inning === 2 ? (
-            <span className="text-[15px] font-semibold flex items-center gap-4">
-              <span className="inline-flex items-center gap-1.5 text-[var(--gc-ochre-ink)]">
-                <Icon name="flag" size={16} />
-                Target {target}
-              </span>
-              <span className="text-[var(--gc-text)]">
-                Need <b className="tabular-nums" style={{ color: 'var(--gc-ochre-ink)' }}>{runsNeeded}</b>
-                {' '}off{' '}
-                <b className="tabular-nums" style={{ color: 'var(--gc-ochre-ink)' }}>{ballsLeft}</b>
-              </span>
-            </span>
-          ) : null}
-        </div>
+/* ── Unboxed Crease Batting & Bowling Deck ── */
+const CreaseDeck = memo(function CreaseDeck({
+  score,
+  sideBySide = false,
+}: {
+  score: MatchScore;
+  sideBySide?: boolean;
+}) {
+  const batters = useMemo(
+    () =>
+      [
+        {
+          name: score.batter1Name,
+          runs: score.batter1Runs,
+          balls: score.batter1Balls,
+          fours: score.batter1Fours,
+          sixes: score.batter1Sixes,
+          strike: true,
+        },
+        {
+          name: score.batter2Name,
+          runs: score.batter2Runs,
+          balls: score.batter2Balls,
+          fours: score.batter2Fours,
+          sixes: score.batter2Sixes,
+          strike: false,
+        },
+      ].filter((b) => b.name && b.name.trim() !== ''),
+    [
+      score.batter1Name,
+      score.batter1Runs,
+      score.batter1Balls,
+      score.batter1Fours,
+      score.batter1Sixes,
+      score.batter2Name,
+      score.batter2Runs,
+      score.batter2Balls,
+      score.batter2Fours,
+      score.batter2Sixes,
+    ]
+  );
 
-        {/* rates, kept quiet */}
-        <div className="ml-auto flex items-center gap-5 pb-2 shrink-0">
-          <span className="inline-flex items-baseline gap-1.5">
-            <span className="text-[11px] font-semibold text-[var(--gc-text-3)]">CRR</span>
-            <span className="text-[15px] font-semibold text-[var(--gc-text)] tabular-nums">{score.crr.toFixed(2)}</span>
-          </span>
-          {score.rrr > 0 && score.inning === 2 && !chaseWon && !defendingWon && (
-            <span className="inline-flex items-baseline gap-1.5">
-              <span className="text-[11px] font-semibold text-[var(--gc-text-3)]">RRR</span>
-              <span className="text-[15px] font-semibold tabular-nums" style={{ color: rrrTone }}>
-                {score.rrr.toFixed(2)}
-              </span>
+  const economy = score.bowlerOvers > 0 ? score.bowlerRuns / score.bowlerOvers : 0;
+
+  return (
+    <div
+      className={
+        sideBySide
+          ? 'grid gap-6 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] md:items-start'
+          : 'flex flex-col gap-6'
+      }
+    >
+      {/* Batters at the crease */}
+      <section className="min-w-0">
+        <div className="flex items-baseline justify-between gap-2 pb-2.5 border-b border-[var(--gc-border)]">
+          <h3 className="text-[14px] font-semibold text-[var(--gc-text)]">At the crease</h3>
+          {score.partnership > 0 && (
+            <span className="text-[12px] text-[var(--gc-text-3)] tabular-nums">
+              Partnership {score.partnership} ({score.partnershipBalls})
             </span>
           )}
         </div>
-      </div>
-    </div>
-  );
-}
 
-/* one shallow box in the side column */
-function Box({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="gc-card gc-frost-card p-5">
-      <SnowCap variant="card" icicles={false} />
-      <h3 className="text-[13.5px] font-semibold text-[var(--gc-text-3)]">{label}</h3>
-      {children}
+        {batters.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="text-[11.5px] font-medium text-[var(--gc-text-3)] border-b border-[var(--gc-border)]">
+                  <th className="py-2 pr-3 font-medium">Batter</th>
+                  <th className="py-2 px-2 text-right font-medium">R</th>
+                  <th className="py-2 px-2 text-right font-medium">B</th>
+                  <th className="py-2 px-2 text-right font-medium">4s</th>
+                  <th className="py-2 px-2 text-right font-medium">6s</th>
+                  <th className="py-2 pl-2 text-right font-medium">SR</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--gc-border)]">
+                {batters.map((b, i) => (
+                  <tr key={`${b.name}-${i}`} className="text-[13.5px]">
+                    <td className="py-2.5 pr-3 font-semibold text-[var(--gc-text)]">
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        <span className="truncate max-w-[140px] sm:max-w-[200px]">{b.name}</span>
+                        {b.strike && (
+                          <span className="text-[var(--gc-ochre-ink)] font-bold" aria-label="On strike">
+                            *
+                          </span>
+                        )}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-2 text-right font-bold text-[var(--gc-text)] tabular-nums">
+                      {b.runs}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-[var(--gc-text-2)] tabular-nums">
+                      {b.balls}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-[var(--gc-text-3)] tabular-nums">
+                      {b.fours}
+                    </td>
+                    <td className="py-2.5 px-2 text-right text-[var(--gc-text-3)] tabular-nums">
+                      {b.sixes}
+                    </td>
+                    <td className="py-2.5 pl-2 text-right text-[var(--gc-text-2)] tabular-nums">
+                      {calcStrikeRate(b.runs, b.balls)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-[13.5px] text-[var(--gc-text-3)] py-3">No batters at the crease yet.</p>
+        )}
+      </section>
+
+      {/* Current bowler */}
+      <section className="min-w-0">
+        <div className="flex items-baseline justify-between gap-2 pb-2.5 border-b border-[var(--gc-border)]">
+          <h3 className="text-[14px] font-semibold text-[var(--gc-text)]">Current bowler</h3>
+          {score.bowlerName && (
+            <span className="text-[12px] text-[var(--gc-text-3)] tabular-nums">
+              Econ {economy.toFixed(2)}
+            </span>
+          )}
+        </div>
+
+        {score.bowlerName ? (
+          <div className="pt-3 flex flex-col gap-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[15px] font-semibold text-[var(--gc-text)] truncate">
+                {score.bowlerName}
+              </span>
+              <span
+                className="text-[24px] font-bold text-[var(--gc-text)] tabular-nums leading-none shrink-0"
+                style={{ fontFamily: DISPLAY_FONT }}
+              >
+                {score.bowlerWickets}/{score.bowlerRuns}
+              </span>
+            </div>
+            <div className="flex items-center gap-4 text-[13px] text-[var(--gc-text-3)] tabular-nums">
+              <span>
+                Overs <strong className="text-[var(--gc-text)] font-semibold">{score.bowlerOvers}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Runs <strong className="text-[var(--gc-text)] font-semibold">{score.bowlerRuns}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Wickets{' '}
+                <strong className="text-[var(--gc-live-ink)] font-semibold">{score.bowlerWickets}</strong>
+              </span>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[13.5px] text-[var(--gc-text-3)] py-3">Waiting for bowler figures.</p>
+        )}
+      </section>
     </div>
   );
-}
+});
 
 export default function WatchVideoSection(props: Props) {
   const {
-    matchId, matchTitle, matchVenue, streams, loading, streamingEnabled,
-    streamReloadKey, adBreak, adList, viewerCount, score, matchEnded, teamA, teamB,
-    activeTab, onTabChange, chatMessages, chatConnected, onChatSend,
+    matchId,
+    matchTitle,
+    matchVenue,
+    streams,
+    loading,
+    streamingEnabled,
+    streamReloadKey,
+    adBreak,
+    adList,
+    viewerCount,
+    score,
+    matchEnded,
+    teamA,
+    teamB,
+    activeTab,
+    onTabChange,
+    chatMessages,
+    chatConnected,
+    onChatSend,
+    syncToVideo,
   } = props;
 
   const router = useRouter();
@@ -186,250 +498,280 @@ export default function WatchVideoSection(props: Props) {
   const streamOff = !loading && (!streamingEnabled || !hasStreams);
   const showReport = matchEnded && !!score;
 
-  const shareMatch = async () => {
+  // Memoize overlay so chat updates never re-render VideoPlayer
+  const scoreOverlayNode = useMemo(
+    () => (
+      <ScoreOverlay
+        matchId={matchId}
+        teamA={teamA}
+        teamB={teamB}
+        score={score}
+        syncToVideo={syncToVideo}
+      />
+    ),
+    [matchId, teamA, teamB, score, syncToVideo]
+  );
+
+  const shareMatch = useCallback(async () => {
     const url = typeof window !== 'undefined' ? window.location.href : '';
     if (typeof navigator !== 'undefined' && navigator.share) {
-      try { await navigator.share({ title: matchTitle, url }); return; } catch { /* share dismissed â€” fall through */ }
+      try {
+        await navigator.share({ title: matchTitle, url });
+        return;
+      } catch {
+        // Dismissed — fall through to copy
+      }
     }
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
       quickNote('Match link copied');
       setTimeout(() => setCopied(false), 2000);
-    } catch { /* clipboard unavailable â€” nothing to do */ }
-  };
-
-  /* live pitch info for the side column */
-  const economy = score && score.bowlerOvers > 0 ? score.bowlerRuns / score.bowlerOvers : 0;
-  const batters = score
-    ? [1, 2].map((n) => ({
-        name: n === 1 ? score.batter1Name : score.batter2Name,
-        runs: n === 1 ? score.batter1Runs : score.batter2Runs,
-        balls: n === 1 ? score.batter1Balls : score.batter2Balls,
-        fours: n === 1 ? score.batter1Fours : score.batter2Fours,
-        sixes: n === 1 ? score.batter1Sixes : score.batter2Sixes,
-        strike: n === 1,
-      })).filter((b) => b.name)
-    : [];
+    } catch {
+      // Clipboard unavailable
+    }
+  }, [matchTitle]);
 
   return (
     <div className="flex flex-col w-full min-w-0">
-
-      {/* -- match head: crumb, big title, actions -- */}
-      <div className="relative overflow-hidden">
-        <SnowFlurries />
-        <div className="relative z-[1] max-w-[1080px] w-full mx-auto px-4 sm:px-6">
-
-        <p className="pt-3 pb-2 text-[13px] text-[var(--gc-text-3)] flex items-center gap-2 min-w-0">
-          <button
-            onClick={() => router.push('/matches')}
-            className="inline-flex items-center gap-1 h-8 px-2.5 -ml-1 rounded-[8px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors shrink-0"
-          >
-            <Icon name="arrowL" size={15} />
-            Matches
-          </button>
-          <span aria-hidden="true">/</span>
-          <span className="truncate">{matchTitle}</span>
-        </p>
-
-        <div className="flex items-end justify-between gap-4 pb-3.5 flex-wrap">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2.5 min-h-[22px]">
-              {!matchEnded ? (
-                <span className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-[var(--gc-live-ink)]">
-                  <i className="gc-live-dot" aria-hidden="true" />
-                  Live{score ? `, over ${score.overs}` : ''}
-                </span>
-              ) : (
-                <span className="gc-badge gc-badge--done shrink-0">Completed</span>
-              )}
-              <span className="hidden sm:inline-flex items-center gap-1.5 h-[22px] px-2.5 rounded-full border border-[var(--gc-border)] text-[12px] text-[var(--gc-text-2)]">
-                <Icon name="eye" size={13} />
-                <span className="tabular-nums">{(viewerCount ?? 0).toLocaleString()}</span>
-                watching
-              </span>
-            </div>
-            <h1
-              className="mt-1.5 truncate"
-              style={{
-                fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                fontWeight: 700, letterSpacing: '-.01em',
-                fontSize: 'clamp(26px, 4vw, 40px)', lineHeight: 1.08,
-              }}
+      {/* ── Single-Row Broadcast Top Bar (compact, 56–60px) with melting-ice overhang ── */}
+      <header className="relative z-30 w-full bg-[var(--gc-bg)] border-b border-[var(--gc-border)] gc-frost-rim">
+        <SnowCap variant="strip" icicles drips />
+        <div className="mx-auto w-full max-w-[1200px] px-3 sm:px-6 h-[56px] sm:h-[60px] flex items-center justify-between gap-3">
+          {/* Left: Back + Matchup title + unboxed live metadata */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => router.push('/matches')}
+              aria-label="Back to matches"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-w-0 sm:px-2.5 rounded-[10px] text-[13px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors shrink-0 whitespace-nowrap cursor-pointer"
             >
-              {teamA} <span className="font-semibold" style={{ color: 'var(--gc-text-3)' }}>vs</span> {teamB}
-            </h1>
-            {matchVenue && (
-              <p className="text-[13.5px] text-[var(--gc-text-3)] mt-1 truncate">{matchVenue}</p>
-            )}
-            {score?.tossInfo && (
-              <p className="text-[13px] text-[var(--gc-text-3)] mt-0.5 truncate">{score.tossInfo}</p>
-            )}
+              <Icon name="arrowL" size={16} />
+              <span className="hidden sm:inline">Matches</span>
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <h1
+                className="text-[var(--gc-text)] font-bold truncate leading-tight"
+                style={{
+                  fontFamily: DISPLAY_FONT,
+                  fontSize: 'clamp(19px, 2.2vw, 24px)',
+                  letterSpacing: '0.01em',
+                }}
+              >
+                {teamA} <span className="text-[var(--gc-text-3)] font-medium">vs</span> {teamB}
+              </h1>
+              <div className="flex items-center gap-1.5 text-[11.5px] sm:text-[12px] text-[var(--gc-text-3)] min-w-0 truncate">
+                {!matchEnded ? (
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gc-live-ink)] shrink-0">
+                    <i className="gc-live-dot" aria-hidden="true" />
+                    Live
+                  </span>
+                ) : (
+                  <span className="font-semibold text-[var(--gc-green-ink)] shrink-0">Final</span>
+                )}
+                {viewerCount !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="tabular-nums shrink-0">
+                      {viewerCount.toLocaleString()} watching
+                    </span>
+                  </>
+                )}
+                {matchVenue && (
+                  <>
+                    <span aria-hidden="true" className="hidden sm:inline">·</span>
+                    <span className="hidden sm:inline truncate">{matchVenue}</span>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right: Focused single-line actions */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
+              type="button"
+              onClick={() => router.push(`/match/${matchId}/highlights`)}
+              className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-[10px] text-[13px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Icon name="play" size={14} />
+              Highlights
+            </button>
+            <button
+              type="button"
               onClick={() => setReminded((v) => !v)}
               aria-pressed={reminded}
-              className="gc-btn gc-btn--secondary"
-              style={{ minHeight: 42 }}
+              aria-label={reminded ? 'Reminder set' : 'Remind me'}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-0 sm:px-3.5 rounded-[10px] border text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                reminded
+                  ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)]'
+                  : 'border-[var(--gc-border)] bg-transparent hover:bg-[var(--gc-raised)] text-[var(--gc-text)]'
+              }`}
             >
-              <Icon name="clock" size={15} />
-              {reminded ? 'Reminder set' : 'Remind me'}
+              <Icon name={reminded ? 'check' : 'clock'} size={15} />
+              <span className="hidden sm:inline">{reminded ? 'Saved' : 'Remind'}</span>
             </button>
-            <button onClick={shareMatch} className="gc-btn gc-btn--primary" style={{ minHeight: 42 }}>
-              <Icon name="share" size={15} />
-              {copied ? 'Link copied' : 'Share match'}
+            <button
+              type="button"
+              onClick={shareMatch}
+              aria-label={copied ? 'Link copied' : 'Share match'}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] sm:min-h-[40px] sm:min-w-0 sm:px-4 rounded-[10px] bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Icon name={copied ? 'check' : 'share'} size={15} />
+              <span className="hidden sm:inline">{copied ? 'Copied' : 'Share'}</span>
             </button>
           </div>
         </div>
+      </header>
 
-        {score && !adBreak && <ScoreLine score={score} />}
+      {/* ── Pure Cinema Video Stage — edge-to-edge on mobile, crisp obsidian framing on desktop ── */}
+      <div className="relative w-full bg-[#070a12] border-b border-[var(--gc-border)] overflow-hidden">
+        {/* Subtle dendritic frost framing strictly in outer desktop margins (never blocks the pitch) */}
+        <div className="hidden xl:block pointer-events-none select-none absolute inset-0 z-10 opacity-60">
+          <CornerFrost corner="tl" size={58} tone="light" />
+          <CornerFrost corner="tr" size={58} tone="light" />
         </div>
-      </div>
-
-      {/* player — centered stage keeps 16:9 pure and keeps laptop tabs reachable */}
-      <div className="relative w-full bg-black gc-frost-rim">
-        <div className="relative w-full max-w-[900px] mx-auto">
-          <SnowCap variant="player" sparkles />
-          <CornerFrost corner="tl" size={44} className="z-10 hidden sm:block" />
-          <CornerFrost corner="tr" size={44} className="z-10 hidden sm:block" />
+        <div className="relative w-full max-w-[1120px] mx-auto">
           {streamingEnabled && hasStreams ? (
             <>
               <VideoPlayer
                 streams={streams}
                 reloadKey={streamReloadKey}
                 matchId={matchId}
-                scoreOverlay={<ScoreOverlay matchId={matchId} teamA={teamA} teamB={teamB} score={score} />}
+                scoreOverlay={scoreOverlayNode}
               />
               {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
             </>
           ) : streamOff ? (
             <StreamOffScreen matchTitle={matchTitle} matchId={matchId} />
           ) : (
-            <div className="w-full aspect-video bg-[var(--gc-sunken)] grid place-items-center">
+            <div className="w-full aspect-video bg-[#0b0f1c] grid place-items-center">
               <div className="flex flex-col items-center gap-3">
                 <div className="gc-skel" style={{ width: 120, height: 8, borderRadius: 4 }} />
-                <p className="text-[13px] text-[var(--gc-text-3)]">Loading the stream</p>
+                <p className="text-[13px] text-[var(--gc-text-3)]">Connecting to live stream…</p>
               </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* tab strip */}
-      <div className="max-w-[1080px] w-full mx-auto sm:px-6">
+      {/* ── Flush Broadcast Scoreboard Band ── */}
+      {score && !adBreak && (
+        <BroadcastScoreboard
+          score={score}
+          teamA={teamA}
+          teamB={teamB}
+          matchEnded={matchEnded}
+        />
+      )}
+
+      {/* ── Editorial Underline Tab Bar ── */}
+      <div className="gc-ice-rim-glow sticky top-0 z-20 bg-[var(--gc-bg)]/96 backdrop-blur-md border-b border-[var(--gc-border)]">
         <nav
           aria-label="Match sections"
-          className="sticky top-0 z-20 px-4 sm:px-0 flex gap-1 border-b border-[var(--gc-border)] bg-[var(--gc-bg)] overflow-x-auto no-scrollbar"
+          className="mx-auto w-full max-w-[1200px] px-2 sm:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
           {TABS.map((t) => {
             const on = activeTab === t.key;
             return (
               <button
                 key={t.key}
+                type="button"
                 onClick={() => onTabChange(t.key)}
                 aria-current={on ? 'page' : undefined}
-                className={`relative shrink-0 inline-flex items-center gap-2 min-h-[46px] px-3 sm:px-4 transition-colors ${
+                className={`relative shrink-0 inline-flex items-center gap-2 min-h-[46px] px-3.5 sm:px-4 text-[13.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   t.key === 'chat' ? 'lg:hidden ' : ''
                 }${
-                  on ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
+                  on
+                    ? 'text-[var(--gc-text)]'
+                    : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
                 }`}
-                style={{
-                  fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                  fontWeight: 600, fontSize: 14, letterSpacing: '.06em', textTransform: 'uppercase',
-                }}
               >
-                <Icon name={t.icon} size={16} />
-                {t.label}
+                <Icon name={t.icon} size={15} />
+                <span>{t.label}</span>
                 {t.key === 'chat' && chatMessages.length > 0 && (
-                  <span className="gc-badge gc-badge--ghost" style={{ height: 18, fontSize: 10 }}>
+                  <span className="text-[12px] font-medium text-[var(--gc-text-3)] tabular-nums">
                     {chatMessages.length}
                   </span>
                 )}
                 {on && (
-                  <span className="absolute left-2 right-2 bottom-0 h-[2px] rounded-t-[2px]" style={{ background: 'var(--gc-brand)' }} />
+                  <span
+                    className="absolute left-3 right-3 bottom-0 h-[2px]"
+                    style={{ background: 'var(--gc-brand)' }}
+                  />
                 )}
               </button>
             );
           })}
+
+          {score?.tossInfo && (
+            <span className="ml-auto hidden md:inline text-[12px] text-[var(--gc-text-3)] truncate max-w-[320px] pl-4">
+              {score.tossInfo}
+            </span>
+          )}
         </nav>
       </div>
 
-      {/* tab body */}
-      <div className="max-w-[1080px] w-full mx-auto px-4 sm:px-6 py-6 flex-1 min-w-0">
-
-        {/* live: commentary list at the left, live pitch info in a side column */}
+      {/* ── Main Content Workspace (Whitespace & hairlines — subtle ambient winter drift) ── */}
+      <main className="relative mx-auto w-full max-w-[1200px] px-4 sm:px-6 py-6 sm:py-7 flex-1 min-w-0">
+        <SnowFlurries variant="watch" className="z-0 opacity-75" />
+        <div className="relative z-[1]">
         {activeTab === 'score' && (
-          <div className="flex flex-col gap-4">
-            <div className="gc-card gc-frost-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-              <SnowCap variant="wide" icicles={false} />
-              <div className="flex-1 min-w-0">
-                <p className="gc-h3 text-[var(--gc-text)]">Highlights & clips</p>
-                <p className="text-[13px] text-[var(--gc-text-3)] mt-0.5">4s, 6s, wickets - captured from live stream timing.</p>
-              </div>
-              <button onClick={() => router.push(`/match/${matchId}/highlights`)} className="gc-btn gc-btn--secondary shrink-0" style={{ minHeight: 42 }}>
-                <Icon name="play" size={15} /> View highlights
-              </button>
-            </div>
-            <div className="xl:grid xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] xl:gap-10">
-              <section className="min-w-0">
-                <div className="flex items-baseline justify-between gap-3 mb-3">
-                  <h2 className="gc-chalk gc-h3">Ball by ball</h2>
-                  {score && (
-                    <span className="text-[12.5px] text-[var(--gc-text-2)] tabular-nums">
-                      Partnership {score.partnership} ({score.partnershipBalls})
-                    </span>
-                  )}
-                </div>
-                <ScoreHistory matchId={matchId} />
-              </section>
-              <aside className="mt-8 xl:mt-9 xl:sticky xl:top-[58px] self-start grid gap-4">
-                <Box label="At the crease">
-                  {batters.length ? (
-                    <div>
-                      {batters.map((b, i) => (
-                        <div key={b.name ?? i} className={`flex items-baseline justify-between gap-3 py-2 ${i < batters.length - 1 ? 'border-b border-[var(--gc-border)]' : ''}`}>
-                          <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">
-                            {b.name}
-                            {b.strike && <i className="ml-1.5 inline-block w-[6px] h-[6px] rounded-full align-middle" style={{ background: 'var(--gc-ochre)' }} title="On strike" />}
-                          </span>
-                          <span className="text-[13.5px] tabular-nums shrink-0">
-                            <b className="text-[var(--gc-text)]">{b.runs}</b>
-                            <span className="text-[var(--gc-text-3)]"> ({b.balls}b, {b.fours}x4, {b.sixes}x6)</span>
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : <p className="text-[13px] text-[var(--gc-text-3)] pt-2">No batters in.</p>}
-                </Box>
-                {score?.bowlerName && (
-                  <Box label="Bowling">
-                    <div className="flex items-baseline justify-between gap-3 py-2">
-                      <span className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">{score.bowlerName}</span>
-                      <span className="text-[13.5px] tabular-nums shrink-0">
-                        <b className="text-[var(--gc-text)]">{score.bowlerOvers}-{score.bowlerRuns}-{score.bowlerWickets}</b>
-                        <span className="text-[var(--gc-text-3)]">, econ {economy.toFixed(2)}</span>
-                      </span>
-                    </div>
-                  </Box>
+          <div className="grid gap-8 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] xl:items-start">
+            {/* Ball-by-ball feed */}
+            <section className="min-w-0">
+              <div className="flex items-baseline justify-between gap-3 pb-2.5 mb-1 border-b border-[var(--gc-border)]">
+                <h2 className="text-[15px] font-semibold text-[var(--gc-text)]">Ball by ball</h2>
+                {score && (
+                  <span className="text-[12px] text-[var(--gc-text-3)] tabular-nums">
+                    Over {score.overs} · CRR {score.crr.toFixed(2)}
+                  </span>
                 )}
-                <Box label="This over">
-                  {score && score.lastBalls.length > 0 ? (
-                    <div className="flex items-center gap-1.5 flex-wrap pt-2.5">
-                      {score.lastBalls.slice(-6).map((b, i) => <BallChip key={i} code={b} size="sm" />)}
-                    </div>
-                  ) : <p className="text-[13px] text-[var(--gc-text-3)] pt-2">The over has not started.</p>}
-                  {score?.lastWicket && <p className="text-[12px] text-[var(--gc-text-3)] mt-3 truncate" title={score.lastWicket}>Last wicket, {score.lastWicket}</p>}
-                </Box>
-              </aside>
-            </div>
+              </div>
+              <ScoreHistory matchId={matchId} syncToVideo={syncToVideo} score={score} />
+            </section>
+
+            {/* Crease & Highlights rail */}
+            <aside className="flex flex-col gap-7 xl:sticky xl:top-[64px]">
+              {score && <CreaseDeck score={score} />}
+
+              <section className="pt-5 border-t border-[var(--gc-border)] flex flex-col gap-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--gc-text)]">Highlights</h3>
+                  <p className="text-[13px] text-[var(--gc-text-3)] mt-1 leading-relaxed">
+                    Sixes, boundaries, and wickets clipped straight from the live stream.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => router.push(`/match/${matchId}/highlights`)}
+                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-[10px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[13.5px] font-semibold text-[var(--gc-text)] transition-colors whitespace-nowrap w-full sm:w-auto self-start cursor-pointer"
+                >
+                  <Icon name="play" size={14} />
+                  Watch highlights
+                </button>
+              </section>
+            </aside>
           </div>
         )}
+
         {activeTab === 'history' && (
-          <div className="flex flex-col gap-5">
-            <h2 className="gc-chalk gc-h3">Full scorecard</h2>
-            <ScoreHistory matchId={matchId} />
+          <div className="flex flex-col gap-8">
+            {score && <CreaseDeck score={score} sideBySide />}
+            <section className="min-w-0">
+              <div className="flex items-baseline justify-between gap-3 pb-2.5 mb-1 border-b border-[var(--gc-border)]">
+                <h2 className="text-[15px] font-semibold text-[var(--gc-text)]">
+                  Over by over timeline
+                </h2>
+                {score && (
+                  <span className="text-[12px] text-[var(--gc-text-3)] tabular-nums">
+                    {score.runs}/{score.wickets} ({score.overs} ov)
+                  </span>
+                )}
+              </div>
+              <ScoreHistory matchId={matchId} syncToVideo={syncToVideo} score={score} />
+            </section>
             {showReport && score && (
               <MatchReport score={score} matchTitle={matchTitle} matchVenue={matchVenue} />
             )}
@@ -437,9 +779,9 @@ export default function WatchVideoSection(props: Props) {
         )}
 
         {activeTab === 'chat' && (
-          <div className="lg:hidden flex flex-col gap-4">
-            <div className="flex items-baseline justify-between gap-3">
-              <h2 className="gc-chalk gc-h3">Match chat</h2>
+          <div className="lg:hidden flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-[15px] font-semibold text-[var(--gc-text)]">Match chat</h2>
               <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--gc-text-3)]">
                 <i
                   className={`w-[7px] h-[7px] rounded-full ${
@@ -449,36 +791,45 @@ export default function WatchVideoSection(props: Props) {
                 {chatConnected ? 'Connected' : 'Connecting'}
               </span>
             </div>
-            <div className="gc-card overflow-hidden" style={{ minHeight: 420 }}>
-              <LiveChat messages={chatMessages} connected={chatConnected} onSend={onChatSend} showHeader={false} />
+            <div
+              className="rounded-[12px] border border-[var(--gc-border)] overflow-hidden"
+              style={{ height: 'min(68dvh, 520px)' }}
+            >
+              <LiveChat
+                messages={chatMessages}
+                connected={chatConnected}
+                onSend={onChatSend}
+                showHeader={false}
+              />
             </div>
           </div>
         )}
 
         {activeTab === 'report' && (
           <div className="flex flex-col gap-5">
-            <h2 className="gc-chalk gc-h3">Match report</h2>
             {showReport && score ? (
               <MatchReport score={score} matchTitle={matchTitle} matchVenue={matchVenue} />
             ) : (
-              <div className="gc-card">
-                <div className="flex flex-col items-center text-center gap-3 py-12 px-5">
-                  <span className="w-12 h-12 rounded-full grid place-items-center bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[var(--gc-text-3)]">
-                    <Icon name="trophy" size={24} />
-                  </span>
-                  <p className="gc-h3">The report appears here once the match ends</p>
-                  <p className="text-[13.5px] text-[var(--gc-text-2)] max-w-[34ch]">
-                    It has the full scorecard, the key stats, a plain-English summary and an
-                    Excel download.
-                  </p>
-                </div>
-              </div>
+              <section className="py-16 text-center flex flex-col items-center gap-3 border-t border-[var(--gc-border)]">
+                <span className="w-12 h-12 rounded-full grid place-items-center bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[var(--gc-ochre-ink)]">
+                  <Icon name="trophy" size={22} />
+                </span>
+                <h2
+                  className="text-[24px] font-bold text-[var(--gc-text)] leading-tight"
+                  style={{ fontFamily: DISPLAY_FONT }}
+                >
+                  Match report unlocks after the final ball
+                </h2>
+                <p className="text-[14px] text-[var(--gc-text-2)] max-w-[44ch] leading-relaxed">
+                  Complete scorecard, batter and bowler figures, summary, and Excel download will
+                  appear here once the match ends.
+                </p>
+              </section>
             )}
           </div>
         )}
-      </div>
+        </div>
+      </main>
     </div>
   );
 }
-
-

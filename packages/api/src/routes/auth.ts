@@ -8,6 +8,46 @@ import { authMiddleware } from '../middleware/auth';
 import { removeAllTokensForUser } from '../notifications/redis';
 import { sendEmail } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
+import { parseCookieHeader } from '../services/youtubeOAuth';
+
+const OAUTH_HANDOFF_COOKIE = 'gc_oauth_handoff';
+const OAUTH_HANDOFF_TTL_MS = 2 * 60 * 1000;
+const MAX_OAUTH_HANDOFFS = 1000;
+
+interface OAuthHandoffEntry {
+  token: string;
+  user: { id: string; email: string; role: string; email_verified: boolean };
+  expiresAt: number;
+}
+
+const oauthGlobal = globalThis as typeof globalThis & {
+  __gcOAuthHandoffs?: Map<string, OAuthHandoffEntry>;
+};
+const oauthHandoffs = (oauthGlobal.__gcOAuthHandoffs ??= new Map());
+
+function createOAuthHandoff(entry: Omit<OAuthHandoffEntry, 'expiresAt'>): string {
+  const now = Date.now();
+  for (const [k, v] of oauthHandoffs.entries()) {
+    if (v.expiresAt <= now) oauthHandoffs.delete(k);
+  }
+  while (oauthHandoffs.size >= MAX_OAUTH_HANDOFFS) {
+    const oldest = oauthHandoffs.keys().next().value;
+    if (!oldest) break;
+    oauthHandoffs.delete(oldest);
+  }
+  const code = crypto.randomBytes(32).toString('hex');
+  oauthHandoffs.set(code, { ...entry, expiresAt: now + OAUTH_HANDOFF_TTL_MS });
+  return code;
+}
+
+function consumeOAuthHandoff(code: string | undefined): OAuthHandoffEntry | null {
+  if (!code) return null;
+  const entry = oauthHandoffs.get(code);
+  if (!entry) return null;
+  oauthHandoffs.delete(code);
+  if (entry.expiresAt <= Date.now()) return null;
+  return entry;
+}
 
 const router = Router();
 
@@ -30,6 +70,7 @@ const authSchema = z.object({
   email: z.string().email(),
   password: z.string().min(8).regex(/[A-Z]/, 'Need uppercase').regex(/[0-9]/, 'Need number'),
   role: z.enum(['viewer', 'admin']).optional().default('viewer'),
+  inviteCode: z.string().optional(),
 });
 
 const loginSchema = z.object({
@@ -90,7 +131,19 @@ router.post('/register', async (req, res) => {
   const parsed = authSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-  const { email, password, role } = parsed.data;
+  const { email, password, role, inviteCode } = parsed.data;
+  if (role === 'admin') {
+    const expected = (process.env.ADMIN_INVITE_CODE || '').trim();
+    if (!expected) {
+      return res.status(503).json({ error: 'Admin registration is disabled (ADMIN_INVITE_CODE not configured).' });
+    }
+    const provided = typeof inviteCode === 'string' ? inviteCode.trim() : '';
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(403).json({ error: 'Invalid admin invite code.' });
+    }
+  }
   if (!checkRateLimit(`register:${email}`, 5, 15 * 60 * 1000)) {
     return res.status(429).json({ error: 'Too many attempts. Try again later.' });
   }
@@ -238,22 +291,60 @@ router.post('/oauth/google', async (req, res) => {
   const { data: { user: sbUser }, error } = await anonClient.auth.getUser(access_token);
   if (error || !sbUser) return res.status(401).json({ error: 'Invalid OAuth token' });
 
-  const email = sbUser.email!;
+  const email = sbUser.email?.trim();
+  if (!email) return res.status(400).json({ error: 'Google account did not return an email' });
 
-  // Upsert user in our users table
-  const { data: user } = await supabase
+  // Look up existing user first so signing in with Google never wipes an existing
+  // password_hash or demotes an admin/organiser back to viewer.
+  const { data: existingUser } = await supabase
     .from('users')
-    .upsert(
-      { email, password_hash: '', role: 'viewer', email_verified: true, oauth_provider: 'google' },
-      { onConflict: 'email', ignoreDuplicates: false }
-    )
     .select('id, email, role, email_verified')
-    .single();
+    .eq('email', email)
+    .maybeSingle();
+
+  let user = existingUser;
+  if (!user) {
+    const { data: created } = await supabase
+      .from('users')
+      .insert({ email, password_hash: '', role: 'viewer', email_verified: true, oauth_provider: 'google' })
+      .select('id, email, role, email_verified')
+      .single();
+    user = created;
+  } else if (!user.email_verified) {
+    const { data: updated } = await supabase
+      .from('users')
+      .update({ email_verified: true })
+      .eq('id', user.id)
+      .select('id, email, role, email_verified')
+      .single();
+    if (updated) user = updated;
+  }
 
   if (!user) return res.status(500).json({ error: 'Failed to create user' });
 
   const token = signToken({ id: user.id, email: user.email, role: user.role });
-  res.json({ token, user });
+  const handoffCode = createOAuthHandoff({ token, user });
+  res.json({ token, user, handoffCode });
+});
+
+// GET /api/auth/oauth/session — consume single-use HttpOnly handoff cookie after popup OAuth
+router.get('/oauth/session', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const code = cookies[OAUTH_HANDOFF_COOKIE];
+  const isHttps = (process.env.APP_URL || '').startsWith('https://') || req.secure;
+  res.clearCookie(OAUTH_HANDOFF_COOKIE, {
+    httpOnly: true,
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
+    path: '/',
+  });
+
+  const entry = consumeOAuthHandoff(code);
+  if (!entry) {
+    return res.status(401).json({ error: 'OAuth session expired or already used' });
+  }
+  return res.json({ token: entry.token, user: entry.user });
 });
 
 // POST /api/auth/logout — delete all FCM tokens for this user

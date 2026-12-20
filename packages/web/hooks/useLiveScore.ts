@@ -5,7 +5,7 @@ import { appSocket } from '@/lib/appSocket';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
-  subscribeYtSync, getYtCurrentTime, clearTimeline, hasTimeline,
+  subscribeYtSync, getYtCurrentTime, hasTimeline,
 } from '@/lib/ytSync';
 
 export type { MatchScore };
@@ -99,27 +99,51 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
 
     const socket = getSocket(matchId);
     let syncMode = false;
-    let epochMs: number | null = null;
     let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
-    let currentShown = Boolean(latestLive);
     let active = true;
 
     const currentPlayhead = () => {
-      const realT = getYtCurrentTime(matchId);
-      if (realT !== null) return realT;
-      if (epochMs) return Math.max(0, (Date.now() - epochMs) / 1000);
-      return null;
+      // Strictly use real YouTube player currentTime — never fall back to epochMs
+      // (which assumes 0s behind live and leaks spoilers to delayed viewers).
+      return getYtCurrentTime(matchId);
     };
 
     const commitScore = (s: MatchScore, opts?: { allowBlank?: boolean }) => {
       if (!active) return;
-      // Never clobber an active in-progress score with a blank default score
-      // unless an explicit score:reset happened.
       if (!opts?.allowBlank && !isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
         return;
       }
-      currentShown = true;
-      setScore(s);
+      setScore((prev) => {
+        if (prev === s) return prev;
+        if (
+          prev &&
+          prev.seq === s.seq &&
+          prev.runs === s.runs &&
+          prev.wickets === s.wickets &&
+          prev.overs === s.overs &&
+          prev.inning === s.inning &&
+          prev.target === s.target &&
+          prev.battingTeam === s.battingTeam &&
+          prev.bowlingTeam === s.bowlingTeam &&
+          prev.batter1Name === s.batter1Name &&
+          prev.batter1Runs === s.batter1Runs &&
+          prev.batter1Balls === s.batter1Balls &&
+          prev.batter2Name === s.batter2Name &&
+          prev.batter2Runs === s.batter2Runs &&
+          prev.bowlerName === s.bowlerName &&
+          prev.bowlerOvers === s.bowlerOvers &&
+          prev.bowlerRuns === s.bowlerRuns &&
+          prev.bowlerWickets === s.bowlerWickets &&
+          prev.matchOver === s.matchOver &&
+          prev.isInningOver === s.isInningOver &&
+          prev.lastWicket === s.lastWicket &&
+          (prev.lastBalls?.length ?? 0) === (s.lastBalls?.length ?? 0) &&
+          prev.lastBalls?.[prev.lastBalls.length - 1] === s.lastBalls?.[s.lastBalls.length - 1]
+        ) {
+          return prev;
+        }
+        return s;
+      });
       if (isMeaningfulScore(s) || opts?.allowBlank) {
         if (!syncToVideo) {
           try {
@@ -136,27 +160,27 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       }
       const t = currentPlayhead();
       if (t === null) {
+        // Playhead not known yet: if timeline already has events, wait instead of leaking live score
         if (!hasTimeline(matchId) && latestLive) commitScore(latestLive);
         return;
       }
       const synced = resolveSyncedScoreAt(matchId, t);
       if (synced) {
-        commitScore(synced);
-      } else if (!hasTimeline(matchId) && latestLive) {
-        // Timeline empty -> show live score; once timeline has events, never leak future score ahead of t
-        commitScore(latestLive);
-      } else if (!currentShown && latestLive && !hasTimeline(matchId)) {
+        commitScore(synced, { allowBlank: true });
+      } else if (hasTimeline(matchId)) {
+        // Rewound before earliest timeline event — roll back cleanly instead of leaving future score stuck
+        setScore(null);
+      } else if (latestLive) {
         commitScore(latestLive);
       }
     };
 
     const onScore = (s: MatchScore) => {
       if (!isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
-        // Protect active score from cold/unseeded server default payload
         return;
       }
       latestLive = s;
-      if (!syncMode) commitScore(s);
+      if (!syncMode && !hasTimeline(matchId)) commitScore(s);
     };
 
     const onResetDone = (payload: { matchId?: string }) => {
@@ -174,6 +198,8 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
           lastBalls: [], crr: 0, rrr: 0, partnership: 0, partnershipBalls: 0,
           last5OversRuns: 0, lastWicket: '', tossInfo: '',
         } : prev);
+      } else {
+        setScore(null);
       }
     };
 
@@ -188,7 +214,6 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     const onTimeline = (payload: { events?: any[]; epochMs?: number | null; matchId?: string }) => {
       if (!syncToVideo) return;
       syncMode = true;
-      if (typeof payload?.epochMs === 'number') epochMs = payload.epochMs;
       setTimeline(matchId, payload?.events || []);
       apply();
     };
@@ -200,49 +225,40 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       apply();
     };
 
-    const onSyncMode = () => { if (syncToVideo) syncMode = true; };
-
-    const onEpoch = (e: any) => {
-      if (e && typeof e.epochMs === 'number') {
-        epochMs = e.epochMs;
-        if (syncMode) apply();
+    const onSyncMode = (p?: { mode?: string }) => {
+      if (syncToVideo && (!p?.mode || p.mode === 'yt')) {
+        syncMode = true;
       }
     };
 
-    // Fast HTTP hydration for live_score (helps immediately on mount before socket finishes)
+    // Fast HTTP hydration for live_score (skipped once YT sync mode/timeline is active)
     const API = process.env.NEXT_PUBLIC_API_URL || '';
-    fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((m) => {
-        if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
-        const dbScore = m.live_score as MatchScore;
-        if (!isMeaningfulScore(dbScore)) return;
-        if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) > (latestLive.seq ?? 0)) {
-          latestLive = dbScore;
-          if (!syncMode) commitScore(dbScore);
-        }
-      })
-      .catch(() => {});
+    if (!syncToVideo) {
+      fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m) => {
+          if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
+          const dbScore = m.live_score as MatchScore;
+          if (!isMeaningfulScore(dbScore)) return;
+          if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) > (latestLive.seq ?? 0)) {
+            latestLive = dbScore;
+            commitScore(dbScore);
+          }
+        })
+        .catch(() => {});
+    }
 
     socket.on('score', onScore);
     socket.on('score:reset:done', onResetDone);
     socket.on('score:timeline', onTimeline);
     socket.on('score:event', onEvent);
     socket.on('score:sync-mode', onSyncMode);
-    socket.on('stream:epoch', onEpoch);
     window.addEventListener(LOCAL_SCORE_EVENT, onLocalScore);
     if (socket.connected) socket.emit('join:match', matchId);
 
     const unsub = subscribeYtSync(matchId, () => {
       if (syncMode) apply();
     });
-
-    // Tick to advance estimated playhead until real player time arrives.
-    const iv = setInterval(() => {
-      if (syncMode && epochMs && getYtCurrentTime(matchId) === null) {
-        apply();
-      }
-    }, 1000);
 
     return () => {
       active = false;
@@ -251,12 +267,9 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       socket.off('score:timeline', onTimeline);
       socket.off('score:event', onEvent);
       socket.off('score:sync-mode', onSyncMode);
-      socket.off('stream:epoch', onEpoch);
       window.removeEventListener(LOCAL_SCORE_EVENT, onLocalScore);
       unsub();
-      clearInterval(iv);
       releaseSocket(matchId);
-      clearTimeline(matchId);
     };
   }, [matchId, syncToVideo]);
 

@@ -21,9 +21,31 @@ function AuthCompleteInner() {
       } catch {
         router.replace('/login?oauth_error=Invalid+session+data');
       }
-    } else {
-      router.replace('/login?oauth_error=Missing+token');
+      return;
     }
+
+    let cancelled = false;
+    fetch('/api/auth/oauth/session', { credentials: 'include' })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Session expired');
+        return res.json();
+      })
+      .then(({ token: sessionToken, user }) => {
+        if (cancelled) return;
+        if (sessionToken && user) {
+          setAuth(sessionToken, user);
+          router.replace('/home');
+        } else {
+          router.replace('/login?oauth_error=Missing+session');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) router.replace('/login?oauth_error=OAuth+session+expired.+Please+try+again.');
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [searchParams, setAuth, router]);
 
   return (
