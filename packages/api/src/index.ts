@@ -947,6 +947,10 @@ io.on('connection', (socket) => {
           setImmediate(async () => {
             try {
               console.log(`[CMT] generating text for ball=${slog(newBall)}...`);
+              const meta = await getMatchMeta(matchId).catch(() => null);
+              const rawTitle = meta?.title || '';
+              const dashIdx = rawTitle.indexOf(' - ');
+              const tournamentName = dashIdx > 0 ? rawTitle.slice(dashIdx + 3).trim() : undefined;
               const text = await generateCommentary({
                 ball: newBall,
                 batter: snap.batter1Name || 'Batter',
@@ -956,6 +960,8 @@ io.on('connection', (socket) => {
                 battingTeam: snap.battingTeam, bowlingTeam: snap.bowlingTeam,
                 inning: snap.inning, target: snap.target,
                 crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
+                matchTitle: rawTitle || undefined,
+                tournamentName,
               });
               console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
               if (text) {

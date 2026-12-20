@@ -145,6 +145,7 @@ export default function NotificationTester() {
   // Real User-to-User FCM Push state
   const [targetEmail, setTargetEmail] = useState('');
   const [delayForBackground, setDelayForBackground] = useState(false);
+  const [forceSystemBanner, setForceSystemBanner] = useState(true);
   const [batchPacingMs, setBatchPacingMs] = useState<number>(2500);
   const [checkingDevice, setCheckingDevice] = useState(false);
   const [deviceCheck, setDeviceCheck] = useState<DeviceCheck | null>(null);
@@ -231,6 +232,7 @@ export default function NotificationTester() {
             type: preset.type,
             ...(override ? { title, body } : {}),
             delayBeforeSendMs: delayForBackground ? 5000 : 0,
+            forceSystemBanner,
           }),
         },
         token
@@ -273,6 +275,7 @@ export default function NotificationTester() {
             email: clean,
             delayMs: batchPacingMs,
             delayBeforeSendMs: delayForBackground ? 5000 : 0,
+            forceSystemBanner,
           }),
         },
         token
@@ -365,17 +368,31 @@ export default function NotificationTester() {
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={delayForBackground}
-                  onChange={(e) => setDelayForBackground(e.target.checked)}
-                  className="w-4 h-4 accent-[var(--gc-brand)] rounded cursor-pointer"
-                />
-                <span className="text-[12.5px] font-medium text-[var(--gc-text)]">
-                  Wait 5 sec before sending (minimize/lock phone to test background push)
-                </span>
-              </label>
+              <div className="flex flex-col gap-2">
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={forceSystemBanner}
+                    onChange={(e) => setForceSystemBanner(e.target.checked)}
+                    className="w-4 h-4 accent-[var(--gc-brand)] rounded cursor-pointer"
+                  />
+                  <span className="text-[12.5px] font-medium text-[var(--gc-text)]">
+                    Show OS / browser system banner even while tab is open
+                  </span>
+                </label>
+
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={delayForBackground}
+                    onChange={(e) => setDelayForBackground(e.target.checked)}
+                    className="w-4 h-4 accent-[var(--gc-brand)] rounded cursor-pointer"
+                  />
+                  <span className="text-[12.5px] font-medium text-[var(--gc-text)]">
+                    Wait 5 sec before sending (minimize/lock phone to test background push)
+                  </span>
+                </label>
+              </div>
 
               <select
                 value={batchPacingMs}

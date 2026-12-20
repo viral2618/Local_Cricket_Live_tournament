@@ -1,47 +1,63 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { useAuthStore } from '@/store/authStore';
 
 /* Turbopack rewrites import.meta.url, so maplibre can't locate its own worker
-   chunk — point it at the copy in /public instead (maplibre-gl-worker.mjs
-   from node_modules, kept in sync with the installed version) */
+   chunk — point it at the copy in /public instead */
 maplibregl.setWorkerUrl('/maplibre-gl-worker.js');
 
 interface Turf {
-  id: string; name: string; address: string; city: string;
-  phone: string; price_per_hour: number;
-  opening_time: string; closing_time: string;
-  amenities: string[]; lat: number; lng: number; image_url: string;
+  id: string;
+  name: string;
+  address: string;
+  city: string;
+  phone: string;
+  price_per_hour: number;
+  opening_time: string;
+  closing_time: string;
+  amenities: string[];
+  lat: number;
+  lng: number;
+  image_url: string;
 }
 
 type TravelMode = 'driving-car' | 'cycling-regular' | 'foot-walking';
+type MapTheme = 'apple-dark' | 'grayscale';
 
 const MODES: { key: TravelMode; label: string; color: string; svg: string }[] = [
   {
-    key: 'driving-car', label: 'Drive', color: '#4f8a5b',
+    key: 'driving-car',
+    label: 'Drive',
+    color: '#3898ff',
     svg: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 17H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v9a2 2 0 0 1-2 2h-2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>`,
   },
   {
-    key: 'cycling-regular', label: 'Bike', color: '#d9a441',
+    key: 'cycling-regular',
+    label: 'Bike',
+    color: '#2fd18c',
     svg: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V11l-3-3 3-3h4l2 4"/></svg>`,
   },
   {
-    key: 'foot-walking', label: 'Walk', color: '#5b7c99',
+    key: 'foot-walking',
+    label: 'Walk',
+    color: '#a3b3c9',
     svg: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="1"/><path d="m9 20 3-6 3 6"/><path d="m6 8 6 2 6-2"/><path d="m12 10-2 5"/></svg>`,
   },
 ];
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
   const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/* a filled circle around the user, as a polygon — maplibre circles are
-   pixel-based, so a real geographic ring needs real geometry */
 function circlePolygon(lat: number, lng: number, radiusKm: number): [number, number][] {
   const pts: [number, number][] = [];
   const d = radiusKm / 6371;
@@ -49,7 +65,8 @@ function circlePolygon(lat: number, lng: number, radiusKm: number): [number, num
   for (let i = 0; i <= 64; i++) {
     const br = (i * 2 * Math.PI) / 64;
     const lat2 = Math.asin(Math.sin(latRad) * Math.cos(d) + Math.cos(latRad) * Math.sin(d) * Math.cos(br));
-    const lng2 = lng + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(latRad), Math.cos(d) - Math.sin(latRad) * Math.sin(lat2));
+    const lng2 =
+      lng + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(latRad), Math.cos(d) - Math.sin(latRad) * Math.sin(lat2));
     pts.push([(lng2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
   }
   return pts;
@@ -61,32 +78,233 @@ function fmtDuration(secs: number) {
   return h > 0 ? `${h}h ${m}m` : `${m} min`;
 }
 
-/* Liberty style, fetched once and cached for a day. Projection is injected
-   into the style itself so the globe is live from the very first frame —
-   calling setProjection after load makes maplibre re-apply the whole style,
-   which is what made the globe feel slow to form. */
 const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-const STYLE_CACHE = 'gc-map-style-v1';
+const STYLE_CACHE = 'gc-map-liberty-raw-v2';
+const THEME_STORAGE = 'gc-turf-map-theme';
 
-async function loadStyle(): Promise<any> {
-  try {
-    const raw = localStorage.getItem(STYLE_CACHE);
-    if (raw) {
-      const cached = JSON.parse(raw);
-      if (cached?.gcTs && Date.now() - cached.gcTs < 864e5 && cached.style) return cached.style;
+let rawStylePromise: Promise<any> | null = null;
+
+async function fetchRawLibertyStyle(): Promise<any> {
+  if (rawStylePromise) return rawStylePromise;
+  rawStylePromise = (async () => {
+    try {
+      const raw = localStorage.getItem(STYLE_CACHE);
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached?.gcTs && Date.now() - cached.gcTs < 864e5 && cached.style) return cached.style;
+      }
+    } catch {
+      /* private mode */
     }
-  } catch { /* private mode */ }
-  const res = await fetch(STYLE_URL);
-  const style = await res.json();
+    const res = await fetch(STYLE_URL);
+    if (!res.ok) throw new Error(`Map style HTTP ${res.status}`);
+    const style = await res.json();
+    try {
+      const serialized = JSON.stringify({ gcTs: Date.now(), style });
+      if (serialized.length < 3e6) localStorage.setItem(STYLE_CACHE, serialized);
+    } catch {
+      /* quota */
+    }
+    return style;
+  })().catch((err) => {
+    rawStylePromise = null;
+    throw err;
+  });
+  return rawStylePromise;
+}
+
+interface PaletteSpec {
+  bg: string;
+  water: string;
+  park: string;
+  wood: string;
+  landuse: string;
+  building: string;
+  buildingLine: string;
+  roadCasing: string;
+  highway: string;
+  primary: string;
+  minor: string;
+  rail: string;
+  boundary: string;
+  label: string;
+  labelMuted: string;
+  labelHalo: string;
+}
+
+const PALETTES: Record<MapTheme, PaletteSpec> = {
+  /* Matches Apple Maps Dark mode reference: deep emerald-teal greenery,
+     rich cobalt-navy water, dark charcoal urban base & crisp slate highways */
+  'apple-dark': {
+    bg: '#1c2631',
+    water: '#102472',
+    park: '#0c594c',
+    wood: '#094a3f',
+    landuse: '#222d3a',
+    building: '#2a3644',
+    buildingLine: '#1f2934',
+    roadCasing: '#1a232d',
+    highway: '#94add0',
+    primary: '#637892',
+    minor: '#3c4b5b',
+    rail: '#303d4c',
+    boundary: '#495a6e',
+    label: '#eef3fa',
+    labelMuted: '#b5c5d8',
+    labelHalo: '#111822',
+  },
+  /* Pure Monochrome Grayscale palette */
+  grayscale: {
+    bg: '#17191d',
+    water: '#0b0c10',
+    park: '#21242b',
+    wood: '#1c1f25',
+    landuse: '#1c1e24',
+    building: '#272b33',
+    buildingLine: '#1e2128',
+    roadCasing: '#121418',
+    highway: '#a6aeb9',
+    primary: '#6b727e',
+    minor: '#3c414b',
+    rail: '#2f333b',
+    boundary: '#515763',
+    label: '#f0f2f6',
+    labelMuted: '#aeb5c0',
+    labelHalo: '#0f1115',
+  },
+};
+
+function applyAppleMapTheme(rawStyle: any, theme: MapTheme): any {
+  const style = structuredClone ? structuredClone(rawStyle) : JSON.parse(JSON.stringify(rawStyle));
+  const p = PALETTES[theme];
   style.projection = { type: 'globe' };
-  try {
-    const serialized = JSON.stringify({ gcTs: Date.now(), style });
-    if (serialized.length < 3e6) localStorage.setItem(STYLE_CACHE, serialized);
-  } catch { /* quota */ }
+
+  if (!Array.isArray(style.layers)) return style;
+
+  style.layers = style.layers.map((layer: any) => {
+    const id = String(layer.id || '').toLowerCase();
+    const src = String(layer['source-layer'] || '').toLowerCase();
+    const paint = { ...(layer.paint || {}) };
+
+    if (layer.type === 'background') {
+      paint['background-color'] = p.bg;
+      return { ...layer, paint };
+    }
+
+    if (layer.type === 'fill') {
+      if (src === 'water' || id.includes('water') || id.includes('ocean') || id.includes('river')) {
+        paint['fill-color'] = p.water;
+      } else if (
+        id.includes('park') ||
+        id.includes('grass') ||
+        id.includes('wood') ||
+        id.includes('forest') ||
+        id.includes('scrub') ||
+        id.includes('pitch') ||
+        src === 'park' ||
+        src === 'landcover'
+      ) {
+        paint['fill-color'] = id.includes('wood') || id.includes('forest') ? p.wood : p.park;
+        if (paint['fill-opacity'] !== undefined && typeof paint['fill-opacity'] === 'number') {
+          paint['fill-opacity'] = Math.max(paint['fill-opacity'], 0.85);
+        }
+      } else if (id.includes('building') || src === 'building') {
+        paint['fill-color'] = p.building;
+        if (paint['fill-outline-color']) paint['fill-outline-color'] = p.buildingLine;
+      } else if (src === 'landuse' || id.includes('residential') || id.includes('commercial') || id.includes('industrial')) {
+        paint['fill-color'] = p.landuse;
+      } else if (id.includes('aeroway')) {
+        paint['fill-color'] = p.building;
+      }
+      return { ...layer, paint };
+    }
+
+    if (layer.type === 'raster') {
+      paint['raster-opacity'] = theme === 'grayscale' ? 0.14 : 0.22;
+      paint['raster-brightness-max'] = 0.55;
+      paint['raster-saturation'] = theme === 'grayscale' ? -1 : -0.35;
+      return { ...layer, paint };
+    }
+
+    if (layer.type === 'fill-extrusion') {
+      paint['fill-extrusion-color'] = p.building;
+      paint['fill-extrusion-opacity'] = 0.72;
+      return { ...layer, paint };
+    }
+
+    if (layer.type === 'line') {
+      if (src === 'waterway' || id.includes('waterway') || id.includes('river')) {
+        paint['line-color'] = p.water;
+      } else if (id.includes('casing')) {
+        paint['line-color'] = p.roadCasing;
+      } else if (id.includes('motorway') || id.includes('trunk') || id.includes('highway')) {
+        paint['line-color'] = p.highway;
+      } else if (id.includes('primary') || id.includes('secondary') || id.includes('tertiary') || id.includes('link')) {
+        paint['line-color'] = p.primary;
+      } else if (id.includes('rail') || id.includes('transit')) {
+        paint['line-color'] = p.rail;
+      } else if (src === 'boundary' || id.includes('boundary') || id.includes('border')) {
+        paint['line-color'] = p.boundary;
+      } else if (src === 'transportation' || id.includes('road') || id.includes('street') || id.includes('path')) {
+        paint['line-color'] = p.minor;
+      }
+      return { ...layer, paint };
+    }
+
+    if (layer.type === 'symbol') {
+      const isMajor =
+        id.includes('country') ||
+        id.includes('state') ||
+        id.includes('city') ||
+        id.includes('town') ||
+        id.includes('place') ||
+        src === 'place';
+      if (paint['text-color'] !== undefined || layer.layout?.['text-field']) {
+        paint['text-color'] = isMajor ? p.label : p.labelMuted;
+        paint['text-halo-color'] = p.labelHalo;
+        paint['text-halo-width'] = paint['text-halo-width'] ?? 1.25;
+      }
+      if (theme === 'grayscale' && paint['icon-opacity'] === undefined) {
+        paint['icon-opacity'] = 0.72;
+      }
+      return { ...layer, paint };
+    }
+
+    return layer;
+  });
+
+  style.sky = getSkySpec(theme);
   return style;
 }
 
-/* turf photo thumb with a warm initials fallback when the image is missing */
+function getSkySpec(theme: MapTheme) {
+  return theme === 'grayscale'
+    ? {
+        'sky-color': '#020204',
+        'sky-horizon-blend': 0.35,
+        'horizon-color': '#555d68',
+        'fog-color': '#414752',
+        'fog-ground-blend': 0.35,
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 0.9, 8, 0.25, 11, 0],
+      }
+    : {
+        'sky-color': '#02040a',
+        'sky-horizon-blend': 0.4,
+        'horizon-color': '#1e4a92',
+        'fog-color': '#234a85',
+        'fog-ground-blend': 0.35,
+        'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 0.9, 8, 0.25, 11, 0],
+      };
+}
+
+function getUserInitials(email?: string): string {
+  if (!email) return 'GC';
+  const local = email.split('@')[0] || 'GC';
+  const parts = local.split(/[._-]+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return local.slice(0, 2).toUpperCase();
+}
+
 function TurfThumb({ turf }: { turf: Turf }) {
   const [broken, setBroken] = useState(false);
   if (turf.image_url && !broken) {
@@ -96,16 +314,13 @@ function TurfThumb({ turf }: { turf: Turf }) {
         alt=""
         loading="lazy"
         onError={() => setBroken(true)}
-        className="w-[52px] h-[52px] rounded-[10px] object-cover flex-shrink-0 border border-[var(--gc-border)]"
+        className="w-[52px] h-[52px] rounded-[12px] object-cover flex-shrink-0 border border-white/15"
       />
     );
   }
   return (
-    <span
-      className="w-[52px] h-[52px] rounded-[10px] flex-shrink-0 grid place-items-center border border-[var(--gc-border)]"
-      style={{ background: 'var(--gc-sunken)' }}
-    >
-      <span className="font-gc-display text-[20px]" style={{ color: 'var(--gc-ochre)' }}>
+    <span className="w-[52px] h-[52px] rounded-[12px] flex-shrink-0 grid place-items-center border border-white/15 bg-white/[0.06]">
+      <span className="font-gc-display text-[20px] text-[#7fb2ff]">
         {(turf.name || 'T').trim().charAt(0).toUpperCase()}
       </span>
     </span>
@@ -113,89 +328,229 @@ function TurfThumb({ turf }: { turf: Turf }) {
 }
 
 export default function TurfMap({ turfs }: { turfs: Turf[] }) {
+  const user = useAuthStore((s) => s.user);
+  const userInitials = useMemo(() => getUserInitials(user?.email), [user?.email]);
+
   const mapRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
-  const pinsRef = useRef<{ id: string; el: HTMLElement }[]>([]);
+  const pinsRef = useRef<{ id: string; marker: maplibregl.Marker; el: HTMLElement }[]>([]);
   const userMarkerRef = useRef<maplibregl.Marker | null>(null);
-  /* maplibre throws "Style is not done loading" if sources/layers are added
-     before the load event — geolocation can beat the style, so queue it */
   const loadedRef = useRef(false);
+  const themeSeqRef = useRef(0);
   const pendingUserRef = useRef<{ lat: number; lng: number } | null>(null);
+
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
   const [locState, setLocState] = useState<'locating' | 'ok' | 'denied'>('locating');
   const [selected, setSelected] = useState<Turf | null>(null);
-  const [radiusKm, setRadiusKm] = useState(5);
+  const [radiusKm, setRadiusKm] = useState(15);
   const [travelMode, setTravelMode] = useState<TravelMode>('driving-car');
+  const [searchQuery, setSearchQuery] = useState('');
   const [loadingRoute, setLoadingRoute] = useState(false);
-  const [routeInfo, setRouteInfo] = useState<{ dist: string; time: string; mode: TravelMode } | null>(null);
+  const [routeInfo, setRouteInfo] = useState<{ dist: string; time: string; mode: TravelMode; coords?: [number, number][] } | null>(null);
   const [routeError, setRouteError] = useState(false);
-  /* bumped once the map instance exists, so pins re-attach after StrictMode's
-     double mount wipes the first one */
   const [mapReady, setMapReady] = useState(0);
   const [styleError, setStyleError] = useState(false);
   const [booted, setBooted] = useState(false);
-  /* the list starts closed on phones so the map gets the whole screen */
   const [panelOpen, setPanelOpen] = useState(false);
+  const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+  const [isGlobeView, setIsGlobeView] = useState(true);
+  const [mapTheme, setMapTheme] = useState<MapTheme>(() => {
+    if (typeof window === 'undefined') return 'apple-dark';
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE);
+      return saved === 'grayscale' ? 'grayscale' : 'apple-dark';
+    } catch {
+      return 'apple-dark';
+    }
+  });
+
+  const userPosRef = useRef(userPos);
+  userPosRef.current = userPos;
+  const radiusRef = useRef(radiusKm);
+  radiusRef.current = radiusKm;
+  const routeRef = useRef(routeInfo);
+  routeRef.current = routeInfo;
+  const themeRef = useRef(mapTheme);
+  themeRef.current = mapTheme;
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= 640) setPanelOpen(true);
+    if (typeof window !== 'undefined' && window.innerWidth >= 1024) setPanelOpen(true);
   }, []);
 
-  const sortedTurfs = userPos
-    ? [...turfs].sort((a, b) =>
-      haversineKm(userPos.lat, userPos.lng, a.lat, a.lng) -
-      haversineKm(userPos.lat, userPos.lng, b.lat, b.lng))
-    : turfs;
+  const sortedTurfs = useMemo(() => {
+    return userPos
+      ? [...turfs].sort(
+          (a, b) =>
+            haversineKm(userPos.lat, userPos.lng, a.lat, a.lng) -
+            haversineKm(userPos.lat, userPos.lng, b.lat, b.lng),
+        )
+      : turfs;
+  }, [turfs, userPos]);
 
-  const nearbyTurfs = userPos
-    ? sortedTurfs.filter(t => haversineKm(userPos.lat, userPos.lng, t.lat, t.lng) <= radiusKm)
-    : sortedTurfs;
+  const nearbyTurfs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const byRadius = userPos
+      ? sortedTurfs.filter((t) => haversineKm(userPos.lat, userPos.lng, t.lat, t.lng) <= radiusKm)
+      : sortedTurfs;
+    if (!q) return byRadius;
+    return byRadius.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.address.toLowerCase().includes(q) ||
+        (t.city || '').toLowerCase().includes(q),
+    );
+  }, [sortedTurfs, userPos, radiusKm, searchQuery]);
 
-  /* the user dot + radar ring, shared by first fix and "enable location" retries */
-  function placeUser(lat: number, lng: number) {
-    const map = mapInstanceRef.current;
-    /* no map yet (style still fetching) or style still loading — park it,
-       the load handler flushes it the moment it's ready */
-    if (!map || !loadedRef.current) { pendingUserRef.current = { lat, lng }; return; }
-    if (userMarkerRef.current) userMarkerRef.current.remove();
-    const el = document.createElement('div');
-    el.innerHTML = `<div style="width:16px;height:16px;background:#5b7c99;border-radius:50%;border:2.5px solid #f3ece0;box-shadow:0 1px 6px rgba(0,0,0,.35)"></div>`;
-    userMarkerRef.current = new maplibregl.Marker({ element: el })
-      .setLngLat([lng, lat])
-      .addTo(map);
-    const ring = {
-      type: 'Feature' as const,
-      properties: {},
-      geometry: { type: 'Polygon' as const, coordinates: [circlePolygon(lat, lng, radiusKm)] },
-    };
-    if (map.getSource('radar')) {
-      (map.getSource('radar') as maplibregl.GeoJSONSource).setData(ring);
-    } else {
-      map.addSource('radar', { type: 'geojson', data: ring });
-      map.addLayer({
-        id: 'radar-fill', type: 'fill', source: 'radar',
-        paint: { 'fill-color': '#5b7c99', 'fill-opacity': 0.08 },
-      });
-      map.addLayer({
-        id: 'radar-line', type: 'line', source: 'radar',
-        paint: { 'line-color': '#5b7c99', 'line-width': 1.5, 'line-dasharray': [2, 2] },
-      });
+  const syncUserRadarLayer = useCallback((map: maplibregl.Map, lat: number, lng: number, radKm: number) => {
+    try {
+      if (!loadedRef.current || !map.isStyleLoaded()) return;
+      const ring = {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: { type: 'Polygon' as const, coordinates: [circlePolygon(lat, lng, radKm)] },
+      };
+      const accent = themeRef.current === 'grayscale' ? '#aeb8c6' : '#2b8cf8';
+      const src = map.getSource('radar') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(ring);
+      } else {
+        map.addSource('radar', { type: 'geojson', data: ring });
+        map.addLayer({
+          id: 'radar-fill',
+          type: 'fill',
+          source: 'radar',
+          paint: { 'fill-color': accent, 'fill-opacity': 0.08 },
+        });
+        map.addLayer({
+          id: 'radar-line',
+          type: 'line',
+          source: 'radar',
+          paint: { 'line-color': accent, 'line-width': 1.5, 'line-dasharray': [3, 3], 'line-opacity': 0.65 },
+        });
+      }
+    } catch {
+      /* style transitioning during rapid zoom/theme switch */
     }
-    map.flyTo({ center: [lng, lat], zoom: 13, duration: 900 });
-  }
+  }, []);
+
+  const syncRouteLayer = useCallback((map: maplibregl.Map, info: typeof routeInfo) => {
+    if (!info?.coords?.length) return;
+    try {
+      if (!loadedRef.current || !map.isStyleLoaded()) return;
+      const modeInfo = MODES.find((m) => m.key === info.mode)!;
+      const line = {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: { type: 'LineString' as const, coordinates: info.coords.map(([lat, lng]) => [lng, lat]) },
+      };
+      const src = map.getSource('route') as maplibregl.GeoJSONSource | undefined;
+      if (src) {
+        src.setData(line);
+        if (map.getLayer('route-line')) {
+          map.setPaintProperty('route-line', 'line-color', modeInfo.color);
+        }
+      } else {
+        map.addSource('route', { type: 'geojson', data: line });
+        map.addLayer({
+          id: 'route-line',
+          type: 'line',
+          source: 'route',
+          paint: { 'line-color': modeInfo.color, 'line-width': 5, 'line-opacity': 0.9 },
+        });
+      }
+    } catch {
+      /* style transitioning */
+    }
+  }, []);
+
+  const placeUser = useCallback(
+    (lat: number, lng: number, fly = true) => {
+      const map = mapInstanceRef.current;
+      if (!map || !loadedRef.current) {
+        pendingUserRef.current = { lat, lng };
+        return;
+      }
+      if (userMarkerRef.current) userMarkerRef.current.remove();
+      const el = document.createElement('div');
+      el.className = 'gc-apple-user-puck';
+      el.innerHTML = `<span class="gc-apple-user-halo"></span><span class="gc-apple-user-dot"></span>`;
+      userMarkerRef.current = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
+      syncUserRadarLayer(map, lat, lng, radiusRef.current);
+      if (fly) {
+        setIsGlobeView(false);
+        map.flyTo({ center: [lng, lat], zoom: 12.6, duration: 950 });
+      }
+    },
+    [syncUserRadarLayer],
+  );
 
   function locate() {
-    if (!navigator.geolocation) { setLocState('denied'); return; }
+    if (!navigator.geolocation) {
+      setLocState('denied');
+      return;
+    }
     setLocState('locating');
     navigator.geolocation.getCurrentPosition(
-      pos => {
+      (pos) => {
         setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setLocState('ok');
-        placeUser(pos.coords.latitude, pos.coords.longitude);
+        placeUser(pos.coords.latitude, pos.coords.longitude, true);
       },
       () => setLocState('denied'),
       { timeout: 10000 },
     );
+  }
+
+  function toggleGlobeOverview() {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    setStyleMenuOpen(false);
+    if (isGlobeView) {
+      const target = userPos ? [userPos.lng, userPos.lat] : selected ? [selected.lng, selected.lat] : [72.8777, 19.076];
+      setIsGlobeView(false);
+      map.flyTo({ center: target as [number, number], zoom: 12.2, duration: 1000 });
+    } else {
+      const center = userPos ? [userPos.lng, userPos.lat] : [72.8777, 20.5937];
+      setIsGlobeView(true);
+      map.flyTo({ center: center as [number, number], zoom: 2.35, pitch: 0, bearing: 0, duration: 1000 });
+    }
+  }
+
+  async function switchMapTheme(nextTheme: MapTheme) {
+    setMapTheme(nextTheme);
+    setStyleMenuOpen(false);
+    try {
+      localStorage.setItem(THEME_STORAGE, nextTheme);
+    } catch {
+      /* ignore */
+    }
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const seq = ++themeSeqRef.current;
+    try {
+      const raw = await fetchRawLibertyStyle();
+      if (seq !== themeSeqRef.current || mapInstanceRef.current !== map) return;
+      const themed = applyAppleMapTheme(raw, nextTheme);
+      loadedRef.current = false;
+      map.once('style.load', () => {
+        if (seq !== themeSeqRef.current || mapInstanceRef.current !== map) return;
+        loadedRef.current = true;
+        try {
+          map.setSky(getSkySpec(nextTheme) as any);
+        } catch {
+          /* sky already embedded in style */
+        }
+        if (userPosRef.current) {
+          syncUserRadarLayer(map, userPosRef.current.lat, userPosRef.current.lng, radiusRef.current);
+        }
+        if (routeRef.current) {
+          syncRouteLayer(map, routeRef.current);
+        }
+      });
+      map.setStyle(themed);
+    } catch (e) {
+      console.error('[maplibre] theme switch failed', e);
+    }
   }
 
   useEffect(() => {
@@ -203,117 +558,156 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     if (mapInstanceRef.current) return;
     let destroyed = false;
     let localMap: maplibregl.Map | null = null;
+    let resizeTimer: number | null = null;
 
     (async () => {
-      const style = await loadStyle();
-      if (destroyed || !mapRef.current || mapInstanceRef.current) return;
-      const map = new maplibregl.Map({
-        container: mapRef.current,
-        /* OpenFreeMap Liberty — keyless, unlimited, the closest free match to
-           Apple Maps cartography (soft land, white roads, coloured parks) */
-        style,
-        center: [78.9629, 20.5937],
-        zoom: 4.2,
-        attributionControl: false,
-        fadeDuration: 0,
-      });
-      localMap = map;
-      mapInstanceRef.current = map;
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
-      map.addControl(new maplibregl.AttributionControl({ compact: true }));
-      /* dev/test hook — lets tooling reach the map instance for zoom demos */
-      (window as any).__gcmap = map;
+      try {
+        const raw = await fetchRawLibertyStyle();
+        const style = applyAppleMapTheme(raw, themeRef.current);
+        if (destroyed || !mapRef.current || mapInstanceRef.current) return;
 
-      /* surface map failures in the dev log — silent blank maps are miserable */
-      map.on('error', e => {
-        const msg = (e as any)?.error?.message || String(e);
-        console.error('[maplibre]', msg);
-        if (/style/i.test(msg)) setStyleError(true);
-      });
-      map.on('load', () => {
-        loadedRef.current = true;
-        setBooted(true);
-        /* atmosphere hangs over the globe like Apple's space backdrop */
-        map.setSky({
-          'sky-color': '#070b14',
-          'sky-horizon-blend': 0.6,
-          'horizon-color': '#28406b',
-          'fog-color': '#7ea6d9',
-          'fog-ground-blend': 0.6,
-          'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 6, 1, 9, 0.4, 12, 0],
+        const map = new maplibregl.Map({
+          container: mapRef.current,
+          style,
+          center: [76.5, 20.5937],
+          zoom: 2.4,
+          minZoom: 1.4,
+          maxZoom: 18,
+          maxPitch: 60,
+          renderWorldCopies: false,
+          pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+          attributionControl: false,
+          fadeDuration: 0,
         });
-        const p = pendingUserRef.current;
-        if (p) { pendingUserRef.current = null; placeUser(p.lat, p.lng); }
-      });
-      /* container can settle after fonts/layout — re-measure once */
-      setTimeout(() => map.resize(), 200);
-      setMapReady(n => n + 1);
+        localMap = map;
+        mapInstanceRef.current = map;
+        map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right');
+
+        map.on('error', (e) => {
+          const msg = (e as any)?.error?.message || String(e || '');
+          // Ignore aborted/cancelled tile fetches during rapid zooming or panning
+          if (/abort|cancel|signal|ERR_ABORTED/i.test(msg)) return;
+          if (!loadedRef.current && /style|failed to fetch|http [45]/i.test(msg)) {
+            setStyleError(true);
+          }
+          console.warn('[maplibre]', msg);
+        });
+
+        map.on('zoomend', () => {
+          const next = map.getZoom() < 5.5;
+          setIsGlobeView((prev) => (prev === next ? prev : next));
+        });
+
+        map.on('load', () => {
+          if (destroyed) return;
+          loadedRef.current = true;
+          setBooted(true);
+          try {
+            map.setSky(getSkySpec(themeRef.current) as any);
+          } catch {
+            /* sky already embedded in style */
+          }
+          const p = pendingUserRef.current;
+          if (p) {
+            pendingUserRef.current = null;
+            placeUser(p.lat, p.lng, true);
+          }
+        });
+
+        resizeTimer = window.setTimeout(() => {
+          if (!destroyed) map.resize();
+        }, 200);
+        setMapReady((n) => n + 1);
+      } catch (err) {
+        console.error('[maplibre] init failed', err);
+        if (!destroyed) setStyleError(true);
+      }
     })();
 
     navigator.geolocation?.getCurrentPosition(
-      pos => {
+      (pos) => {
+        if (destroyed) return;
         setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setLocState('ok');
-        placeUser(pos.coords.latitude, pos.coords.longitude);
+        placeUser(pos.coords.latitude, pos.coords.longitude, true);
       },
-      () => { if (!destroyed) setLocState('denied'); },
+      () => {
+        if (!destroyed) setLocState('denied');
+      },
       { timeout: 10000 },
     );
 
     return () => {
       destroyed = true;
+      loadedRef.current = false;
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      pinsRef.current.forEach((p) => p.marker.remove());
+      pinsRef.current = [];
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
       localMap?.remove();
       if (mapInstanceRef.current === localMap) mapInstanceRef.current = null;
     };
-  }, []); // eslint-disable-line
+  }, [placeUser]);
 
-  /* radar ring follows the radius slider */
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map || !userPos || !map.getSource('radar')) return;
-    (map.getSource('radar') as maplibregl.GeoJSONSource).setData({
-      type: 'Feature',
-      properties: {},
-      geometry: { type: 'Polygon', coordinates: [circlePolygon(userPos.lat, userPos.lng, radiusKm)] },
-    });
+    if (!map || !loadedRef.current || !userPos) return;
+    try {
+      const src = map.getSource('radar') as maplibregl.GeoJSONSource | undefined;
+      if (!src) return;
+      src.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: { type: 'Polygon', coordinates: [circlePolygon(userPos.lat, userPos.lng, radiusKm)] },
+      });
+    } catch {
+      /* style transitioning */
+    }
   }, [radiusKm, userPos]);
 
-  /* turf pins: flat teardrop with the turf's initial, one per turf */
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !turfs.length) return;
-    pinsRef.current.forEach(p => p.el.remove());
+    pinsRef.current.forEach((p) => p.marker.remove());
     pinsRef.current = [];
-    turfs.forEach(turf => {
+    turfs.forEach((turf) => {
       const el = document.createElement('div');
-      el.innerHTML = `<div class="gc-pin" style="background:#c2462f"><i>${(turf.name || 'T').trim().charAt(0).toUpperCase()}</i></div>`;
-      el.addEventListener('click', () => setSelected(turf));
-      new maplibregl.Marker({ element: el, anchor: 'bottom' })
-        .setLngLat([turf.lng, turf.lat])
-        .addTo(map);
-      pinsRef.current.push({ id: turf.id, el });
+      el.innerHTML = `<div class="gc-apple-pin"><i>${(turf.name || 'T').trim().charAt(0).toUpperCase()}</i></div>`;
+      el.addEventListener('click', () => {
+        setSelected(turf);
+        setPanelOpen(true);
+        mapInstanceRef.current?.flyTo({ center: [turf.lng, turf.lat], zoom: 14.5, duration: 750 });
+      });
+      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([turf.lng, turf.lat]).addTo(map);
+      pinsRef.current.push({ id: turf.id, marker, el });
     });
-    /* re-apply the current selection to the fresh pins */
-    pinsRef.current.forEach(p =>
-      p.el.querySelector('.gc-pin')?.classList.toggle('is-on', selected?.id === p.id));
-  }, [turfs, mapReady]); // eslint-disable-line
+    pinsRef.current.forEach((p) =>
+      p.el.querySelector('.gc-apple-pin')?.classList.toggle('is-on', selected?.id === p.id),
+    );
+  }, [turfs, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /* selection sync: the chosen pin gets the brand outline, the rest go flat */
   useEffect(() => {
     pinsRef.current.forEach(({ id, el }) =>
-      el.querySelector('.gc-pin')?.classList.toggle('is-on', selected?.id === id));
+      el.querySelector('.gc-apple-pin')?.classList.toggle('is-on', selected?.id === id),
+    );
   }, [selected]);
 
   async function showRoute(turf: Turf) {
-    if (!userPos || !mapInstanceRef.current) return;
-    if (!loadedRef.current) return;
+    if (!userPos || !mapInstanceRef.current || !loadedRef.current) return;
     const ORS_KEY = process.env.NEXT_PUBLIC_ORS_KEY;
-    setLoadingRoute(true); setRouteInfo(null); setRouteError(false);
+    setLoadingRoute(true);
+    setRouteInfo(null);
+    setRouteError(false);
     try {
       const map = mapInstanceRef.current;
-      let coords: [number, number][] = [], duration = 0, distance = 0;
+      let coords: [number, number][] = [];
+      let duration = 0;
+      let distance = 0;
       if (ORS_KEY) {
-        const res = await fetch(`https://api.openrouteservice.org/v2/directions/${travelMode}?api_key=${ORS_KEY}&start=${userPos.lng},${userPos.lat}&end=${turf.lng},${turf.lat}`);
+        const res = await fetch(
+          `https://api.openrouteservice.org/v2/directions/${travelMode}?api_key=${ORS_KEY}&start=${userPos.lng},${userPos.lat}&end=${turf.lng},${turf.lat}`,
+        );
         const data = await res.json();
         const route = data.features?.[0];
         if (route) {
@@ -322,38 +716,37 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           distance = route.properties.summary.distance;
         }
       } else {
-        const osrmMode = travelMode === 'foot-walking' ? 'foot' : travelMode === 'cycling-regular' ? 'bike' : 'driving';
-        const res = await fetch(`https://router.project-osrm.org/route/v1/${osrmMode}/${userPos.lng},${userPos.lat};${turf.lng},${turf.lat}?overview=full&geometries=geojson`);
+        const osrmMode =
+          travelMode === 'foot-walking' ? 'foot' : travelMode === 'cycling-regular' ? 'bike' : 'driving';
+        const res = await fetch(
+          `https://router.project-osrm.org/route/v1/${osrmMode}/${userPos.lng},${userPos.lat};${turf.lng},${turf.lat}?overview=full&geometries=geojson`,
+        );
         const data = await res.json();
         const route = data.routes?.[0];
         if (route) {
           coords = route.geometry.coordinates.map(([lng, lat]: number[]) => [lat, lng] as [number, number]);
-          duration = route.duration; distance = route.distance;
+          duration = route.duration;
+          distance = route.distance;
         }
       }
-      if (!coords.length) { setRouteError(true); setLoadingRoute(false); return; }
-      const modeInfo = MODES.find(m => m.key === travelMode)!;
-      const line = {
-        type: 'Feature' as const,
-        properties: {},
-        geometry: { type: 'LineString' as const, coordinates: coords.map(([lat, lng]) => [lng, lat]) },
-      };
-      if (map.getSource('route')) {
-        (map.getSource('route') as maplibregl.GeoJSONSource).setData(line);
-        map.setPaintProperty('route-line', 'line-color', modeInfo.color);
-      } else {
-        map.addSource('route', { type: 'geojson', data: line });
-        map.addLayer({
-          id: 'route-line', type: 'line', source: 'route',
-          paint: { 'line-color': modeInfo.color, 'line-width': 5, 'line-opacity': 0.85 },
-        });
+      if (!coords.length) {
+        setRouteError(true);
+        setLoadingRoute(false);
+        return;
       }
+      const nextRoute = {
+        dist: (distance / 1000).toFixed(1),
+        time: fmtDuration(duration),
+        mode: travelMode,
+        coords,
+      };
+      syncRouteLayer(map, nextRoute);
       const bounds = coords.reduce(
         (b, [lat, lng]) => b.extend([lng, lat] as [number, number]),
         new maplibregl.LngLatBounds([coords[0][1], coords[0][0]], [coords[0][1], coords[0][0]]),
       );
-      map.fitBounds(bounds, { padding: 70, duration: 900 });
-      setRouteInfo({ dist: (distance / 1000).toFixed(1), time: fmtDuration(duration), mode: travelMode });
+      map.fitBounds(bounds, { padding: 80, duration: 900 });
+      setRouteInfo(nextRoute);
     } catch (e) {
       console.error(e);
       setRouteError(true);
@@ -361,93 +754,375 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     setLoadingRoute(false);
   }
 
-  const activeMode = MODES.find(m => m.key === travelMode)!;
+  const activeMode = MODES.find((m) => m.key === travelMode)!;
+
+  /* Shared Apple Liquid Glass Turf Details & Controls List */
+  const drawerBody = (
+    <div className="flex flex-col gap-2.5">
+      {/* Desktop theme pill inside sidebar (hidden on mobile where bottom-right map icon handles it) */}
+      <div className="hidden lg:flex items-center gap-1.5 rounded-[14px] border border-white/10 bg-white/[0.04] p-1">
+        <button
+          type="button"
+          onClick={() => switchMapTheme('apple-dark')}
+          className={`flex-1 h-8 rounded-[10px] text-[11.5px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            mapTheme === 'apple-dark'
+              ? 'bg-white/15 text-white shadow-sm'
+              : 'text-white/60 hover:text-white'
+          }`}
+        >
+          Apple Dark
+        </button>
+        <button
+          type="button"
+          onClick={() => switchMapTheme('grayscale')}
+          className={`flex-1 h-8 rounded-[10px] text-[11.5px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            mapTheme === 'grayscale'
+              ? 'bg-white/15 text-white shadow-sm'
+              : 'text-white/60 hover:text-white'
+          }`}
+        >
+          Grayscale
+        </button>
+        <button
+          type="button"
+          onClick={toggleGlobeOverview}
+          className={`h-8 px-2.5 rounded-[10px] text-[11.5px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
+            isGlobeView ? 'bg-[#2b8cf8]/25 text-[#8cc2ff] border border-[#2b8cf8]/40' : 'text-white/60 hover:text-white'
+          }`}
+        >
+          Globe
+        </button>
+      </div>
+
+      {/* Search Radius */}
+      <div className="rounded-[14px] border border-white/10 bg-white/[0.04] px-3.5 py-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-white/75 text-[12px] font-medium">Search radius</span>
+          <span className="text-[#6cb3ff] text-[12px] font-bold tabular-nums">{radiusKm} km</span>
+        </div>
+        <input
+          type="range"
+          min={1}
+          max={100}
+          value={radiusKm}
+          onChange={(e) => setRadiusKm(+e.target.value)}
+          aria-label="Search radius in kilometres"
+          className="w-full mt-1.5 accent-[#2b8cf8] cursor-pointer"
+        />
+        <p className="text-white/50 text-[11px] mt-1">
+          {userPos ? (
+            <>
+              {nearbyTurfs.length} turf{nearbyTurfs.length !== 1 ? 's' : ''} within range
+            </>
+          ) : (
+            <>Turn on location to sort by distance</>
+          )}
+        </p>
+      </div>
+
+      {/* Travel Mode */}
+      <div className="rounded-[14px] border border-white/10 bg-white/[0.04] p-1">
+        <div className="grid grid-cols-3 gap-1">
+          {MODES.map((m) => (
+            <button
+              key={m.key}
+              type="button"
+              onClick={() => setTravelMode(m.key)}
+              aria-pressed={travelMode === m.key}
+              className="flex flex-col items-center gap-1 py-2 rounded-[10px] transition-all text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+              style={
+                travelMode === m.key
+                  ? { background: `${m.color}24`, color: '#ffffff', border: `1px solid ${m.color}66` }
+                  : { color: 'rgba(255,255,255,0.55)', border: '1px solid transparent' }
+              }
+            >
+              <span style={{ color: travelMode === m.key ? m.color : 'rgba(255,255,255,0.55)' }} dangerouslySetInnerHTML={{ __html: m.svg }} />
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Route ETA Banner */}
+      {routeInfo &&
+        (() => {
+          const m = MODES.find((x) => x.key === routeInfo.mode)!;
+          return (
+            <div className="rounded-[14px] border border-white/15 bg-white/[0.06] px-3.5 py-2.5 flex items-center gap-3">
+              <div
+                className="w-8 h-8 rounded-[10px] grid place-items-center flex-shrink-0"
+                style={{ background: `${m.color}26` }}
+              >
+                <span style={{ color: m.color }} dangerouslySetInnerHTML={{ __html: m.svg }} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-white text-[13.5px] font-bold tabular-nums">{routeInfo.time}</p>
+                <p className="text-white/60 text-[11.5px] tabular-nums">
+                  {routeInfo.dist} km · {m.label}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const map = mapInstanceRef.current;
+                  if (map?.getLayer('route-line')) map.removeLayer('route-line');
+                  if (map?.getSource('route')) map.removeSource('route');
+                  setRouteInfo(null);
+                }}
+                aria-label="Clear route"
+                className="text-white/55 hover:text-white transition-colors p-1.5 cursor-pointer"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+          );
+        })()}
+
+      {routeError && (
+        <div className="rounded-[14px] px-3.5 py-2.5 flex items-center gap-2 bg-red-500/15 border border-red-400/30">
+          <p className="text-[11.5px] text-white/85 flex-1">Couldn&rsquo;t find a route right now — try again.</p>
+          <button
+            type="button"
+            onClick={() => setRouteError(false)}
+            aria-label="Dismiss"
+            className="text-white/60 hover:text-white p-1"
+          >
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      {locState === 'locating' && (
+        <div className="rounded-[14px] border border-white/10 bg-white/[0.04] p-3 flex items-center gap-2.5">
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#6cb3ff"
+            strokeWidth="2"
+            className="animate-spin flex-shrink-0"
+          >
+            <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+          </svg>
+          <p className="text-white/75 text-xs">Locating your position…</p>
+        </div>
+      )}
+
+      {locState === 'denied' && (
+        <div className="rounded-[14px] border border-white/12 bg-white/[0.05] p-3.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-white text-xs font-semibold">Location is off</p>
+            <p className="text-white/55 text-[11px] truncate">Enable GPS to measure distance</p>
+          </div>
+          <button
+            type="button"
+            onClick={locate}
+            className="shrink-0 text-[11.5px] font-semibold px-3.5 py-1.5 rounded-full bg-[#2b8cf8] text-white cursor-pointer hover:bg-[#1a7ae6] transition-colors"
+          >
+            Locate
+          </button>
+        </div>
+      )}
+
+      {/* Turf Cards */}
+      {nearbyTurfs.length === 0 && locState !== 'locating' ? (
+        <div className="rounded-[14px] border border-white/10 bg-white/[0.04] p-5 flex flex-col items-center gap-1.5 text-center">
+          <p className="text-white/85 text-sm font-medium">
+            No turfs {searchQuery.trim() ? `matching "${searchQuery.trim()}"` : userPos ? `within ${radiusKm} km` : 'found'}
+          </p>
+          <p className="text-white/50 text-xs">
+            {searchQuery.trim() ? 'Try another area or clear search' : userPos ? 'Widen the radius slider above' : 'Check back soon'}
+          </p>
+        </div>
+      ) : (
+        nearbyTurfs.map((turf) => {
+          const dist = userPos ? haversineKm(userPos.lat, userPos.lng, turf.lat, turf.lng).toFixed(1) : null;
+          const isSel = selected?.id === turf.id;
+          return (
+            <div
+              key={turf.id}
+              onClick={() => {
+                setSelected(turf);
+                setIsGlobeView(false);
+                mapInstanceRef.current?.flyTo({ center: [turf.lng, turf.lat], zoom: 14.8, duration: 800 });
+              }}
+              className="rounded-[15px] cursor-pointer transition-all"
+              style={{
+                background: isSel ? 'rgba(43, 140, 248, 0.16)' : 'rgba(255, 255, 255, 0.045)',
+                border: `1px solid ${isSel ? 'rgba(92, 168, 255, 0.6)' : 'rgba(255, 255, 255, 0.09)'}`,
+              }}
+            >
+              <div className="p-3 flex flex-col gap-2">
+                <div className="flex items-start gap-3">
+                  <TurfThumb turf={turf} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-white font-semibold text-[13.5px] leading-snug truncate">{turf.name}</p>
+                    <p className="text-white/55 text-[11.5px] mt-0.5 truncate">{turf.address}</p>
+                    {dist && <p className="text-[#6cb3ff] text-[11px] font-semibold tabular-nums mt-0.5">{dist} km away</p>}
+                  </div>
+                </div>
+
+                {(turf.price_per_hour > 0 || turf.opening_time) && (
+                  <div className="flex items-center gap-3 text-[11px] text-white/70">
+                    {turf.price_per_hour > 0 && <span className="tabular-nums font-medium">₹{turf.price_per_hour}/hr</span>}
+                    {turf.opening_time && (
+                      <span className="tabular-nums">
+                        {turf.opening_time}–{turf.closing_time}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-0.5">
+                  {userPos && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelected(turf);
+                        showRoute(turf);
+                      }}
+                      disabled={loadingRoute}
+                      className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 rounded-[11px] text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer"
+                      style={{
+                        background: 'rgba(43, 140, 248, 0.22)',
+                        color: '#9ecbff',
+                        border: '1px solid rgba(43, 140, 248, 0.42)',
+                      }}
+                    >
+                      {loadingRoute ? 'Finding…' : `Directions (${activeMode.label})`}
+                    </button>
+                  )}
+                  {turf.phone && (
+                    <a
+                      href={`tel:${turf.phone}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="min-h-[36px] flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-[11px] text-xs font-semibold bg-white/[0.08] text-white/85 border border-white/12 hover:bg-white/[0.14] transition-all"
+                    >
+                      Call
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
 
   return (
     <>
-      {/* MapLibre overrides: flat controls, Apple-style attribution placement */}
       <style>{`
-  .maplibregl-ctrl-group {
-    border: 1px solid var(--gc-border-strong) !important;
-    border-radius: 10px !important;
-    overflow: hidden;
-    box-shadow: none !important;
-  }
-  .maplibregl-ctrl-group button {
-    background: var(--gc-raised) !important;
-    color: var(--gc-text) !important;
-    width: 38px !important; height: 38px !important;
-    border-bottom: 1px solid var(--gc-border) !important;
-  }
-  .maplibregl-ctrl-group button:last-child { border-bottom: none !important; }
-  .maplibregl-ctrl-group button:hover { background: var(--gc-sunken) !important; }
-  .maplibregl-ctrl-group button + button { border-top: none !important; }
-  .maplibregl-ctrl-group button span { filter: invert(0.8) sepia(0.2); }
-
   .maplibregl-ctrl-attrib {
-    background: var(--gc-surface) !important;
-    color: var(--gc-text-3) !important;
-    border-top-left-radius: 8px;
+    background: rgba(12, 16, 24, 0.65) !important;
+    backdrop-filter: blur(12px) !important;
+    color: rgba(255, 255, 255, 0.6) !important;
+    border-radius: 999px !important;
     font-size: 10px !important;
-    padding: 2px 6px !important;
+    padding: 2px 8px !important;
+    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    margin: 12px !important;
   }
-  .maplibregl-ctrl-attrib a { color: var(--gc-slate-ink) !important; }
-  /* clear of the floating tab bar on phones, cosy on desktop */
-  .maplibregl-ctrl-bottom-right { bottom: 96px !important; right: 12px !important; }
-  @media (min-width: 1024px) { .maplibregl-ctrl-bottom-right { bottom: 12px !important; } }
+  .maplibregl-ctrl-attrib a { color: rgba(255, 255, 255, 0.78) !important; }
 
-  /* turf pins: flat teardrop, 1px cream ring, no glow */
-  .gc-pin {
-    width: 28px; height: 28px;
-    border-radius: 50% 50% 50% 4px;
-    transform: rotate(-45deg);
-    border: 2px solid #f3ece0;
-    box-shadow: 0 2px 6px rgba(0,0,0,.35);
-    cursor: pointer;
+  /* Apple Maps glowing user location puck */
+  .gc-apple-user-puck {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
   }
-  .gc-pin i {
+  .gc-apple-user-halo {
+    position: absolute;
+    inset: -8px;
+    border-radius: 9999px;
+    background: radial-gradient(circle, rgba(35, 138, 255, 0.5) 0%, rgba(35, 138, 255, 0) 70%);
+    pointer-events: none;
+  }
+  .gc-apple-user-dot {
+    width: 17px;
+    height: 17px;
+    border-radius: 9999px;
+    background: #1d85ff;
+    border: 3px solid #ffffff;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(29, 133, 255, 0.25);
+  }
+
+  /* Sleek Apple Maps turf pin */
+  .gc-apple-pin {
+    width: 30px;
+    height: 30px;
+    border-radius: 50% 50% 50% 5px;
+    transform: rotate(-45deg);
+    background: linear-gradient(145deg, #f05a42 0%, #c83324 100%);
+    border: 2px solid #ffffff;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.48);
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+  }
+  .gc-apple-pin i {
     transform: rotate(45deg);
-    width: 100%; height: 100%;
-    display: grid; place-items: center;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
     font-style: normal;
     font-family: var(--font-gc-display), Barlow Condensed, sans-serif;
-    font-weight: 700; font-size: 11px; color: #fff8f2;
+    font-weight: 700;
+    font-size: 12px;
+    color: #ffffff;
   }
-  .gc-pin.is-on { outline: 3px solid var(--gc-brand); outline-offset: 2px; }
+  .gc-apple-pin.is-on {
+    background: linear-gradient(145deg, #2b8cf8 0%, #1468cc 100%);
+    transform: rotate(-45deg) scale(1.16);
+    box-shadow: 0 0 0 4px rgba(43, 140, 248, 0.35), 0 6px 16px rgba(0, 0, 0, 0.55);
+  }
+
+  .gc-apple-glass {
+    background: rgba(16, 22, 33, 0.72);
+    backdrop-filter: blur(22px) saturate(155%);
+    -webkit-backdrop-filter: blur(22px) saturate(155%);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
 
   .turf-panel::-webkit-scrollbar { width: 4px; }
   .turf-panel::-webkit-scrollbar-track { background: transparent; }
-  .turf-panel::-webkit-scrollbar-thumb { background: var(--gc-border-strong); border-radius: 4px; }
-  .turf-panel::-webkit-scrollbar-thumb:hover { background: var(--gc-text-3); }
+  .turf-panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 4px; }
       `}</style>
 
-      <div className="relative h-full">
-
-        {/* Map — full bleed. NOTE: .maplibregl-map ships position:relative in
-            its own css, which would beat an `absolute` utility class and
-            collapse inset-0 to zero height — so size it with h-full instead */}
+      <div className="relative h-full bg-[#02040a]">
+        {/* Full-bleed Map / 3D Globe */}
         <div ref={mapRef} className="h-full w-full" />
 
-        {/* branded boot veil: hangs until the style+globe are live, so the
-            fetch window reads as intentional instead of a broken void */}
+        {/* Boot loader */}
         {!booted && !styleError && (
-          <div className="absolute inset-0 z-40 grid place-items-center bg-[var(--gc-bg)] transition-opacity duration-300">
+          <div className="absolute inset-0 z-40 grid place-items-center bg-[#04070e]">
             <div className="flex flex-col items-center gap-3">
-              <div className="w-8 h-8 border-2 border-[var(--gc-border-strong)] border-t-[var(--gc-brand)] rounded-full animate-spin" />
-              <p className="text-[var(--gc-text-3)] text-xs tracking-wide">Globe taiyar ho raha hai…</p>
+              <div className="w-8 h-8 border-2 border-white/15 border-t-[#2b8cf8] rounded-full animate-spin" />
+              <p className="text-white/60 text-xs tracking-wide">Globe taiyar ho raha hai…</p>
             </div>
           </div>
         )}
 
-        {/* style-level failure: say it instead of showing a void */}
+        {/* Style failure fallback */}
         {styleError && (
-          <div className="absolute inset-0 z-40 grid place-items-center bg-[var(--gc-bg)]">
+          <div className="absolute inset-0 z-40 grid place-items-center bg-[#04070e]">
             <div className="flex flex-col items-center gap-3 px-6 text-center">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--gc-live)" strokeWidth="1.5"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
-              <p className="text-[var(--gc-text-2)] text-sm">Map couldn&rsquo;t load — check your connection.</p>
+              <p className="text-white/80 text-sm">Map couldn&rsquo;t load — check your connection.</p>
               <button
+                type="button"
                 onClick={() => window.location.reload()}
-                className="text-[var(--gc-brand)] text-xs border border-[var(--gc-border-strong)] px-4 py-1.5 rounded-full hover:bg-[var(--gc-brand-tint)] transition-all"
+                className="text-[#6cb3ff] text-xs border border-white/20 px-4 py-1.5 rounded-full hover:bg-white/10 transition-all cursor-pointer"
               >
                 Reload
               </button>
@@ -455,226 +1130,263 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           </div>
         )}
 
-        {/* Panel toggle — glass, always available, both breakpoints */}
+        {/* ── TOP-LEFT LIQUID-GLASS STATUS PILL (inspired by Apple Maps 24° pill) ── */}
         <button
-          onClick={() => setPanelOpen(o => !o)}
-          aria-label={panelOpen ? 'Hide turf list' : 'Show turf list'}
+          type="button"
+          onClick={() => setPanelOpen((o) => !o)}
+          aria-label={panelOpen ? 'Hide turf explorer' : 'Open turf explorer'}
           aria-expanded={panelOpen}
-          className="gc-glass absolute top-3 left-3 z-30 w-10 h-10 flex items-center justify-center rounded-[12px] border border-[var(--gc-glass-line)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors"
+          className="gc-apple-glass absolute top-3 left-3 sm:top-4 sm:left-4 z-30 h-10 px-3.5 rounded-full flex items-center gap-2 text-white/95 hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
         >
-          {panelOpen
-            ? <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-            : <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" /></svg>}
+          <span
+            className="w-2 h-2 rounded-full shrink-0"
+            style={{ background: mapTheme === 'grayscale' ? '#d1d5db' : '#2fd18c' }}
+          />
+          <span className="text-[12.5px] font-semibold tabular-nums whitespace-nowrap">
+            {nearbyTurfs.length} Turfs
+          </span>
+          <span className="text-white/40 text-xs" aria-hidden="true">·</span>
+          <span className="text-[11.5px] text-white/70 font-medium tabular-nums whitespace-nowrap">
+            {mapTheme === 'grayscale' ? 'Grayscale' : `${radiusKm} km`}
+          </span>
         </button>
 
-        {/* Turf count chip — top right, Apple-style summary pill */}
-        <div className="gc-glass absolute top-3 right-3 z-30 flex items-center gap-1.5 rounded-full border border-[var(--gc-glass-line)] px-3 py-1.5 pointer-events-none">
-          <span className="w-1.5 h-1.5 rounded-full" style={{ background: 'var(--gc-ochre)' }} />
-          <span className="text-[11px] font-semibold text-[var(--gc-text-2)] tabular-nums">{turfs.length} Turfs</span>
+        {/* ── DESKTOP APPLE MAPS WEB FLOATING LEFT SIDEBAR ── */}
+        <aside
+          aria-label="Turf directory"
+          className={`hidden lg:flex flex-col absolute z-20 left-4 top-[64px] bottom-4 w-[352px] transition-all duration-300 ${
+            panelOpen ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-4 pointer-events-none'
+          }`}
+        >
+          <div className="gc-apple-glass turf-panel rounded-[24px] h-full overflow-y-auto p-3 flex flex-col gap-3">
+            {/* Sidebar Integrated Apple Search Input */}
+            <div className="flex items-center gap-2">
+              <div className="flex-1 h-[42px] rounded-full bg-white/[0.08] border border-white/12 px-3.5 flex items-center gap-2 focus-within:border-[#6cb3ff]/60 transition-colors">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.58)" strokeWidth="2.2">
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                </svg>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search turfs or area"
+                  className="w-full bg-transparent text-[13px] text-white placeholder:text-white/50 focus:outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="text-white/50 hover:text-white p-1 cursor-pointer"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+              <span
+                className="w-[42px] h-[42px] rounded-full bg-gradient-to-b from-[#6c7d9c]/75 to-[#44516b]/85 border border-white/25 text-white font-semibold text-[13px] grid place-items-center shrink-0 select-none"
+                title={user?.email || 'GullyCast'}
+              >
+                {userInitials}
+              </span>
+            </div>
+
+            {drawerBody}
+          </div>
+        </aside>
+
+        {/* ── MOBILE & TABLET SLIDE-UP LIQUID GLASS SHEET ── */}
+        <div
+          className={`lg:hidden absolute z-20 left-3 right-3 transition-all duration-300 ${
+            panelOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
+          }`}
+          style={{ bottom: '78px', maxHeight: '54%' }}
+        >
+          <div className="gc-apple-glass turf-panel rounded-[24px] h-full max-h-[54dvh] overflow-y-auto px-3 pb-3 pt-2 flex flex-col gap-2.5">
+            {/* Sheet grab handle + header */}
+            <div className="flex items-center justify-between px-1 pb-1">
+              <div className="w-8" />
+              <div className="w-9 h-1 rounded-full bg-white/30" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => setPanelOpen(false)}
+                aria-label="Close turf list"
+                className="w-8 h-8 rounded-full grid place-items-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            </div>
+            {drawerBody}
+          </div>
         </div>
 
-        {/* Panel — bottom sheet on phones, floating card on desktop */}
-        <div
-          className={`absolute z-20 transition-all duration-300
-            left-3 right-3 bottom-3 max-h-[62%]
-            sm:left-3 sm:right-auto sm:bottom-3 sm:top-14 sm:w-[330px] sm:max-h-[calc(100%-72px)]
-            ${panelOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3 pointer-events-none'}`}
-        >
-          <div className="gc-glass turf-panel rounded-[16px] border border-[var(--gc-glass-line)] shadow-[0_18px_50px_rgba(0,0,0,0.35)] h-full overflow-y-auto flex flex-col gap-2 p-2.5">
-
-            {/* Radius */}
-            <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] px-4 py-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--gc-text-2)] text-xs font-medium">Search radius</span>
-                <span className="text-[var(--gc-ochre)] text-xs font-bold tabular-nums">{radiusKm} km</span>
-              </div>
-              <input
-                type="range" min={1} max={100} value={radiusKm}
-                onChange={e => setRadiusKm(+e.target.value)}
-                aria-label="Search radius in kilometres"
-                className="w-full mt-2 accent-[var(--gc-brand)]"
-              />
-              <p className="text-[var(--gc-text-3)] text-[11px] mt-1">
-                {userPos
-                  ? <>{nearbyTurfs.length} turf{nearbyTurfs.length !== 1 ? 's' : ''} within range</>
-                  : <>Turn on location to sort by distance</>}
+        {/* ── BOTTOM-RIGHT APPLE LIQUID-GLASS STACKED CONTROLS ──
+             Matches exact stacked capsule in reference screenshots:
+             [Folded Map Style Toggle] / [Location Arrow] (+ desktop zoom +/-) */}
+        <div className="absolute right-3 sm:right-4 bottom-[82px] lg:bottom-6 z-30 flex flex-col items-end gap-2.5">
+          {/* Style Popover */}
+          {styleMenuOpen && (
+            <div className="gc-apple-glass rounded-[18px] p-2 w-[174px] flex flex-col gap-1 animate-fade-in">
+              <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-white/45 px-2 pt-1 pb-0.5">
+                Map Style
               </p>
+              <button
+                type="button"
+                onClick={() => switchMapTheme('apple-dark')}
+                className={`h-9 px-2.5 rounded-[11px] flex items-center justify-between text-[12.5px] font-medium cursor-pointer transition-colors ${
+                  mapTheme === 'apple-dark' ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
+                }`}
+              >
+                <span>Apple Dark</span>
+                <span className="w-3 h-3 rounded-full bg-[#0c594c] border border-[#102472] ring-1 ring-white/30" />
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMapTheme('grayscale')}
+                className={`h-9 px-2.5 rounded-[11px] flex items-center justify-between text-[12.5px] font-medium cursor-pointer transition-colors ${
+                  mapTheme === 'grayscale' ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10'
+                }`}
+              >
+                <span>Grayscale</span>
+                <span className="w-3 h-3 rounded-full bg-[#6b727e] ring-1 ring-white/30" />
+              </button>
+              <div className="my-0.5 border-t border-white/10" />
+              <button
+                type="button"
+                onClick={toggleGlobeOverview}
+                className="h-9 px-2.5 rounded-[11px] flex items-center justify-between text-[12.5px] font-medium text-white/85 hover:bg-white/10 cursor-pointer transition-colors"
+              >
+                <span>{isGlobeView ? 'Street View' : '3D Globe'}</span>
+                <span className="text-[11px] text-[#6cb3ff] font-semibold">{isGlobeView ? 'Zoom' : 'Space'}</span>
+              </button>
             </div>
+          )}
 
-            {/* Travel mode */}
-            <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] p-1.5">
-              <div className="grid grid-cols-3 gap-1">
-                {MODES.map(m => (
-                  <button
-                    key={m.key}
-                    onClick={() => setTravelMode(m.key)}
-                    aria-pressed={travelMode === m.key}
-                    className="flex flex-col items-center gap-1 py-2.5 rounded-[10px] transition-all text-[11px] font-semibold"
-                    style={travelMode === m.key
-                      ? { background: `${m.color}1f`, color: m.color, border: `1px solid ${m.color}45` }
-                      : { color: 'var(--gc-text-3)', border: '1px solid transparent' }}
-                  >
-                    <span style={{ color: travelMode === m.key ? m.color : 'var(--gc-text-3)' }}
-                      dangerouslySetInnerHTML={{ __html: m.svg }} />
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {/* Zoom +/- liquid glass capsule on desktop */}
+          <div className="hidden lg:flex flex-col gc-apple-glass rounded-full overflow-hidden">
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomIn({ duration: 260 })}
+              aria-label="Zoom in"
+              className="w-[44px] h-[42px] grid place-items-center text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+            <div className="h-[1px] bg-white/12 mx-2.5" />
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomOut({ duration: 260 })}
+              aria-label="Zoom out"
+              className="w-[44px] h-[42px] grid place-items-center text-white/85 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+          </div>
 
-            {/* Route result */}
-            {routeInfo && (() => {
-              const m = MODES.find(x => x.key === routeInfo.mode)!;
-              return (
-                <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] px-4 py-3 flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-[10px] grid place-items-center flex-shrink-0" style={{ background: `${m.color}1f` }}>
-                    <span style={{ color: m.color }} dangerouslySetInnerHTML={{ __html: m.svg }} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[var(--gc-text)] text-sm font-bold">{routeInfo.time}</p>
-                    <p className="text-[var(--gc-text-3)] text-xs">{routeInfo.dist} km · {m.label}</p>
-                  </div>
-                  <button
-                    onClick={() => {
-                      const map = mapInstanceRef.current;
-                      if (map?.getLayer('route-line')) map.removeLayer('route-line');
-                      if (map?.getSource('route')) map.removeSource('route');
-                      setRouteInfo(null);
-                    }}
-                    aria-label="Clear route"
-                    className="text-[var(--gc-text-3)] hover:text-[var(--gc-text)] transition-colors p-1"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                  </button>
-                </div>
-              );
-            })()}
+          {/* Primary Apple Maps Vertical Capsule: Map Style + Locate Me */}
+          <div className="gc-apple-glass rounded-full overflow-hidden flex flex-col">
+            <button
+              type="button"
+              onClick={() => setStyleMenuOpen((o) => !o)}
+              aria-label="Map layers and grayscale mode"
+              aria-expanded={styleMenuOpen}
+              className={`w-[46px] h-[46px] grid place-items-center transition-colors cursor-pointer ${
+                styleMenuOpen ? 'text-[#6cb3ff] bg-white/10' : 'text-white/90 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {/* Folded map icon matching screenshot */}
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M9 4.2 3.6 6.4A1 1 0 0 0 3 7.3v12.1a.6.6 0 0 0 .83.55L9 17.8l6 2.2 5.4-2.16a1 1 0 0 0 .6-.92V4.82a.6.6 0 0 0-.82-.56L15 6.3 9 4.2Zm1 1.98 4 1.46v10.58l-4-1.46V6.18Z" />
+              </svg>
+            </button>
+            <div className="h-[1px] bg-white/12 mx-2.5" />
+            <button
+              type="button"
+              onClick={locate}
+              aria-label="Locate my position"
+              className={`w-[46px] h-[46px] grid place-items-center transition-colors cursor-pointer ${
+                locState === 'ok' && !isGlobeView
+                  ? 'text-[#6cb3ff]'
+                  : 'text-white/90 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {/* Navigation arrow icon matching screenshot */}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polygon points="3 11 22 2 13 21 11 13 3 11" />
+              </svg>
+            </button>
+          </div>
+        </div>
 
-            {/* Route failure — say it out loud instead of failing silently */}
-            {routeError && (
-              <div className="rounded-[12px] px-4 py-2.5 flex items-center gap-2" style={{ background: 'var(--gc-live-tint)', border: '1px solid rgba(210,67,46,0.25)' }}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#d2432e" strokeWidth="2" className="flex-shrink-0"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
-                <p className="text-[11.5px] text-[var(--gc-text-2)] flex-1">Couldn&rsquo;t find a route right now — try again in a bit.</p>
-                <button onClick={() => setRouteError(false)} aria-label="Dismiss" className="text-[var(--gc-text-3)] hover:text-[var(--gc-text)] p-0.5">
-                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                </button>
-              </div>
-            )}
-
-            {/* Location states */}
-            {locState === 'locating' && (
-              <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 flex items-center gap-3">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-ochre)" strokeWidth="2" className="animate-spin flex-shrink-0"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
-                <p className="text-[var(--gc-text-2)] text-xs">Getting your location…</p>
-              </div>
-            )}
-            {locState === 'denied' && (
-              <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 flex flex-col gap-2.5">
-                <div className="flex items-center gap-2">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--gc-ochre)" strokeWidth="2" className="flex-shrink-0"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
-                  <p className="text-[var(--gc-text)] text-xs font-semibold">Location is off</p>
-                </div>
-                <p className="text-[var(--gc-text-3)] text-[11px]">Allow location to see distances, sort nearby turfs and get directions.</p>
+        {/* ── MOBILE & TABLET BOTTOM LIQUID-GLASS SEARCH BAR + USER MONOGRAM PILL ──
+             Direct faithful adaptation of attached Apple Maps Mobile UI */}
+        <div className="lg:hidden absolute bottom-3 left-3 right-3 z-30">
+          <div className="gc-apple-glass rounded-[30px] p-1.5 flex items-center gap-2 max-w-[560px] mx-auto">
+            <div className="flex-1 h-[44px] rounded-full bg-white/[0.08] border border-white/10 px-3.5 flex items-center gap-2.5">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.62)" strokeWidth="2.2" className="shrink-0">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.2" y2="16.2" />
+              </svg>
+              <input
+                type="search"
+                value={searchQuery}
+                onFocus={() => setPanelOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (!panelOpen) setPanelOpen(true);
+                }}
+                placeholder="Search turfs"
+                aria-label="Search turfs or area"
+                className="w-full bg-transparent text-[14px] text-white placeholder:text-white/55 focus:outline-none"
+              />
+              {searchQuery ? (
                 <button
-                  onClick={locate}
-                  className="self-start text-[11.5px] font-bold px-3.5 py-1.5 rounded-full transition-all"
-                  style={{ background: 'var(--gc-brand)', color: '#fff8f2' }}
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                  className="w-7 h-7 rounded-full grid place-items-center text-white/65 hover:text-white cursor-pointer"
                 >
-                  Enable location
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
                 </button>
-              </div>
-            )}
-
-            {/* Turf list */}
-            {nearbyTurfs.length === 0 && locState !== 'locating' ? (
-              <div className="rounded-[12px] border border-[var(--gc-border)] bg-[var(--gc-surface)] p-6 flex flex-col items-center gap-2 text-center">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="1.5"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" /><circle cx="12" cy="10" r="3" /></svg>
-                <p className="text-[var(--gc-text-2)] text-sm">No turfs {userPos ? `within ${radiusKm} km` : 'found'}</p>
-                <p className="text-[var(--gc-text-3)] text-xs">{userPos ? 'Try widening the radius slider' : 'Check back once turfs are added'}</p>
-              </div>
-            ) : nearbyTurfs.map(turf => {
-              const dist = userPos ? haversineKm(userPos.lat, userPos.lng, turf.lat, turf.lng).toFixed(1) : null;
-              const isSel = selected?.id === turf.id;
-              return (
-                <div
-                  key={turf.id}
-                  onClick={() => {
-                    setSelected(turf);
-                    mapInstanceRef.current?.flyTo({ center: [turf.lng, turf.lat], zoom: 15, duration: 800 });
-                  }}
-                  className="rounded-[12px] cursor-pointer transition-all"
-                  style={{
-                    background: isSel ? 'var(--gc-brand-tint)' : 'var(--gc-surface)',
-                    border: `1px solid ${isSel ? 'var(--gc-brand)' : 'var(--gc-border)'}`,
-                  }}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => switchMapTheme(mapTheme === 'apple-dark' ? 'grayscale' : 'apple-dark')}
+                  aria-label={mapTheme === 'grayscale' ? 'Switch to Apple Dark map' : 'Switch to Grayscale map'}
+                  title={mapTheme === 'grayscale' ? 'Apple Dark' : 'Grayscale'}
+                  className="w-8 h-8 rounded-full grid place-items-center text-white/70 hover:text-white hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                 >
-                  <div className="p-3 flex flex-col gap-2.5">
-                    <div className="flex items-start gap-3">
-                      <TurfThumb turf={turf} />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[var(--gc-text)] font-bold text-sm leading-snug gc-truncate">{turf.name}</p>
-                        <p className="text-[var(--gc-text-3)] text-xs mt-0.5 truncate">{turf.address}</p>
-                        {dist && (
-                          <p className="text-[var(--gc-ochre)] text-[11px] font-bold tabular-nums mt-1">{dist} km away</p>
-                        )}
-                      </div>
-                    </div>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor" />
+                  </svg>
+                </button>
+              )}
+            </div>
 
-                    <div className="flex items-center gap-4">
-                      {turf.price_per_hour > 0 && (
-                        <div className="flex items-center gap-1.5">
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="2"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
-                          <span className="text-[var(--gc-text-2)] text-[11px]">₹{turf.price_per_hour}/hr</span>
-                        </div>
-                      )}
-                      {turf.opening_time && (
-                        <div className="flex items-center gap-1.5">
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--gc-text-3)" strokeWidth="2"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
-                          <span className="text-[var(--gc-text-2)] text-[11px]">{turf.opening_time}–{turf.closing_time}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {turf.amenities?.length > 0 && (
-                      <div className="flex gap-1 flex-wrap">
-                        {turf.amenities.slice(0, 3).map(a => (
-                          <span key={a} className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--gc-sunken)] text-[var(--gc-text-2)] border border-[var(--gc-border)]">{a}</span>
-                        ))}
-                        {turf.amenities.length > 3 && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--gc-sunken)] text-[var(--gc-text-3)] border border-[var(--gc-border)]">+{turf.amenities.length - 3}</span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex gap-2 pt-0.5">
-                      {userPos && (
-                        <button
-                          onClick={e => { e.stopPropagation(); setSelected(turf); showRoute(turf); }}
-                          disabled={loadingRoute}
-                          className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-[10px] text-xs font-bold transition-all disabled:opacity-40"
-                          style={{ background: `${activeMode.color}18`, color: activeMode.color, border: `1px solid ${activeMode.color}38` }}
-                        >
-                          {loadingRoute
-                            ? <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></svg>
-                            : <span dangerouslySetInnerHTML={{ __html: activeMode.svg }} />}
-                          {loadingRoute ? 'Finding…' : 'Directions'}
-                        </button>
-                      )}
-                      {turf.phone && (
-                        <a
-                          href={`tel:${turf.phone}`}
-                          onClick={e => e.stopPropagation()}
-                          className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-[10px] text-xs font-bold bg-[var(--gc-sunken)] text-[var(--gc-text-2)] border border-[var(--gc-border)] hover:border-[var(--gc-border-strong)] transition-all"
-                        >
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 13.5a19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 3.6 2.69h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 10.09a16 16 0 0 0 6 6l1.27-.95a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 17.42z" /></svg>
-                          Call
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() => setPanelOpen((o) => !o)}
+              aria-label={panelOpen ? 'Hide turf list' : 'Show turf list'}
+              className="w-[44px] h-[44px] rounded-full bg-gradient-to-b from-[#6e7e9d]/80 to-[#47536e]/90 border border-white/25 text-white font-semibold text-[13.5px] tracking-tight grid place-items-center shrink-0 shadow-inner active:scale-95 transition-transform cursor-pointer"
+            >
+              {userInitials}
+            </button>
           </div>
         </div>
       </div>

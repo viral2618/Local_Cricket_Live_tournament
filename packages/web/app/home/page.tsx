@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
-import AppManual from '@/components/AppManual';
+import UserTour, { openUserTour } from '@/components/UserTour';
 import PWAInstallPrompt from '@/components/PWAInstallPrompt';
 import ScorerAssignmentBanner from '@/components/ScorerAssignments';
 import { Photo, photoFor } from '@/components/Photo';
@@ -221,7 +221,7 @@ function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
   const hasNext = shown.length < 6;
 
   return (
-    <article className="gch-hero gc-frost-card">
+    <article className="gch-hero gc-frost-card" data-tour="hero">
       <SnowCap variant="wide" sparkles={live} />
       <span className="gc-ice-drops" aria-hidden="true">
         <i className="gc-ice-bead gc-ice-bead--1" />
@@ -369,7 +369,7 @@ function FixtureList({ soon, reminded, onRemind }: {
   if (soon.length === 0) return null;
 
   return (
-    <section>
+    <section data-tour="fixtures">
       <HomeSectionHead title="Starting soon" action="Full schedule" href="/matches" />
       <div className="gch-fxlist">
         {soon.slice(0, 4).map((m, i) => {
@@ -478,7 +478,7 @@ function HighlightsGrid({ clips }: { clips: Clip[] }) {
   if (clips.length === 0) return null;
 
   return (
-    <section>
+    <section data-tour="highlights">
       <HomeSectionHead title="Latest highlights" action="All matches" href="/matches" />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {clips.slice(0, 4).map((c, i) => <HighlightTile key={`${c.matchId}-${c.ytVideoId}-${c.ytSeconds}`} clip={c} i={i} />)}
@@ -751,7 +751,7 @@ export default function Home() {
 
                     <div className="flex flex-col gap-10 min-w-0">
                       {turfs.length > 0 && (
-                        <section>
+                        <section data-tour="turfs">
                           <HomeSectionHead title="Turfs near you" action="Nearby" href="/turfs" />
                           <div className="flex flex-col gap-3">
                             {turfs.slice(0, 2).map((t, i) => (
@@ -767,7 +767,9 @@ export default function Home() {
                         </section>
                       )}
 
-                      <ChallengeBoard />
+                      <div data-tour="challenge">
+                        <ChallengeBoard />
+                      </div>
                     </div>
                   </div>
 
@@ -802,11 +804,18 @@ export default function Home() {
         <footer className="mx-auto w-full max-w-[1180px] px-4 sm:px-5 pt-8 pb-12 text-center">
           <p className="text-[12px] text-[var(--gc-text-3)] leading-relaxed">
             Gullycast &middot; Your local cricket, your own broadcast.<br />
-            Made for the ground, not the boardroom.
+            Made for the ground, not the boardroom.{' '}
+            <button
+              type="button"
+              onClick={openUserTour}
+              className="underline underline-offset-2 hover:text-[var(--gc-text)] transition-colors cursor-pointer"
+            >
+              Take the app tour
+            </button>
           </p>
         </footer>
 
-        <AppManual />
+        <UserTour ready={!loading} />
         <PWAInstallPrompt />
       </div>
     </AppShell>

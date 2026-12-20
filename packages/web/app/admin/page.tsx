@@ -224,7 +224,7 @@ export default function AdminPage() {
               {TAB_META[tab].sub}
             </p>
           </div>
-          <div className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums shrink-0 flex-wrap">
+          <div data-tour="admin-stats" className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums shrink-0 flex-wrap">
             <span>{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
             <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
             <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>

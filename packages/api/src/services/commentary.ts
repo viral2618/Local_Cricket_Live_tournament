@@ -23,11 +23,13 @@ export interface ScoreContext {
   crr: number;
   rrr: number;
   lastBalls: string[];
+  tournamentName?: string;
+  matchTitle?: string;
 }
 
 // CWE-94: sanitize all user-supplied strings before injecting into LLM prompt
-function sanitizeForPrompt(value: string, maxLen = 50): string {
-  return value.replace(/[^\w\s\-\.]/g, '').slice(0, maxLen);
+function sanitizeForPrompt(value: string, maxLen = 60): string {
+  return value.replace(/[^\w\s\-.,&']/g, '').slice(0, maxLen).trim();
 }
 
 // Remove inline TTS expression tags so UI ticker & fallback TTS stay clean.
@@ -56,24 +58,38 @@ function buildHinglishPrompt(ctx: ScoreContext): { system: string; user: string 
   const safeBowler = sanitizeForPrompt(ctx.bowler || 'Bowler');
   const safeBattingTeam = sanitizeForPrompt(ctx.battingTeam || 'Team A', 60);
   const safeBowlingTeam = sanitizeForPrompt(ctx.bowlingTeam || 'Team B', 60);
+  const safeTournament = sanitizeForPrompt(ctx.tournamentName || '', 70);
+  const safeMatchTitle = sanitizeForPrompt(ctx.matchTitle || '', 80);
   const safeBall = ballDesc[ctx.ball] ?? sanitizeForPrompt(ctx.ball, 10);
   const safeLastBalls = ctx.lastBalls.slice(-3).map((b) => sanitizeForPrompt(b, 5)).join(', ') || 'match shuru';
+
+  const competitionLine = safeTournament
+    ? `Tournament: ${safeTournament}`
+    : safeMatchTitle
+      ? `Match: ${safeMatchTitle}`
+      : 'Local Cricket Match';
 
   const situation =
     ctx.inning === 2 && ctx.target
       ? `Chase chal raha hai: target ${ctx.target}, abhi ${Math.max(0, ctx.target - ctx.runs)} run chahiye ${Math.max(0, Math.round((ctx.totalOvers - ctx.overs) * 6))} balls mein (RRR ${ctx.rrr}).`
       : `First innings, run rate ${ctx.crr}.`;
 
-  const system = `Tu ek mast, hilarious, real Indian comedy cricket commentator hai — bilkul gully cricket aur IPL Hindi comedy box jaisa!
+  const tournamentRule = safeTournament
+    ? `- Agar tournament ya cup ka naam lena ho toh SIRF "${safeTournament}" bol — kabhi bhi "IPL" ya kisi aur league ka naam mat bolna.`
+    : `- Kabhi bhi "IPL" ya kisi aur league ka naam mat bolna — sirf is match ke teams ya match title ka reference le sakte ho.`;
+
+  const system = `Tu ek mast, hilarious, real Indian comedy cricket commentator hai — bilkul live stadium aur gully cricket Hindi comedy box jaisa!
 RULES (strict):
-- SIRF Hinglish mein bol (Hindi words in English/Roman letters, e.g. "Arre bhai sahab!", "Kya shot maara hai!", "Ball gayi padosi ki chhat pe!", "Umpire bhi hasne laga!"). BILKUL pure English commentary mat de.
+- SIRF Hinglish mein bol (Hindi words in English/Roman letters, e.g. "Arre bhai sahab!", "Kya shot maara hai!", "Ball gayi chhat ke paar!", "Umpire bhi hasne laga!"). BILKUL pure English commentary mat de.
 - Tone: Funny, expressive, natural insaan jaisa — halki si desi comedy, masti aur excitement. Koi boring robot line nahi.
+${tournamentRule}
 - Vocal expression tags sirf 1-2 jagah naturally use kar: <laugh>, <gasp>, <breath>. (Example: 6 pe "<gasp> Arre bhai sahab! ...", funny dot/wide pe "<laugh>").
 - Sirf 1 se 2 chhote punchy sentences (max 28 words total).
 - Batter aur bowler ka naam naturally bol.
 - No emojis, no hashtags, no markdown (**bold** etc.), sirf spoken Hinglish line.`;
 
-  const user = `Ball: ${safeBall}
+  const user = `${competitionLine}
+Ball: ${safeBall}
 Batter: ${safeBatter}
 Bowler: ${safeBowler}
 Score: ${safeBattingTeam} ${ctx.runs}/${ctx.wickets} in ${ctx.overs}/${ctx.totalOvers} overs (vs ${safeBowlingTeam})

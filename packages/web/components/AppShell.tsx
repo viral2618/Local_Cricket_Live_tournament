@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon, Wordmark, type IconName } from './Icon';
 import { TeamAvatar } from './Photo';
 import TrialBanner from './TrialBanner';
-import { SnowCap } from './WinterFrost';
+import { CornerFrost, SnowCap } from './WinterFrost';
 import { SantaDockRider } from './SantaFestive';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
@@ -182,6 +182,19 @@ export default function AppShell({
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  /* Pause ambient infinite animations (snow, drips, santa, live pulse) when backgrounded to save battery */
+  useEffect(() => {
+    const syncVisibility = () => {
+      document.documentElement.dataset.tabHidden = document.hidden ? '1' : '';
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', syncVisibility);
+      delete document.documentElement.dataset.tabHidden;
+    };
+  }, []);
+
   /* ── desktop sliding pill only (mobile dock uses instant CSS indicator) ── */
   const deskSliderRef = useRef<HTMLSpanElement>(null);
   const linkNodes = useRef(new Map<string, HTMLAnchorElement>());
@@ -225,7 +238,7 @@ export default function AppShell({
     <div className={`min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] ${className}`}>
       {/* ── desktop: notch capsule hugging the top edge — on scroll it tucks
          into a floating pill ── */}
-      <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'}>
+      <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'} data-tour="top-nav">
         <SnowCap variant="navbar" sparkles />
         <Link href="/home" aria-label="GullyCast home" className="shrink-0 pl-2"><Wordmark size="sm" /></Link>
 
@@ -267,7 +280,7 @@ export default function AppShell({
         )}
 
         {/* search stays in the capsule; ⌘K / Ctrl+K lands here */}
-        <div ref={searchBoxRef} className="relative flex items-center min-w-0">
+        <div ref={searchBoxRef} data-tour="search" className="relative flex items-center min-w-0">
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--gc-text-3)] pointer-events-none">
             <Icon name="search" size={16} />
           </span>
@@ -329,6 +342,7 @@ export default function AppShell({
         <Link
           href="/profile"
           aria-label="Your profile"
+          data-tour="profile"
           className="shrink-0 transition-transform active:scale-95 mr-0.5"
         >
           <span aria-hidden="true" className="inline-flex">
@@ -347,8 +361,44 @@ export default function AppShell({
         {children}
       </div>
 
-      {/* ── mobile: crisp solid bottom dock — 1-tap instant response ── */}
-      <nav aria-label="Main" className="gc-dock">
+      {/* ── mobile: realistic melting frosted-ice bottom dock ── */}
+      <nav aria-label="Main" className="gc-dock" data-tour="dock">
+        <span aria-hidden="true" className="gc-dock__ice">
+          <span className="gc-dock__sheen" />
+          <span className="gc-dock__frost-glow" />
+          <span className="gc-dock__refract" />
+          {/* Lightweight static internal ice fracture hairlines (zero filters) */}
+          <svg
+            viewBox="0 0 360 66"
+            preserveAspectRatio="none"
+            className="gc-dock__cracks"
+            fill="none"
+          >
+            <path d="M22,12 L40,26 L34,42 L52,56" stroke="rgba(232,248,255,0.42)" strokeWidth="0.85" />
+            <path d="M40,26 L62,22" stroke="rgba(210,240,255,0.28)" strokeWidth="0.65" />
+            <path d="M142,8 L134,24 L148,34" stroke="rgba(232,248,255,0.34)" strokeWidth="0.7" />
+            <path d="M244,58 L256,42 L250,24 L268,14" stroke="rgba(232,248,255,0.32)" strokeWidth="0.7" />
+            <path d="M328,10 L314,28 L322,48 L308,60" stroke="rgba(232,248,255,0.44)" strokeWidth="0.85" />
+            <path d="M314,28 L294,25" stroke="rgba(210,240,255,0.26)" strokeWidth="0.6" />
+          </svg>
+          <CornerFrost corner="bl" size={38} tone="light" className="gc-dock__corner" />
+          <CornerFrost corner="br" size={38} tone="light" className="gc-dock__corner" />
+          <i className="gc-ice-bead gc-dock-bead--1" />
+          <i className="gc-ice-bead gc-dock-bead--2" />
+          <i className="gc-ice-bead gc-dock-bead--3" />
+          <i className="gc-ice-bead gc-dock-bead--4" />
+          <i className="gc-ice-bead gc-dock-bead--5" />
+          <i className="gc-ice-bead gc-dock-bead--6" />
+          <i className="gc-ice-bead gc-dock-bead--7" />
+          <span className="gc-dock__melt-rim" />
+        </span>
+        {/* Delicate translucent hanging bottom melt droplets along the capsule underside */}
+        <span aria-hidden="true" className="gc-dock__bottom-melt">
+          <i className="gc-dock__drip-nub" style={{ left: '16%', width: '10px', height: '5px' }} />
+          <i className="gc-dock__drip-nub" style={{ left: '38%', width: '7px', height: '4px' }} />
+          <i className="gc-dock__drip-nub" style={{ left: '66%', width: '12px', height: '6px' }} />
+          <i className="gc-dock__drip-nub" style={{ left: '84%', width: '8px', height: '4px' }} />
+        </span>
         <SantaDockRider />
         <SnowCap variant="dock" icicles drips />
         <div className="gc-linkrow">

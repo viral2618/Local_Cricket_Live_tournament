@@ -156,7 +156,7 @@ function AdminPagesMenu({
   }
 
   return (
-    <div className="relative shrink-0" ref={menuRef}>
+    <div className="relative shrink-0" ref={menuRef} data-tour="admin-pages-menu">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -286,6 +286,7 @@ export function AdminSubNav({
             <button
               key={t.key}
               type="button"
+              data-tour={`admin-tab-${t.key}`}
               onClick={() => onChange(t.key)}
               className={`relative shrink-0 min-h-[44px] inline-flex items-center gap-1.5 text-[13.5px] whitespace-nowrap transition-colors focus-visible:outline-none ${
                 on

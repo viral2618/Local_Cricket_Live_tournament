@@ -286,40 +286,70 @@ export const SnowCap = memo(function SnowCap({
         aria-hidden="true"
         className={`gc-snow-cap gc-snow-cap--dock pointer-events-none select-none ${className}`}
       >
-        <svg viewBox="0 0 400 22" preserveAspectRatio="none" className="gc-snow-cap__svg">
+        <svg viewBox="0 0 400 30" preserveAspectRatio="none" className="gc-snow-cap__svg">
           <IceDefs snowGrad={snowGrad} subGrad={subGrad} bellyGrad={bellyGrad} iceGrad={iceGrad} />
-          {/* Ambient underside contact shadow on glass dock */}
+          {/* Ambient cool refraction shadow seating the frozen shelf firmly onto the glass slab */}
           <path
-            d="M14,8.6 C38,2 72,1.2 104,5.6 C140,10 176,1.6 212,3.6 C252,5.6 292,1 334,3.8 C362,5.6 380,7.2 386,8.8 L386,12 C356,9.8 320,12 282,9 C240,5.8 198,12 158,9 C116,5.8 76,12 40,9.8 L14,11.6 Z"
+            d="M8,12.2 C30,2.8 66,1.2 102,6.6 C138,11.6 172,1.6 210,3.8 C252,6.2 292,0.8 334,4.2 C364,6.4 384,8.6 392,12 L392,17.4 C360,13.2 322,16.8 282,12.6 C240,8.2 198,16.8 156,12.4 C114,8.4 74,16.4 36,13.4 L8,16.4 Z"
             fill={`url(#${bellyGrad})`}
           />
-          {/* Translucent wet melt lip */}
+          {/* Thick translucent wet glacial meltwater skirt spilling down the front lip */}
           <path
-            d="M12,7.8 C36,1.4 72,1 106,5 C140,9 174,1.6 212,3.2 C254,4.8 292,1 334,3.4 C362,5 380,6.8 388,8.4 C358,7.4 322,9.8 284,7.4 C242,4.8 198,10.2 156,7.6 C114,5 74,10.2 38,8.4 Z"
+            d="M6,11.2 C32,1.8 68,0.8 106,5.8 C140,10.6 174,1.2 212,3.4 C254,5.4 292,0.8 334,3.8 C364,5.8 384,8.2 394,11.6 C362,10.4 324,14.8 284,10.8 C242,6.8 198,15 156,10.8 C114,6.8 74,14.8 34,11.8 Z"
             fill={`url(#${subGrad})`}
           />
-          {/* Frosted top crest */}
+          {/* Sculpted frozen glacier crust with subtle irregular crystalline ridges */}
           <path
-            d="M14,6.8 C38,1.2 72,0.8 104,4.2 C138,7.6 172,1.2 210,2.4 C252,3.6 290,0.8 332,2.8 C358,4.2 376,5.6 386,7.2 C356,6 320,8 282,6 C240,3.8 196,8.4 154,6.2 C112,4 72,8.4 38,7 Z"
+            d="M10,9.8 C34,1.4 68,0.8 102,4.8 C136,8.8 170,1 208,2.4 C250,4 290,0.6 332,3 C360,4.6 380,6.8 390,9.8 C358,8 322,11.4 282,8.2 C240,5 196,11.6 154,8.4 C112,5.2 72,11.6 34,9.2 Z"
             fill={`url(#${snowGrad})`}
           />
-          {/* Glossy wet specular highlight */}
+          {/* Internal crystalline frost fracture lines inside the frozen slab */}
+          <g fill="none" stroke="rgba(255, 255, 255, 0.56)" strokeWidth="0.55" strokeLinecap="round">
+            <path d="M46,6.8 L54,4.2 L62,5.6" />
+            <path d="M126,7.2 L134,5.1 L142,6.4" />
+            <path d="M214,6.2 L222,3.8 L231,5.4 L238,4.6" />
+            <path d="M312,6.4 L320,3.9 L329,5.5" />
+          </g>
+          {/* Crisp sunlit specular edge highlights along top ridges */}
           <path
-            d="M28,4.8 C54,1.6 78,1.6 98,4.2 M162,3.2 C188,1.6 214,2 238,4 M296,2.8 C322,1.4 344,2.2 362,4.4"
+            d="M22,6.8 C48,1.6 74,1.4 98,4.6 M156,3.4 C184,1.2 214,1.8 244,4.2 M294,3 C322,1 348,2.2 368,5.4"
             fill="none"
             stroke="#ffffff"
-            strokeWidth="1.05"
+            strokeWidth="1.3"
             strokeLinecap="round"
-            opacity="0.95"
+            opacity="0.98"
           />
-          {/* Short realistic melting icicles tucked along the upper glass lip */}
+          {/* Glossy wet meltwater meniscus glint hugging the lower edge of the shelf */}
+          <path
+            d="M36,10.8 C60,9.4 86,11.8 114,9.2 M162,10.4 C194,12.8 226,9.2 258,10.6 M302,10.2 C332,12.2 358,9.2 380,10.4"
+            fill="none"
+            stroke="rgba(226, 248, 255, 0.86)"
+            strokeWidth="0.82"
+            strokeLinecap="round"
+          />
+          {/* Micro trapped air bubbles frozen inside translucent ice */}
+          <g fill="#ffffff" opacity="0.88">
+            <circle cx="48" cy="5.2" r="0.9" />
+            <circle cx="60" cy="6.6" r="0.55" />
+            <circle cx="90" cy="6.0" r="0.48" />
+            <circle cx="130" cy="6.8" r="0.65" />
+            <circle cx="194" cy="4.4" r="0.85" />
+            <circle cx="240" cy="6.0" r="0.52" />
+            <circle cx="270" cy="5.6" r="0.78" />
+            <circle cx="328" cy="4.6" r="0.82" />
+            <circle cx="360" cy="6.6" r="0.58" />
+          </g>
+          {/* Realistic varied melting icicles hanging along the wet upper lip */}
           {icicles && (
             <g>
-              <MeltIcicle x={54} top={7.6} w={3.6} len={8.5} fillId={iceGrad} />
-              <MeltIcicle x={148} top={7.2} w={3.2} len={7.2} fillId={iceGrad} />
-              <MeltIcicle x={228} top={7.1} w={3.8} len={9.2} fillId={iceGrad} />
-              <MeltIcicle x={235} top={7.4} w={2.2} len={5.4} fillId={iceGrad} bead={false} />
-              <MeltIcicle x={338} top={7.2} w={3.4} len={8.2} fillId={iceGrad} />
+              <MeltIcicle x={44} top={10.2} w={4.2} len={11.2} fillId={iceGrad} />
+              <MeltIcicle x={53} top={10.8} w={2.4} len={6.4} fillId={iceGrad} bead={false} />
+              <MeltIcicle x={118} top={9.6} w={3.4} len={8.4} fillId={iceGrad} />
+              <MeltIcicle x={178} top={9.8} w={3.9} len={9.8} fillId={iceGrad} />
+              <MeltIcicle x={236} top={9.6} w={4.5} len={12.4} fillId={iceGrad} />
+              <MeltIcicle x={245} top={10.0} w={2.5} len={6.8} fillId={iceGrad} bead={false} />
+              <MeltIcicle x={294} top={9.4} w={2.8} len={7.2} fillId={iceGrad} />
+              <MeltIcicle x={338} top={9.8} w={4.0} len={10.8} fillId={iceGrad} />
             </g>
           )}
         </svg>
@@ -327,8 +357,9 @@ export const SnowCap = memo(function SnowCap({
           <MeltDroplets
             size="sm"
             points={[
-              { left: '13.5%', top: '13px', variant: 2 },
-              { left: '57%', top: '14px', variant: 4 },
+              { left: '11%', top: '18px', variant: 1 },
+              { left: '59%', top: '19px', variant: 3 },
+              { left: '84.5%', top: '18px', variant: 2 },
             ]}
           />
         )}

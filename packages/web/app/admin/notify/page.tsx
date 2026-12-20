@@ -130,6 +130,7 @@ export default function AdminNotifyPage() {
           ...(event.needsCountdown ? { minutesLeft: parseInt(minutesLeft, 10) || 10 } : {}),
           ...(title.trim() ? { title: title.trim() } : {}),
           ...(body.trim() ? { body: body.trim() } : {}),
+          forceSystemBanner: true,
         }),
       }, token || undefined);
       setResult(`Real push sent to ${r.sentTo} device${r.sentTo === 1 ? '' : 's'}${r.rejected ? ` (${r.rejected} expired)` : ''}. Check their PWA / phone tray now!`);
@@ -157,6 +158,7 @@ export default function AdminNotifyPage() {
           ...(matchId ? { matchId } : {}),
           batter: batter.trim() || 'Rohit',
           delayMs,
+          forceSystemBanner: true,
         }),
       }, token || undefined);
       const list = Array.isArray(r.results) ? (r.results as BatchItemResult[]) : [];

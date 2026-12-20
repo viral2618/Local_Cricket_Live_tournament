@@ -2,8 +2,9 @@
 
 import React from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
-import { HeroSantaScene, IcedGullycastWordmark, WetCardSurface } from '@/components/SantaFestive';
+import { IcedGullycastWordmark, WetCardSurface } from '@/components/SantaFestive';
 import { PWAInstallButton } from '@/components/PWAInstallButton';
 
 interface ShowcaseCard {
@@ -154,10 +155,14 @@ export default function ChampionsLanding() {
 
           {/* Desktop / Tablet Hero Image: Pink Virat Kohli halftone (face positioned right) */}
           <div className="hidden md:block absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            <img
+            <Image
               src="/assets/aistudio/hero_pink_clean.png"
               alt="Play Like Champions"
-              className="w-full h-full object-cover md:object-[25%_18%] lg:object-[16%_18%] xl:object-[0%_18%] scale-[1.02]"
+              fill
+              priority
+              quality={82}
+              sizes="(max-width: 767px) 1px, (max-width: 1380px) 100vw, 1380px"
+              className="object-cover md:object-[25%_18%] lg:object-[16%_18%] xl:object-[0%_18%] scale-[1.02]"
             />
             <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/85 via-[#090b10]/38 to-transparent w-[72%]" />
             <div className="absolute inset-0 bg-gradient-to-t from-[#090b10]/85 via-transparent to-[#090b10]/35" />
@@ -165,17 +170,18 @@ export default function ChampionsLanding() {
 
           {/* Mobile Hero Image: Portrait B&W Virat Kohli with Oakley shades */}
           <div className="block md:hidden absolute inset-0 z-0 overflow-hidden pointer-events-none">
-            <img
+            <Image
               src="/assets/aistudio/image_de5c5bc1.png"
               alt="Play Like Champions Mobile"
-              className="w-full h-full object-cover object-[center_12%]"
+              fill
+              priority
+              quality={82}
+              sizes="(max-width: 767px) 100vw, 1px"
+              className="object-cover object-[center_12%]"
             />
             <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/30" />
             <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/25 to-transparent" />
           </div>
-
-          {/* Santa flight trail across Virat Kohli hero + parachuting gifts + kids collecting */}
-          <HeroSantaScene />
 
           {/* ── TOP HEADER ROW (PlayStation-style "LET'S GO CHAMP" Badge) ── */}
           <div className="relative z-30 px-4 sm:px-9 lg:px-12 pt-4 sm:pt-7 flex items-start justify-between gap-4">
@@ -366,11 +372,14 @@ export default function ChampionsLanding() {
                       </div>
 
                       {/* Full Uncropped App UI Screenshot Preview */}
-                      <div className="mt-2 rounded-[10px] overflow-hidden aspect-[16/10] bg-[#161c36] border border-slate-200/60 flex items-center justify-center">
-                        <img
+                      <div className="relative mt-2 rounded-[10px] overflow-hidden aspect-[16/10] bg-[#161c36] border border-slate-200/60 flex items-center justify-center">
+                        <Image
                           src={card.img}
                           alt={`${card.title} UI Preview`}
-                          className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
+                          fill
+                          quality={82}
+                          sizes="(max-width: 639px) 92vw, (max-width: 1023px) 46vw, 310px"
+                          className="object-contain group-hover:scale-[1.02] transition-transform duration-300"
                         />
                       </div>
 
@@ -483,10 +492,13 @@ export default function ChampionsLanding() {
               href="/matches"
               className="group relative lg:col-span-7 min-h-[260px] sm:min-h-[340px] lg:min-h-[420px] rounded-[22px] sm:rounded-[28px] overflow-hidden bg-[#0e131d] block shadow-sm"
             >
-              <img
+              <Image
                 src="/assets/aistudio/stadium_upright.png"
                 alt="Matchday Stadium Atmosphere"
-                className="w-full h-full object-cover object-center group-hover:scale-[1.035] transition-transform duration-700 ease-out"
+                fill
+                quality={82}
+                sizes="(max-width: 1023px) 95vw, 760px"
+                className="object-cover object-center group-hover:scale-[1.035] transition-transform duration-700 ease-out"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/90 via-[#080b12]/25 to-transparent" />
               <div className="absolute bottom-0 inset-x-0 p-5 sm:p-7 flex items-end justify-between gap-4">
@@ -519,10 +531,13 @@ export default function ChampionsLanding() {
                 href="/home"
                 className="group relative flex-1 min-h-[190px] sm:min-h-[210px] rounded-[22px] sm:rounded-[26px] overflow-hidden bg-[#0e131d] block shadow-sm"
               >
-                <img
+                <Image
                   src="/assets/aistudio/champions_upright.png"
                   alt="Champions Victory Moments"
-                  className="w-full h-full object-cover object-top group-hover:scale-[1.04] transition-transform duration-700 ease-out"
+                  fill
+                  quality={82}
+                  sizes="(max-width: 1023px) 95vw, 540px"
+                  className="object-cover object-top group-hover:scale-[1.04] transition-transform duration-700 ease-out"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-[#080b12]/20 to-transparent" />
                 <div className="absolute bottom-0 inset-x-0 p-4 sm:p-5">
@@ -544,10 +559,13 @@ export default function ChampionsLanding() {
                   href="/matches"
                   className="group relative aspect-[4/3] sm:aspect-[1.22/1] rounded-[18px] sm:rounded-[22px] overflow-hidden bg-[#0e131d] block shadow-sm"
                 >
-                  <img
+                  <Image
                     src="/assets/aistudio/batting_clean.png"
                     alt="Live Batting Action"
-                    className="w-full h-full object-cover object-top group-hover:scale-[1.05] transition-transform duration-700 ease-out"
+                    fill
+                    quality={82}
+                    sizes="(max-width: 1023px) 48vw, 260px"
+                    className="object-cover object-top group-hover:scale-[1.05] transition-transform duration-700 ease-out"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-transparent to-transparent" />
                   <div className="absolute bottom-0 inset-x-0 p-3 sm:p-3.5">
@@ -567,10 +585,13 @@ export default function ChampionsLanding() {
                   href="/turfs"
                   className="group relative aspect-[4/3] sm:aspect-[1.22/1] rounded-[18px] sm:rounded-[22px] overflow-hidden bg-[#0e131d] block shadow-sm"
                 >
-                  <img
+                  <Image
                     src="/assets/aistudio/night_box_cricket_turf.webp"
                     alt="Floodlit Box Cricket Turf"
-                    className="w-full h-full object-cover object-center group-hover:scale-[1.05] transition-transform duration-700 ease-out"
+                    fill
+                    quality={82}
+                    sizes="(max-width: 1023px) 48vw, 260px"
+                    className="object-cover object-center group-hover:scale-[1.05] transition-transform duration-700 ease-out"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-[#080b12]/88 via-transparent to-transparent" />
                   <div className="absolute bottom-0 inset-x-0 p-3 sm:p-3.5">

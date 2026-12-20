@@ -6,6 +6,12 @@ const safeApiUrl = /your-api\.up\.railway\.app|yourdomain\.com/i.test(rawApiUrl)
 const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
+  // Disable Next.js DevTools floating badge (fixes WebKit NotFoundError in next-devtools releasePointerCapture)
+  devIndicators: false,
+  images: {
+    formats: ['image/avif', 'image/webp'],
+    minimumCacheTTL: 2678400,
+  },
   experimental: {
     turbopackFileSystemCacheForDev: false,
   },
@@ -25,9 +31,16 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Static images & artwork cached aggressively on Vercel Edge CDN + browser
+        source: '/assets/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=31536000, immutable' },
+        ],
+      },
+      {
         // Dynamic pages — no cache taaki fresh content mile
-        // Excludes ALL /_next/* paths to avoid breaking Next.js internal caching
-        source: '/((?!_next/).*)',
+        // Excludes /_next/* and /assets/* paths to preserve CDN & Next.js image caching
+        source: '/((?!_next/|assets/).*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
@@ -36,7 +49,6 @@ const nextConfig: NextConfig = {
           { key: 'Expires', value: '0' },
         ],
       },
-
     ];
   },
 };

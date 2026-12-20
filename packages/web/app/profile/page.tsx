@@ -270,6 +270,15 @@ export default function ProfilePage() {
               {verified === false && (
                 <Row icon="alert" title="Email not verified" sub="Check your inbox for the verification link" danger end={null} />
               )}
+              <Row
+                icon="sparkle"
+                title="App tour & guide"
+                sub="Interactive step-by-step walkthrough dekho"
+                onClick={() => {
+                  try { sessionStorage.setItem('gc_user_tour_force', '1'); } catch {}
+                  router.push('/home');
+                }}
+              />
               <Row icon="help" title="Help and support" sub="Write to us, we read everything" href="mailto:support@gullycast.app?subject=Gullycast%20support" />
               <Row icon="info" title="How Gullycast works" sub="Back to the front page" onClick={() => router.push('/')} />
             </section>

@@ -14,7 +14,7 @@ export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
     label: 'Puck (Comedy Desi Boy)',
     lang: 'hi-IN',
     style:
-      'Energetic, hilarious Indian street-cricket commentator speaking natural Hinglish with big excitement, playful comic timing, and genuine human laughter like a live Hindi IPL comedy box.',
+      'Energetic, hilarious Indian street-cricket commentator speaking natural Hinglish with big excitement, playful comic timing, and genuine human laughter like a live Hindi stadium comedy box.',
     edgeFallback: 'hi-IN-MadhurNeural',
   },
   Fenrir: {
@@ -60,21 +60,69 @@ function resolveVoiceMeta(voice: string): { key: string; meta: TtsVoiceMeta } {
   return { key: DEFAULT_VOICE, meta: TTS_VOICES[DEFAULT_VOICE] };
 }
 
-// ── Primary: Google Gemini 3.8 Flash TTS (expressive vocal bursts + styles) ──
+// ── Primary: Google Gemini 3.8 TTS (Flash w/ expressive bursts -> Flash-Lite fallback) ──
 async function geminiTTS(text: string, voiceKey: string, meta: TtsVoiceMeta): Promise<TtsAudioResult> {
   const audioAi = getGeminiAudioClient();
   if (!audioAi) throw new Error('GEMINI_API_KEY not configured');
 
-  const interaction = await audioAi.interactions.create({
-    model: 'gemini-3.8-flash-tts',
+  // 1) Flagship gemini-3.8-flash-tts (supports <laugh>, <gasp>, <breath> + Voice Design speakers config)
+  try {
+    const speakerName = 'Commentator';
+    const flashRes = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-tts',
+      input: [
+        {
+          type: 'text',
+          text: `${speakerName}: ${text}`,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              speaker: speakerName,
+              style: `${meta.style} Natural Indian Hinglish pronunciation.`,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: {
+          speakers: [
+            {
+              speaker: speakerName,
+              voice: voiceKey,
+            },
+          ],
+        },
+      },
+      store: false,
+    } as any);
+
+    const flashAudio = flashRes.output_audio;
+    if (flashAudio?.data) {
+      const buffer = Buffer.from(flashAudio.data, 'base64');
+      console.log(`[TTS] Gemini gemini-3.8-flash-tts voice=${voiceKey} bytes=${buffer.length}`);
+      return {
+        buffer,
+        mimeType: flashAudio.mime_type || 'audio/wav',
+        provider: 'gemini',
+      };
+    }
+  } catch (flashErr: any) {
+    console.warn(`[TTS] gemini-3.8-flash-tts failed (${flashErr?.message || flashErr}) — trying gemini-3.8-flash-lite-tts`);
+  }
+
+  // 2) Cost/latency-optimized gemini-3.8-flash-lite-tts (array speech_config with explicit hi-IN language)
+  const cleanText = stripSpeechTags(text);
+  const liteRes = await audioAi.interactions.create({
+    model: 'gemini-3.8-flash-lite-tts',
     input: [
       {
         type: 'text',
-        text,
+        text: cleanText,
         annotations: [
           {
             type: 'speech_metadata',
-            style: meta.style,
+            style: `${meta.style} Natural Indian Hinglish pronunciation.`,
           },
         ],
       },
@@ -91,13 +139,14 @@ async function geminiTTS(text: string, voiceKey: string, meta: TtsVoiceMeta): Pr
     store: false,
   } as any);
 
-  const audio = interaction.output_audio;
-  if (!audio?.data) throw new Error('Gemini TTS returned no audio data');
+  const liteAudio = liteRes.output_audio;
+  if (!liteAudio?.data) throw new Error('Gemini TTS returned no audio data');
 
-  // Unary default returns a complete WAV file (RIFF header, 24kHz mono 16-bit).
+  const buffer = Buffer.from(liteAudio.data, 'base64');
+  console.log(`[TTS] Gemini gemini-3.8-flash-lite-tts voice=${voiceKey} bytes=${buffer.length}`);
   return {
-    buffer: Buffer.from(audio.data, 'base64'),
-    mimeType: audio.mime_type || 'audio/wav',
+    buffer,
+    mimeType: liteAudio.mime_type || 'audio/wav',
     provider: 'gemini',
   };
 }
