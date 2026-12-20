@@ -75,15 +75,18 @@ export interface MatchScore {
   noBalls?: number;
   byes?: number;
   legByes?: number;
+  penalty?: number;
   battingCard?: Record<string, BatterScorecardRow> | BatterScorecardRow[];
   bowlingCard?: Record<string, BowlerScorecardRow> | BowlerScorecardRow[];
   firstInningSummary?: InningSummary | null;
   battingSide?: 'home' | 'away';
   maxWickets?: number;
   lastManBats?: boolean;
+  freeHitEnabled?: boolean;
   pendingBatterSlot?: 'striker' | 'nonStriker' | null;
   pendingBowler?: boolean;
   dismissedBatters?: string[];
+  retiredHurtBatters?: string[];
   teamHome?: string;
   teamAway?: string;
 }
@@ -124,11 +127,785 @@ export function runsOfBall(ball: string): number {
   return ['1', '2', '3', '4', '6'].includes(vb) ? +vb : 0;
 }
 
-/** 8px chip ke liye chhota display label: FH-6 → '6✦', NB-L → 'NB•' */
+/** 8px chip ke liye chhota display label: FH-6 → '6✦', NB-L → 'NB•', WD+2 → 'WD+2', RO+1 → 'RO+1' */
 export function ballChipText(ball: string): string {
+  if (!ball) return '';
+  if (ball === 'FH-RO') return 'RO✦';
   if (isFreeHitBall(ball)) return releaseFreeHit(ball) + '\u2726';
-  if (isNoBallBall(ball) && ball !== 'NB') return 'NB\u2022';
+  if (ball === 'NB-L' || ball === 'NB-H' || ball === 'NB-N') return 'NB\u2022';
+  // On bye/leg-bye run-out with 0 runs completed, keep chip short
+  if (ball === 'B+RO' || ball === 'LB+RO') return ball;
+  if (ball === 'PEN5') return 'P+5';
   return ball;
+}
+
+export type DismissalKind =
+  | 'caught'
+  | 'bowled'
+  | 'lbw'
+  | 'run_out'
+  | 'stumped'
+  | 'hit_wicket'
+  | 'c_and_b'
+  | 'obstructing'
+  | 'hit_twice'
+  | 'timed_out'
+  | 'retired_out'
+  | 'retired_hurt';
+
+export interface DismissalMeta {
+  kind: DismissalKind;
+  label: string;
+  shortLabel: string;
+  bowlerCredit: boolean;
+  needsFielder: boolean;
+  fielderLabel?: string;
+  countsAsWicket: boolean;
+  allowedOnFreeHit: boolean;
+  allowedOnNoBall: boolean;
+  allowedOnWide: boolean;
+  countsAsLegalBall: boolean;
+  allowsBatterChoice: boolean;
+  allowsRunsCompleted: boolean;
+  desc: string;
+}
+
+export const DISMISSAL_OPTIONS: DismissalMeta[] = [
+  {
+    kind: 'caught',
+    label: 'Caught',
+    shortLabel: 'c',
+    bowlerCredit: true,
+    needsFielder: true,
+    fielderLabel: 'Catcher',
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Bowler gets wicket. Optional fielder name and crossing check.',
+  },
+  {
+    kind: 'bowled',
+    label: 'Bowled',
+    shortLabel: 'b',
+    bowlerCredit: true,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Classic clean bowled. Bowler credited.',
+  },
+  {
+    kind: 'lbw',
+    label: 'LBW',
+    shortLabel: 'lbw',
+    bowlerCredit: true,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Leg before wicket. Bowler credited.',
+  },
+  {
+    kind: 'run_out',
+    label: 'Run Out',
+    shortLabel: 'RO',
+    bowlerCredit: false,
+    needsFielder: true,
+    fielderLabel: 'Fielder',
+    countsAsWicket: true,
+    allowedOnFreeHit: true,
+    allowedOnNoBall: true,
+    allowedOnWide: true,
+    countsAsLegalBall: true,
+    allowsBatterChoice: true,
+    allowsRunsCompleted: true,
+    desc: 'Always live — even on Free Hit, Wide, No-Ball, Bye or Leg Bye. No bowler wicket.',
+  },
+  {
+    kind: 'stumped',
+    label: 'Stumped',
+    shortLabel: 'st',
+    bowlerCredit: true,
+    needsFielder: true,
+    fielderLabel: 'Keeper',
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: true,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Allowed on legal balls and Wides. Bowler credited.',
+  },
+  {
+    kind: 'hit_wicket',
+    label: 'Hit Wicket',
+    shortLabel: 'hw',
+    bowlerCredit: true,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: true,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Allowed on legal balls and Wides. Bowler credited.',
+  },
+  {
+    kind: 'c_and_b',
+    label: 'Caught & Bowled',
+    shortLabel: 'c&b',
+    bowlerCredit: true,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Bowler took the return catch. Bowler credited.',
+  },
+  {
+    kind: 'obstructing',
+    label: 'Obstructing Field',
+    shortLabel: 'obs',
+    bowlerCredit: false,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: true,
+    allowedOnNoBall: true,
+    allowedOnWide: true,
+    countsAsLegalBall: true,
+    allowsBatterChoice: true,
+    allowsRunsCompleted: false,
+    desc: 'Valid on any delivery including Free Hit / No-Ball. No bowler wicket.',
+  },
+  {
+    kind: 'hit_twice',
+    label: 'Hit Ball Twice',
+    shortLabel: 'h2',
+    bowlerCredit: false,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: true,
+    allowedOnNoBall: true,
+    allowedOnWide: false,
+    countsAsLegalBall: true,
+    allowsBatterChoice: false,
+    allowsRunsCompleted: false,
+    desc: 'Valid even on No-Ball / Free Hit. No bowler wicket.',
+  },
+  {
+    kind: 'timed_out',
+    label: 'Timed Out',
+    shortLabel: 'to',
+    bowlerCredit: false,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: false,
+    allowsBatterChoice: true,
+    allowsRunsCompleted: false,
+    desc: 'Counts as a wicket without bowling a legal ball. No bowler wicket.',
+  },
+  {
+    kind: 'retired_out',
+    label: 'Retired Out',
+    shortLabel: 'retO',
+    bowlerCredit: false,
+    needsFielder: false,
+    countsAsWicket: true,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: false,
+    allowsBatterChoice: true,
+    allowsRunsCompleted: false,
+    desc: 'Batter leaves voluntarily and counts as a wicket. No legal ball.',
+  },
+  {
+    kind: 'retired_hurt',
+    label: 'Retired Hurt',
+    shortLabel: 'RH',
+    bowlerCredit: false,
+    needsFielder: false,
+    countsAsWicket: false,
+    allowedOnFreeHit: false,
+    allowedOnNoBall: false,
+    allowedOnWide: false,
+    countsAsLegalBall: false,
+    allowsBatterChoice: true,
+    allowsRunsCompleted: false,
+    desc: 'No wicket, no legal ball. Batter can return to bat later with stats intact.',
+  },
+];
+
+export function getDismissalMeta(kind: DismissalKind): DismissalMeta {
+  return DISMISSAL_OPTIONS.find((d) => d.kind === kind) || DISMISSAL_OPTIONS[0];
+}
+
+export function getBowlerCardStats(score: MatchScore, bowlerName: string): { overs: number; runs: number; wickets: number; legalBalls: number } {
+  const map = toCardMap(score.bowlingCard);
+  const row = map[bowlerName.trim()];
+  if (!row) return { overs: 0, runs: 0, wickets: 0, legalBalls: 0 };
+  return {
+    overs: ballsToOvers(row.legalBalls || 0),
+    runs: row.runs || 0,
+    wickets: row.wickets || 0,
+    legalBalls: row.legalBalls || 0,
+  };
+}
+
+export function getBatterCardStats(score: MatchScore, batterName: string): { runs: number; balls: number; fours: number; sixes: number; retired: boolean } {
+  const map = toCardMap(score.battingCard);
+  const row = map[batterName.trim()];
+  if (!row) return { runs: 0, balls: 0, fours: 0, sixes: 0, retired: false };
+  return {
+    runs: row.runs || 0,
+    balls: row.balls || 0,
+    fours: row.fours || 0,
+    sixes: row.sixes || 0,
+    retired: Boolean(row.retired),
+  };
+}
+
+export function formatDismissalText(
+  kind: DismissalKind,
+  bowlerName: string,
+  fielderName?: string,
+): string {
+  const b = (bowlerName || '').trim();
+  const f = (fielderName || '').trim();
+  switch (kind) {
+    case 'bowled': return b ? `b ${b}` : 'bowled';
+    case 'lbw': return b ? `lbw b ${b}` : 'lbw';
+    case 'caught':
+      if (f && b) return `c ${f} b ${b}`;
+      if (f) return `c ${f}`;
+      return b ? `c b ${b}` : 'caught';
+    case 'c_and_b': return b ? `c & b ${b}` : 'c & b';
+    case 'stumped':
+      if (f && b) return `st ${f} b ${b}`;
+      if (f) return `st ${f}`;
+      return b ? `st b ${b}` : 'stumped';
+    case 'hit_wicket': return b ? `hit wkt b ${b}` : 'hit wkt';
+    case 'run_out': return f ? `run out (${f})` : 'run out';
+    case 'obstructing': return 'obs field';
+    case 'hit_twice': return 'hit ball twice';
+    case 'timed_out': return 'timed out';
+    case 'retired_out': return 'retired out';
+    case 'retired_hurt': return 'retired hurt';
+  }
+}
+
+export interface DeliveryInput {
+  /** Base delivery type */
+  delivery: 'legal' | 'wide' | 'noball' | 'bye' | 'legbye' | 'penalty';
+  /** Specific no-ball variant code when delivery === 'noball' (NB / NB-L / NB-H / NB-N) */
+  noBallCode?: string;
+  /** Runs off the bat (for legal, noball off-bat, or run-out completed runs off bat) */
+  batRuns?: number;
+  /** Additional runs on wide/bye/legbye/penalty/no-ball-byes (excluding the automatic +1 on WD/NB) */
+  extraRuns?: number;
+  /** For no-ball: whether additional runs are off-bat or byes/leg-byes */
+  noBallRunSource?: 'bat' | 'bye' | 'legbye';
+  /** Optional dismissal / retired-hurt event on this delivery */
+  dismissal?: {
+    kind: DismissalKind;
+    outSlot: 'striker' | 'nonStriker';
+    fielderName?: string;
+    /** For caught dismissals where batters crossed before the catch */
+    crossedBeforeCatch?: boolean;
+    /** Manual override for which end the new batter takes after wicket/run-out */
+    newBatterSlotOverride?: 'striker' | 'nonStriker' | null;
+  };
+  /** Box cricket mode (free hit +1 bonus run + NB triggers free hit) */
+  box: boolean;
+  /** Whether Free Hit is enabled in this match (auto-true in Box Cricket) */
+  freeHitEnabled?: boolean;
+  /** Whether the current ball IS a Free Hit */
+  freeHit: boolean;
+  /** Custom ball label override (rare) */
+  codeOverride?: string;
+}
+
+export interface DeliveryOutcome extends BallOutcome {
+  retiredHurt: boolean;
+  ballCode: string;
+  totalRunsThisBall: number;
+  extraRunsThisBall: number;
+  countsAsLegalBall: boolean;
+  bowlerGetsWicket: boolean;
+  /** After any crossing/over-end swaps, where the incoming batter should be placed */
+  pendingBatterSlot: 'striker' | 'nonStriker' | null;
+  /** True when the ball was a penalty or non-ball retirement/timed-out */
+  noBallFaced: boolean;
+  /** Summary text for scorer toast/preview */
+  summary: string;
+}
+
+/** Complete, ICC + Box/Gully cricket scoring engine for every delivery scenario. */
+export function applyDelivery(score: MatchScore, input: DeliveryInput): DeliveryOutcome {
+  const {
+    delivery,
+    noBallCode = 'NB',
+    noBallRunSource = 'bat',
+    dismissal,
+    box,
+    freeHit,
+  } = input;
+  const freeHitRuleOn = Boolean(box || input.freeHitEnabled || score.freeHitEnabled);
+  const maxW = Math.max(1, Math.min(WICKET_CAP, score.maxWickets ?? WICKET_CAP));
+  const lastManBats = Boolean(score.lastManBats);
+
+  const chaseAlreadyWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
+  const inningsAlreadyOver = score.wickets >= maxW || getLegalBalls(score) >= oversToBalls(score.totalOvers) || chaseAlreadyWon;
+  if (inningsAlreadyOver) {
+    return {
+      updated: { ...score, matchOver: score.inning === 2, isInningOver: true },
+      wicketFell: false,
+      retiredHurt: false,
+      dismissedName: '',
+      dismissedSlot: null,
+      pendingBatterSlot: null,
+      overComplete: false,
+      inningSwitched: false,
+      matchOver: score.inning === 2,
+      freeHitNext: false,
+      ballCode: '',
+      totalRunsThisBall: 0,
+      extraRunsThisBall: 0,
+      countsAsLegalBall: false,
+      bowlerGetsWicket: false,
+      noBallFaced: false,
+      summary: 'Innings already complete',
+    };
+  }
+
+  const isWide = delivery === 'wide';
+  const isNoBall = delivery === 'noball';
+  const isBye = delivery === 'bye';
+  const isLegBye = delivery === 'legbye';
+  const isPenalty = delivery === 'penalty';
+
+  const dismissalMeta = dismissal ? getDismissalMeta(dismissal.kind) : null;
+  // Enforce free-hit / no-ball / wide legality for dismissals
+  const dismissalValid =
+    !!dismissal && !!dismissalMeta &&
+    (!freeHit || dismissalMeta.allowedOnFreeHit) &&
+    (!isNoBall || dismissalMeta.allowedOnNoBall) &&
+    (!isWide || dismissalMeta.allowedOnWide) &&
+    !isPenalty;
+
+  const isRetiredHurt = Boolean(dismissalValid && dismissal?.kind === 'retired_hurt');
+  const isWicket = Boolean(dismissalValid && dismissalMeta?.countsAsWicket);
+  const bowlerGetsWicket = Boolean(isWicket && dismissalMeta?.bowlerCredit);
+  const outSlot: 'striker' | 'nonStriker' | null =
+    dismissalValid && dismissal ? dismissal.outSlot : null;
+
+  const rawBatRuns = Math.max(0, Math.floor(input.batRuns ?? 0));
+  const rawExtraRuns = Math.max(0, Math.floor(input.extraRuns ?? 0));
+
+  // Runs breakdown
+  let batRuns = 0;
+  let widesAdd = 0;
+  let noBallsAdd = 0;
+  let byesAdd = 0;
+  let legByesAdd = 0;
+  let penaltyAdd = 0;
+  let freeHitBonus = 0;
+
+  if (isPenalty) {
+    penaltyAdd = rawExtraRuns > 0 ? rawExtraRuns : 5;
+  } else if (isWide) {
+    widesAdd = 1 + rawExtraRuns;
+  } else if (isNoBall) {
+    noBallsAdd = 1;
+    if (noBallRunSource === 'bye') byesAdd = rawExtraRuns;
+    else if (noBallRunSource === 'legbye') legByesAdd = rawExtraRuns;
+    else batRuns = rawBatRuns;
+  } else if (isBye) {
+    byesAdd = dismissal?.kind === 'run_out' ? rawExtraRuns : (rawExtraRuns > 0 ? rawExtraRuns : 1);
+  } else if (isLegBye) {
+    legByesAdd = dismissal?.kind === 'run_out' ? rawExtraRuns : (rawExtraRuns > 0 ? rawExtraRuns : 1);
+  } else {
+    batRuns = rawBatRuns;
+    // Box cricket free-hit bonus: +1 when batter scores off the bat
+    if (box && freeHit && batRuns > 0) freeHitBonus = 1;
+  }
+
+  const totalBatRuns = batRuns + freeHitBonus;
+  const totalExtraRuns = widesAdd + noBallsAdd + byesAdd + legByesAdd + penaltyAdd;
+  const totalRunsThisBall = totalBatRuns + totalExtraRuns;
+  const bowlerRunsAdd = isPenalty || isBye || isLegBye
+    ? 0
+    : isNoBall
+      ? noBallsAdd + batRuns // NB byes/leg-byes don't count against bowler
+      : totalRunsThisBall;
+
+  // Legal delivery & balls faced rules
+  const dismissalBlocksLegal = Boolean(dismissalValid && dismissalMeta && !dismissalMeta.countsAsLegalBall);
+  const countsAsLegalBall = !isWide && !isNoBall && !isPenalty && !dismissalBlocksLegal && !(box && freeHit);
+  const batterFacesBall = !isWide && !isPenalty && !dismissalBlocksLegal;
+  const nonLegalFreeHitBox = box && freeHit && !isWide && !isNoBall && !isPenalty && !dismissalBlocksLegal;
+
+  // Build concise ball code for timeline chips & commentary
+  let ballCode = input.codeOverride || '';
+  if (!ballCode) {
+    if (isPenalty) ballCode = `PEN${penaltyAdd}`;
+    else if (isRetiredHurt) ballCode = 'RH';
+    else if (dismissalValid && dismissal?.kind === 'retired_out') ballCode = 'RET';
+    else if (dismissalValid && dismissal?.kind === 'timed_out') ballCode = 'TO';
+    else if (dismissalValid && dismissal?.kind === 'run_out') {
+      const rComp = isWide || isBye || isLegBye ? rawExtraRuns : rawBatRuns;
+      if (isWide) ballCode = rComp > 0 ? `WD+RO` : 'WD+RO';
+      else if (isNoBall) ballCode = 'NB+RO';
+      else if (freeHit) ballCode = 'FH-RO';
+      else if (isBye) ballCode = 'B+RO';
+      else if (isLegBye) ballCode = 'LB+RO';
+      else ballCode = rComp > 0 ? `RO+${rComp}` : 'RO';
+    } else if (dismissalValid && dismissal?.kind === 'stumped' && isWide) {
+      ballCode = 'WD+ST';
+    } else if (dismissalValid && dismissal?.kind === 'hit_wicket' && isWide) {
+      ballCode = 'WD+HW';
+    } else if (isWicket) {
+      ballCode = 'W';
+    } else if (isWide) {
+      ballCode = rawExtraRuns > 0 ? `WD+${rawExtraRuns}` : 'WD';
+    } else if (isNoBall) {
+      const extraTotal = noBallRunSource === 'bat' ? batRuns : rawExtraRuns;
+      if (extraTotal > 0) ballCode = `NB+${extraTotal}`;
+      else ballCode = noBallCode || 'NB';
+    } else if (isBye) {
+      ballCode = byesAdd > 1 ? `B+${byesAdd}` : 'B';
+    } else if (isLegBye) {
+      ballCode = legByesAdd > 1 ? `LB+${legByesAdd}` : 'Lb';
+    } else if (box && freeHit) {
+      ballCode = `FH-${batRuns}`;
+    } else {
+      ballCode = String(batRuns);
+    }
+  }
+
+  const prevLegalBalls = getLegalBalls(score);
+  const newLegalBalls = prevLegalBalls + (countsAsLegalBall ? 1 : 0);
+  const newOvers = ballsToOvers(newLegalBalls);
+  const overComplete = countsAsLegalBall && newLegalBalls > 0 && newLegalBalls % 6 === 0;
+
+  const prevBowlerBalls = oversToBalls(score.bowlerOvers);
+  const newBowlerBalls = prevBowlerBalls + (countsAsLegalBall ? 1 : 0);
+  const newBowlerOvers = ballsToOvers(newBowlerBalls);
+
+  // Batter stats (update striker before any swaps)
+  const b1Runs = score.batter1Runs + totalBatRuns;
+  const b1Balls = score.batter1Balls + (batterFacesBall ? 1 : 0);
+  const isFour = !isWide && !isBye && !isLegBye && !isPenalty && batRuns === 4;
+  const isSix = !isWide && !isBye && !isLegBye && !isPenalty && batRuns === 6;
+  const b1Fours = score.batter1Fours + (isFour ? 1 : 0);
+  const b1Sixes = score.batter1Sixes + (isSix ? 1 : 0);
+
+  // Identify dismissed/retired player before any swaps
+  const dismissedName =
+    outSlot === 'nonStriker' ? score.batter2Name : outSlot === 'striker' ? score.batter1Name : '';
+  const dismissedStatsRuns = outSlot === 'nonStriker' ? score.batter2Runs : b1Runs;
+  const dismissedStatsBalls = outSlot === 'nonStriker' ? score.batter2Balls : b1Balls;
+
+  // Determine runs that rotate strike (running between wickets)
+  const runningRuns =
+    isPenalty || dismissalBlocksLegal ? 0
+    : isWide ? rawExtraRuns
+    : isNoBall ? (noBallRunSource === 'bat' ? batRuns : rawExtraRuns)
+    : isBye ? byesAdd
+    : isLegBye ? legByesAdd
+    : totalBatRuns; // note: in box FH-1 totalBatRuns = 2 (even)
+
+  const strikeRotateForRuns =
+    !isPenalty && !dismissalBlocksLegal &&
+    (isWicket && dismissal?.kind === 'caught'
+      ? Boolean(dismissal.crossedBeforeCatch)
+      : isWicket && dismissal?.kind !== 'run_out' && dismissal?.kind !== 'obstructing'
+        ? false
+        : runningRuns % 2 !== 0);
+
+  // Update battingCard & bowlingCard
+  const batCard = toCardMap(score.battingCard);
+  const dismissalText =
+    dismissalValid && dismissal
+      ? formatDismissalText(dismissal.kind, score.bowlerName, dismissal.fielderName)
+      : undefined;
+
+  if (score.batter1Name) {
+    const prevRow = batCard[score.batter1Name];
+    batCard[score.batter1Name] = {
+      name: score.batter1Name,
+      runs: b1Runs,
+      balls: b1Balls,
+      fours: b1Fours,
+      sixes: b1Sixes,
+      out: outSlot === 'striker' && isWicket ? true : Boolean(prevRow?.out && !isRetiredHurt),
+      retired: outSlot === 'striker' && isRetiredHurt ? true : (prevRow?.retired && outSlot !== 'striker'),
+      dismissalText:
+        outSlot === 'striker' ? dismissalText : prevRow?.dismissalText,
+    };
+  }
+  if (score.batter2Name) {
+    const prevRow = batCard[score.batter2Name];
+    batCard[score.batter2Name] = {
+      name: score.batter2Name,
+      runs: score.batter2Runs,
+      balls: score.batter2Balls,
+      fours: score.batter2Fours,
+      sixes: score.batter2Sixes,
+      out: outSlot === 'nonStriker' && isWicket ? true : Boolean(prevRow?.out),
+      retired: outSlot === 'nonStriker' && isRetiredHurt ? true : prevRow?.retired,
+      dismissalText:
+        outSlot === 'nonStriker' ? dismissalText : prevRow?.dismissalText,
+    };
+  }
+
+  const bowlCard = toCardMap(score.bowlingCard);
+  if (score.bowlerName && !isPenalty && !dismissalBlocksLegal) {
+    const prevBowl = bowlCard[score.bowlerName];
+    bowlCard[score.bowlerName] = {
+      name: score.bowlerName,
+      legalBalls: (prevBowl?.legalBalls ?? 0) + (countsAsLegalBall ? 1 : 0),
+      runs: (prevBowl?.runs ?? 0) + bowlerRunsAdd,
+      wickets: (prevBowl?.wickets ?? 0) + (bowlerGetsWicket ? 1 : 0),
+    };
+  }
+
+  // Update dismissedBatters & retiredHurtBatters lists
+  const dismissedList = [...(score.dismissedBatters ?? [])];
+  const retiredList = [...(score.retiredHurtBatters ?? [])];
+  if (isWicket && dismissedName) {
+    if (!dismissedList.includes(dismissedName)) dismissedList.push(dismissedName);
+    const ri = retiredList.indexOf(dismissedName);
+    if (ri >= 0) retiredList.splice(ri, 1);
+  } else if (isRetiredHurt && dismissedName) {
+    if (!retiredList.includes(dismissedName)) retiredList.push(dismissedName);
+  }
+
+  const newLastBalls = [...score.lastBalls.slice(-11), ballCode];
+
+  let updated: MatchScore = {
+    ...score,
+    runs: score.runs + totalRunsThisBall,
+    wickets: isWicket ? Math.min(score.wickets + 1, maxW) : score.wickets,
+    overs: newOvers,
+    legalBalls: newLegalBalls,
+    lastBalls: newLastBalls,
+    batter1Runs: b1Runs,
+    batter1Balls: b1Balls,
+    batter1Fours: b1Fours,
+    batter1Sixes: b1Sixes,
+    partnership: isWicket ? 0 : score.partnership + totalRunsThisBall,
+    partnershipBalls: isWicket ? 0 : score.partnershipBalls + (countsAsLegalBall || nonLegalFreeHitBox ? 1 : 0),
+    bowlerOvers: newBowlerOvers,
+    bowlerRuns: score.bowlerRuns + bowlerRunsAdd,
+    bowlerWickets: score.bowlerWickets + (bowlerGetsWicket ? 1 : 0),
+    extras: (score.extras ?? 0) + totalExtraRuns,
+    wides: (score.wides ?? 0) + widesAdd,
+    noBalls: (score.noBalls ?? 0) + noBallsAdd,
+    byes: (score.byes ?? 0) + byesAdd,
+    legByes: (score.legByes ?? 0) + legByesAdd,
+    penalty: (score.penalty ?? 0) + penaltyAdd,
+    maxWickets: maxW,
+    lastManBats,
+    freeHitEnabled: freeHitRuleOn,
+    dismissedBatters: dismissedList,
+    retiredHurtBatters: retiredList,
+    battingCard: batCard,
+    bowlingCard: bowlCard,
+  };
+
+  if ((isWicket || isRetiredHurt) && dismissedName) {
+    updated.lastWicket = `${dismissedName} ${dismissedStatsRuns}(${dismissedStatsBalls}) ${dismissalText || ''}`.trim();
+  }
+
+  // Track which slot is vacant before swaps (wicket/retired hurt)
+  let pendingSlot: 'striker' | 'nonStriker' | null =
+    isWicket || isRetiredHurt ? (outSlot ?? 'striker') : null;
+
+  // On caught/run-out with crossing: move vacated slot accordingly
+  const isSoloNoPartner = lastManBats && !updated.batter2Name && !isWicket && !isRetiredHurt;
+  if (strikeRotateForRuns && !isSoloNoPartner) {
+    updated = swapBatters(updated);
+    if (pendingSlot === 'striker') pendingSlot = 'nonStriker';
+    else if (pendingSlot === 'nonStriker') pendingSlot = 'striker';
+  }
+
+  if (overComplete) {
+    if (!isSoloNoPartner) {
+      updated = swapBatters(updated);
+      if (pendingSlot === 'striker') pendingSlot = 'nonStriker';
+      else if (pendingSlot === 'nonStriker') pendingSlot = 'striker';
+    }
+    updated.bowlerOvers = 0;
+    updated.bowlerRuns = 0;
+    updated.bowlerWickets = 0;
+  }
+
+  // Allow explicit manual override of which end the new batter takes
+  if (pendingSlot && dismissal?.newBatterSlotOverride) {
+    const desired = dismissal.newBatterSlotOverride;
+    if (desired !== pendingSlot) {
+      updated = swapBatters(updated);
+      pendingSlot = desired;
+    }
+  }
+
+  // Last Man Bats: lone surviving batter stays on strike with no empty-partner prompt
+  const soloActive = lastManBats && updated.wickets === maxW - 1 && (isWicket || isRetiredHurt);
+  if (soloActive && pendingSlot) {
+    if (pendingSlot === 'striker') {
+      // Striker just got out, bring non-striker onto strike and clear non-striker slot
+      updated = swapBatters(updated);
+    }
+    updated.batter2Name = '';
+    updated.batter2Runs = 0;
+    updated.batter2Balls = 0;
+    updated.batter2Fours = 0;
+    updated.batter2Sixes = 0;
+    pendingSlot = null;
+  }
+
+  // Free hit next ball: No-ball starts a free hit when rule is ON; Wide/NB/Penalty/non-ball dismissal keeps an active free hit alive;
+  // playing a legal or Box Cricket FH delivery consumes the free hit.
+  const freeHitNext =
+    isNoBall ? freeHitRuleOn
+    : freeHit ? (isWide || isPenalty || dismissalBlocksLegal)
+    : false;
+
+  // Recompute CRR & RRR accurately from legalBalls
+  updated.crr = computeCrr(updated.runs, newLegalBalls);
+  if (updated.target !== null && updated.target !== undefined) {
+    updated.rrr = computeRrr(updated.target, updated.runs, updated.totalOvers, newLegalBalls);
+  }
+
+  // Inning & Match termination checks
+  const chaseWon = score.inning === 2 && updated.target !== null && updated.runs >= updated.target;
+  const allOut = updated.wickets >= maxW;
+  const oversEnded = newLegalBalls >= oversToBalls(updated.totalOvers);
+  const isInningOver = allOut || oversEnded || chaseWon;
+  const matchOver = isInningOver && score.inning === 2;
+  const inningSwitched = isInningOver && score.inning === 1;
+
+  // Highlight signal
+  const highlight: '4' | '6' | 'W' | 'NB' | 'WD' | undefined =
+    isWicket ? 'W'
+    : isSix ? '6'
+    : isFour ? '4'
+    : isNoBall ? 'NB'
+    : isWide ? 'WD'
+    : undefined;
+
+  // Summary string
+  const summaryParts: string[] = [];
+  if (isPenalty) summaryParts.push(`+${penaltyAdd} Penalty runs`);
+  else if (isRetiredHurt) summaryParts.push(`${dismissedName || 'Batter'} retired hurt`);
+  else if (isWicket) summaryParts.push(`${dismissedName || 'Batter'} ${dismissalText || 'out'}${totalRunsThisBall > 0 ? ` (+${totalRunsThisBall})` : ''}`);
+  else if (isWide) summaryParts.push(`Wide +${widesAdd}`);
+  else if (isNoBall) summaryParts.push(`${noBallCode || 'No-ball'} (+${totalRunsThisBall})`);
+  else if (isBye) summaryParts.push(`${byesAdd} Bye${byesAdd > 1 ? 's' : ''}`);
+  else if (isLegBye) summaryParts.push(`${legByesAdd} Leg bye${legByesAdd > 1 ? 's' : ''}`);
+  else summaryParts.push(`${totalBatRuns} run${totalBatRuns !== 1 ? 's' : ''}`);
+  if (overComplete && !isInningOver) summaryParts.push('Over complete');
+  if (freeHitNext && !isInningOver) summaryParts.push('Free Hit next');
+
+  if (inningSwitched) {
+    const firstInningRuns = updated.runs;
+    const summary: InningSummary = {
+      battingTeam: score.battingTeam,
+      bowlingTeam: score.bowlingTeam,
+      runs: updated.runs,
+      wickets: updated.wickets,
+      overs: updated.overs,
+      battingCard: batCard,
+      bowlingCard: bowlCard,
+    };
+    updated = {
+      ...updated,
+      inning: 2,
+      battingTeam: score.bowlingTeam,
+      bowlingTeam: score.battingTeam,
+      runs: 0, wickets: 0, overs: 0, legalBalls: 0,
+      freeHit: false, matchOver: false, isInningOver: false,
+      lastBalls: [],
+      target: firstInningRuns + 1,
+      batter1Name: '', batter1Runs: 0, batter1Balls: 0, batter1Fours: 0, batter1Sixes: 0,
+      batter2Name: '', batter2Runs: 0, batter2Balls: 0, batter2Fours: 0, batter2Sixes: 0,
+      bowlerName: '', bowlerOvers: 0, bowlerRuns: 0, bowlerWickets: 0,
+      partnership: 0, partnershipBalls: 0,
+      crr: 0, rrr: 0, lastWicket: '',
+      extras: 0, wides: 0, noBalls: 0, byes: 0, legByes: 0, penalty: 0,
+      dismissedBatters: [], retiredHurtBatters: [],
+      pendingBatterSlot: null, pendingBowler: false,
+      battingCard: {}, bowlingCard: {},
+      firstInningSummary: summary,
+    };
+  } else {
+    let resultText = updated.resultText;
+    if (matchOver && updated.target != null) {
+      if (updated.runs >= updated.target) {
+        const wLeft = Math.max(1, maxW - updated.wickets);
+        resultText = `${updated.battingTeam || 'Chasing team'} won by ${wLeft} wicket${wLeft === 1 ? '' : 's'}`;
+      } else if (updated.runs === updated.target - 1) {
+        resultText = 'Match tied';
+      } else {
+        const rMargin = updated.target - 1 - updated.runs;
+        resultText = `${updated.bowlingTeam || 'Defending team'} won by ${rMargin} run${rMargin === 1 ? '' : 's'}`;
+      }
+    }
+    updated = {
+      ...updated,
+      freeHit: freeHitNext,
+      matchOver,
+      isInningOver,
+      resultText,
+      pendingBatterSlot: isInningOver ? null : pendingSlot,
+      pendingBowler: isInningOver ? false : overComplete,
+    };
+  }
+
+  const dismissedSlotCompat: 'batter1' | 'batter2' | null =
+    pendingSlot === 'nonStriker' ? 'batter2' : pendingSlot === 'striker' ? 'batter1' : null;
+
+  return {
+    updated,
+    wicketFell: isWicket,
+    retiredHurt: isRetiredHurt,
+    dismissedName,
+    dismissedSlot: dismissedSlotCompat,
+    pendingBatterSlot: isInningOver ? null : pendingSlot,
+    overComplete,
+    inningSwitched,
+    matchOver,
+    freeHitNext,
+    highlight,
+    ballCode,
+    totalRunsThisBall,
+    extraRunsThisBall: totalExtraRuns,
+    countsAsLegalBall,
+    bowlerGetsWicket,
+    noBallFaced: !batterFacesBall,
+    summary: summaryParts.join(' · '),
+  };
 }
 
 /* ── overs <-> balls conversion (cricket scorecard notation) ── */
@@ -331,8 +1108,9 @@ export interface BallOutcome {
 export function applyBall(score: MatchScore, ball: string, opts: ApplyBallOpts): BallOutcome {
   const { box, freeHit } = opts;
 
+  const cap = score.maxWickets ?? WICKET_CAP;
   const chaseAlreadyWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
-  const inningsAlreadyOver = score.wickets >= WICKET_CAP || score.overs >= score.totalOvers || chaseAlreadyWon;
+  const inningsAlreadyOver = score.wickets >= cap || score.overs >= score.totalOvers || chaseAlreadyWon;
   if (inningsAlreadyOver) {
     return {
       updated: {

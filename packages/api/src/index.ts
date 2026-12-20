@@ -266,9 +266,20 @@ export interface MatchScore {
   noBalls?: number;
   byes?: number;
   legByes?: number;
+  penalty?: number;
   battingCard?: Record<string, any> | any[];
   bowlingCard?: Record<string, any> | any[];
   firstInningSummary?: Record<string, any> | null;
+  battingSide?: 'home' | 'away';
+  maxWickets?: number;
+  lastManBats?: boolean;
+  pendingBatterSlot?: 'striker' | 'nonStriker' | null;
+  pendingBowler?: boolean;
+  dismissedBatters?: string[];
+  retiredHurtBatters?: string[];
+  teamHome?: string;
+  teamAway?: string;
+  freeHitEnabled?: boolean;
 }
 
 const defaultScore = (): MatchScore => ({
@@ -753,7 +764,8 @@ io.on('connection', (socket) => {
       'bowlerName','bowlerOvers','bowlerRuns','bowlerWickets',
       'lastBalls','crr','rrr','partnership','partnershipBalls','last5OversRuns','lastWicket','tossInfo',
       'freeHit','legalBalls','matchOver','isInningOver','resultText','result','winner',
-      'extras','wides','noBalls','byes','legByes','battingCard','bowlingCard','firstInningSummary'
+      'extras','wides','noBalls','byes','legByes','penalty','battingCard','bowlingCard','firstInningSummary',
+      'battingSide','maxWickets','lastManBats','pendingBatterSlot','pendingBowler','dismissedBatters','retiredHurtBatters','teamHome','teamAway','freeHitEnabled'
     ];
     const incoming: Partial<MatchScore> = {};
     for (const k of allowed) {
@@ -814,14 +826,40 @@ io.on('connection', (socket) => {
     if (updated.noBalls !== undefined) updated.noBalls = Math.floor(num(updated.noBalls, 0, 0, 999));
     if (updated.byes !== undefined) updated.byes = Math.floor(num(updated.byes, 0, 0, 999));
     if (updated.legByes !== undefined) updated.legByes = Math.floor(num(updated.legByes, 0, 0, 999));
-    if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-20).map((b: any) => String(b).slice(0, 8));
+    if (updated.penalty !== undefined) updated.penalty = Math.floor(num(updated.penalty, 0, 0, 999));
+    if (updated.maxWickets !== undefined) updated.maxWickets = Math.floor(num(updated.maxWickets, 10, 1, 10));
+    if (updated.lastManBats !== undefined) updated.lastManBats = Boolean(updated.lastManBats);
+    if (updated.freeHitEnabled !== undefined) updated.freeHitEnabled = Boolean(updated.freeHitEnabled);
+    if (updated.pendingBowler !== undefined) updated.pendingBowler = Boolean(updated.pendingBowler);
+    if (updated.pendingBatterSlot !== undefined) {
+      updated.pendingBatterSlot = updated.pendingBatterSlot === 'striker' || updated.pendingBatterSlot === 'nonStriker' ? updated.pendingBatterSlot : null;
+    }
+    if (updated.battingSide !== undefined) {
+      updated.battingSide = updated.battingSide === 'home' || updated.battingSide === 'away' ? updated.battingSide : undefined;
+    }
+    if (updated.teamHome !== undefined) updated.teamHome = str(updated.teamHome, '', 60);
+    if (updated.teamAway !== undefined) updated.teamAway = str(updated.teamAway, '', 60);
+    if (Array.isArray(updated.dismissedBatters)) {
+      updated.dismissedBatters = updated.dismissedBatters.slice(0, 22).map((n: any) => String(n).slice(0, 60));
+    }
+    if (Array.isArray(updated.retiredHurtBatters)) {
+      updated.retiredHurtBatters = updated.retiredHurtBatters.slice(0, 22).map((n: any) => String(n).slice(0, 60));
+    }
+    if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-24).map((b: any) => String(b).slice(0, 12));
     else updated.lastBalls = current.lastBalls;
     // Increment seq if lastBalls changed â€” triggers overlay on clients
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       updated.seq = (current.seq ?? 0) + 1;
     }
-    // Auto calculate CRR
-    if (updated.overs > 0) updated.crr = parseFloat((updated.runs / updated.overs).toFixed(2));
+    // Auto calculate CRR using exact legalBalls (avoids decimal-overs bug like 0.5 -> 20.00)
+    if (updated.legalBalls && updated.legalBalls > 0) {
+      updated.crr = parseFloat(((updated.runs * 6) / updated.legalBalls).toFixed(2));
+    } else if (updated.overs > 0) {
+      const lb = toBalls(updated.overs);
+      updated.crr = lb > 0 ? parseFloat(((updated.runs * 6) / lb).toFixed(2)) : 0;
+    } else {
+      updated.crr = 0;
+    }
     // Auto calculate RRR
     if (updated.target && updated.overs < updated.totalOvers) {
       const ballsLeft = Math.max(0, toBalls(updated.totalOvers) - updated.legalBalls);
