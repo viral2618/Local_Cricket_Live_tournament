@@ -36,10 +36,17 @@ function getStoredCache(key: string): any {
   return null;
 }
 
+const storedSnapshot = new Map<string, string>();
+
 function setStoredCache(key: string, data: any) {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(`gc_cache_${key}`, JSON.stringify({ data, ts: Date.now() }));
+    const serialized = JSON.stringify({ data, ts: Date.now() });
+    if (serialized.length > 250_000) return; // avoid stalling UI thread / quota overflow on huge blobs
+    const dataOnly = serialized.slice(0, serialized.lastIndexOf(',"ts":'));
+    if (storedSnapshot.get(key) === dataOnly) return;
+    storedSnapshot.set(key, dataOnly);
+    localStorage.setItem(`gc_cache_${key}`, serialized);
   } catch {}
 }
 
@@ -107,8 +114,9 @@ async function fetchData(path: string, options: RequestInit = {}, token?: string
         ...options.headers,
       },
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Request failed');
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await res.json() : await res.text().then((t) => { try { return JSON.parse(t); } catch { return { error: t }; } });
+    if (!res.ok) throw new Error(data?.error || 'Request failed');
 
     if (isGet && !token && !bypassCache) {
       cache.set(cacheKey, { data, ts: Date.now() });

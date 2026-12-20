@@ -1,7 +1,7 @@
 'use client';
 import { memo, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { setYtCurrentTime, getYtCurrentTime } from '@/lib/ytSync';
-import { appSocket } from '@/lib/appSocket';
+import { acquireMatchSocket, releaseMatchSocket } from '@/hooks/useLiveScore';
 import Hls from 'hls.js';
 import { Wordmark } from '@/components/Icon';
 import { PitchLoader } from '@/components/Ui';
@@ -76,6 +76,12 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const [retryCount, setRetryCount] = useState(0);
   const [streamEnded, setStreamEnded] = useState(false);
   const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
+  const [ytPaused, setYtPaused] = useState(false);
+  const ytPausedRef = useRef(false);
+  const [ytMuted, setYtMuted] = useState(true);
+  const ytMutedRef = useRef(true);
+  const [ytBehindSec, setYtBehindSec] = useState(0);
   const [quality, setQuality] = useState('AUTO');
   const [showQuality, setShowQuality] = useState(false);
 
@@ -122,10 +128,11 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   liveSyncDurationCount: 2,
   liveMaxLatencyDurationCount: 5,
   liveDurationInfinity: true,
+  maxLiveSyncPlaybackRate: 1.5,
   fragLoadingTimeOut: 10000,
   manifestLoadingTimeOut: 10000,
-  xhrSetup: (xhr) => { xhr.withCredentials = false; },
-  });
+  xhrSetup: (xhr: XMLHttpRequest) => { xhr.withCredentials = false; },
+  } as any);
   hlsRef.current = hls;
   hls.loadSource(resolvedUrl);
   hls.attachMedia(video);
@@ -166,6 +173,48 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   if (videoRef.current) { videoRef.current.pause(); videoRef.current.src = ''; videoRef.current.load(); }
   };
   }, [load, isMjpeg, isYT]);
+
+  const snapHlsToLive = useCallback((): boolean => {
+    const hls = hlsRef.current;
+    const video = videoRef.current;
+    if (!hls || !video) return false;
+    const livePos = hls.liveSyncPosition;
+    if (typeof livePos === 'number' && Number.isFinite(livePos) && livePos > 0) {
+      if (Math.abs(livePos - video.currentTime) > 1.5) {
+        video.currentTime = livePos;
+      }
+      video.play().catch(() => {});
+      pausedRef.current = false;
+      setPaused(false);
+      return true;
+    }
+    return false;
+  }, []);
+
+  // Keep HLS stream pinned near the live edge after tab switches or slow networks
+  useEffect(() => {
+    if (isYT || isMjpeg) return;
+    const checkLiveEdge = (threshold: number) => {
+      if (pausedRef.current || document.visibilityState !== 'visible') return;
+      const hls = hlsRef.current;
+      const video = videoRef.current;
+      if (!hls || !video) return;
+      const livePos = hls.liveSyncPosition;
+      if (typeof livePos === 'number' && Number.isFinite(livePos) && livePos - video.currentTime > threshold) {
+        video.currentTime = livePos;
+        if (video.paused) video.play().catch(() => {});
+      }
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkLiveEdge(4);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const guard = setInterval(() => checkLiveEdge(8), 4000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(guard);
+    };
+  }, [isYT, isMjpeg]);
 
   useEffect(() => {
   if (reloadKey === undefined || reloadKey === 0) return;
@@ -210,6 +259,20 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   }, [pseudoFullscreen]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const ytDurationRef = useRef<number | null>(null);
+  const ytTimeRef = useRef<number | null>(null);
+  const ytPlayerStateRef = useRef<number | null>(null);
+  const userPausedYtRef = useRef(false);
+  const lastAutoSeekAtRef = useRef(0);
+  const ytHasPinnedInitialRef = useRef(false);
+
+  const postYtCommand = useCallback((func: string, args: unknown[] | string = []) => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    try {
+      win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+    } catch {}
+  }, []);
 
   const sendYtHandshake = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -219,49 +282,143 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
   }, []);
 
-  // --- YT <-> score auto-sync ---
-  // Listen to YouTube iframe postMessage for real currentTime (no API key, no manual input).
+  const pinYtToLive = useCallback((reason: 'initial' | 'drift' | 'resume' | 'visibility' | 'manual'): boolean => {
+    const dur = ytDurationRef.current;
+    const win = iframeRef.current?.contentWindow;
+    if (dur !== null && Number.isFinite(dur) && dur > 60 && win) {
+      const target = Math.max(0, dur - 0.5);
+      postYtCommand('seekTo', [target, true]);
+      postYtCommand('playVideo', []);
+      lastAutoSeekAtRef.current = Date.now();
+      userPausedYtRef.current = false;
+      ytPausedRef.current = false;
+      setYtPaused(false);
+      setYtBehindSec(0);
+      if (matchId) setYtCurrentTime(matchId, dur);
+      return true;
+    }
+    if (reason === 'manual' && iframeRef.current) {
+      postYtCommand('getDuration', []);
+      postYtCommand('getCurrentTime', []);
+      postYtCommand('playVideo', []);
+      if (dur === null) {
+        const src = iframeRef.current.src;
+        if (src) {
+          iframeRef.current.src = '';
+          setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 250);
+          setYtMuted(true);
+          ytMutedRef.current = true;
+          setShowUnmute(true);
+          setHasInteracted(false);
+        }
+      }
+      userPausedYtRef.current = false;
+      ytPausedRef.current = false;
+      setYtPaused(false);
+    }
+    return false;
+  }, [matchId, postYtCommand]);
+
+  // --- YT <-> score auto-sync + live-edge pinning ---
+  // Listen to YouTube iframe postMessage for real currentTime & live DVR duration.
   useEffect(() => {
     if (!isYT || !matchId) return;
+    ytDurationRef.current = null;
+    ytTimeRef.current = null;
+    ytPlayerStateRef.current = null;
+    userPausedYtRef.current = false;
+    lastAutoSeekAtRef.current = 0;
+    ytHasPinnedInitialRef.current = false;
+    setYtBehindSec(0);
+
     const onMsg = (e: MessageEvent) => {
       if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
       let d: any = e.data;
       if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
       if (!d || typeof d !== 'object') return;
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
-      const t = info?.currentTime ?? (d.event === 'infoDelivery' && d.info?.currentTime);
-      if (typeof t === 'number' && isFinite(t) && t >= 0) {
-        setYtCurrentTime(matchId, t);
+
+      const dur = info?.duration;
+      if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
+        ytDurationRef.current = dur;
       }
-      if (typeof d.currentTime === 'number' && isFinite(d.currentTime)) {
-        setYtCurrentTime(matchId, d.currentTime);
+      const pState = info?.playerState;
+      if (typeof pState === 'number') {
+        ytPlayerStateRef.current = pState;
+      }
+
+      const rawTime = info?.currentTime ?? (d.event === 'infoDelivery' ? d.info?.currentTime : undefined) ?? d.currentTime;
+      if (typeof rawTime === 'number' && isFinite(rawTime) && rawTime >= 0) {
+        ytTimeRef.current = rawTime;
+        setYtCurrentTime(matchId, rawTime);
+      }
+
+      // Only pin to live edge when YouTube reports a real live DVR duration (> 60s).
+      const liveDur = ytDurationRef.current;
+      const curTime = ytTimeRef.current;
+      if (liveDur !== null && liveDur > 60 && curTime !== null) {
+        const lag = Math.max(0, liveDur - curTime);
+        setYtBehindSec(lag > 12 ? Math.round(lag) : 0);
+
+        if (!ytHasPinnedInitialRef.current) {
+          ytHasPinnedInitialRef.current = true;
+          if (!userPausedYtRef.current && lag > 8) {
+            pinYtToLive('initial');
+          }
+        } else if (
+          !userPausedYtRef.current &&
+          document.visibilityState === 'visible' &&
+          lag > 12 &&
+          ytPlayerStateRef.current !== 3 &&
+          Date.now() - lastAutoSeekAtRef.current > 12000
+        ) {
+          pinYtToLive('drift');
+        }
       }
     };
+
+    const queryPlayer = () => {
+      if (document.visibilityState !== 'visible' || ytPausedRef.current) return;
+      postYtCommand('getCurrentTime', []);
+      postYtCommand('getDuration', []);
+      postYtCommand('getPlayerState', []);
+    };
+
+    const onVisibleOrOnline = () => {
+      if (document.visibilityState !== 'visible' || userPausedYtRef.current) return;
+      postYtCommand('getDuration', []);
+      postYtCommand('getCurrentTime', []);
+      const dur = ytDurationRef.current;
+      const cur = ytTimeRef.current;
+      if (dur !== null && dur > 60 && (cur === null || dur - cur > 6)) {
+        pinYtToLive('visibility');
+      } else {
+        postYtCommand('playVideo', []);
+      }
+    };
+
     window.addEventListener('message', onMsg);
+    document.addEventListener('visibilitychange', onVisibleOrOnline);
+    window.addEventListener('online', onVisibleOrOnline);
     sendYtHandshake();
     const t1 = setTimeout(sendYtHandshake, 450);
     const t2 = setTimeout(sendYtHandshake, 1400);
-    const poll = setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      try {
-        iframeRef.current?.contentWindow?.postMessage(
-          JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }),
-          '*'
-        );
-      } catch {}
-    }, 750);
+    const poll = setInterval(queryPlayer, 1000);
     return () => {
       window.removeEventListener('message', onMsg);
+      document.removeEventListener('visibilitychange', onVisibleOrOnline);
+      window.removeEventListener('online', onVisibleOrOnline);
       clearTimeout(t1);
       clearTimeout(t2);
       clearInterval(poll);
     };
-  }, [isYT, matchId, ytEmbedUrl, sendYtHandshake]);
+  }, [isYT, matchId, ytEmbedUrl, sendYtHandshake, postYtCommand, pinYtToLive]);
 
   // Report player time to server ONLY for authenticated admin/co-streamer
   // so delayed viewers never pollute the shared stream epoch.
   useEffect(() => {
     if (!isYT || !matchId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) return;
     let role = '';
     try {
       const raw = localStorage.getItem('cricket-auth');
@@ -272,15 +429,21 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     } catch {}
     if (role !== 'admin' && role !== 'co-streamer') return;
 
-    const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
-    const s = appSocket(API_URL);
+    const s = acquireMatchSocket(matchId);
     let lastSent = -1;
     const report = () => {
       try {
         const t = getYtCurrentTime(matchId);
-        if (typeof t === 'number' && isFinite(t) && t > 0 && Math.abs(t - lastSent) >= 1) {
-          lastSent = t;
-          s.emit('stream:time:report', { matchId, ytSeconds: t, url: activeUrl });
+        const dur = ytDurationRef.current;
+        const effective = dur !== null && isFinite(dur) && dur > (t ?? 0) && dur <= 86400 ? dur : t;
+        if (typeof effective === 'number' && isFinite(effective) && effective > 0 && Math.abs(effective - lastSent) >= 1) {
+          lastSent = effective;
+          s.emit('stream:time:report', {
+            matchId,
+            ytSeconds: typeof t === 'number' && isFinite(t) ? t : effective,
+            duration: dur ?? undefined,
+            url: activeUrl,
+          });
         }
       } catch {}
     };
@@ -289,35 +452,40 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     return () => {
       clearInterval(iv);
       clearTimeout(t0);
-      s.disconnect();
+      releaseMatchSocket(matchId);
     };
   }, [isYT, matchId, activeUrl]);
-
-  const [ytPaused, setYtPaused] = useState(false);
-  const [ytMuted, setYtMuted] = useState(true);
 
   function toggleYTPause() {
     if (!iframeRef.current?.contentWindow) return;
     if (ytPaused) {
-      iframeRef.current.contentWindow.postMessage('{"event":"command","func":"playVideo","args":""}', '*');
+      userPausedYtRef.current = false;
+      ytPausedRef.current = false;
       setYtPaused(false);
+      if (!pinYtToLive('resume')) {
+        postYtCommand('playVideo', '');
+      }
     } else {
-      iframeRef.current.contentWindow.postMessage('{"event":"command","func":"pauseVideo","args":""}', '*');
+      userPausedYtRef.current = true;
+      ytPausedRef.current = true;
       setYtPaused(true);
+      postYtCommand('pauseVideo', '');
     }
   }
 
   function muteYT() {
     if (!iframeRef.current?.contentWindow) return;
-    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"mute","args":""}', '*');
+    postYtCommand('mute', '');
+    ytMutedRef.current = true;
     setYtMuted(true);
     setShowUnmute(true);
   }
 
   function unmuteYT() {
     if (!iframeRef.current?.contentWindow) return;
-    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"unMute","args":""}', '*');
-    iframeRef.current.contentWindow.postMessage('{"event":"command","func":"setVolume","args":[100]}', '*');
+    postYtCommand('unMute', '');
+    postYtCommand('setVolume', [100]);
+    ytMutedRef.current = false;
     setYtMuted(false);
     setShowUnmute(false);
     setHasInteracted(true);
@@ -325,8 +493,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
 
   function togglePlay() {
   if (!videoRef.current) return;
-  if (videoRef.current.paused) { videoRef.current.play().catch(() => {}); setPaused(false); }
-  else { videoRef.current.pause(); setPaused(true); }
+  if (videoRef.current.paused) {
+    if (!snapHlsToLive()) videoRef.current.play().catch(() => {});
+    pausedRef.current = false;
+    setPaused(false);
+  } else {
+    videoRef.current.pause();
+    pausedRef.current = true;
+    setPaused(true);
+  }
   }
 
   useEffect(() => () => {
@@ -597,14 +772,21 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
 
   <div className="flex items-center gap-1 sm:gap-2">
 
-  {/* Go Live — force restart */}
+  {/* Go Live — snap to live edge cleanly, reload only if disconnected */}
   <button
-  onClick={(e) => { e.stopPropagation(); if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; } setStatus('loading'); setStreamEnded(false); setTimeout(load, 500); }}
-  className="flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-[10px] sm:text-xs font-bold transition-colors "
-  title="Reload the stream"
+  onClick={(e) => {
+    e.stopPropagation();
+    if (status === 'playing' && snapHlsToLive()) return;
+    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    setStatus('loading');
+    setStreamEnded(false);
+    setTimeout(load, 400);
+  }}
+  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-[10px] sm:text-xs font-bold transition-colors"
+  title="Jump to live edge"
   >
   <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />
-  <span className="hidden sm:inline">Go Live</span>
+  <span>Go Live</span>
   </button>
 
   {/* Quality badge — hidden on mobile */}
@@ -700,21 +882,17 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   <button
   onClick={(e) => {
     e.stopPropagation();
-    if (iframeRef.current) {
-      const src = iframeRef.current.src;
-      iframeRef.current.src = '';
-      setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 300);
-    }
-    setYtPaused(false);
-    setYtMuted(true);
-    setShowUnmute(true);
-    setHasInteracted(false);
+    pinYtToLive('manual');
   }}
-  className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white/10 hover:bg-white/15 border border-white/10 text-white text-xs font-semibold transition-colors shrink-0"
-  title="Go live"
+  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors shrink-0 ${
+    ytBehindSec > 12 || ytPaused
+      ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)] text-[var(--gc-live-ink)]'
+      : 'bg-white/10 hover:bg-white/15 border-white/10 text-white'
+  }`}
+  title="Jump to live edge"
   >
   <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" />
-  Go live
+  {ytBehindSec > 12 ? `Go live (-${ytBehindSec}s)` : 'Go live'}
   </button>
 
   <button

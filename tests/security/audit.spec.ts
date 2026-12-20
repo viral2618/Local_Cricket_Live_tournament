@@ -102,6 +102,7 @@ test.describe('Security, RBAC, SSRF, XSS & Rate-Limit Audit', () => {
 
       let forgedScore = false;
       let forgedEpoch = false;
+      let forgedHighlight = false;
       await new Promise<void>((resolve) => {
         const t = setTimeout(resolve, 1000);
         socket.once('score', () => { clearTimeout(t); resolve(); });
@@ -112,17 +113,25 @@ test.describe('Security, RBAC, SSRF, XSS & Rate-Limit Audit', () => {
         if (p?.runs === 999 || p?.battingTeam === 'Hackers') forgedScore = true;
       });
       socket.on('stream:epoch', () => { forgedEpoch = true; });
+      socket.on('highlight:list', () => { forgedHighlight = true; });
 
       socket.emit('score:update', {
         matchId: MATCH_ID,
         score: { runs: 999, wickets: 0, overs: 1, battingTeam: 'Hackers', lastBalls: ['6'] },
       });
-      socket.emit('stream:time:report', { matchId: MATCH_ID, ytSeconds: 500 });
-      socket.emit('stream:sync-delay:set', { matchId: MATCH_ID, delaySeconds: 99 });
+      socket.emit('stream:time:report', { matchId: MATCH_ID, ytSeconds: 3600, duration: 3615 });
+      socket.emit('stream:time:set', { matchId: MATCH_ID, elapsedSec: 3600 });
+      socket.emit('stream:mark-start', { matchId: MATCH_ID, ytSeconds: 3600 });
+      socket.emit('stream:sync-delay:set', { matchId: MATCH_ID, delaySec: 99 });
+      socket.emit('highlight:add', {
+        matchId: MATCH_ID,
+        highlight: { id: 'h-forged', type: '6', label: 'Six', ytVideoId: 'dQw4w9WgXcQ', ytSeconds: 3600 },
+      });
 
       await new Promise((r) => setTimeout(r, 450));
       expect(forgedScore, 'Unauthenticated score:update accepted').toBe(false);
-      expect(forgedEpoch, 'Unauthenticated stream:time:report changed epoch').toBe(false);
+      expect(forgedEpoch, 'Unauthenticated stream epoch mutation accepted').toBe(false);
+      expect(forgedHighlight, 'Unauthenticated highlight:add accepted').toBe(false);
     } finally {
       socket.disconnect();
     }

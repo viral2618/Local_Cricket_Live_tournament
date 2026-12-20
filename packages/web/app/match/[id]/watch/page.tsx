@@ -2,11 +2,10 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import { Stream } from '@/components/VideoPlayer';
-import { useLiveScore, type MatchScore } from '@/hooks/useLiveScore';
+import { useLiveScore, acquireMatchSocket, releaseMatchSocket, type MatchScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { appSocket } from '@/lib/appSocket';
 import { trialExpired } from '@/lib/trial';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
@@ -92,13 +91,14 @@ function WatchPageContent() {
   const applyStreams = useCallback((streamData: unknown) => {
     if (!Array.isArray(streamData)) return;
     const mapped = mapStreams(streamData);
-    if (mapped.length > 0) {
-      setStreams(mapped);
-      setHasRealStream(true);
-    } else {
-      setStreams(TEST_STREAMS);
-      setHasRealStream(false);
-    }
+    const next = mapped.length > 0 ? mapped : TEST_STREAMS;
+    setStreams((prev) =>
+      prev.length === next.length &&
+      prev.every((s, i) => s.key === next[i].key && s.label === next[i].label && s.hls_url === next[i].hls_url)
+        ? prev
+        : next,
+    );
+    setHasRealStream(mapped.length > 0);
   }, []);
 
   const applyLatestStreams = useCallback((streamData: unknown, req: number) => {
@@ -147,8 +147,9 @@ function WatchPageContent() {
   }, [id, applyLatestStreams]);
 
   useEffect(() => {
-    const API = process.env.NEXT_PUBLIC_API_URL || '';
-    const socket = appSocket(API);
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!id || !uuidRegex.test(id)) return;
+    const socket = acquireMatchSocket(id);
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     const queueRefresh = () => {
       if (refreshTimer) return;
@@ -157,15 +158,14 @@ function WatchPageContent() {
         refreshStreams();
       }, 250);
     };
-    socket.on('connect', () => {
-      socket.emit('join:match', id);
+    const onConnect = () => {
       queueRefresh();
-    });
-    socket.on('streams:update', ({ matchId }: { matchId?: string }) => {
+    };
+    const onStreamsUpdate = ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
-    });
-    socket.on('stream:reload', () => setStreamReloadKey(k => k + 1));
-    socket.on('ad:break', ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
+    };
+    const onStreamReload = () => setStreamReloadKey(k => k + 1);
+    const onAdBreak = ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
       if (isActive && ads?.length) {
         setAdList(ads);
@@ -176,10 +176,19 @@ function WatchPageContent() {
         sessionStorage.removeItem(adKey);
         sessionStorage.removeItem(`${adKey}_list`);
       }
-    });
+    };
+    socket.on('connect', onConnect);
+    socket.on('streams:update', onStreamsUpdate);
+    socket.on('stream:reload', onStreamReload);
+    socket.on('ad:break', onAdBreak);
+    if (socket.connected) onConnect();
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
-      socket.disconnect();
+      socket.off('connect', onConnect);
+      socket.off('streams:update', onStreamsUpdate);
+      socket.off('stream:reload', onStreamReload);
+      socket.off('ad:break', onAdBreak);
+      releaseMatchSocket(id);
     };
   }, [id, adKey, refreshStreams]);
 

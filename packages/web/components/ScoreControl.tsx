@@ -98,10 +98,34 @@ export function parseYtVideoId(input: string): string {
 
 // H:MM:SS clock — used for the absolute stream-epoch readout
 export function fmtClock(totalSec: number): string {
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
+  const safe = Math.max(0, Math.floor(totalSec));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
   return (h > 0 ? `${h}:` : '') + `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+// Parse "H:MM:SS", "MM:SS", or plain seconds into total seconds
+export function parseClockInput(input: string): number | null {
+  const s = (input || '').trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 && n <= 86400 ? n : null;
+  }
+  const parts = s.split(':').map((p) => p.trim());
+  if (parts.length < 2 || parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
+  const nums = parts.map(Number);
+  if (parts.length === 2) {
+    const [m, sec] = nums;
+    if (sec >= 60) return null;
+    const total = m * 60 + sec;
+    return total <= 86400 ? total : null;
+  }
+  const [h, m, sec] = nums;
+  if (m >= 60 || sec >= 60) return null;
+  const total = h * 3600 + m * 60 + sec;
+  return total <= 86400 ? total : null;
 }
 
 export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }: Props) {
@@ -117,9 +141,16 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [newBatterName, setNewBatterName] = useState('');
   const [matchOver, setMatchOver] = useState(false);
   const [ytVideoId, setYtVideoId] = useState('');
+  const [activeStreamUrl, setActiveStreamUrl] = useState('');
   const streamStartRef = useRef<number | null>(null);
   const [streamStartSet, setStreamStartSet] = useState(false);
   const [streamAlreadyRunning, setStreamAlreadyRunning] = useState(false);
+  const [streamEpochManual, setStreamEpochManual] = useState(false);
+  const [epochHydrated, setEpochHydrated] = useState(false);
+  const [ytProbeRunKey, setYtProbeRunKey] = useState<{ key: number; force: boolean } | null>(null);
+  const ytAutoProbedRef = useRef(false);
+  const ytProbeIframeRef = useRef<HTMLIFrameElement>(null);
+  const [clockInput, setClockInput] = useState('');
   const [, setClockTick] = useState(0);
   const [endMatchPrompt, setEndMatchPrompt] = useState(false);
   const [endMatchTitle, setEndMatchTitle] = useState('');
@@ -202,32 +233,42 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
 
   const { token } = useAuthStore();
 
-  // Load squads from DB on mount — bypass cache
-  // If squads already exist in DB, skip playing11 step entirely
+  // Load squads & active YouTube stream URL in parallel on mount
   useEffect(() => {
-  fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/matches/${matchId}`, { cache: 'no-store' })
-  .then(r => r.json())
-  .then((m: any) => {
-  if (m.home_squad?.length) {
-  setHomeSquad(m.home_squad);
-  setP11Home(m.home_squad.slice(0, MAX_TEAM_PLAYERS));
-  }
-  if (m.away_squad?.length) {
-  setAwaySquad(m.away_squad);
-  setP11Away(m.away_squad.slice(0, MAX_TEAM_PLAYERS));
-  }
-  // Squads already saved — skip playing11 step on next fresh match start
-  if (m.home_squad?.length || m.away_squad?.length) {
-  setSquadsAlreadySaved(true);
-  if (m.live_score && isMeaningfulScore(m.live_score)) {
-  setSetupStep('playing');
-  }
-  }
-  if (m.live_score && isMeaningfulScore(m.live_score)) {
-  setSetupStep('playing');
-  if (m.live_score.batter1Name) setOpenerStep('playing');
-  }
-  }).catch(() => {});
+    const apiBase = process.env.NEXT_PUBLIC_API_URL || '';
+    Promise.all([
+      fetch(`${apiBase}/api/matches/${matchId}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${apiBase}/api/streams/${matchId}`, { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]).then(([m, streamsData]) => {
+      if (m) {
+        if (m.home_squad?.length) {
+          setHomeSquad(m.home_squad);
+          setP11Home(m.home_squad.slice(0, MAX_TEAM_PLAYERS));
+        }
+        if (m.away_squad?.length) {
+          setAwaySquad(m.away_squad);
+          setP11Away(m.away_squad.slice(0, MAX_TEAM_PLAYERS));
+        }
+        if (m.home_squad?.length || m.away_squad?.length) {
+          setSquadsAlreadySaved(true);
+          if (m.live_score && isMeaningfulScore(m.live_score)) {
+            setSetupStep('playing');
+          }
+        }
+        if (m.live_score && isMeaningfulScore(m.live_score)) {
+          setSetupStep('playing');
+          if (m.live_score.batter1Name) setOpenerStep('playing');
+        }
+      }
+      if (Array.isArray(streamsData)) {
+        const ytStream = streamsData.find((s: any) => typeof s?.hls_url === 'string' && /youtube\.com|youtu\.be/i.test(s.hls_url));
+        if (ytStream?.hls_url) {
+          setActiveStreamUrl(ytStream.hls_url);
+          const id = parseYtVideoId(ytStream.hls_url);
+          if (id) setYtVideoId((prev) => prev || id);
+        }
+      }
+    }).catch(() => {});
   }, [matchId]);
 
   const isBoxCricket = isBoxCricketType(score?.matchType ?? '');
@@ -271,32 +312,117 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [startWarn, setStartWarn] = useState(false);
   const [syncDelaySec, setSyncDelaySec] = useState(20);
   useEffect(() => {
-  const socket = socketRef.current;
-  if (!socket) return;
-  const epochHandler = (e: { epochMs?: number | null; url?: string; alreadyRunning?: boolean; delaySec?: number }) => {
-  if (typeof e?.delaySec === 'number') setSyncDelaySec(e.delaySec);
-  if (e && typeof e.epochMs === 'number') {
-  streamStartRef.current = e.epochMs;
-  setStreamStartSet(true);
-  setStreamAlreadyRunning(!!e.alreadyRunning);
-  setStartWarn(false);
-  } else {
-  streamStartRef.current = null;
-  setStreamStartSet(false);
-  setStreamAlreadyRunning(false);
-  setStartWarn(false);
-  }
-  if (e?.url) setStreamEpochUrl(e.url);
-  };
-  const onConnect = () => socket.emit('stream:epoch:get', { matchId });
-  socket.on('stream:epoch', epochHandler);
-  socket.on('connect', onConnect);
-  if (socket.connected) socket.emit('stream:epoch:get', { matchId });
-  return () => {
-  socket.off('stream:epoch', epochHandler);
-  socket.off('connect', onConnect);
-  };
+    const socket = socketRef.current;
+    if (!socket) return;
+    const epochHandler = (e: { epochMs?: number | null; url?: string; alreadyRunning?: boolean; delaySec?: number; manual?: boolean }) => {
+      if (typeof e?.delaySec === 'number') setSyncDelaySec(e.delaySec);
+      setEpochHydrated(true);
+      setStreamEpochManual(Boolean(e?.manual));
+      if (e && typeof e.epochMs === 'number') {
+        streamStartRef.current = e.epochMs;
+        setStreamStartSet(true);
+        setStreamAlreadyRunning(!!e.alreadyRunning);
+        setStartWarn(false);
+      } else {
+        streamStartRef.current = null;
+        setStreamStartSet(false);
+        setStreamAlreadyRunning(false);
+        setStartWarn(false);
+      }
+      if (e?.url) setStreamEpochUrl(e.url);
+    };
+    const onConnect = () => socket.emit('stream:epoch:get', { matchId });
+    socket.on('stream:epoch', epochHandler);
+    socket.on('connect', onConnect);
+    if (socket.connected) socket.emit('stream:epoch:get', { matchId });
+    return () => {
+      socket.off('stream:epoch', epochHandler);
+      socket.off('connect', onConnect);
+    };
   }, [socketRef.current, matchId]);
+
+  const probeVideoId = parseYtVideoId(activeStreamUrl || streamEpochUrl || ytVideoId);
+  const probeStreamUrl = activeStreamUrl || streamEpochUrl || (probeVideoId ? `https://www.youtube.com/watch?v=${probeVideoId}` : '');
+
+  // Auto-probe the real YouTube stream elapsed time once when admin opens scorer
+  // and server epoch is missing or looks near 0:00 (e.g. live stream already at 1hr+).
+  useEffect(() => {
+    if (!epochHydrated || !probeVideoId || ytAutoProbedRef.current) return;
+    const currentElapsed = streamStartRef.current !== null ? Math.floor((Date.now() - streamStartRef.current) / 1000) : null;
+    const needsCalibration = currentElapsed === null || (!streamEpochManual && currentElapsed < 30);
+    if (needsCalibration) {
+      ytAutoProbedRef.current = true;
+      setYtProbeRunKey({ key: Date.now(), force: false });
+    }
+  }, [epochHydrated, probeVideoId, streamEpochManual]);
+
+  // Ephemeral muted YT iframe probe: reads real DVR duration/currentTime, calibrates server epoch, then unmounts.
+  useEffect(() => {
+    if (!ytProbeRunKey || !probeVideoId) return;
+    let done = false;
+    let latestCur: number | null = null;
+    let latestDur: number | null = null;
+
+    const sendProbeHandshake = () => {
+      const win = ytProbeIframeRef.current?.contentWindow;
+      if (!win) return;
+      try { win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
+      try { win.postMessage('{"event":"listening"}', '*'); } catch {}
+      try { win.postMessage(JSON.stringify({ event: 'command', func: 'getDuration', args: [] }), '*'); } catch {}
+      try { win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
+    };
+
+    const finishProbe = () => {
+      if (done) return;
+      const eff = latestDur !== null && latestDur > (latestCur ?? 0) && latestDur <= 86400
+        ? latestDur
+        : latestCur;
+      if (typeof eff === 'number' && Number.isFinite(eff) && eff >= 2) {
+        done = true;
+        socketRef.current?.emit('stream:time:report', {
+          matchId,
+          ytSeconds: typeof latestCur === 'number' && Number.isFinite(latestCur) ? latestCur : eff,
+          duration: latestDur ?? undefined,
+          url: probeStreamUrl,
+          force: ytProbeRunKey.force,
+        });
+        setYtProbeRunKey(null);
+      }
+    };
+
+    const onMsg = (e: MessageEvent) => {
+      if (!ytProbeIframeRef.current || e.source !== ytProbeIframeRef.current.contentWindow) return;
+      let d: any = e.data;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+      if (!d || typeof d !== 'object') return;
+      const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
+      if (typeof info?.duration === 'number' && Number.isFinite(info.duration) && info.duration > 0) {
+        latestDur = info.duration;
+      }
+      const cur = info?.currentTime ?? d.currentTime;
+      if (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) {
+        latestCur = cur;
+      }
+      if ((latestDur !== null && latestDur > 15) || (latestCur !== null && latestCur >= 5)) {
+        finishProbe();
+      }
+    };
+
+    window.addEventListener('message', onMsg);
+    const poll = setInterval(sendProbeHandshake, 650);
+    const t0 = setTimeout(sendProbeHandshake, 300);
+    const maxTimeout = setTimeout(() => {
+      finishProbe();
+      setYtProbeRunKey(null);
+    }, 9500);
+
+    return () => {
+      window.removeEventListener('message', onMsg);
+      clearInterval(poll);
+      clearTimeout(t0);
+      clearTimeout(maxTimeout);
+    };
+  }, [ytProbeRunKey, probeVideoId, probeStreamUrl, matchId, socketRef]);
 
   // Live absolute stream clock (ticks every second while an epoch runs)
   useEffect(() => {
@@ -356,7 +482,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     }
     if (snapshot) {
       undoStack.current.push(structuredClone(snapshot));
-      if (undoStack.current.length > 60) undoStack.current.shift();
+      if (undoStack.current.length > 30) undoStack.current.shift();
       setUndoCount(undoStack.current.length);
     }
     // Optimistically save to localStorage and notify mounted score hooks right away
@@ -935,9 +1061,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   {parseYtVideoId(ytVideoId) && (
   <p className="text-[var(--gc-green-ink)] text-[10px]">✓ {parseYtVideoId(ytVideoId)}</p>
   )}
+  <div className="flex flex-wrap items-center gap-2">
   <button
   onClick={() => socketRef.current?.emit('stream:mark-start', { matchId })}
-  className={`text-xs font-semibold px-4 py-2 rounded-lg transition-colors ${
+  className={`flex-1 min-w-[180px] text-xs font-semibold px-4 py-2 rounded-lg transition-colors ${
   streamStartSet
   ? 'bg-[var(--gc-green-tint)] border border-[var(--gc-green)] text-[var(--gc-green-ink)]'
   : 'bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-text)]'
@@ -947,10 +1074,61 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   ? `✓ Stream chal rahi hai — YT ${fmtClock(streamClock ?? 0)}`
   : 'Mark Stream Start (feed pe ek baar)'}
   </button>
+  {probeVideoId && (
+    <button
+      type="button"
+      onClick={() => setYtProbeRunKey({ key: Date.now(), force: true })}
+      className="text-xs font-semibold px-3 py-2 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)] transition-colors"
+      title="Auto-detect current elapsed time from the live YouTube stream"
+    >
+      {ytProbeRunKey ? 'Syncing YT…' : 'Sync YT Live'}
+    </button>
+  )}
+  </div>
   {streamStartSet && (
   <p className="text-[var(--gc-green-ink)] text-[10px]">
   Stream clock: {fmtClock(streamClock ?? 0)} absolute — 4/6/W pe highlight isi YT time pe save hoga
   </p>
+  )}
+  <form
+    onSubmit={(e) => {
+      e.preventDefault();
+      const parsed = parseClockInput(clockInput);
+      if (parsed === null) return;
+      socketRef.current?.emit('stream:time:set', { matchId, elapsedSec: parsed, url: probeStreamUrl || undefined });
+      setClockInput('');
+    }}
+    className="flex items-center gap-2 pt-1"
+  >
+    <input
+      value={clockInput}
+      onChange={(e) => setClockInput(e.target.value)}
+      placeholder="Stream time (e.g. 1:02:30 or 62:30)"
+      className="flex-1 min-w-0 bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-2.5 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
+    />
+    <button
+      type="submit"
+      disabled={parseClockInput(clockInput) === null}
+      className="text-xs font-semibold px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text)] hover:border-[var(--gc-green)] disabled:opacity-40 transition-colors shrink-0"
+    >
+      Set Clock
+    </button>
+  </form>
+  {ytProbeRunKey && probeVideoId && (
+    <iframe
+      key={ytProbeRunKey.key}
+      ref={ytProbeIframeRef}
+      src={`https://www.youtube.com/embed/${probeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}`}
+      onLoad={() => {
+        const win = ytProbeIframeRef.current?.contentWindow;
+        if (!win) return;
+        try { win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
+        try { win.postMessage(JSON.stringify({ event: 'command', func: 'getDuration', args: [] }), '*'); } catch {}
+      }}
+      tabIndex={-1}
+      aria-hidden="true"
+      className="w-px h-px opacity-0 pointer-events-none absolute -left-[9999px]"
+    />
   )}
   {streamAlreadyRunning && (
   <p className="text-[10px] text-[var(--gc-text-3)]">

@@ -21,7 +21,11 @@ const TYPE_CFG = {
 };
 
 function fmtTime(s: number) {
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  const safe = Math.max(0, Math.floor(s));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const sec = safe % 60;
+  return (h > 0 ? `${h}:` : '') + `${String(m).padStart(h > 0 ? 2 : 1, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
 // ── SneekPeek Modal ──────────────────────────────────────────

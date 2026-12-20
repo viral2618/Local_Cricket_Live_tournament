@@ -91,7 +91,7 @@ async function createViewer(browser: any, name: string, initialSec: number): Pro
     audioUrls.push(r.request().url());
     return r.fulfill({ status: 200, contentType: 'audio/mpeg', body: SILENT_MP3 });
   });
-  await context.route('**/youtube.com/embed/**', (r) =>
+  await context.route(/youtube\.com\/embed\//, (r) =>
     r.fulfill({
       status: 200,
       contentType: 'text/html',
@@ -143,6 +143,7 @@ async function createViewer(browser: any, name: string, initialSec: number): Pro
 
   await page.goto(`/match/${MATCH_ID}/watch`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('iframe[src*="youtube.com/embed"]')).toBeVisible({ timeout: 20000 });
+  await expect.poll(() => Boolean(page.frames().find((fr) => fr.url().includes('youtube.com/embed'))), { timeout: 10000 }).toBe(true);
 
   const setPlayhead = async (sec: number) => {
     const f = page.frames().find((fr) => fr.url().includes('youtube.com/embed'));

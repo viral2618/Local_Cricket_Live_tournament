@@ -58,7 +58,7 @@ export function clearCachedScore(matchId: string) {
 // Shared socket per matchId - ref counted, safe disconnect
 const sockets = new Map<string, { socket: Socket; refs: number }>();
 
-function getSocket(matchId: string): Socket {
+export function acquireMatchSocket(matchId: string): Socket {
   const API = process.env.NEXT_PUBLIC_API_URL || '';
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!matchId || !uuidRegex.test(matchId)) {
@@ -73,7 +73,7 @@ function getSocket(matchId: string): Socket {
   return sockets.get(matchId)!.socket;
 }
 
-function releaseSocket(matchId: string) {
+export function releaseMatchSocket(matchId: string) {
   const entry = sockets.get(matchId);
   if (!entry) return;
   entry.refs = Math.max(0, entry.refs - 1);
@@ -97,7 +97,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       setScore(cached);
     }
 
-    const socket = getSocket(matchId);
+    const socket = acquireMatchSocket(matchId);
     let syncMode = false;
     let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
     let active = true;
@@ -269,7 +269,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       socket.off('score:sync-mode', onSyncMode);
       window.removeEventListener(LOCAL_SCORE_EVENT, onLocalScore);
       unsub();
-      releaseSocket(matchId);
+      releaseMatchSocket(matchId);
     };
   }, [matchId, syncToVideo]);
 
@@ -282,8 +282,8 @@ export function useScoreSocket(matchId: string) {
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) return;
-    socketRef.current = getSocket(matchId);
-    return () => releaseSocket(matchId);
+    socketRef.current = acquireMatchSocket(matchId);
+    return () => releaseMatchSocket(matchId);
   }, [matchId]);
 
   return socketRef;
