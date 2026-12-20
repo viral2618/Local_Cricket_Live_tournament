@@ -13,6 +13,7 @@ import {
   Button, EmptyState, MatchCard, PitchLoader, Skeleton, SkeletonCard, Stitch,
   type MatchCardData, type Status,
 } from '@/components/Ui';
+import { CornerFrost, SnowCap } from '@/components/WinterFrost';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import { useAuthStore } from '@/store/authStore';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
@@ -220,7 +221,17 @@ function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
   const hasNext = shown.length < 6;
 
   return (
-    <article className="gch-hero">
+    <article className="gch-hero gc-frost-card">
+      <SnowCap variant="wide" sparkles={live} />
+      <span className="gc-ice-drops" aria-hidden="true">
+        <i className="gc-ice-bead gc-ice-bead--1" />
+        <i className="gc-ice-bead gc-ice-bead--2" />
+        <i className="gc-ice-bead gc-ice-bead--3" />
+        <i className="gc-ice-bead gc-ice-bead--4" />
+        <i className="gc-ice-bead gc-ice-bead--5" />
+        <CornerFrost corner="tl" size={68} />
+        <CornerFrost corner="tr" size={58} />
+      </span>
       <div className="gch-hero-grid">
 
         {/* main: tag, matchup, venue, the giant score, the chase line */}
@@ -249,9 +260,12 @@ function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
           <p className="gch-sub gch-line" style={anim(300)}>
             {live && score ? (
               chasing && need != null && need > 0 ? (
-                <>Need <b>{need} more</b> off {ballsLeft} balls{crr ? <> &middot; Run rate <b>{crr}</b></> : null}</>
+                <>
+                  Need <b>{need} more</b> off {ballsLeft} balls
+                  {crr ? <> &middot; <span className="whitespace-nowrap">Run rate <b>{crr}</b></span></> : null}
+                </>
               ) : (
-                crr ? <>Run rate <b>{crr}</b></> : 'Waiting for scoring'
+                crr ? <span className="whitespace-nowrap">Run rate <b>{crr}</b></span> : 'Waiting for scoring'
               )
             ) : (
               <>Starts <b>{start}</b></>
@@ -489,7 +503,7 @@ function TurfCard({ turf }: { turf: Turf }) {
   const directions = `https://www.google.com/maps/dir/?api=1&destination=${turf.lat},${turf.lng}`;
 
   return (
-    <article className="gch-turf gch-lift">
+    <article className="gch-turf gc-frost-card gch-lift">
       <div className="gch-tpic">
         <Photo photo={photoFor(turf.id, 'upcoming')} w={320} ratio="4/3" scrim="bottom" />
       </div>

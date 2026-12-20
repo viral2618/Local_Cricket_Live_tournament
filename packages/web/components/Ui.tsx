@@ -426,9 +426,9 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
         <i className="gc-ice-bead gc-ice-bead--3" />
         {wide && <i className="gc-ice-bead gc-ice-bead--4" />}
         {wide && <i className="gc-ice-bead gc-ice-bead--5" />}
+        <CornerFrost corner="tl" size={wide ? 62 : 46} />
+        <CornerFrost corner="tr" size={wide ? 54 : 40} />
       </span>
-      <CornerFrost corner="tl" size={wide ? 62 : 46} className="rounded-tl-[inherit]" />
-      <CornerFrost corner="tr" size={wide ? 54 : 40} className="rounded-tr-[inherit]" />
       <Link href={href} className="gc-mc__sheet" aria-label={`${match.home} vs ${match.away}`} />
 
       <div className="gc-mc__status">
