@@ -535,7 +535,7 @@ export default function WatchVideoSection(props: Props) {
   return (
     <div className="flex flex-col w-full min-w-0">
       {/* ── Single-Row Broadcast Top Bar (compact, 56–60px) with melting-ice overhang ── */}
-      <header className="relative z-30 w-full bg-[var(--gc-bg)] border-b border-[var(--gc-border)] gc-frost-rim">
+      <header className="gc-watch-hide-fs relative z-30 w-full bg-[var(--gc-bg)] border-b border-[var(--gc-border)] gc-frost-rim">
         <SnowCap variant="strip" icicles drips />
         <div className="mx-auto w-full max-w-[1200px] px-3 sm:px-6 h-[56px] sm:h-[60px] flex items-center justify-between gap-3">
           {/* Left: Back + Matchup title + unboxed live metadata */}
@@ -626,7 +626,7 @@ export default function WatchVideoSection(props: Props) {
       </header>
 
       {/* ── Pure Cinema Video Stage — edge-to-edge on mobile, crisp obsidian framing on desktop ── */}
-      <div className="relative w-full bg-[#070a12] border-b border-[var(--gc-border)] overflow-hidden">
+      <div className="gc-player-stage-fs relative w-full bg-[#070a12] border-b border-[var(--gc-border)] overflow-hidden">
         {/* Subtle dendritic frost framing strictly in outer desktop margins (never blocks the pitch) */}
         <div className="hidden xl:block pointer-events-none select-none absolute inset-0 z-10 opacity-60">
           <CornerFrost corner="tl" size={58} tone="light" />

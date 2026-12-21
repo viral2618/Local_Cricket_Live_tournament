@@ -43,6 +43,11 @@ import {
   DEFAULT_YT_SYNC_DELAY_SEC,
 } from './services/streamEpoch';
 import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
+import {
+  startRelayForSocket,
+  stopRelayForSocket,
+  writeRelayChunk,
+} from './services/ytRtmpRelay';
 import { spawnSync } from 'child_process';
 
 initFirebase();
@@ -91,6 +96,7 @@ const io = new Server({
   },
   pingTimeout: 20000,
   pingInterval: 10000,
+  maxHttpBufferSize: 4 * 1024 * 1024,
   transports: ['websocket', 'polling'],
 });
 setSocketServer(io);
@@ -1367,8 +1373,9 @@ io.on('connection', (socket) => {
 
   socket.on('stream:epoch:get', async ({ matchId }: { matchId: string }) => {
     const url = await getActiveStreamUrl(matchId);
+    const serverNowMs = Date.now();
     if (!url) {
-      socket.emit('stream:epoch', { epochMs: null, url: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC, manual: false });
+      socket.emit('stream:epoch', { epochMs: null, serverNowMs, url: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC, manual: false });
       return;
     }
     const [epoch, delaySec, manual] = await Promise.all([
@@ -1377,8 +1384,36 @@ io.on('connection', (socket) => {
       isManualStreamEpoch(url),
     ]);
     socket.emit('stream:epoch', epoch
-      ? { epochMs: epoch, url, delaySec, manual, epochSeconds: Math.floor((Date.now() - epoch) / 1000) }
-      : { epochMs: null, url, delaySec, manual });
+      ? { epochMs: epoch, serverNowMs, url, delaySec, manual, epochSeconds: Math.max(0, Math.floor((serverNowMs - epoch) / 1000)) }
+      : { epochMs: null, serverNowMs, url, delaySec, manual });
+  });
+
+  // Free built-in phone/browser camera -> YouTube Live RTMP relay (via FFmpeg)
+  socket.on('yt-relay:start', async ({ relayId, hasAudio }: { relayId: string; hasAudio?: boolean }, ack?: (res: any) => void) => {
+    const result = await startRelayForSocket({
+      socketId: socket.id,
+      relayId: String(relayId || ''),
+      hasAudio: hasAudio !== false,
+      onStatus: (status) => {
+        socket.emit('yt-relay:status', status);
+      },
+    });
+    if (typeof ack === 'function') ack(result);
+    if (!result.ok) {
+      socket.emit('yt-relay:status', { state: 'error', bytesIn: 0, elapsedSec: 0, message: result.error });
+    }
+  });
+
+  socket.on('yt-relay:chunk', (chunk: ArrayBuffer | Buffer | Uint8Array) => {
+    if (!chunk) return;
+    writeRelayChunk(socket.id, chunk);
+  });
+
+  socket.on('yt-relay:stop', () => {
+    const stopped = stopRelayForSocket(socket.id);
+    if (stopped) {
+      socket.emit('yt-relay:status', { state: 'stopped', bytesIn: 0, elapsedSec: 0, message: 'Stopped streaming.' });
+    }
   });
 
   // Admin â€” reset score for match (saves summary snapshot first; role +
@@ -1676,6 +1711,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    stopRelayForSocket(socket.id);
     if (currentMatchId) {
       removeViewer(currentMatchId, socket.id);
       io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));

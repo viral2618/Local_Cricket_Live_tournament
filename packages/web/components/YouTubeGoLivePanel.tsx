@@ -1,6 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Socket } from 'socket.io-client';
+import { appSocket } from '@/lib/appSocket';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
 import { Icon } from './Icon';
 
@@ -27,8 +29,11 @@ interface YouTubeStatus {
   channelThumbnail?: string;
   hasChannel?: boolean;
   liveEnabled?: boolean;
+  errorCode?: 'api_disabled' | 'live_not_enabled' | 'unknown';
+  enableApiUrl?: string;
   setupError?: string;
   broadcasts?: YouTubeBroadcastSummary[];
+  relayAvailable?: boolean;
 }
 
 interface LiveSession {
@@ -44,6 +49,8 @@ interface LiveSession {
   syncDelaySec: number;
   savedToMatch: boolean;
   matchStreamId: string | null;
+  relayId?: string | null;
+  relayAvailable?: boolean;
 }
 
 interface Props {
@@ -81,6 +88,23 @@ export default function YouTubeGoLivePanel({
     healthStatus: string;
     lifeCycleStatus: string;
   } | null>(null);
+
+  // Built-in FREE in-browser camera broadcaster (no Larix / no 60-min limit)
+  const [camLive, setCamLive] = useState(false);
+  const [camStarting, setCamStarting] = useState(false);
+  const [camFacing, setCamFacing] = useState<'environment' | 'user'>('environment');
+  const [camMicOn, setCamMicOn] = useState(true);
+  const [camSeconds, setCamSeconds] = useState(0);
+  const [camMbSent, setCamMbSent] = useState(0);
+  const [camError, setCamError] = useState('');
+  const [showExternalDetails, setShowExternalDetails] = useState(false);
+
+  const previewRef = useRef<HTMLVideoElement>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const relaySocketRef = useRef<Socket | null>(null);
+  const camTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const bytesSentRef = useRef(0);
 
   const popupRef = useRef<Window | null>(null);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -176,6 +200,190 @@ export default function YouTubeGoLivePanel({
     };
   }, [liveSession]);
 
+  const stopBuiltInCamera = useCallback((silent = false) => {
+    if (camTimerRef.current) {
+      clearInterval(camTimerRef.current);
+      camTimerRef.current = null;
+    }
+    if (recorderRef.current) {
+      try {
+        if (recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+      } catch {}
+      recorderRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (previewRef.current) {
+      previewRef.current.srcObject = null;
+    }
+    if (relaySocketRef.current) {
+      try { relaySocketRef.current.emit('yt-relay:stop'); } catch {}
+      try { relaySocketRef.current.disconnect(); } catch {}
+      relaySocketRef.current = null;
+    }
+    setCamLive(false);
+    setCamStarting(false);
+    if (!silent) {
+      setNotice('Camera stream stopped.');
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopBuiltInCamera(true);
+    };
+  }, [stopBuiltInCamera]);
+
+  function pickSupportedMime(): string {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = [
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=h264,opus',
+      'video/webm',
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4',
+    ];
+    for (const mime of candidates) {
+      try {
+        if (MediaRecorder.isTypeSupported(mime)) return mime;
+      } catch {}
+    }
+    return '';
+  }
+
+  async function startBuiltInCamera() {
+    if (!liveSession?.relayId) {
+      setCamError('Stream relay session missing. Click "+ Add Another Camera" to create a fresh broadcast.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setCamError('This browser does not support camera access. Open GullyCast in Safari (iOS) or Chrome (Android).');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      setCamError('Your browser does not support MediaRecorder live streaming. Use the free YouTube mobile app or PRISM Live Studio.');
+      return;
+    }
+
+    setCamError('');
+    setError('');
+    setNotice('');
+    setCamStarting(true);
+    bytesSentRef.current = 0;
+    setCamMbSent(0);
+    setCamSeconds(0);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: camFacing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: camMicOn
+          ? { echoCancellation: true, noiseSuppression: true }
+          : false,
+      });
+      mediaStreamRef.current = stream;
+      if (previewRef.current) {
+        previewRef.current.srcObject = stream;
+        previewRef.current.play().catch(() => {});
+      }
+
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
+      const sock = appSocket(apiUrl);
+      relaySocketRef.current = sock;
+
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Could not connect to streaming server.')), 10000);
+        if (sock.connected) {
+          clearTimeout(timeout);
+          resolve();
+          return;
+        }
+        sock.once('connect', () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        sock.once('connect_error', (err) => {
+          clearTimeout(timeout);
+          reject(err || new Error('Socket connection failed.'));
+        });
+      });
+
+      sock.on('yt-relay:status', (st: { state: string; message?: string }) => {
+        if (st.state === 'error') {
+          setCamError(st.message || 'Relay stopped with an error.');
+          stopBuiltInCamera(true);
+        } else if (st.state === 'stopped') {
+          stopBuiltInCamera(true);
+        }
+      });
+
+      const hasAudio = stream.getAudioTracks().length > 0;
+      const ack = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+        const t = setTimeout(() => resolve({ ok: false, error: 'Server relay did not respond.' }), 10000);
+        sock.emit('yt-relay:start', { relayId: liveSession.relayId, hasAudio }, (res: any) => {
+          clearTimeout(t);
+          resolve(res || { ok: false, error: 'Failed to start relay.' });
+        });
+      });
+
+      if (!ack.ok) {
+        throw new Error(ack.error || 'Could not start built-in camera relay.');
+      }
+
+      const mimeType = pickSupportedMime();
+      const recorder = new MediaRecorder(
+        stream,
+        mimeType
+          ? { mimeType, videoBitsPerSecond: 2_200_000, audioBitsPerSecond: 128_000 }
+          : { videoBitsPerSecond: 2_200_000 }
+      );
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = async (ev) => {
+        if (!ev.data || ev.data.size === 0) return;
+        const s = relaySocketRef.current;
+        if (!s || !s.connected) return;
+        try {
+          const buf = await ev.data.arrayBuffer();
+          bytesSentRef.current += buf.byteLength;
+          setCamMbSent(bytesSentRef.current / (1024 * 1024));
+          s.emit('yt-relay:chunk', buf);
+        } catch {}
+      };
+
+      recorder.onerror = () => {
+        setCamError('Camera recorder interrupted. Please try starting again.');
+        stopBuiltInCamera(true);
+      };
+
+      recorder.start(1000);
+      setCamLive(true);
+      setCamStarting(false);
+      setNotice('Camera is LIVE to YouTube! In ~5–15 seconds YouTube auto-starts and syncs with the scoreboard.');
+      camTimerRef.current = setInterval(() => {
+        setCamSeconds((s) => s + 1);
+      }, 1000);
+    } catch (err: any) {
+      stopBuiltInCamera(true);
+      setCamError(err?.message || 'Failed to access camera or start live stream.');
+    }
+  }
+
+  function fmtDur(sec: number) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
   async function handleConnect() {
     setError('');
     setNotice('');
@@ -218,6 +426,7 @@ export default function YouTubeGoLivePanel({
         method: 'POST',
         credentials: 'include',
       });
+      stopBuiltInCamera(true);
       setLiveSession(null);
       setIngestState(null);
       setNotice('YouTube account disconnected.');
@@ -289,6 +498,7 @@ export default function YouTubeGoLivePanel({
           broadcastId: liveSession.broadcastId,
           broadcastStatus,
           latencyPreference: liveSession.latencyPreference,
+          matchId: matchId || undefined,
         }),
       });
       const data = await res.json();
@@ -299,12 +509,16 @@ export default function YouTubeGoLivePanel({
       setIngestState((prev) => ({
         streamStatus: prev?.streamStatus || 'active',
         healthStatus: prev?.healthStatus || 'good',
-        lifeCycleStatus: data.lifeCycleStatus,
+        lifeCycleStatus: data.lifeCycleStatus || prev?.lifeCycleStatus || broadcastStatus,
       }));
+      if (broadcastStatus === 'complete' && camLive) {
+        stopBuiltInCamera(true);
+      }
       setNotice(
-        broadcastStatus === 'live'
-          ? 'Broadcast is LIVE and scoreboard epoch is synced!'
-          : 'Broadcast ended. Replay is saved automatically on YouTube.'
+        data?.message ||
+          (broadcastStatus === 'live'
+            ? 'Broadcast is LIVE and scoreboard timer is synced!'
+            : 'Broadcast ended. Replay is saved automatically on YouTube.')
       );
     } catch {
       setError('Network error while updating broadcast status.');
@@ -401,7 +615,11 @@ export default function YouTubeGoLivePanel({
                   <div className="text-[11px] text-[var(--gc-text-3)]">
                     {status.liveEnabled
                       ? 'Ready for live streaming'
-                      : 'Live streaming not enabled on channel yet'}
+                      : status.errorCode === 'api_disabled'
+                        ? 'YouTube Data API v3 disabled in Google Cloud'
+                        : status.errorCode === 'live_not_enabled'
+                          ? 'Live streaming not enabled on channel yet'
+                          : 'YouTube setup check needs attention'}
                   </div>
                 </div>
               </div>
@@ -424,8 +642,23 @@ export default function YouTubeGoLivePanel({
             </div>
 
             {status.setupError && (
-              <div className="rounded-xl border border-[var(--gc-ochre)]/30 bg-[var(--gc-ochre-tint)] px-3 py-2 text-xs text-[var(--gc-ochre-ink)]">
-                {status.setupError}
+              <div className="rounded-xl border border-[var(--gc-ochre)]/40 bg-[var(--gc-ochre-tint)] px-3.5 py-3 text-xs text-[var(--gc-ochre-ink)] flex flex-col gap-2">
+                <div className="leading-relaxed">{status.setupError}</div>
+                {status.errorCode === 'api_disabled' && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a
+                      href={status.enableApiUrl || 'https://console.cloud.google.com/apis/library/youtube.googleapis.com'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
+                    >
+                      Enable YouTube Data API v3 →
+                    </a>
+                    <span className="text-[11px] text-[var(--gc-text-2)]">
+                      Enable karke 1–2 min ruken, phir <strong>Recheck</strong> dabayein.
+                    </span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -483,6 +716,23 @@ export default function YouTubeGoLivePanel({
                     <option value="normal">Normal (~20s)</option>
                   </select>
                 </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10.5px] font-semibold text-[var(--gc-text-3)] mr-1">Multi-cam preset:</span>
+                  {['Main Camera', 'Bowler End', 'Boundary Cam', 'Side Angle'].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setCameraName(preset)}
+                      className={`text-[10.5px] px-2 py-1 rounded-md border font-semibold transition-colors ${
+                        cameraName === preset
+                          ? 'bg-[var(--gc-text)] text-[var(--gc-bg)] border-[var(--gc-text)]'
+                          : 'bg-[var(--gc-surface)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:border-[var(--gc-border-strong)]'
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="submit"
                   disabled={creating || !status.liveEnabled}
@@ -492,7 +742,7 @@ export default function YouTubeGoLivePanel({
                 </button>
               </form>
             ) : (
-              /* Active broadcast details & live controls */
+              /* Active broadcast details: built-in FREE camera + live controls + optional external app */
               <div className="rounded-xl border border-[var(--gc-green)]/30 bg-[var(--gc-surface)] p-3.5 flex flex-col gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-bold text-[var(--gc-text)]">
@@ -504,75 +754,198 @@ export default function YouTubeGoLivePanel({
                   </span>
                 </div>
 
-                <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 text-[var(--gc-text-3)]">YouTube URL</span>
-                    <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                      {liveSession.watchUrl}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => copyValue('url', liveSession.watchUrl)}
-                      className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
-                    >
-                      {copiedField === 'url' ? 'Copied' : 'Copy'}
-                    </button>
+                {/* Built-in FREE phone/browser camera -> YouTube (NO Larix / NO 60-min limit) */}
+                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="text-xs font-bold text-[var(--gc-text)]">
+                      Stream from This Phone (Free · No Time Limit)
+                    </div>
+                    {camLive && (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tabular-nums text-[var(--gc-live-ink)]">
+                        <span className="w-2 h-2 rounded-full bg-[var(--gc-live)] animate-pulse" />
+                        ON AIR {fmtDur(camSeconds)} · {camMbSent.toFixed(1)} MB
+                      </span>
+                    )}
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 text-[var(--gc-text-3)]">RTMP Server</span>
-                    <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                      {liveSession.rtmpServerUrl}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => copyValue('rtmp', liveSession.rtmpServerUrl)}
-                      className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
-                    >
-                      {copiedField === 'rtmp' ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
+                  {camError && (
+                    <div className="rounded-lg border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-2.5 py-2 text-[11px] text-[var(--gc-live-ink)]">
+                      {camError}
+                    </div>
+                  )}
 
-                  <div className="flex items-center gap-2">
-                    <span className="w-20 shrink-0 text-[var(--gc-text-3)]">Stream Key</span>
-                    <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                      {showKey ? liveSession.streamKey : '••••••••••••••••••••'}
-                    </code>
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((s) => !s)}
-                      className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px]"
-                    >
-                      {showKey ? 'Hide' : 'Show'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyValue('key', liveSession.streamKey)}
-                      className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
-                    >
-                      {copiedField === 'key' ? 'Copied' : 'Copy'}
-                    </button>
-                  </div>
+                  {liveSession.relayAvailable === false ? (
+                    <p className="text-[11px] text-[var(--gc-ochre-ink)] leading-relaxed">
+                      Direct browser relay needs FFmpeg on your API server. You can still stream 100%
+                      free with <strong>no 60-min limit</strong> using the official{' '}
+                      <strong>YouTube mobile app</strong> or <strong>PRISM Live Studio</strong> (expand
+                      External App below).
+                    </p>
+                  ) : (
+                    <>
+                      <video
+                        ref={previewRef}
+                        muted
+                        playsInline
+                        autoPlay
+                        className={`w-full rounded-lg bg-black aspect-video object-cover border border-[var(--gc-border)] ${
+                          camLive || camStarting ? 'block' : 'hidden'
+                        }`}
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {!camLive ? (
+                          <button
+                            type="button"
+                            onClick={startBuiltInCamera}
+                            disabled={camStarting}
+                            className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[var(--gc-live)] hover:opacity-90 text-white font-bold text-xs disabled:opacity-50"
+                          >
+                            {camStarting ? 'Starting camera…' : 'Start Camera Live to YouTube'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => stopBuiltInCamera(false)}
+                            className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[#272c38] hover:opacity-90 text-white font-bold text-xs"
+                          >
+                            Stop Camera Stream
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={camLive || camStarting}
+                          onClick={() =>
+                            setCamFacing((f) => (f === 'environment' ? 'user' : 'environment'))
+                          }
+                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                        >
+                          {camFacing === 'environment' ? 'Back Cam' : 'Front Cam'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={camLive || camStarting}
+                          onClick={() => setCamMicOn((m) => !m)}
+                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                        >
+                          {camMicOn ? 'Mic On' : 'Mic Off'}
+                        </button>
+                      </div>
+                      <p className="text-[10.5px] text-[var(--gc-text-3)] leading-relaxed">
+                        No Larix or paid app needed. Keep this screen open in landscape mode while
+                        streaming — YouTube handles encoding/storage and GullyCast syncs the match clock.
+                      </p>
+                    </>
+                  )}
                 </div>
 
-                <p className="text-[11px] text-[var(--gc-text-3)] leading-relaxed">
-                  Paste the RTMP Server and Stream Key into your camera encoder (Larix, PRISM Live,
-                  or OBS). Auto-start flips the broadcast live automatically once video arrives,
-                  and GullyCast syncs the scoreboard epoch across viewers (~3–6s on Ultra-low).
-                </p>
+                {/* Collapsible RTMP credentials for free external apps (PRISM Live / OBS / YouTube) */}
+                <button
+                  type="button"
+                  onClick={() => setShowExternalDetails((v) => !v)}
+                  className="text-left text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-between px-1"
+                >
+                  <span>Use External App instead (Free: PRISM Live / OBS / YouTube)</span>
+                  <span>{showExternalDetails ? '▲' : '▼'}</span>
+                </button>
+
+                {showExternalDetails && (
+                  <div className="flex flex-col gap-2 text-xs pt-1 border-t border-[var(--gc-border)]">
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">YouTube URL</span>
+                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                        {liveSession.watchUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('url', liveSession.watchUrl)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                      >
+                        {copiedField === 'url' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Full URL</span>
+                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                        {showKey ? liveSession.rtmpFullUrl : `${liveSession.rtmpServerUrl}/••••••••`}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('full', liveSession.rtmpFullUrl)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                      >
+                        {copiedField === 'full' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Server</span>
+                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                        {liveSession.rtmpServerUrl}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('rtmp', liveSession.rtmpServerUrl)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                      >
+                        {copiedField === 'rtmp' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">Stream Key</span>
+                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                        {showKey ? liveSession.streamKey : '••••••••••••••••••••'}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => setShowKey((s) => !s)}
+                        className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px]"
+                      >
+                        {showKey ? 'Hide' : 'Show'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('key', liveSession.streamKey)}
+                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                      >
+                        {copiedField === 'key' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap gap-2">
+                  {(() => {
+                    const life = ingestState?.lifeCycleStatus || 'created';
+                    const isLive = life === 'live';
+                    const isTransitioning = life === 'liveStarting' || life === 'testStarting';
+                    const isVideoActive = ingestState?.streamStatus === 'active';
+                    return (
+                      <button
+                        type="button"
+                        disabled={transitioning || isLive || isTransitioning || !isVideoActive}
+                        onClick={() => handleTransition('live')}
+                        className="flex-1 py-2 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-45"
+                      >
+                        {isLive
+                          ? 'Live Now'
+                          : isTransitioning
+                            ? 'Starting on YouTube…'
+                            : !isVideoActive
+                              ? 'Waiting for video…'
+                              : 'Go Live & Sync'}
+                      </button>
+                    );
+                  })()}
                   <button
                     type="button"
-                    disabled={transitioning || ingestState?.lifeCycleStatus === 'live'}
-                    onClick={() => handleTransition('live')}
-                    className="flex-1 py-2 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-40"
-                  >
-                    {ingestState?.lifeCycleStatus === 'live' ? 'Live Now' : 'Force Go Live & Sync'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={transitioning || ingestState?.lifeCycleStatus === 'complete'}
+                    disabled={
+                      transitioning ||
+                      ingestState?.lifeCycleStatus === 'complete' ||
+                      ingestState?.lifeCycleStatus === 'created' ||
+                      ingestState?.lifeCycleStatus === 'ready'
+                    }
                     onClick={() => handleTransition('complete')}
                     className="flex-1 py-2 px-3 rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] font-bold text-xs disabled:opacity-40"
                   >
@@ -581,12 +954,21 @@ export default function YouTubeGoLivePanel({
                   <button
                     type="button"
                     onClick={() => {
+                      stopBuiltInCamera(true);
                       setLiveSession(null);
                       setIngestState(null);
+                      setCamError('');
+                      setCameraName((prev) =>
+                        prev === 'Main Camera'
+                          ? 'Bowler End'
+                          : prev === 'Bowler End'
+                            ? 'Boundary Cam'
+                            : 'Side Angle'
+                      );
                     }}
-                    className="py-2 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text-2)] text-xs"
+                    className="py-2 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold"
                   >
-                    New
+                    + Add Another Camera
                   </button>
                 </div>
               </div>

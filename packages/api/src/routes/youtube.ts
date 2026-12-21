@@ -5,6 +5,7 @@ import { emitStreamsChanged } from '../services/socketHub';
 import { invalidateStreamsCache } from './stream';
 import {
   DEFAULT_YT_SYNC_DELAY_SEC,
+  getStreamEpoch,
   setStreamEpoch,
   setStreamSyncDelay,
 } from '../services/streamEpoch';
@@ -25,6 +26,7 @@ import {
   saveYouTubeSession,
   type YouTubeSession,
 } from '../services/youtubeOAuth';
+import { isFfmpegAvailable, registerRelayTarget } from '../services/ytRtmpRelay';
 
 const router = Router();
 
@@ -183,6 +185,39 @@ function extractYtError(data: any, fallback: string): { message: string; reason?
   const reason = err?.errors?.[0]?.reason as string | undefined;
   const message = (err?.message as string | undefined) || fallback;
   return { message, reason };
+}
+
+function classifyYtError(info: { message: string; reason?: string }): {
+  errorCode: 'api_disabled' | 'live_not_enabled' | 'unknown';
+  setupError: string;
+  enableApiUrl?: string;
+} {
+  const urlMatch = info.message.match(/https:\/\/console\.(?:developers|cloud)\.google\.com\/apis\/api\/youtube\.googleapis\.com\/[^\s"']+/i);
+  const isApiDisabled =
+    info.reason === 'accessNotConfigured' ||
+    info.reason === 'serviceDisabled' ||
+    /youtube data api v3 has not been used|is disabled\. enable it/i.test(info.message);
+
+  if (isApiDisabled) {
+    return {
+      errorCode: 'api_disabled',
+      setupError:
+        'YouTube Data API v3 is disabled in your Google Cloud project. Enable it in Google Cloud Console, wait 1–2 minutes, then click Recheck.',
+      enableApiUrl:
+        urlMatch?.[0] ||
+        'https://console.cloud.google.com/apis/library/youtube.googleapis.com',
+    };
+  }
+
+  if (info.reason === 'liveStreamingNotEnabled') {
+    return {
+      errorCode: 'live_not_enabled',
+      setupError:
+        'Live streaming is not enabled on this YouTube channel yet. Enable it in YouTube Studio (takes up to 24 hours the first time).',
+    };
+  }
+
+  return { errorCode: 'unknown', setupError: info.message };
 }
 
 // GET /api/youtube/config-status
@@ -365,14 +400,27 @@ router.get('/status', async (req, res) => {
 
     let liveEnabled = liveCheck.ok;
     let setupError: string | undefined;
-    if (!liveCheck.ok) {
-      const info = extractYtError(liveCheck.data, 'Unable to check live streaming status.');
-      if (info.reason === 'liveStreamingNotEnabled') {
+    let errorCode: 'api_disabled' | 'live_not_enabled' | 'unknown' | undefined;
+    let enableApiUrl: string | undefined;
+
+    if (!ch.ok && ch.status === 403) {
+      const chInfo = extractYtError(ch.data, 'Unable to read YouTube channel.');
+      const classified = classifyYtError(chInfo);
+      if (classified.errorCode === 'api_disabled') {
         liveEnabled = false;
-        setupError = 'Live streaming is not enabled on this YouTube channel yet. Enable it in YouTube Studio (takes up to 24 hours the first time).';
-      } else {
-        setupError = info.message;
+        errorCode = classified.errorCode;
+        setupError = classified.setupError;
+        enableApiUrl = classified.enableApiUrl;
       }
+    }
+
+    if (!liveCheck.ok && !errorCode) {
+      const info = extractYtError(liveCheck.data, 'Unable to check live streaming status.');
+      const classified = classifyYtError(info);
+      liveEnabled = false;
+      errorCode = classified.errorCode;
+      setupError = classified.setupError;
+      enableApiUrl = classified.enableApiUrl;
     }
 
     const broadcasts = (liveCheck.data?.items || []).map((b: any) => ({
@@ -384,6 +432,8 @@ router.get('/status', async (req, res) => {
       boundStreamId: b.contentDetails?.boundStreamId || null,
     }));
 
+    const relayAvailable = await isFfmpegAvailable();
+
     return res.json({
       connected: true,
       configured,
@@ -393,8 +443,11 @@ router.get('/status', async (req, res) => {
       channelThumbnail,
       hasChannel: Boolean(item || channelId),
       liveEnabled,
+      errorCode,
+      enableApiUrl,
       setupError,
       broadcasts,
+      relayAvailable,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Failed to check YouTube status' });
@@ -448,9 +501,12 @@ router.post('/go-live', async (req, res) => {
     });
     if (!streamRes.ok) {
       const info = extractYtError(streamRes.data, 'Failed to create YouTube live stream.');
+      const classified = classifyYtError(info);
       return res.status(streamRes.status >= 400 && streamRes.status < 500 ? 400 : 500).json({
-        error: info.message,
+        error: classified.setupError || info.message,
         reason: info.reason,
+        errorCode: classified.errorCode,
+        enableApiUrl: classified.enableApiUrl,
       });
     }
 
@@ -515,9 +571,24 @@ router.post('/go-live', async (req, res) => {
     const watchUrl = `https://www.youtube.com/watch?v=${broadcastId}`;
     const embedUrl = `https://www.youtube.com/embed/${broadcastId}`;
 
-    // 4. Configure tighter sync delay & initial stream epoch so all viewers stay locked
+    // 4. Configure tighter sync delay & lock to existing match epoch (multi-camera sync!)
     const syncDelaySec = await setStreamSyncDelay(watchUrl, LATENCY_SYNC_DELAY_SEC[safeLatency]);
-    await setStreamEpoch(watchUrl, Date.now() - syncDelaySec * 1000, { manual: false });
+    let sharedEpochMs: number | null = null;
+    if (matchId) {
+      const { data: existingStreams } = await supabase
+        .from('streams')
+        .select('hls_url')
+        .eq('match_id', String(matchId))
+        .eq('is_active', true);
+      for (const s of existingStreams || []) {
+        const ep = await getStreamEpoch(String((s as any).hls_url || ''));
+        if (ep) {
+          sharedEpochMs = ep;
+          break;
+        }
+      }
+    }
+    await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now() - syncDelaySec * 1000, { manual: false });
 
     // 5. Optionally attach directly to the GullyCast match if admin owns it
     let savedToMatch = false;
@@ -552,6 +623,14 @@ router.post('/go-live', async (req, res) => {
       }
     }
 
+    const [relayAvailable] = await Promise.all([isFfmpegAvailable()]);
+    const relayId = registerRelayTarget({
+      rtmpServerUrl,
+      streamKey,
+      broadcastId,
+      streamId,
+    });
+
     return res.status(201).json({
       broadcastId,
       streamId,
@@ -565,6 +644,8 @@ router.post('/go-live', async (req, res) => {
       syncDelaySec,
       savedToMatch,
       matchStreamId,
+      relayId,
+      relayAvailable,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Unexpected error creating YouTube live broadcast' });
@@ -599,7 +680,7 @@ router.get('/stream-status/:streamId', async (req, res) => {
   });
 });
 
-// POST /api/youtube/transition — transition broadcast status (testing | live | complete)
+// POST /api/youtube/transition — state-aware transition (testing | live | complete)
 router.post('/transition', async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
   const found = getSessionFromReq(req);
@@ -607,35 +688,171 @@ router.post('/transition', async (req, res) => {
   const token = await ensureFreshAccessToken(found.sessionId, found.session);
   if (!token) return res.status(401).json({ error: 'YouTube session expired.' });
 
-  const { broadcastId, broadcastStatus, latencyPreference = 'ultraLow' } = req.body || {};
+  const { broadcastId, broadcastStatus, latencyPreference = 'ultraLow', matchId } = req.body || {};
   if (!broadcastId || !['testing', 'live', 'complete'].includes(broadcastStatus)) {
     return res.status(400).json({ error: 'Valid broadcastId and broadcastStatus are required.' });
   }
 
+  const safeBroadcastId = String(broadcastId).trim();
+  const safeLatency: 'ultraLow' | 'low' | 'normal' =
+    latencyPreference === 'low' || latencyPreference === 'normal' ? latencyPreference : 'ultraLow';
+  const delaySec = LATENCY_SYNC_DELAY_SEC[safeLatency];
+  const watchUrl = `https://www.youtube.com/watch?v=${safeBroadcastId}`;
+
+  async function syncMatchEpoch() {
+    await setStreamSyncDelay(watchUrl, delaySec);
+    let sharedEpochMs: number | null = null;
+    if (matchId) {
+      const { data: existingStreams } = await supabase
+        .from('streams')
+        .select('hls_url')
+        .eq('match_id', String(matchId))
+        .eq('is_active', true);
+      for (const s of existingStreams || []) {
+        const url = String((s as any).hls_url || '');
+        if (!url || url === watchUrl) continue;
+        const ep = await getStreamEpoch(url);
+        if (ep) {
+          sharedEpochMs = ep;
+          break;
+        }
+      }
+    }
+    await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now() - delaySec * 1000, { manual: true });
+  }
+
+  // 1. Inspect current broadcast lifecycle & bound stream status first
+  const bCheck = await ytFetch(
+    token,
+    `/liveBroadcasts?part=status,contentDetails&id=${encodeURIComponent(safeBroadcastId)}`
+  );
+  const bItem = bCheck.data?.items?.[0];
+  const currentLife: string = bItem?.status?.lifeCycleStatus || 'unknown';
+  const boundStreamId: string = bItem?.contentDetails?.boundStreamId || '';
+  const autoStartEnabled = Boolean(bItem?.contentDetails?.enableAutoStart);
+
+  if (!bItem && bCheck.ok) {
+    return res.status(404).json({ error: 'Broadcast not found on your YouTube channel.' });
+  }
+
+  // Handle already-in-target or terminal states gracefully (prevents "Invalid transition")
+  if (broadcastStatus === 'live') {
+    if (currentLife === 'live' || currentLife === 'liveStarting') {
+      await syncMatchEpoch();
+      return res.json({
+        broadcastId: safeBroadcastId,
+        lifeCycleStatus: currentLife,
+        alreadyLive: true,
+        message: currentLife === 'live'
+          ? 'Broadcast is already live and synced!'
+          : 'YouTube is starting your broadcast now — give it a few seconds.',
+      });
+    }
+    if (currentLife === 'complete' || currentLife === 'revoked') {
+      return res.status(400).json({
+        error: 'This broadcast has already ended. Click "+ Add Another Camera" to create a fresh broadcast.',
+        lifeCycleStatus: currentLife,
+      });
+    }
+    if (currentLife === 'testStarting') {
+      return res.status(202).json({
+        broadcastId: safeBroadcastId,
+        lifeCycleStatus: 'testStarting',
+        retryRecommended: true,
+        message: 'YouTube is still preparing the video feed. Wait ~5 seconds and click again.',
+      });
+    }
+
+    // Verify YouTube is actually receiving video frames before requesting transition
+    if (boundStreamId) {
+      const sCheck = await ytFetch(
+        token,
+        `/liveStreams?part=status&id=${encodeURIComponent(boundStreamId)}`
+      );
+      const streamStatus: string = sCheck.data?.items?.[0]?.status?.streamStatus || 'unknown';
+      if (streamStatus !== 'active') {
+        return res.status(400).json({
+          error: `No live video reaching YouTube yet (status: ${streamStatus}). Start streaming from your camera first, wait 5–10 seconds until Camera shows "active", then click Go Live & Sync.`,
+          reason: 'streamNotActive',
+          streamStatus,
+          lifeCycleStatus: currentLife,
+        });
+      }
+    }
+  }
+
+  if (broadcastStatus === 'complete') {
+    if (currentLife === 'complete') {
+      return res.json({ broadcastId: safeBroadcastId, lifeCycleStatus: 'complete' });
+    }
+    if (currentLife === 'created' || currentLife === 'ready') {
+      return res.status(400).json({
+        error: 'This broadcast has not gone live yet, so YouTube cannot mark it complete.',
+        lifeCycleStatus: currentLife,
+      });
+    }
+  }
+
   const params = new URLSearchParams({
     broadcastStatus,
-    id: String(broadcastId),
+    id: safeBroadcastId,
     part: 'id,status',
   });
   const tr = await ytFetch(token, `/liveBroadcasts/transition?${params.toString()}`, {
     method: 'POST',
   });
+
   if (!tr.ok) {
     const info = extractYtError(tr.data, `Failed to transition broadcast to ${broadcastStatus}.`);
-    return res.status(400).json({ error: info.message, reason: info.reason });
+    const isInvalidTransition =
+      info.reason === 'invalidTransition' ||
+      info.reason === 'errorExecutingTransition' ||
+      /invalid transition/i.test(info.message);
+
+    // If YouTube refuses direct ready -> live, step into testing first automatically
+    if (broadcastStatus === 'live' && isInvalidTransition && (currentLife === 'ready' || currentLife === 'created')) {
+      if (autoStartEnabled) {
+        await syncMatchEpoch();
+        return res.json({
+          broadcastId: safeBroadcastId,
+          lifeCycleStatus: currentLife,
+          autoStarting: true,
+          message: 'Auto-start is enabled — YouTube will switch to LIVE automatically once video stabilizes (usually 5–15s). Scoreboard timer is synced!',
+        });
+      }
+      const testParams = new URLSearchParams({
+        broadcastStatus: 'testing',
+        id: safeBroadcastId,
+        part: 'id,status',
+      });
+      const testTr = await ytFetch(token, `/liveBroadcasts/transition?${testParams.toString()}`, {
+        method: 'POST',
+      });
+      if (testTr.ok) {
+        return res.status(202).json({
+          broadcastId: safeBroadcastId,
+          lifeCycleStatus: testTr.data?.status?.lifeCycleStatus || 'testStarting',
+          retryRecommended: true,
+          message: 'Moved broadcast into YouTube testing first. Wait ~5–10 seconds, then tap Go Live & Sync again.',
+        });
+      }
+    }
+
+    return res.status(400).json({
+      error: isInvalidTransition
+        ? `YouTube is not ready for this transition yet (current state: ${currentLife}). Make sure camera shows "active", wait 5–10 seconds, then retry.`
+        : info.message,
+      reason: info.reason,
+      lifeCycleStatus: currentLife,
+    });
   }
 
   if (broadcastStatus === 'live') {
-    const watchUrl = `https://www.youtube.com/watch?v=${broadcastId}`;
-    const safeLatency: 'ultraLow' | 'low' | 'normal' =
-      latencyPreference === 'low' || latencyPreference === 'normal' ? latencyPreference : 'ultraLow';
-    const delaySec = LATENCY_SYNC_DELAY_SEC[safeLatency];
-    await setStreamSyncDelay(watchUrl, delaySec);
-    await setStreamEpoch(watchUrl, Date.now() - delaySec * 1000, { manual: true });
+    await syncMatchEpoch();
   }
 
   return res.json({
-    broadcastId,
+    broadcastId: safeBroadcastId,
     lifeCycleStatus: tr.data?.status?.lifeCycleStatus || broadcastStatus,
   });
 });

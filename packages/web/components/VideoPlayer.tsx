@@ -63,18 +63,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const controlsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [activeCam, setActiveCam] = useState(streams[0]?.key ?? '');
   const [status, setStatus] = useState<'loading' | 'playing' | 'error'>('loading');
   const [muted, setMuted] = useState(true);
-  const [showUnmute, setShowUnmute] = useState(true);
-  const [hasInteracted, setHasInteracted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const [rotateFs, setRotateFs] = useState(false);
   const fullScreen = isFullscreen || pseudoFullscreen;
-  const [showControls, setShowControls] = useState(true);
   const [retryCount, setRetryCount] = useState(0);
   const [streamEnded, setStreamEnded] = useState(false);
   const [paused, setPaused] = useState(false);
@@ -88,6 +85,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const qualityRef = useRef('AUTO');
   useEffect(() => { qualityRef.current = quality; }, [quality]);
   const [showQuality, setShowQuality] = useState(false);
+  const [syncTimerSec, setSyncTimerSec] = useState<number | null>(null);
+  const epochRef = useRef<{ epochMs: number; offsetMs: number } | null>(null);
+  const fsWrapperRef = useRef<HTMLDivElement>(null);
 
   const [mountedOrigin, setMountedOrigin] = useState<string | null>(null);
   useEffect(() => {
@@ -259,13 +259,59 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   }, []);
 
   useEffect(() => {
-    if (!pseudoFullscreen) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPseudoFullscreen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => { document.body.style.overflow = prev; window.removeEventListener('keydown', onKey); };
-  }, [pseudoFullscreen]);
+    if (fullScreen) {
+      document.documentElement.dataset.gcVideoFs = '1';
+      const prev = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          setPseudoFullscreen(false);
+          setRotateFs(false);
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      return () => {
+        delete document.documentElement.dataset.gcVideoFs;
+        document.body.style.overflow = prev;
+        window.removeEventListener('keydown', onKey);
+      };
+    } else {
+      delete document.documentElement.dataset.gcVideoFs;
+      setRotateFs(false);
+    }
+  }, [fullScreen]);
+
+  // Shared server-authoritative match timer synced across ALL cameras & viewers
+  useEffect(() => {
+    if (!matchId) return;
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) return;
+    const s = acquireMatchSocket(matchId);
+    const onEpoch = (payload: { epochMs?: number | null; serverNowMs?: number }) => {
+      if (typeof payload?.epochMs === 'number' && Number.isFinite(payload.epochMs)) {
+        const offsetMs =
+          typeof payload.serverNowMs === 'number' && Number.isFinite(payload.serverNowMs)
+            ? payload.serverNowMs - Date.now()
+            : 0;
+        epochRef.current = { epochMs: payload.epochMs, offsetMs };
+        setSyncTimerSec(Math.max(0, Math.floor((Date.now() + offsetMs - payload.epochMs) / 1000)));
+      } else {
+        epochRef.current = null;
+        setSyncTimerSec(null);
+      }
+    };
+    s.on('stream:epoch', onEpoch);
+    s.emit('stream:epoch:get', { matchId });
+    const tick = setInterval(() => {
+      const ep = epochRef.current;
+      if (!ep) return;
+      setSyncTimerSec(Math.max(0, Math.floor((Date.now() + ep.offsetMs - ep.epochMs) / 1000)));
+    }, 1000);
+    return () => {
+      s.off('stream:epoch', onEpoch);
+      clearInterval(tick);
+      releaseMatchSocket(matchId);
+    };
+  }, [matchId]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytDurationRef = useRef<number | null>(null);
@@ -276,11 +322,12 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const lastInfoAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
 
-  const postYtCommand = useCallback((func: string, args: unknown[] | string = []) => {
+  const postYtCommand = useCallback((func: string, args: unknown[] = []) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
-      win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+      const safeArgs = Array.isArray(args) ? args : [];
+      win.postMessage(JSON.stringify({ event: 'command', func, args: safeArgs }), '*');
     } catch {}
   }, []);
 
@@ -341,8 +388,6 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
           setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 250);
           setYtMuted(true);
           ytMutedRef.current = true;
-          setShowUnmute(true);
-          setHasInteracted(false);
         }
       }
       userPausedYtRef.current = false;
@@ -383,21 +428,33 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       if (typeof pState === 'number') {
         ytPlayerStateRef.current = pState;
         gotInfo = true;
-        // Prefer crisp YouTube HD automatically on fast connections once playing starts,
-        // without forcing slow/data-saver phones to stall.
-        if (pState === 1 && !ytQualityAppliedRef.current) {
-          ytQualityAppliedRef.current = true;
-          const q = qualityRef.current;
-          if (q !== 'AUTO') {
-            applyYtQuality(q);
-          } else {
-            const conn = (navigator as any)?.connection;
-            const slow = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '3g';
-            if (!slow) {
-              postYtCommand('setPlaybackQualityRange', ['large', 'hd1080']);
-              postYtCommand('setPlaybackQuality', ['hd720']);
+        if (pState === 1) {
+          if (!userPausedYtRef.current) {
+            ytPausedRef.current = false;
+            setYtPaused(false);
+          }
+          // Re-apply user's unmute preference cleanly after switching cameras!
+          if (!ytMutedRef.current) {
+            postYtCommand('unMute', []);
+            postYtCommand('setVolume', [100]);
+          }
+          if (!ytQualityAppliedRef.current) {
+            ytQualityAppliedRef.current = true;
+            const q = qualityRef.current;
+            if (q !== 'AUTO') {
+              applyYtQuality(q);
+            } else {
+              const conn = (navigator as any)?.connection;
+              const slow = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '3g';
+              if (!slow) {
+                postYtCommand('setPlaybackQualityRange', ['large', 'hd1080']);
+                postYtCommand('setPlaybackQuality', ['hd720']);
+              }
             }
           }
+        } else if (pState === 2) {
+          ytPausedRef.current = true;
+          setYtPaused(true);
         }
       }
 
@@ -524,95 +581,148 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
 
   function toggleYTPause() {
     if (!iframeRef.current?.contentWindow) return;
-    if (ytPaused) {
+    if (ytPausedRef.current) {
       userPausedYtRef.current = false;
       ytPausedRef.current = false;
       setYtPaused(false);
       if (!pinYtToLive('resume')) {
-        postYtCommand('playVideo', '');
+        postYtCommand('playVideo', []);
       }
     } else {
       userPausedYtRef.current = true;
       ytPausedRef.current = true;
       setYtPaused(true);
-      postYtCommand('pauseVideo', '');
+      postYtCommand('pauseVideo', []);
     }
   }
 
   function muteYT() {
     if (!iframeRef.current?.contentWindow) return;
-    postYtCommand('mute', '');
+    postYtCommand('mute', []);
     ytMutedRef.current = true;
     setYtMuted(true);
-    setShowUnmute(true);
   }
 
   function unmuteYT() {
     if (!iframeRef.current?.contentWindow) return;
-    postYtCommand('unMute', '');
+    postYtCommand('unMute', []);
     postYtCommand('setVolume', [100]);
     ytMutedRef.current = false;
     setYtMuted(false);
-    setShowUnmute(false);
-    setHasInteracted(true);
+  }
+
+  function applyHlsQuality(label: string) {
+    const hls = hlsRef.current;
+    if (!hls || !Array.isArray(hls.levels) || hls.levels.length === 0) return;
+    if (label === 'AUTO') {
+      hls.currentLevel = -1;
+      return;
+    }
+    const targetH = parseInt(label, 10);
+    if (!Number.isFinite(targetH)) {
+      hls.currentLevel = -1;
+      return;
+    }
+    let bestIdx = 0;
+    let bestDiff = Infinity;
+    hls.levels.forEach((lvl: any, idx: number) => {
+      const diff = Math.abs((lvl?.height || 0) - targetH);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = idx;
+      }
+    });
+    hls.currentLevel = bestIdx;
+  }
+
+  function toggleHlsMute() {
+    const next = !muted;
+    setMuted(next);
+    if (videoRef.current) {
+      videoRef.current.muted = next;
+      if (!next) {
+        if (volume === 0) {
+          setVolume(1);
+          videoRef.current.volume = 1;
+        }
+        videoRef.current.play().catch(() => {});
+      }
+    }
   }
 
   function togglePlay() {
-  if (!videoRef.current) return;
-  if (videoRef.current.paused) {
-    if (!snapHlsToLive()) videoRef.current.play().catch(() => {});
+    if (!videoRef.current) return;
+    if (videoRef.current.paused) {
+      if (!snapHlsToLive()) videoRef.current.play().catch(() => {});
+      pausedRef.current = false;
+      setPaused(false);
+    } else {
+      videoRef.current.pause();
+      pausedRef.current = true;
+      setPaused(true);
+    }
+  }
+
+  function handleGoLive() {
+    if (isYT) {
+      pinYtToLive('manual');
+      return;
+    }
+    if (isMjpeg) {
+      retryMjpeg();
+      return;
+    }
+    if (status === 'playing' && snapHlsToLive()) return;
+    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+    setStatus('loading');
+    setStreamEnded(false);
     pausedRef.current = false;
     setPaused(false);
-  } else {
-    videoRef.current.pause();
-    pausedRef.current = true;
-    setPaused(true);
-  }
-  }
-
-  useEffect(() => () => {
-    if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
-  }, []);
-
-  function showCtrl() {
-  setShowControls(true);
-  if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
-  controlsTimerRef.current = setTimeout(() => setShowControls(false), 3500);
+    setTimeout(load, 300);
   }
 
   async function toggleFullscreen() {
-    const el = containerRef.current as any;
+    const wrapper = fsWrapperRef.current as any;
     const video = videoRef.current as any;
-    const iframe = iframeRef.current as any;
     const doc = document as any;
     const fsEl = doc.fullscreenElement || doc.webkitFullscreenElement || doc.msFullscreenElement;
+    const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isMobileViewport = typeof window !== 'undefined' && window.innerWidth <= 900;
+
     try {
       if (pseudoFullscreen) {
         setPseudoFullscreen(false);
+        setRotateFs(false);
         try { (screen.orientation as any)?.unlock?.(); } catch {}
         return;
       }
       if (!fsEl) {
+        // On iOS Safari/PWA, requestFullscreen on a <div> is unsupported or breaks YouTube iframes.
+        // Use clean CSS viewport fullscreen (+ optional rotate-90 button) so video & controls fill the screen!
+        if (isIos && isYT) {
+          setPseudoFullscreen(true);
+          return;
+        }
+        if (isIos && !isYT && !isMjpeg && video?.webkitEnterFullscreen) {
+          video.webkitEnterFullscreen();
+          return;
+        }
         const req =
-          el?.requestFullscreen?.bind(el) ||
-          el?.webkitRequestFullscreen?.bind(el) ||
-          el?.webkitRequestFullScreen?.bind(el) ||
-          el?.msRequestFullscreen?.bind(el) ||
-          iframe?.requestFullscreen?.bind(iframe) ||
-          iframe?.webkitRequestFullscreen?.bind(iframe) ||
-          iframe?.webkitRequestFullScreen?.bind(iframe);
+          wrapper?.requestFullscreen?.bind(wrapper) ||
+          wrapper?.webkitRequestFullscreen?.bind(wrapper) ||
+          wrapper?.webkitRequestFullScreen?.bind(wrapper) ||
+          wrapper?.msRequestFullscreen?.bind(wrapper);
         if (req) {
           try { await req({ navigationUI: 'hide' }); }
           catch { await req(); }
           try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
           return;
         }
-        // Only use native video fullscreen for real video streams (HLS/MJPEG video element).
-        // For YouTube we render an iframe; fullscreening the hidden/empty <video> shows a blank screen on iOS.
-        if (!isYT && !isMjpeg && video?.webkitEnterFullscreen) { video.webkitEnterFullscreen(); return; }
-        if (!isYT && !isMjpeg && video?.webkitEnterFullScreen) { video.webkitEnterFullScreen(); return; }
         setPseudoFullscreen(true);
-        try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
+        if (isMobileViewport) {
+          try { await (screen.orientation as any)?.lock?.('landscape'); } catch {}
+        }
       } else {
         if (doc.exitFullscreen) await doc.exitFullscreen();
         else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
@@ -625,414 +735,384 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     }
   }
 
-  const isPlaying = status === 'playing';
+  function formatSyncClock(totalSec: number): string {
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  const effectivePaused = isYT ? ytPaused : paused;
+  const effectiveMuted = isYT ? ytMuted : muted;
 
   return (
-  <div className="flex flex-col gap-0 w-full overflow-hidden bg-[#070a12]">
-
-  {/* ── Main Player ── */}
   <div
-  ref={containerRef}
-  className={`relative bg-black overflow-hidden ${fullScreen ? 'fixed inset-0 z-[120] w-[100vw] h-[100dvh] max-h-[100dvh]' : 'w-full aspect-video max-h-[78svh] [@media(orientation:landscape)_and_(max-height:560px)]:max-h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:h-[100dvh] [@media(orientation:landscape)_and_(max-height:560px)]:aspect-auto'}`}
-  style={fullScreen ? { width: '100vw', height: '100dvh' } : undefined}
-  onMouseMove={showCtrl}
-  onMouseEnter={showCtrl}
-  onMouseLeave={() => setShowControls(false)}
-  onTouchStart={showCtrl}
-  onClick={() => { if (isPlaying && !isYT) { togglePlay(); } showCtrl(); }}
+    ref={fsWrapperRef}
+    className={`flex flex-col gap-0 w-full bg-[#070a12] ${
+      fullScreen
+        ? rotateFs
+          ? 'gc-player-fs-rotated'
+          : 'gc-player-fs-active'
+        : 'overflow-hidden'
+    }`}
   >
-  {/* YouTube iframe — rendered as background, all YouTube chrome masked */}
-  {isYT && (
-  <>
-  {ytEmbedUrl && (
-  <iframe
-  ref={iframeRef}
-  src={ytEmbedUrl}
-  onLoad={sendYtHandshake}
-  className="absolute inset-0 w-full h-full"
-  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-  allowFullScreen
-  tabIndex={-1}
-  aria-hidden="true"
-  style={{ border: 'none', zIndex: 1, pointerEvents: 'none' }}
-  />
-  )}
-  {/* Click overlay: first tap unmutes, then toggles play/pause */}
+
+  {/* ── Pure Video Stage (NO Tap-to-Unmute overlay, NO floating controls blocking pitch) ── */}
   <div
-  className="absolute inset-0 cursor-pointer"
-  style={{ zIndex: 2 }}
-  onClick={() => {
-    if (ytMuted && !hasInteracted) { unmuteYT(); return; }
-    toggleYTPause();
-  }}
-  >
-  {ytPaused && (
-  <div className="absolute inset-0 flex items-center justify-center bg-black/35">
-  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/60 border border-white/15 flex items-center justify-center">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-  </div>
-  </div>
-  )}
-  </div>
-  {/* Top mask: hides YouTube title/channel chrome */}
-  <div className="absolute top-0 left-0 right-0 h-14 sm:h-16 bg-gradient-to-b from-black via-black/95 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
-  <div className="absolute top-0 left-0 right-0 h-12 sm:h-14 flex items-center justify-between px-3 sm:px-4" style={{ zIndex: 4, pointerEvents: 'none' }}>
-  <div className="flex items-center gap-2 min-w-0">
-  <div className="flex items-center gap-1.5 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px] shrink-0">
-  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-  <span className="text-white text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
-  </div>
-  <span className="text-white/90 text-[12px] sm:text-[13px] font-medium truncate">{activeStream?.label}</span>
-  </div>
-  </div>
-  {/* Bottom masks: hide YouTube watermark/logo/copy-link chrome */}
-  <div className="absolute bottom-0 left-0 right-0 h-20 sm:h-24 bg-gradient-to-t from-black/90 via-black/45 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
-  <div className="absolute bottom-0 right-0 flex items-end" style={{ zIndex: 4, pointerEvents: 'none' }}>
-  <div className="flex items-center gap-2 px-3 py-2 sm:px-4 sm:py-2.5 bg-black/80 backdrop-blur-sm border-t border-l border-white/10 rounded-tl-xl">
-  <Wordmark height={15} />
-  <span className="gc-live-dot" style={{ marginLeft: 2 }} />
-  <span style={{ fontSize: 9, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--gc-live-ink)', fontWeight: 700 }}>Live</span>
-  </div>
-  </div>
-  <div className="absolute bottom-0 left-0 w-28 sm:w-36 h-12 sm:h-14 bg-black/80" style={{ zIndex: 3, pointerEvents: 'none' }} />
-  {/* Unmute prompt — obvious at start, stays until user unmutes */}
-  {ytMuted && showUnmute && (
-  <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
-  <button
-  style={{ pointerEvents: 'auto' }}
-  onClick={(e) => { e.stopPropagation(); unmuteYT(); }}
-  className="flex items-center gap-2.5 px-5 sm:px-6 py-3 rounded-full bg-black/75 border border-white/20 text-white text-sm sm:text-[15px] font-semibold hover:bg-black/90 transition-all shadow-lg shadow-black/30"
-  >
-  <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[var(--gc-live)]/90">
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  </span>
-  <span className="flex flex-col items-start leading-tight">
-  <span>Tap to unmute</span>
-  <span className="text-[11px] text-white/60 font-normal">Stream starts muted</span>
-  </span>
-  </button>
-  </div>
-  )}
-  </>
-  )}
-
-  {/* MJPEG */}
-  {isMjpeg && (
-  <img ref={imgRef} src={resolvedUrl} className="w-full h-full object-cover"
-  alt="Live" style={{ background: '#000' }}
-  onLoad={() => { setStreamEnded(false); setStatus('playing'); }}
-  onError={() => { setStreamEnded(true); setTimeout(retryMjpeg, 3000); }}
-  />
-  )}
-
-  {/* HLS video */}
-  {!isMjpeg && !isYT && (
-  <video ref={videoRef} className="w-full h-full object-cover" autoPlay muted={muted} playsInline />
-  )}
-
-  {/* HLS unmute button */}
-  {!isYT && !isMjpeg && muted && showUnmute && status === 'playing' && (
-  <div className="absolute inset-0 flex items-center justify-center" style={{ zIndex: 6, pointerEvents: 'none' }}>
-  <button
-  style={{ pointerEvents: 'auto' }}
-  onClick={(e) => { e.stopPropagation(); setMuted(false); setShowUnmute(false); setHasInteracted(true); }}
-  className="flex items-center gap-2.5 px-5 sm:px-6 py-3 rounded-full bg-black/75 border border-white/20 text-white text-sm sm:text-[15px] font-semibold hover:bg-black/90 transition-all shadow-lg shadow-black/30"
-  >
-  <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-[var(--gc-live)]/90">
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  </span>
-  <span className="flex flex-col items-start leading-tight">
-  <span>Tap to unmute</span>
-  <span className="text-[11px] text-white/60 font-normal">Stream starts muted</span>
-  </span>
-  </button>
-  </div>
-  )}
-
-  {/* Gradient overlays — sirf non-YT */}
-  {!isYT && <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 pointer-events-none" style={{ zIndex: 2 }} />}
-
-  {/* Loading state — sirf non-YT */}
-  {status === 'loading' && !streamEnded && !isYT && (
-  <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/75 z-10">
-    <PitchLoader sm text="Connecting broadcast…" sub="Buffering high-framerate camera feed" />
-  </div>
-  )}
-
-  {/* Error state — sirf non-YT */}
-  {status === 'error' && !streamEnded && !isYT && (
-  <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/80">
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-border)] flex items-center justify-center">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-live-ink)' }}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-  </div>
-  <div className="text-center flex flex-col gap-1">
-  <p className="text-white font-semibold">Stream Unavailable</p>
-  <p className="text-white/40 text-xs">{retryCount > 0 ? `Reconnecting... (${retryCount})` : 'Trying to connect'}</p>
-  </div>
-  <button onClick={load} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
-  Retry
-  </button>
-  </div>
-  )}
-
-  {/* Stream ended */}
-  {streamEnded && (
-  <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/90">
-  <div className="w-16 h-16 rounded-full bg-[var(--gc-raised)] border border-[var(--gc-border)] flex items-center justify-center">
-  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-text-3)' }}><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
-  </div>
-  <div className="text-center flex flex-col gap-1">
-  <p className="text-white font-semibold">Stream Ended</p>
-  <p className="text-white/40 text-xs">The broadcaster stopped the stream</p>
-  </div>
-  <button onClick={retryMjpeg} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
-  Retry
-  </button>
-  </div>
-  )}
-
-  {/* Score overlay — always render, independent of stream status */}
-  {scoreOverlay && (
-  <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 4 }}>{scoreOverlay}</div>
-  )}
-
-  {/* Controls overlay — HLS/MJPEG */}
-  {!isYT && (
-  <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || !isPlaying ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
-
-  {/* Bottom controls bar */}
-  <div className="pointer-events-auto px-4 pb-4 flex flex-col gap-2">
-
-  {/* Progress bar — fake live indicator */}
-  <div className="flex items-center gap-2">
-  <div className="flex-1 h-1 bg-white/20 rounded-full overflow-hidden">
-  <div className="h-full rounded-full w-full" style={{ background: 'linear-gradient(90deg, var(--gc-brand), var(--gc-ochre))' }} />
-  </div>
-  <span className="text-white/60 text-xs font-medium flex-shrink-0">● LIVE</span>
-  </div>
-
-  {/* Buttons row */}
-  <div className="flex items-center justify-between gap-1">
-  <div className="flex items-center gap-1.5 sm:gap-3">
-
-  {/* Mute / Volume */}
-  <button
-  onClick={() => setMuted(!muted)}
-  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors  flex-shrink-0"
-  >
-  {muted ? (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  ) : (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-  )}
-  </button>
-
-  {/* Volume slider — hidden on xs */}
-  <input
-  type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume}
-  onChange={(e) => { setVolume(+e.target.value); setMuted(+e.target.value === 0); }}
-  className="w-14 sm:w-20 h-1 accent-white cursor-pointer hidden xs:block"
-  />
-
-  {/* Stream title */}
-  <span className="text-white/70 text-xs font-medium hidden sm:block truncate max-w-[80px]">{activeStream?.label}</span>
-  </div>
-
-  <div className="flex items-center gap-1 sm:gap-2">
-
-  {/* Go Live — snap to live edge cleanly, reload only if disconnected */}
-  <button
-  onClick={(e) => {
-    e.stopPropagation();
-    if (status === 'playing' && snapHlsToLive()) return;
-    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-    setStatus('loading');
-    setStreamEnded(false);
-    setTimeout(load, 400);
-  }}
-  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[var(--gc-live-tint)] hover:bg-white/15 border border-[var(--gc-border)] hover:border-[var(--gc-live)] text-[var(--gc-live-ink)] text-[10px] sm:text-xs font-bold transition-colors"
-  title="Jump to live edge"
-  >
-  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />
-  <span>Go Live</span>
-  </button>
-
-  {/* Quality badge — hidden on mobile */}
-  <div className="relative hidden sm:block">
-  <button
-  onClick={() => setShowQuality(!showQuality)}
-  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition-colors "
-  >
-  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-  {quality}
-  </button>
-  {showQuality && (
-  <div className="absolute bottom-10 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-xl overflow-hidden shadow-2xl w-28">
-  {['AUTO', '1080p', '720p', '480p', '360p'].map((q) => (
-  <button key={q} onClick={() => { setQuality(q); setShowQuality(false); }}
-  className={`w-full px-4 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}>
-  {q}
-  </button>
-  ))}
-  </div>
-  )}
-  </div>
-
-  {/* PiP — hidden on mobile */}
-  {typeof document !== 'undefined' && 'pictureInPictureEnabled' in document && (
-  <button
-  onClick={async () => {
-  if (!videoRef.current) return;
-  try {
-  if (document.pictureInPictureElement) await document.exitPictureInPicture();
-  else await videoRef.current.requestPictureInPicture();
-  } catch {}
-  }}
-  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 items-center justify-center transition-colors  hidden sm:flex"
-  title="Picture in Picture"
-  >
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><rect x="12" y="11" width="8" height="6" rx="1"/></svg>
-  </button>
-  )}
-
-  {/* Fullscreen */}
-  <button
-  onClick={toggleFullscreen}
-  className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors "
-  title={fullScreen ? 'Exit Fullscreen' : 'Fullscreen'}
-  >
-  {fullScreen ? (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
-  ) : (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-  )}
-  </button>
-  </div>
-  </div>
-  </div>
-  </div>
-  )}
-
-  {/* Controls overlay — YouTube: clean custom controls, no YouTube branding */}
-  {isYT && (
-  <div style={{ zIndex: 10 }} className={`absolute inset-0 flex flex-col justify-end transition-opacity duration-300 ${showControls || ytPaused ? 'opacity-100' : 'opacity-0'} pointer-events-none`}>
-  <div className="pointer-events-auto px-3 sm:px-4 pb-3 sm:pb-4 pt-10 bg-gradient-to-t from-black/75 via-black/20 to-transparent">
-  <div className="flex items-center gap-2 sm:gap-3">
-  <button
-  onClick={(e) => { e.stopPropagation(); toggleYTPause(); }}
-  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
-  title={ytPaused ? 'Play' : 'Pause'}
-  >
-  {ytPaused ? (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-  ) : (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="white"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-  )}
-  </button>
-
-  <button
-  onClick={(e) => { e.stopPropagation(); ytMuted ? unmuteYT() : muteYT(); }}
-  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
-  title={ytMuted ? 'Unmute' : 'Mute'}
-  >
-  {ytMuted ? (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
-  ) : (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-  )}
-  </button>
-
-  <div className="flex-1 flex items-center gap-2 min-w-0">
-  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse shrink-0" />
-  <span className="text-white/75 text-[11px] sm:text-xs font-medium truncate">Live broadcast</span>
-  </div>
-
-  <button
-  onClick={(e) => {
-    e.stopPropagation();
-    pinYtToLive('manual');
-  }}
-  className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg border text-[11px] sm:text-xs font-semibold transition-colors shrink-0 ${
-    ytBehindSec > 25 || ytPaused
-      ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)] text-[var(--gc-live-ink)]'
-      : 'bg-white/10 hover:bg-white/15 border-white/10 text-white'
-  }`}
-  title="Jump to live edge"
-  >
-  <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse" />
-  {ytBehindSec > 25 ? `Go live (-${ytBehindSec}s)` : 'Go live'}
-  </button>
-
-  {/* Quality picker — crisp YouTube HD selection */}
-  <div className="relative shrink-0">
-  <button
-  type="button"
-  onClick={(e) => { e.stopPropagation(); setShowQuality((v) => !v); }}
-  className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-lg bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-bold transition-colors"
-  title="Video quality"
-  >
-  {quality === 'AUTO' ? 'HD' : quality}
-  </button>
-  {showQuality && (
-  <div
-    onClick={(e) => e.stopPropagation()}
-    className="absolute bottom-11 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border)] rounded-xl overflow-hidden shadow-2xl w-28 z-20"
-  >
-  {['AUTO', '1080p', '720p', '480p', '360p'].map((q) => (
-  <button
-    key={q}
-    type="button"
+    ref={containerRef}
+    className={`relative bg-black overflow-hidden ${
+      fullScreen
+        ? 'flex-1 w-full min-h-0'
+        : 'w-full aspect-video max-h-[78svh] [@media(orientation:landscape)_and_(max-height:560px)]:max-h-[82dvh]'
+    }`}
     onClick={() => {
-      setQuality(q);
-      setShowQuality(false);
-      applyYtQuality(q);
+      if (isYT) toggleYTPause();
+      else if (status === 'playing' && !isMjpeg) togglePlay();
     }}
-    className={`w-full px-3.5 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}
   >
-    {q === 'AUTO' ? 'Auto (HD)' : q}
-  </button>
-  ))}
-  </div>
-  )}
+    {/* YouTube iframe — rendered cleanly with all YouTube chrome masked */}
+    {isYT && (
+      <>
+        {ytEmbedUrl && (
+          <iframe
+            ref={iframeRef}
+            key={activeCam}
+            src={ytEmbedUrl}
+            onLoad={sendYtHandshake}
+            className="absolute inset-0 w-full h-full"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+            allowFullScreen
+            tabIndex={-1}
+            aria-hidden="true"
+            style={{ border: 'none', zIndex: 1, pointerEvents: 'none' }}
+          />
+        )}
+        {/* Transparent tap layer: toggles play/pause cleanly */}
+        <div
+          className="absolute inset-0 cursor-pointer"
+          style={{ zIndex: 2 }}
+        >
+          {ytPaused && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/65 border border-white/20 flex items-center justify-center">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              </div>
+            </div>
+          )}
+        </div>
+        {/* Top mask: hides YouTube title/channel chrome */}
+        <div className="absolute top-0 left-0 right-0 h-14 sm:h-16 bg-gradient-to-b from-black via-black/95 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
+        <div className="absolute top-0 left-0 right-0 h-12 sm:h-14 flex items-center justify-between px-3 sm:px-4" style={{ zIndex: 4, pointerEvents: 'none' }}>
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px] shrink-0">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              <span className="text-white text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
+            </div>
+            <span className="text-white/90 text-[12px] sm:text-[13px] font-medium truncate">{activeStream?.label}</span>
+          </div>
+          {fullScreen && (
+            <div className="flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setRotateFs((r) => !r); }}
+                className="h-9 px-2.5 rounded-lg bg-black/75 border border-white/20 text-white text-[11px] font-bold sm:hidden"
+                aria-label="Rotate screen"
+              >
+                {rotateFs ? 'Portrait' : 'Rotate'}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
+                className="h-9 w-9 rounded-lg bg-black/75 border border-white/20 text-white flex items-center justify-center"
+                aria-label="Exit fullscreen"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+          )}
+        </div>
+        {/* Bottom masks: hide YouTube watermark/logo/copy-link chrome */}
+        <div className="absolute bottom-0 left-0 right-0 h-16 sm:h-20 bg-gradient-to-t from-black/85 via-black/35 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
+        <div className="absolute bottom-0 right-0 flex items-end" style={{ zIndex: 4, pointerEvents: 'none' }}>
+          <div className="flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-black/80 backdrop-blur-sm border-t border-l border-white/10 rounded-tl-xl">
+            <Wordmark height={14} />
+            <span className="gc-live-dot" style={{ marginLeft: 2 }} />
+            <span style={{ fontSize: 9, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--gc-live-ink)', fontWeight: 700 }}>Live</span>
+          </div>
+        </div>
+        <div className="absolute bottom-0 left-0 w-24 sm:w-32 h-10 sm:h-12 bg-black/80" style={{ zIndex: 3, pointerEvents: 'none' }} />
+      </>
+    )}
+
+    {/* MJPEG */}
+    {isMjpeg && (
+      <img
+        ref={imgRef}
+        src={resolvedUrl}
+        className="w-full h-full object-contain bg-black"
+        alt="Live"
+        onLoad={() => { setStreamEnded(false); setStatus('playing'); }}
+        onError={() => { setStreamEnded(true); setTimeout(retryMjpeg, 3000); }}
+      />
+    )}
+
+    {/* HLS video */}
+    {!isMjpeg && !isYT && (
+      <video
+        ref={videoRef}
+        className="w-full h-full object-contain bg-black"
+        autoPlay
+        muted={muted}
+        playsInline
+        onPlay={() => { pausedRef.current = false; setPaused(false); }}
+        onPause={() => { pausedRef.current = true; setPaused(true); }}
+      />
+    )}
+
+    {/* Exit + Rotate overlay button in Fullscreen for non-YT */}
+    {!isYT && fullScreen && (
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setRotateFs((r) => !r); }}
+          className="h-9 px-2.5 rounded-lg bg-black/75 border border-white/20 text-white text-[11px] font-bold sm:hidden"
+        >
+          {rotateFs ? 'Portrait' : 'Rotate'}
+        </button>
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
+          className="h-9 w-9 rounded-lg bg-black/75 border border-white/20 text-white flex items-center justify-center"
+          aria-label="Exit fullscreen"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.4"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    )}
+
+    {/* Loading state — sirf non-YT */}
+    {status === 'loading' && !streamEnded && !isYT && (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/75 z-10">
+        <PitchLoader sm text="Connecting broadcast…" sub="Buffering high-framerate camera feed" />
+      </div>
+    )}
+
+    {/* Error state — sirf non-YT */}
+    {status === 'error' && !streamEnded && !isYT && (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/80 z-10">
+        <div className="w-16 h-16 rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-border)] flex items-center justify-center">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="2" style={{ stroke: 'var(--gc-live-ink)' }}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        </div>
+        <div className="text-center flex flex-col gap-1">
+          <p className="text-white font-semibold">Stream Unavailable</p>
+          <p className="text-white/40 text-xs">{retryCount > 0 ? `Reconnecting... (${retryCount})` : 'Trying to connect'}</p>
+        </div>
+        <button type="button" onClick={(e) => { e.stopPropagation(); load(); }} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
+          Retry
+        </button>
+      </div>
+    )}
+
+    {/* Stream ended */}
+    {streamEnded && (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/90 z-10">
+        <div className="w-16 h-16 rounded-full bg-[var(--gc-raised)] border border-[var(--gc-border)] flex items-center justify-center">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-text-3)' }}><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
+        </div>
+        <div className="text-center flex flex-col gap-1">
+          <p className="text-white font-semibold">Stream Ended</p>
+          <p className="text-white/40 text-xs">The broadcaster stopped the stream</p>
+        </div>
+        <button type="button" onClick={(e) => { e.stopPropagation(); retryMjpeg(); }} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
+          Retry
+        </button>
+      </div>
+    )}
+
+    {/* Score overlay — always render, independent of stream status */}
+    {scoreOverlay && (
+      <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 4 }}>{scoreOverlay}</div>
+    )}
   </div>
 
-  <button
-  onClick={(e) => { e.stopPropagation(); toggleFullscreen(); }}
-  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center transition-colors shrink-0"
-  title={fullScreen ? 'Exit fullscreen' : 'Fullscreen'}
-  >
-  {fullScreen ? (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
-  ) : (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-  )}
-  </button>
-  </div>
-  </div>
-  </div>
-  )}
+  {/* ── ALWAYS-VISIBLE FUNCTIONAL CONTROLS BAR BELOW VIDEO ── */}
+  <div className="relative z-20 flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2 bg-[#0a0f1c] border-t border-white/10 shrink-0">
+    {/* Left: Play/Pause + Mute/Unmute + Volume + Live Sync Clock */}
+    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+      {!isMjpeg && (
+        <button
+          type="button"
+          onClick={() => (isYT ? toggleYTPause() : togglePlay())}
+          aria-label={effectivePaused ? 'Play stream' : 'Pause stream'}
+          title={effectivePaused ? 'Play' : 'Pause'}
+          className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center text-white transition-colors shrink-0 cursor-pointer active:scale-95"
+        >
+          {effectivePaused ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => (isYT ? (ytMuted ? unmuteYT() : muteYT()) : toggleHlsMute())}
+        aria-label={effectiveMuted ? 'Unmute stream' : 'Mute stream'}
+        title={effectiveMuted ? 'Unmute' : 'Mute'}
+        className={`h-10 px-2.5 sm:px-3 rounded-xl border flex items-center gap-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer active:scale-95 ${
+          effectiveMuted
+            ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)]/50 text-[var(--gc-live-ink)] hover:bg-[var(--gc-live)]/25'
+            : 'bg-white/10 hover:bg-white/20 border-white/10 text-white'
+        }`}
+      >
+        {effectiveMuted ? (
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+        ) : (
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+        )}
+        <span className="hidden xs:inline">{effectiveMuted ? 'Unmute' : 'Mute'}</span>
+      </button>
+
+      {!isYT && !isMjpeg && (
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={muted ? 0 : volume}
+          onChange={(e) => {
+            const v = +e.target.value;
+            setVolume(v);
+            setMuted(v === 0);
+            if (videoRef.current) {
+              videoRef.current.volume = v;
+              videoRef.current.muted = v === 0;
+            }
+          }}
+          aria-label="Volume"
+          className="w-16 h-1 accent-white cursor-pointer hidden md:block"
+        />
+      )}
+
+      {/* Synced Multi-Camera Match Clock */}
+      <div className="flex items-center gap-1.5 min-w-0 pl-1">
+        <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse shrink-0" />
+        <span className="text-white/80 text-[11px] font-semibold tabular-nums truncate">
+          {syncTimerSec !== null ? formatSyncClock(syncTimerSec) : 'LIVE'}
+        </span>
+      </div>
+    </div>
+
+    {/* Right: Go Live + Quality + PiP (HLS) + Rotate (Mobile FS) + Fullscreen */}
+    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <button
+        type="button"
+        onClick={handleGoLive}
+        title="Jump to live edge"
+        className={`h-10 px-2.5 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 ${
+          ytBehindSec > 25 || effectivePaused
+            ? 'bg-[var(--gc-live)] border-[var(--gc-live)] text-white'
+            : 'bg-white/10 hover:bg-white/20 border-white/10 text-white'
+        }`}
+      >
+        <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${ytBehindSec > 25 || effectivePaused ? 'bg-white' : 'bg-[var(--gc-live)]'}`} />
+        <span>{isYT && ytBehindSec > 25 ? `Live (-${ytBehindSec}s)` : 'Go Live'}</span>
+      </button>
+
+      {/* Quality picker — functional for BOTH YouTube & HLS */}
+      {!isMjpeg && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowQuality((v) => !v)}
+            className="h-10 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-bold transition-colors cursor-pointer"
+            title="Video quality"
+          >
+            {quality === 'AUTO' ? 'HD' : quality}
+          </button>
+          {showQuality && (
+            <div className="absolute bottom-12 right-0 bg-[var(--gc-raised)] border border-[var(--gc-border-strong)] rounded-xl overflow-hidden shadow-2xl w-28 z-50">
+              {['AUTO', '1080p', '720p', '480p', '360p'].map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => {
+                    setQuality(q);
+                    setShowQuality(false);
+                    if (isYT) applyYtQuality(q);
+                    else applyHlsQuality(q);
+                  }}
+                  className={`w-full px-3.5 py-2 text-xs text-left transition-colors ${quality === q ? 'bg-[var(--gc-brand-tint)] text-[var(--gc-live-ink)] font-bold' : 'text-[var(--gc-text-2)] hover:bg-white/10'}`}
+                >
+                  {q === 'AUTO' ? 'Auto (HD)' : q}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Rotate button on mobile fullscreen */}
+      {fullScreen && (
+        <button
+          type="button"
+          onClick={() => setRotateFs((r) => !r)}
+          className="h-10 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 text-white text-[11px] font-bold sm:hidden"
+          aria-label="Rotate video"
+        >
+          {rotateFs ? '90°' : 'Turn'}
+        </button>
+      )}
+
+      {/* Fullscreen */}
+      <button
+        type="button"
+        onClick={toggleFullscreen}
+        aria-label={fullScreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+        title={fullScreen ? 'Exit Fullscreen' : 'Fullscreen'}
+        className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 border border-white/10 flex items-center justify-center text-white transition-colors shrink-0 cursor-pointer active:scale-95"
+      >
+        {fullScreen ? (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>
+        ) : (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.2"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+        )}
+      </button>
+    </div>
   </div>
 
-  {/* ── Camera switcher ── */}
+  {/* ── Synced Multi-Camera Switcher ── */}
   {streams.length > 1 && (
-  <div className="flex bg-[var(--gc-sunken)] border-t border-[var(--gc-border)]">
-  {streams.map((s, i) => (
-  <button
-  key={`${s.key}-${s.label}-${i}`}
-  onClick={() => setActiveCam(s.key)}
-  className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-2 transition-all relative ${
-  activeCam === s.key ? 'text-[var(--gc-text)] bg-[var(--gc-glass-field)]' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
-  }`}
-  >
-  {activeCam === s.key && (
-  <span className="absolute top-0 left-0 right-0 h-[2px]" style={{ background: 'linear-gradient(90deg, var(--gc-brand), var(--gc-ochre))' }} />
-  )}
-  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0"><path d="M23 7 16 12 23 17V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
-  <span className="text-[10px] font-semibold truncate max-w-[80px] sm:max-w-[120px]">{s.label}</span>
-  {activeCam === s.key && <span className="w-1 h-1 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />}
-  </button>
-  ))}
-  </div>
+    <div className="flex bg-[var(--gc-sunken)] border-t border-[var(--gc-border)] shrink-0 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+      {streams.map((s, i) => {
+        const active = activeCam === s.key;
+        return (
+          <button
+            key={`${s.key}-${s.label}-${i}`}
+            type="button"
+            onClick={() => {
+              setActiveCam(s.key);
+              setYtPaused(false);
+              ytPausedRef.current = false;
+              userPausedYtRef.current = false;
+            }}
+            className={`flex-1 min-w-[110px] flex items-center justify-center gap-1.5 py-2.5 px-3 transition-all relative cursor-pointer ${
+              active ? 'text-[var(--gc-text)] bg-[var(--gc-glass-field)]' : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
+            }`}
+          >
+            {active && (
+              <span className="absolute top-0 left-0 right-0 h-[2px]" style={{ background: 'linear-gradient(90deg, var(--gc-brand), var(--gc-ochre))' }} />
+            )}
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="flex-shrink-0"><path d="M23 7 16 12 23 17V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            <span className="text-[11px] font-semibold truncate max-w-[110px]">{s.label}</span>
+            {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--gc-live)] animate-pulse flex-shrink-0" />}
+          </button>
+        );
+      })}
+    </div>
   )}
   </div>
   );
