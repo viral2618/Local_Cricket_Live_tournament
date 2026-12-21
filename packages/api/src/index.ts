@@ -1389,20 +1389,28 @@ io.on('connection', (socket) => {
   });
 
   // Free built-in phone/browser camera -> YouTube Live RTMP relay (via FFmpeg)
-  socket.on('yt-relay:start', async ({ relayId, hasAudio }: { relayId: string; hasAudio?: boolean }, ack?: (res: any) => void) => {
-    const result = await startRelayForSocket({
-      socketId: socket.id,
-      relayId: String(relayId || ''),
-      hasAudio: hasAudio !== false,
-      onStatus: (status) => {
-        socket.emit('yt-relay:status', status);
-      },
-    });
-    if (typeof ack === 'function') ack(result);
-    if (!result.ok) {
-      socket.emit('yt-relay:status', { state: 'error', bytesIn: 0, elapsedSec: 0, message: result.error });
+  socket.on(
+    'yt-relay:start',
+    async (
+      { relayId, hasAudio, isH264, quality }: { relayId: string; hasAudio?: boolean; isH264?: boolean; quality?: '480p' | '720p' },
+      ack?: (res: any) => void
+    ) => {
+      const result = await startRelayForSocket({
+        socketId: socket.id,
+        relayId: String(relayId || ''),
+        hasAudio: hasAudio !== false,
+        isH264: Boolean(isH264),
+        quality: quality === '720p' ? '720p' : '480p',
+        onStatus: (status) => {
+          socket.emit('yt-relay:status', status);
+        },
+      });
+      if (typeof ack === 'function') ack(result);
+      if (!result.ok) {
+        socket.emit('yt-relay:status', { state: 'error', bytesIn: 0, elapsedSec: 0, message: result.error });
+      }
     }
-  });
+  );
 
   socket.on('yt-relay:chunk', (chunk: ArrayBuffer | Buffer | Uint8Array) => {
     if (!chunk) return;

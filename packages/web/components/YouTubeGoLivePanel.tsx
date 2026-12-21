@@ -94,8 +94,11 @@ export default function YouTubeGoLivePanel({
   const [camStarting, setCamStarting] = useState(false);
   const [camFacing, setCamFacing] = useState<'environment' | 'user'>('environment');
   const [camMicOn, setCamMicOn] = useState(true);
+  const [camQuality, setCamQuality] = useState<'480p' | '720p'>('480p');
+  const [camFullscreen, setCamFullscreen] = useState(false);
   const [camSeconds, setCamSeconds] = useState(0);
   const [camMbSent, setCamMbSent] = useState(0);
+  const [camMode, setCamMode] = useState('');
   const [camError, setCamError] = useState('');
   const [showExternalDetails, setShowExternalDetails] = useState(false);
 
@@ -104,6 +107,7 @@ export default function YouTubeGoLivePanel({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const relaySocketRef = useRef<Socket | null>(null);
   const camTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wakeLockRef = useRef<any>(null);
   const bytesSentRef = useRef(0);
 
   const popupRef = useRef<Window | null>(null);
@@ -223,8 +227,14 @@ export default function YouTubeGoLivePanel({
       try { relaySocketRef.current.disconnect(); } catch {}
       relaySocketRef.current = null;
     }
+    if (wakeLockRef.current) {
+      try { wakeLockRef.current.release?.(); } catch {}
+      wakeLockRef.current = null;
+    }
     setCamLive(false);
     setCamStarting(false);
+    setCamFullscreen(false);
+    setCamMode('');
     if (!silent) {
       setNotice('Camera stream stopped.');
     }
@@ -236,21 +246,23 @@ export default function YouTubeGoLivePanel({
     };
   }, [stopBuiltInCamera]);
 
-  function pickSupportedMime(): string {
-    if (typeof MediaRecorder === 'undefined') return '';
-    const candidates = [
-      'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=h264,opus',
-      'video/webm',
-      'video/mp4;codecs=avc1,mp4a.40.2',
-      'video/mp4',
+  // Prefer H.264 first so Render uses ZERO-CPU passthrough (-c:v copy) instead of transcoding!
+  function pickSupportedMime(): { mime: string; isH264: boolean } {
+    if (typeof MediaRecorder === 'undefined') return { mime: '', isH264: false };
+    const candidates: Array<{ mime: string; isH264: boolean }> = [
+      { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', isH264: true },
+      { mime: 'video/mp4;codecs=avc1,mp4a.40.2', isH264: true },
+      { mime: 'video/mp4', isH264: true },
+      { mime: 'video/webm;codecs=h264,opus', isH264: true },
+      { mime: 'video/webm;codecs=vp8,opus', isH264: false },
+      { mime: 'video/webm', isH264: false },
     ];
-    for (const mime of candidates) {
+    for (const c of candidates) {
       try {
-        if (MediaRecorder.isTypeSupported(mime)) return mime;
+        if (MediaRecorder.isTypeSupported(c.mime)) return c;
       } catch {}
     }
-    return '';
+    return { mime: '', isH264: false };
   }
 
   async function startBuiltInCamera() {
@@ -263,7 +275,7 @@ export default function YouTubeGoLivePanel({
       return;
     }
     if (typeof MediaRecorder === 'undefined') {
-      setCamError('Your browser does not support MediaRecorder live streaming. Use the free YouTube mobile app or PRISM Live Studio.');
+      setCamError('Your browser does not support MediaRecorder live streaming. Use PRISM Live Studio or the free YouTube mobile app.');
       return;
     }
 
@@ -271,17 +283,19 @@ export default function YouTubeGoLivePanel({
     setError('');
     setNotice('');
     setCamStarting(true);
+    setCamFullscreen(true);
     bytesSentRef.current = 0;
     setCamMbSent(0);
     setCamSeconds(0);
 
     try {
+      const is720 = camQuality === '720p';
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: camFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, max: 30 },
+          width: { ideal: is720 ? 1280 : 854 },
+          height: { ideal: is720 ? 720 : 480 },
+          frameRate: { ideal: 24, max: 24 },
         },
         audio: camMicOn
           ? { echoCancellation: true, noiseSuppression: true }
@@ -292,6 +306,14 @@ export default function YouTubeGoLivePanel({
         previewRef.current.srcObject = stream;
         previewRef.current.play().catch(() => {});
       }
+
+      // Keep phone screen awake while streaming so iOS/Android doesn't lock & kill the camera
+      try {
+        const wl = (navigator as any).wakeLock;
+        if (wl?.request) {
+          wakeLockRef.current = await wl.request('screen');
+        }
+      } catch {}
 
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || '';
       const sock = appSocket(apiUrl);
@@ -314,7 +336,8 @@ export default function YouTubeGoLivePanel({
         });
       });
 
-      sock.on('yt-relay:status', (st: { state: string; message?: string }) => {
+      sock.on('yt-relay:status', (st: { state: string; mode?: string; message?: string }) => {
+        if (st.mode) setCamMode(st.mode);
         if (st.state === 'error') {
           setCamError(st.message || 'Relay stopped with an error.');
           stopBuiltInCamera(true);
@@ -323,25 +346,36 @@ export default function YouTubeGoLivePanel({
         }
       });
 
+      const chosen = pickSupportedMime();
       const hasAudio = stream.getAudioTracks().length > 0;
-      const ack = await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const ack = await new Promise<{ ok: boolean; mode?: string; error?: string }>((resolve) => {
         const t = setTimeout(() => resolve({ ok: false, error: 'Server relay did not respond.' }), 10000);
-        sock.emit('yt-relay:start', { relayId: liveSession.relayId, hasAudio }, (res: any) => {
-          clearTimeout(t);
-          resolve(res || { ok: false, error: 'Failed to start relay.' });
-        });
+        sock.emit(
+          'yt-relay:start',
+          {
+            relayId: liveSession.relayId,
+            hasAudio,
+            isH264: chosen.isH264,
+            quality: camQuality,
+          },
+          (res: any) => {
+            clearTimeout(t);
+            resolve(res || { ok: false, error: 'Failed to start relay.' });
+          }
+        );
       });
 
       if (!ack.ok) {
         throw new Error(ack.error || 'Could not start built-in camera relay.');
       }
+      if (ack.mode) setCamMode(ack.mode);
 
-      const mimeType = pickSupportedMime();
+      const videoBps = is720 ? 1_500_000 : 950_000;
       const recorder = new MediaRecorder(
         stream,
-        mimeType
-          ? { mimeType, videoBitsPerSecond: 2_200_000, audioBitsPerSecond: 128_000 }
-          : { videoBitsPerSecond: 2_200_000 }
+        chosen.mime
+          ? { mimeType: chosen.mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 96_000 }
+          : { videoBitsPerSecond: videoBps }
       );
       recorderRef.current = recorder;
 
@@ -352,7 +386,6 @@ export default function YouTubeGoLivePanel({
         try {
           const buf = await ev.data.arrayBuffer();
           bytesSentRef.current += buf.byteLength;
-          setCamMbSent(bytesSentRef.current / (1024 * 1024));
           s.emit('yt-relay:chunk', buf);
         } catch {}
       };
@@ -362,12 +395,15 @@ export default function YouTubeGoLivePanel({
         stopBuiltInCamera(true);
       };
 
-      recorder.start(1000);
+      // 1500ms chunk cadence reduces WebSocket overhead, phone CPU heat & Render jitter
+      recorder.start(1500);
       setCamLive(true);
       setCamStarting(false);
-      setNotice('Camera is LIVE to YouTube! In ~5–15 seconds YouTube auto-starts and syncs with the scoreboard.');
+      setNotice('Camera is LIVE to YouTube! YouTube auto-starts in ~5–15s and syncs with the scoreboard.');
+      // Update timer & Uploaded MB counter once per second (avoids extra React re-renders per chunk)
       camTimerRef.current = setInterval(() => {
         setCamSeconds((s) => s + 1);
+        setCamMbSent(bytesSentRef.current / (1024 * 1024));
       }, 1000);
     } catch (err: any) {
       stopBuiltInCamera(true);
@@ -754,7 +790,7 @@ export default function YouTubeGoLivePanel({
                   </span>
                 </div>
 
-                {/* Built-in FREE phone/browser camera -> YouTube (NO Larix / NO 60-min limit) */}
+                {/* Built-in FREE phone/browser camera -> YouTube (optimized for Render + cool mobile battery) */}
                 <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3 flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="text-xs font-bold text-[var(--gc-text)]">
@@ -763,7 +799,7 @@ export default function YouTubeGoLivePanel({
                     {camLive && (
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tabular-nums text-[var(--gc-live-ink)]">
                         <span className="w-2 h-2 rounded-full bg-[var(--gc-live)] animate-pulse" />
-                        ON AIR {fmtDur(camSeconds)} · {camMbSent.toFixed(1)} MB
+                        LIVE {fmtDur(camSeconds)} · Uploaded {camMbSent.toFixed(1)} MB
                       </span>
                     )}
                   </div>
@@ -776,22 +812,113 @@ export default function YouTubeGoLivePanel({
 
                   {liveSession.relayAvailable === false ? (
                     <p className="text-[11px] text-[var(--gc-ochre-ink)] leading-relaxed">
-                      Direct browser relay needs FFmpeg on your API server. You can still stream 100%
-                      free with <strong>no 60-min limit</strong> using the official{' '}
-                      <strong>YouTube mobile app</strong> or <strong>PRISM Live Studio</strong> (expand
-                      External App below).
+                      Direct browser relay needs FFmpeg on your API server. Stream 100% free with{' '}
+                      <strong>no time limit & zero phone heat</strong> using{' '}
+                      <strong>PRISM Live Studio</strong> or the official{' '}
+                      <strong>YouTube mobile app</strong> (expand below).
                     </p>
                   ) : (
                     <>
-                      <video
-                        ref={previewRef}
-                        muted
-                        playsInline
-                        autoPlay
-                        className={`w-full rounded-lg bg-black aspect-video object-cover border border-[var(--gc-border)] ${
-                          camLive || camStarting ? 'block' : 'hidden'
-                        }`}
-                      />
+                      {/* Single persistent video preview container — smoothly toggles between inline & YouTube-style Full Screen */}
+                      <div
+                        className={
+                          camLive || camStarting
+                            ? camFullscreen
+                              ? 'fixed inset-0 z-[9999] bg-black flex flex-col'
+                              : 'relative w-full rounded-xl bg-black aspect-video overflow-hidden border border-[var(--gc-border)]'
+                            : 'hidden'
+                        }
+                      >
+                        <video
+                          ref={previewRef}
+                          muted
+                          playsInline
+                          autoPlay
+                          disablePictureInPicture
+                          className={
+                            camFullscreen
+                              ? 'flex-1 w-full h-full min-h-0 object-cover'
+                              : 'w-full h-full object-cover'
+                          }
+                        />
+
+                        {/* YouTube-style minimal top HUD */}
+                        <div
+                          className="absolute top-0 left-0 right-0 flex items-center justify-between gap-2 px-3 py-2.5 bg-gradient-to-b from-black/75 to-transparent"
+                          style={{
+                            paddingTop: camFullscreen
+                              ? 'max(12px, env(safe-area-inset-top))'
+                              : '10px',
+                          }}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="inline-flex items-center gap-1.5 rounded-md bg-[#E62117] px-2 py-0.5 text-[11px] font-extrabold text-white tracking-wide">
+                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                              {camLive ? `LIVE ${fmtDur(camSeconds)}` : 'STARTING'}
+                            </span>
+                            <span className="text-[11px] font-semibold text-white/90 truncate">
+                              {cameraName} · {camQuality}
+                              {camMode === 'copy' ? ' · Direct' : ''}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-white/80 mr-1">
+                              Uploaded: {camMbSent.toFixed(1)} MB
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setCamFullscreen((v) => !v)}
+                              className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
+                            >
+                              {camFullscreen ? 'Exit Full' : 'Full Screen'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* YouTube-style minimal bottom controls bar */}
+                        {camFullscreen && (
+                          <div
+                            className="absolute bottom-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 px-3 py-3 bg-gradient-to-t from-black/85 to-transparent"
+                            style={{
+                              paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+                            }}
+                          >
+                            <div className="flex items-center gap-2 text-[11px] font-semibold text-white/90 tabular-nums">
+                              <span>Uploaded: {camMbSent.toFixed(1)} MB</span>
+                              <span>·</span>
+                              <span>YT: {ingestState?.streamStatus || 'connecting'}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {ingestState?.streamStatus === 'active' &&
+                                ingestState?.lifeCycleStatus !== 'live' && (
+                                  <button
+                                    type="button"
+                                    disabled={transitioning}
+                                    onClick={() => handleTransition('live')}
+                                    className="h-10 px-3.5 rounded-full bg-[#16a34a] text-white text-xs font-bold"
+                                  >
+                                    Go Live & Sync
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => setCamFullscreen(false)}
+                                className="h-10 px-3.5 rounded-full bg-white/15 border border-white/25 text-white text-xs font-bold"
+                              >
+                                Minimize
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => stopBuiltInCamera(false)}
+                                className="h-10 px-4 rounded-full bg-[#E62117] text-white text-xs font-bold"
+                              >
+                                Stop Live
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
                       <div className="flex flex-wrap items-center gap-2">
                         {!camLive ? (
                           <button
@@ -800,17 +927,37 @@ export default function YouTubeGoLivePanel({
                             disabled={camStarting}
                             className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[var(--gc-live)] hover:opacity-90 text-white font-bold text-xs disabled:opacity-50"
                           >
-                            {camStarting ? 'Starting camera…' : 'Start Camera Live to YouTube'}
+                            {camStarting ? 'Starting camera…' : 'Start Camera Live (Full Screen)'}
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => stopBuiltInCamera(false)}
-                            className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[#272c38] hover:opacity-90 text-white font-bold text-xs"
-                          >
-                            Stop Camera Stream
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setCamFullscreen(true)}
+                              className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-[var(--gc-text)] text-[var(--gc-bg)] font-bold text-xs"
+                            >
+                              Open Full Screen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => stopBuiltInCamera(false)}
+                              className="flex-1 min-w-[120px] py-2.5 px-3 rounded-xl bg-[#272c38] hover:opacity-90 text-white font-bold text-xs"
+                            >
+                              Stop Camera
+                            </button>
+                          </>
                         )}
+                        <button
+                          type="button"
+                          disabled={camLive || camStarting}
+                          onClick={() =>
+                            setCamQuality((q) => (q === '480p' ? '720p' : '480p'))
+                          }
+                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                          title="480p keeps phone cooler and runs smoother on Render"
+                        >
+                          {camQuality === '480p' ? '480p Cool' : '720p HD'}
+                        </button>
                         <button
                           type="button"
                           disabled={camLive || camStarting}
@@ -831,8 +978,9 @@ export default function YouTubeGoLivePanel({
                         </button>
                       </div>
                       <p className="text-[10.5px] text-[var(--gc-text-3)] leading-relaxed">
-                        No Larix or paid app needed. Keep this screen open in landscape mode while
-                        streaming — YouTube handles encoding/storage and GullyCast syncs the match clock.
+                        <strong>480p Cool</strong> preset keeps phone battery cooler &amp; runs
+                        smoothly on Render. For <strong>zero phone heat + HD 1080p</strong>, use{' '}
+                        <strong>PRISM Live Studio</strong> (100% free, unlimited time) below.
                       </p>
                     </>
                   )}
