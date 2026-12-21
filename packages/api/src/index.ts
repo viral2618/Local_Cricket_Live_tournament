@@ -4,14 +4,19 @@ dotenv.config();
 dotenv.config({ path: path.resolve(__dirname, '../.env'), override: true });
 
 import http from 'http';
+import crypto from 'crypto';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import helmet from 'helmet';
+import compression from 'compression';
+import rateLimit from 'express-rate-limit';
 import { generateCommentary, stripSpeechTags } from './services/commentary';
-import { textToSpeech, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
+import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
 import { v2 as cloudinary } from 'cloudinary';
+import { closeRedis, isRedisConfigured, isRedisConnected } from './notifications/redis';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider } from './routes/matches';
@@ -140,19 +145,72 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '50kb' }));
 
+// Security headers (preserve cross-origin media & iframe preview compatibility)
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+    frameguard: false,
+  })
+);
+
+// Gzip/deflate JSON & text responses (~70-80% smaller payloads on mobile networks)
+app.use(
+  compression({
+    filter: (req, res) => {
+      if (req.path.startsWith('/api/streams/proxy') || req.path.startsWith('/api/reel/stream')) return false;
+      if (req.path.startsWith('/commentary/')) return false;
+      return compression.filter(req, res);
+    },
+  })
+);
+
 app.use((_req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
 
-// Cache middleware for GET routes
+// Tiered global rate limits (zero-cost DDoS/spam shield; generous for shared Indian mobile NAT)
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please slow down briefly.' },
+});
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many auth attempts. Please wait a few minutes and try again.' },
+});
+const heavyProxyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many stream/reel requests. Please retry shortly.' },
+});
+
+app.use('/api/auth', authLimiter);
+app.use('/api/streams/yt-proxy', heavyProxyLimiter);
+app.use('/api/streams/proxy', heavyProxyLimiter);
+app.use('/api/reel', heavyProxyLimiter);
+app.use('/api', apiLimiter);
+
+// Cache middleware — never publicly cache authenticated/admin/OAuth routes
 app.use((req, res, next) => {
-  if (req.method === 'GET') {
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
-  } else {
+  const isPrivate =
+    req.path.startsWith('/api/auth') ||
+    req.path.startsWith('/api/youtube') ||
+    req.path.startsWith('/api/admin') ||
+    req.path.startsWith('/api/scorers') ||
+    req.path.startsWith('/api/notifications');
+  if (isPrivate || req.method !== 'GET') {
     res.setHeader('Cache-Control', 'no-store');
+  } else {
+    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
   }
   next();
 });
@@ -179,17 +237,37 @@ app.use('/api/admin/audit-logs', auditLogRoutes);
 app.use('/api/admin/settings', adminSettingsRoutes);
 
 app.get('/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     status: 'ok',
     dbConfigured: isSupabaseConfigured,
+    redisConfigured: isRedisConfigured(),
+    redisConnected: isRedisConnected(),
     ...(supabaseConfigIssue ? { dbIssue: supabaseConfigIssue } : {}),
     timestamp: new Date().toISOString(),
   });
 });
 
-// Commentary audio endpoint — serves exact audio clip for a match (?clip=id&voice=...)
-// Supports both Gemini 3.8 TTS WAV (audio/wav) and Edge/Google fallback MP3 (audio/mpeg).
-// Falls back to the latest clip when ?clip is omitted so older clients keep working.
+// Commentary audio endpoint — serves exact immutable audio clip for a match (?clip=id&voice=...)
+// Redirects to Cloudinary CDN when available so Node RAM & egress stay near zero.
+// Uses strong ETag + 304 + immutable Cache-Control on direct fallback responses.
+function sendCachedAudio(
+  req: express.Request,
+  res: express.Response,
+  blob: CommentaryAudioBlob,
+  immutable: boolean
+) {
+  const etag = blob.etag || `"${crypto.createHash('sha1').update(blob.buffer).digest('hex').slice(0, 16)}"`;
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', immutable ? 'public, max-age=3600, immutable' : 'no-store');
+  if (immutable && req.headers['if-none-match'] === etag) {
+    return res.status(304).end();
+  }
+  res.setHeader('Content-Type', blob.mimeType);
+  res.setHeader('Content-Length', blob.buffer.length);
+  return res.end(blob.buffer);
+}
+
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
   const clipId = typeof req.query.clip === 'string' && req.query.clip.length <= 80 ? req.query.clip : '';
@@ -200,20 +278,23 @@ app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchClips = commentaryClipCache.get(matchId);
   const clip = clipId ? matchClips?.get(clipId) : undefined;
   if (clip) {
+    const cdnUrl = clip.cdnUrlByVoice.get(targetVoice);
+    if (cdnUrl) {
+      res.setHeader('Cache-Control', 'public, max-age=3600, immutable');
+      return res.redirect(302, cdnUrl);
+    }
     const cached = clip.audioByVoice.get(targetVoice);
     if (cached) {
-      res.setHeader('Content-Type', cached.mimeType);
-      res.setHeader('Content-Length', cached.buffer.length);
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      return res.end(cached.buffer);
+      return sendCachedAudio(req, res, cached, true);
     }
     try {
       const rendered = await textToSpeech(clip.speechText, targetVoice);
-      clip.audioByVoice.set(targetVoice, { buffer: rendered.buffer, mimeType: rendered.mimeType });
-      res.setHeader('Content-Type', rendered.mimeType);
-      res.setHeader('Content-Length', rendered.buffer.length);
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      return res.end(rendered.buffer);
+      const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
+      const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
+      clip.audioByVoice.set(targetVoice, blob);
+      void uploadCommentaryAudioToCdn(rendered.buffer, rendered.mimeType, `${matchId}_${clipId}_${targetVoice}`)
+        .then((url) => { if (url) clip.cdnUrlByVoice.set(targetVoice, url); });
+      return sendCachedAudio(req, res, blob, true);
     } catch { return res.status(500).end(); }
   }
 
@@ -223,20 +304,13 @@ app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
     if (!textCache) return res.status(404).end();
     try {
       const rendered = await textToSpeech(textCache, requestedVoice);
-      res.setHeader('Content-Type', rendered.mimeType);
-      res.setHeader('Content-Length', rendered.buffer.length);
-      res.setHeader('Cache-Control', 'no-store');
-      return res.end(rendered.buffer);
+      return sendCachedAudio(req, res, { buffer: rendered.buffer, mimeType: rendered.mimeType }, false);
     } catch { return res.status(500).end(); }
   }
 
   const latest = commentaryAudioCache.get(matchId);
-  console.log(`[CMT] HTTP audio request matchId=${slog(matchId)} clip=${slog(clipId)} bufSize=${latest?.buffer.length ?? 'NOT FOUND'}`);
   if (!latest) return res.status(404).end();
-  res.setHeader('Content-Type', latest.mimeType);
-  res.setHeader('Content-Length', latest.buffer.length);
-  res.setHeader('Cache-Control', 'no-store');
-  res.end(latest.buffer);
+  return sendCachedAudio(req, res, latest, false);
 });
 
 // â”€â”€ Full IPL-style score structure â”€â”€
@@ -318,7 +392,7 @@ const matchScores = new Map<string, MatchScore>();
 // Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 // Per-match timeline of commentary events tagged with YT stream seconds (for spoiler-free delayed playback)
-const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string }[]>();
+const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string; apiAudioUrl?: string }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
 // Commentary state — per match
@@ -331,12 +405,14 @@ const commentaryVoice = new Map<string, string>(); // per-match selected voice
 interface CommentaryAudioBlob {
   buffer: Buffer;
   mimeType: string;
+  etag?: string;
 }
 interface CommentaryClipEntry {
   speechText: string;
   audioByVoice: Map<string, CommentaryAudioBlob>;
+  cdnUrlByVoice: Map<string, string>;
 }
-const MAX_COMMENTARY_CLIPS = 25;
+const MAX_COMMENTARY_CLIPS = 20;
 const commentaryClipCache = new Map<string, Map<string, CommentaryClipEntry>>();
 const commentaryAudioCache = new Map<string, CommentaryAudioBlob>();
 const commentaryTextCache = new Map<string, string>();
@@ -494,45 +570,67 @@ function detectSpecialMoment(
   const batter = score.batter1Name || score.batter2Name || 'Batter';
   const last3 = score.lastBalls.slice(-3);
 
-  // â”€ SIXES â”€
-  // Hat-trick of sixes: last 3 balls are all 6
-  if (ball === '6' && last3.length === 3 && last3.every((b) => b === '6'))
-    return { title: `ðŸ’¥ðŸ’¥ðŸ’¥ HAT-TRICK OF SIXES!`, body: `${batter} hits 3 sixes in a row! ${score.battingTeam} on fire!` };
+  // SIXES — hat-trick of sixes
+  if (ball === '6' && last3.length === 3 && last3.every((b) => b === '6')) {
+    return {
+      title: 'Hat-trick of Sixes!',
+      body: `${batter} hits 3 sixes in a row! ${score.battingTeam} ${score.runs}/${score.wickets} (${score.overs} ov).`,
+    };
+  }
 
-  // â”€ FOURS â”€
-  // Boundary burst: 3+ fours in last 5 balls
+  // FOURS — boundary burst: 3+ fours in last 5 balls
   if (ball === '4') {
     const foursInLast5 = score.lastBalls.slice(-5).filter((b) => b === '4').length;
-    if (foursInLast5 >= 3)
-      return { title: `ðŸ”¥ Boundary Burst!`, body: `${foursInLast5} fours in 5 balls by ${batter}!` };
+    if (foursInLast5 >= 3) {
+      return {
+        title: 'Boundary Burst!',
+        body: `${foursInLast5} fours in 5 balls by ${batter} — ${score.runs}/${score.wickets} (${score.overs} ov).`,
+      };
+    }
   }
 
-  // â”€ WICKETS â”€
+  // WICKETS
   if (ball === 'W') {
     const w = score.wickets;
-    // Hat-trick: 3 wickets in last 3 balls
-    if (last3.every((b) => b === 'W'))
-      return { title: `ðŸŽ“ðŸŽ“ðŸŽ“ HAT-TRICK!`, body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls!` };
-    // 5-wicket haul
-    if (score.bowlerWickets === 5)
-      return { title: `ðŸŒŸ 5-Wicket Haul!`, body: `${score.bowlerName || 'Bowler'} takes 5 wickets!` };
-    // Tail-end collapse: 8th, 9th, 10th wicket
-    if (w >= 8)
-      return { title: `âš¡ Wicket #${w}!`, body: `${score.battingTeam} in deep trouble at ${score.runs}/${w}` };
+    if (last3.length === 3 && last3.every((b) => b === 'W')) {
+      return {
+        title: 'Hat-trick!',
+        body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls! ${score.battingTeam} ${score.runs}/${w}.`,
+      };
+    }
+    if (score.bowlerWickets === 5) {
+      return {
+        title: '5-Wicket Haul!',
+        body: `${score.bowlerName || 'Bowler'} claims 5 wickets — ${score.battingTeam} ${score.runs}/${w}.`,
+      };
+    }
+    if (w >= 8) {
+      return {
+        title: `Wicket #${w}!`,
+        body: `${score.battingTeam} in trouble at ${score.runs}/${w} after ${score.overs} overs.`,
+      };
+    }
   }
 
-  // â”€ RUN MILESTONES â”€
-  // Team century / 150 / 200
+  // RUN MILESTONES
   const prevRuns = prev.runs;
   const currRuns = score.runs;
   for (const milestone of [50, 100, 150, 200, 250]) {
-    if (prevRuns < milestone && currRuns >= milestone)
-      return { title: `ðŸŽ‰ ${score.battingTeam} ${milestone}!`, body: `${score.battingTeam} reach ${milestone} runs in ${score.overs} overs` };
+    if (prevRuns < milestone && currRuns >= milestone) {
+      return {
+        title: `${score.battingTeam} reaches ${milestone}!`,
+        body: `${score.battingTeam} ${score.runs}/${score.wickets} in ${score.overs} overs.`,
+      };
+    }
   }
 
   // Halfway point in T20 (10 overs)
-  if (score.matchType === 'T20' && prev.overs < 10 && score.overs >= 10)
-    return { title: `â±ï¸ Halfway!`, body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs` };
+  if (score.matchType === 'T20' && prev.overs < 10 && score.overs >= 10) {
+    return {
+      title: 'Halfway Mark!',
+      body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs.`,
+    };
+  }
 
   return null;
 }
@@ -576,7 +674,6 @@ const MATCH_META_CACHE_TTL_MS = 30_000;
 
 onStreamCacheInvalidate((matchId) => {
   activeStreamUrlCache.delete(matchId);
-  canonicalStreamCache.delete(matchId);
   canonicalStreamCache.delete(matchId);
   invalidateStreamsCache(matchId);
 });
@@ -1035,22 +1132,33 @@ io.on('connection', (socket) => {
                 const rendered = await textToSpeech(text, voice);
                 console.log(`[CMT] audio provider=${rendered.provider} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
                 const clipId = `${Date.now()}-${snap.seq}`;
+                const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
+                const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
                 let clips = commentaryClipCache.get(matchId);
                 if (!clips) {
                   clips = new Map();
                   commentaryClipCache.set(matchId, clips);
                 }
                 const audioByVoice = new Map<string, CommentaryAudioBlob>();
-                audioByVoice.set(voice, { buffer: rendered.buffer, mimeType: rendered.mimeType });
-                clips.set(clipId, { speechText: text, audioByVoice });
+                const cdnUrlByVoice = new Map<string, string>();
+                audioByVoice.set(voice, blob);
+                // Offload once to Cloudinary CDN when configured so Node egress drops to ~0
+                const cdnUrl = await uploadCommentaryAudioToCdn(
+                  rendered.buffer,
+                  rendered.mimeType,
+                  `${matchId}_${clipId}_${voice}`
+                );
+                if (cdnUrl) cdnUrlByVoice.set(voice, cdnUrl);
+                clips.set(clipId, { speechText: text, audioByVoice, cdnUrlByVoice });
                 while (clips.size > MAX_COMMENTARY_CLIPS) {
                   const oldest = clips.keys().next().value;
                   if (!oldest) break;
                   clips.delete(oldest);
                 }
                 commentaryTextCache.set(matchId, text);
-                commentaryAudioCache.set(matchId, { buffer: rendered.buffer, mimeType: rendered.mimeType });
-                const audioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
+                commentaryAudioCache.set(matchId, blob);
+                const apiAudioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
+                const audioUrl = cdnUrl || apiAudioUrl;
                 const cYtSeconds = scoreEvent ? scoreEvent.ytSeconds : null;
                 const scoredAt = Date.now();
                 if (typeof cYtSeconds === 'number') {
@@ -1059,7 +1167,7 @@ io.on('connection', (socket) => {
                     const persistedCmt = await loadCommentaryTimeline(matchId);
                     if (persistedCmt.length > 0) ctl = persistedCmt;
                   }
-                  ctl.push({ id: clipId, seq: snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl });
+                  ctl.push({ id: clipId, seq: snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl });
                   if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
                   matchCommentaryTimeline.set(matchId, ctl);
                   void saveCommentaryTimeline(matchId, ctl);
@@ -1069,11 +1177,12 @@ io.on('connection', (socket) => {
                   seq: snap.seq,
                   text: displayText,
                   audioUrl,
+                  apiAudioUrl,
                   matchId,
                   ytSeconds: cYtSeconds,
                   scoredAt,
                 });
-                console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider}`);
+                console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
               }
             } catch (e: any) {
               console.error('[CMT] error:', e.message);
@@ -1085,33 +1194,67 @@ io.on('connection', (socket) => {
       }
     }
 
-    // Notify on wicket â€” only special wicket moments
+    // Notify on wicket with score, overs, bowler & deterministic eventId
+    const ballEventSeq = clientEventId || updated.seq;
     if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
-      const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
-      const title = matchData.data?.title || 'Match';
+      const meta = await getMatchMeta(matchId);
+      const title = meta?.title || 'Match';
       const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
       const moment = detectSpecialMoment(updated, current, 'W');
       if (moment) {
-        enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
+        enqueueNotification({
+          type: 'special_moment',
+          matchId,
+          matchTitle: title,
+          title: moment.title,
+          body: moment.body,
+          seq: updated.seq,
+          eventId: `gc-moment-${matchId}-${ballEventSeq}`,
+        });
       } else {
-        // Always notify on any wicket â€” it's a high-value event
-        enqueueNotification({ type: 'wicket', matchId, matchTitle: title, batter: lastBatter, score: `${updated.runs}/${updated.wickets}` });
+        enqueueNotification({
+          type: 'wicket',
+          matchId,
+          matchTitle: title,
+          batter: lastBatter,
+          bowler: updated.bowlerName || undefined,
+          score: `${updated.runs}/${updated.wickets}`,
+          overs: updated.overs,
+          seq: updated.seq,
+          eventId: `gc-wicket-${matchId}-${ballEventSeq}`,
+        });
       }
     }
 
-    // Notify parity: six/four + special moments on boundaries â€” the real
-    // score:update path now matches what the dead score:ball path did
+    // Notify parity: six/four + special moments on boundaries with score, overs & deterministic eventId
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
       const newBall = updated.lastBalls[updated.lastBalls.length - 1];
       if (newBall === '6' || newBall === '4') {
-        const matchData = await supabase.from('matches').select('title').eq('id', matchId).single();
-        const title = matchData.data?.title || 'Match';
+        const meta = await getMatchMeta(matchId);
+        const title = meta?.title || 'Match';
         const batter = updated.batter1Name || updated.batter2Name || 'Batter';
         const moment = detectSpecialMoment(updated, current, newBall);
         if (moment) {
-          enqueueNotification({ type: 'special_moment', matchId, matchTitle: title, title: moment.title, body: moment.body });
+          enqueueNotification({
+            type: 'special_moment',
+            matchId,
+            matchTitle: title,
+            title: moment.title,
+            body: moment.body,
+            seq: updated.seq,
+            eventId: `gc-moment-${matchId}-${ballEventSeq}`,
+          });
         } else {
-          enqueueNotification({ type: newBall === '6' ? 'six' : 'four', matchId, matchTitle: title, batter });
+          enqueueNotification({
+            type: newBall === '6' ? 'six' : 'four',
+            matchId,
+            matchTitle: title,
+            batter,
+            score: `${updated.runs}/${updated.wickets}`,
+            overs: updated.overs,
+            seq: updated.seq,
+            eventId: `gc-${newBall === '6' ? 'six' : 'four'}-${matchId}-${ballEventSeq}`,
+          });
         }
       }
     }
@@ -1573,7 +1716,6 @@ io.on('connection', (socket) => {
     matchScoreTimeline.delete(matchId);
     matchCommentaryTimeline.delete(matchId);
     void clearMatchTimelines(matchId);
-    void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);
@@ -1590,6 +1732,7 @@ io.on('connection', (socket) => {
     // score:update auto re-lives the match (see score:update handler).
     const resetTitle = matchTitle || (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title || 'Match';
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
+    matchMetaCache.set(matchId, { title: resetTitle, status: 'completed', ts: Date.now() });
     invalidateMatchesCache();
     // Publish finalized clipped highlights now that the match is completed
     const readyPkg = await buildHighlightPackage(matchId);
@@ -1756,8 +1899,12 @@ io.on('connection', (socket) => {
     }
   });
 
+  let lastChallengeTime = 0;
   socket.on('challenge:send', async ({ username, teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
     if (!message?.trim()) return;
+    const nowChallengeTs = Date.now();
+    if (nowChallengeTs - lastChallengeTime < 1200) return;
+    lastChallengeTime = nowChallengeTs;
     // Broadcast immediately (don't block on Supabase)
     const msg: ChallengeMsg = {
       id: uuidv4(),
@@ -1877,6 +2024,7 @@ if (require.main === module) {
     shuttingDown = true;
     console.log(`[Shutdown] received ${signal}`);
     try { await flushLiveScores(signal); } catch (e) { console.error('[Shutdown] flush failed', e); }
+    try { await closeRedis(); } catch {}
     try { io.close(); } catch {}
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(1), 10000).unref();

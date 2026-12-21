@@ -66,6 +66,12 @@ const directUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const directUrlInFlight = new Map<string, Promise<string>>();
 const DIRECT_URL_TTL = 10 * 60 * 1000;
 
+// Concurrency caps keep live Socket.IO scoring & chat responsive during clip jobs
+const MAX_CONCURRENT_YTDLP = 2;
+const MAX_CONCURRENT_FFMPEG = 1;
+let activeYtDlp = 0;
+let activeFfmpeg = 0;
+
 function getDirectUrlCached(ytVideoId: string): Promise<string> {
   if (!YT_ID_RE.test(ytVideoId)) {
     return Promise.reject(new Error('Invalid YouTube video ID'));
@@ -76,12 +82,19 @@ function getDirectUrlCached(ytVideoId: string): Promise<string> {
 
   let pending = directUrlInFlight.get(ytVideoId);
   if (!pending) {
+    if (activeYtDlp >= MAX_CONCURRENT_YTDLP) {
+      return Promise.reject(new Error('CLIPPER_BUSY'));
+    }
+    activeYtDlp++;
     pending = getDirectUrl(ytVideoId)
       .then((url) => {
         directUrlCache.set(ytVideoId, { url, expiresAt: Date.now() + DIRECT_URL_TTL });
         return url;
       })
-      .finally(() => { directUrlInFlight.delete(ytVideoId); });
+      .finally(() => {
+        activeYtDlp = Math.max(0, activeYtDlp - 1);
+        directUrlInFlight.delete(ytVideoId);
+      });
     directUrlInFlight.set(ytVideoId, pending);
   }
   return pending;
@@ -233,11 +246,23 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
     return res.redirect(embedFallbackUrl);
   }
 
+  if (activeFfmpeg >= MAX_CONCURRENT_FFMPEG) {
+    return res.redirect(embedFallbackUrl);
+  }
+
   try {
     const directUrl = await getDirectUrlCached(ytVideoId);
     if (!directUrl.startsWith('https://') && !directUrl.startsWith('http://')) {
       return res.redirect(embedFallbackUrl);
     }
+
+    activeFfmpeg++;
+    let released = false;
+    const releaseFfmpeg = () => {
+      if (released) return;
+      released = true;
+      activeFfmpeg = Math.max(0, activeFfmpeg - 1);
+    };
 
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-Type', 'video/mp4');
@@ -267,6 +292,7 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
     req.on('close', () => {
       clearTimeout(killTimer);
       if (!ff.killed) ff.kill('SIGTERM');
+      releaseFfmpeg();
     });
 
     ff.stdout.on('data', (chunk) => {
@@ -276,12 +302,14 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
 
     ff.on('error', () => {
       clearTimeout(killTimer);
+      releaseFfmpeg();
       if (!res.headersSent) res.redirect(embedFallbackUrl);
       else res.end();
     });
 
     ff.on('close', (code) => {
       clearTimeout(killTimer);
+      releaseFfmpeg();
       if (code !== 0 && !wroteBytes && !res.headersSent) {
         return res.redirect(embedFallbackUrl);
       }

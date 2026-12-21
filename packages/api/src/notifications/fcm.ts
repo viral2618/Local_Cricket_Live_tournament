@@ -1,5 +1,7 @@
 import crypto from 'crypto';
 import admin from 'firebase-admin';
+import { getNotificationTemplate } from './templates';
+import { normalizeTokenList } from './redis';
 
 let initialized = false;
 let initError: string | null = null;
@@ -151,16 +153,12 @@ function resolveHttpsLink(safeRelativePath: string): string | null {
   return null;
 }
 
-const EVENT_COLORS: Record<string, string> = {
-  wicket: '#e8452c',
-  six: '#5fc48a',
-  four: '#f3c53a',
-  match_started: '#5fc48a',
-  match_ended: '#f3c53a',
-  upcoming_reminder: '#f3c53a',
-  special_moment: '#a78bd8',
-  custom: '#f3c53a',
-};
+function sanitizeRelativeUrl(raw?: string): string {
+  if (typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) return '/';
+  return trimmed;
+}
 
 export function buildFcmMulticastPayload(
   tokens: string[],
@@ -168,55 +166,87 @@ export function buildFcmMulticastPayload(
   body: string,
   data: Record<string, string>
 ): admin.messaging.MulticastMessage {
-  const safeUrl =
-    typeof data?.url === 'string' && data.url.startsWith('/') && !data.url.startsWith('//')
-      ? data.url
-      : '/';
+  const safeUrl = sanitizeRelativeUrl(data?.url);
+  const tpl = getNotificationTemplate(data?.type);
+  const eventId = data?.eventId || data?.notificationId || data?.tag || `gc-${tpl.type}-${Date.now()}`;
+  const tag = data?.tag || eventId;
 
   const payloadData: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...data, title, body, url: safeUrl })) {
+  for (const [k, v] of Object.entries({
+    ...data,
+    type: tpl.type,
+    title,
+    body,
+    url: safeUrl,
+    eventId,
+    notificationId: eventId,
+    tag,
+    channelId: tpl.channelId,
+    cta: tpl.cta,
+    icon: tpl.iconPath,
+    image: tpl.bannerPath,
+  })) {
     if (v !== undefined && v !== null) {
       payloadData[k] = String(v);
     }
   }
 
-  const eventType = EVENT_COLORS[payloadData.type] ? payloadData.type : 'match_started';
-  const androidColor = EVENT_COLORS[eventType];
-  const androidTag = payloadData.tag || `gc-${eventType}`;
-
   // FCM HTTP v1 strictly requires webpush.fcm_options.link to be a full https:// URL.
-  // Passing a relative path like '/alerts' makes FCM reject the ENTIRE message with
-  // INVALID_ARGUMENT! Only include fcmOptions.link when we have a real https:// origin;
-  // root /sw.js notificationclick already opens data.url relative to self.location.origin.
+  // Passing a relative path causes INVALID_ARGUMENT. Root /sw.js handles data.url safely.
+  // Web Push intentionally omits `webpush.notification` so /sw.js renders exactly ONE
+  // custom per-event notification (no browser auto-banner duplicate).
   const httpsLink = resolveHttpsLink(safeUrl);
-  const bannerUrl = resolveHttpsLink(`/notifications/${eventType}-banner.png`);
+  const bannerUrl = resolveHttpsLink(tpl.bannerPath);
 
   return {
     tokens,
     data: payloadData,
     webpush: {
       headers: {
-        Urgency: 'high',
+        Urgency: tpl.priority === 'high' ? 'high' : 'normal',
         TTL: '86400',
       },
       ...(httpsLink ? { fcmOptions: { link: httpsLink } } : {}),
     },
     android: {
-      priority: 'high',
+      priority: tpl.priority === 'high' ? 'high' : 'normal',
+      collapseKey: tag,
       notification: {
         title,
         body,
         sound: 'default',
-        color: androidColor,
-        tag: androidTag,
+        color: tpl.color,
+        tag,
+        channelId: tpl.channelId,
+        visibility: 'public',
+        ticker: `${tpl.label}: ${title}`,
+        defaultVibrateTimings: false,
+        vibrateTimingsMillis: tpl.vibrateMs,
         ...(bannerUrl ? { imageUrl: bannerUrl } : {}),
       },
     },
     apns: {
-      headers: { 'apns-priority': '10' },
-      payload: { aps: { alert: { title, body }, sound: 'default', badge: 1 } },
+      headers: {
+        'apns-priority': tpl.priority === 'high' ? '10' : '5',
+        'apns-collapse-id': tag.slice(0, 64),
+      },
+      payload: {
+        aps: {
+          alert: { title, body },
+          sound: 'default',
+          badge: 1,
+          'mutable-content': 1,
+          category: tpl.iosCategory,
+          'thread-id': data?.matchId ? `match-${data.matchId}` : tpl.channelId,
+        },
+      },
+      ...(bannerUrl ? { fcmOptions: { imageUrl: bannerUrl } } : {}),
     },
   };
+}
+
+export interface ChunkDetailedResult extends PushDeliveryResult {
+  retryable: string[];
 }
 
 async function sendChunkDetailed(
@@ -224,12 +254,13 @@ async function sendChunkDetailed(
   title: string,
   body: string,
   data: Record<string, string>
-): Promise<PushDeliveryResult> {
+): Promise<ChunkDetailedResult> {
   try {
     const message = buildFcmMulticastPayload(chunk, title, body, data);
     const response = await admin.messaging().sendEachForMulticast(message);
 
     const stale: string[] = [];
+    const retryable: string[] = [];
     const errors: string[] = [];
     const errorCounts: Record<string, number> = {};
     let delivered = 0;
@@ -252,19 +283,24 @@ async function sendChunkDetailed(
           code === 'messaging/registration-token-not-registered' ||
           code === 'messaging/mismatched-credential' ||
           (code === 'messaging/invalid-argument' && msg.includes('registration token'));
+        const isTransient =
+          code === 'messaging/internal-error' ||
+          code === 'messaging/server-unavailable' ||
+          code === 'messaging/quota-exceeded';
         if (isStale) stale.push(chunk[i]);
+        else if (isTransient) retryable.push(chunk[i]);
       }
     });
 
     if (failed > 0) {
       console.warn('[FCM] token failures:', JSON.stringify(errorCounts), errors.join(' | '));
     }
-    console.log(`[FCM] ${delivered}/${chunk.length} delivered (${failed} failed, ${stale.length} stale)`);
-    return { delivered, failed, stale, errors };
+    console.log(`[FCM] ${delivered}/${chunk.length} delivered (${failed} failed, ${stale.length} stale, ${retryable.length} retryable)`);
+    return { delivered, failed, stale, retryable, errors };
   } catch (e: any) {
     const errMsg = e?.message || 'sendEachForMulticast failed';
     console.error('[FCM] sendEachForMulticast error:', errMsg);
-    return { delivered: 0, failed: chunk.length, stale: [], errors: [errMsg] };
+    return { delivered: 0, failed: chunk.length, stale: [], retryable: chunk, errors: [errMsg] };
   }
 }
 
@@ -274,36 +310,59 @@ export async function sendPushToTokensDetailed(
   body: string,
   data?: Record<string, string>
 ): Promise<PushDeliveryResult> {
+  const uniqueTokens = normalizeTokenList(tokens);
   if (!initialized) {
     const msg = initError || 'Firebase Admin is not initialized';
     console.error('[FCM] Not initialized:', msg);
-    return { delivered: 0, failed: tokens.length, stale: [], errors: [msg] };
+    return { delivered: 0, failed: uniqueTokens.length, stale: [], errors: [msg] };
   }
-  if (tokens.length === 0) {
+  if (uniqueTokens.length === 0) {
     return { delivered: 0, failed: 0, stale: [], errors: [] };
   }
 
-  console.log(`[FCM] Sending "${title}" to ${tokens.length} token(s)`);
+  // Ensure retries for this call reuse the exact same eventId/tag for idempotency
+  const baseData: Record<string, string> = { ...(data || {}) };
+  if (!baseData.eventId) {
+    baseData.eventId = baseData.notificationId || baseData.tag || `gc-${baseData.type || 'match_started'}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  }
+  if (!baseData.tag) baseData.tag = baseData.eventId;
+
+  console.log(`[FCM] Sending "${title}" [event=${baseData.eventId}] to ${uniqueTokens.length} unique token(s)`);
 
   const chunks: string[][] = [];
-  for (let i = 0; i < tokens.length; i += FCM_CHUNK_SIZE) {
-    chunks.push(tokens.slice(i, i + FCM_CHUNK_SIZE));
+  for (let i = 0; i < uniqueTokens.length; i += FCM_CHUNK_SIZE) {
+    chunks.push(uniqueTokens.slice(i, i + FCM_CHUNK_SIZE));
   }
 
   const agg: PushDeliveryResult = { delivered: 0, failed: 0, stale: [], errors: [] };
+  const retryTokens: string[] = [];
 
   for (let i = 0; i < chunks.length; i += FCM_CONCURRENCY) {
     const batch = chunks.slice(i, i + FCM_CONCURRENCY);
     const results = await Promise.all(
-      batch.map((chunk) => sendChunkDetailed(chunk, title, body, data || {}))
+      batch.map((chunk) => sendChunkDetailed(chunk, title, body, baseData))
     );
     for (const r of results) {
       agg.delivered += r.delivered;
       agg.failed += r.failed;
       agg.stale.push(...r.stale);
+      retryTokens.push(...r.retryable);
       for (const err of r.errors) {
         if (!agg.errors.includes(err) && agg.errors.length < 5) agg.errors.push(err);
       }
+    }
+  }
+
+  // Single safe retry strictly for transient failures (never re-sends to delivered tokens)
+  if (retryTokens.length > 0) {
+    await new Promise((r) => setTimeout(r, 800));
+    const retryUnique = normalizeTokenList(retryTokens);
+    const retryRes = await sendChunkDetailed(retryUnique, title, body, baseData);
+    agg.delivered += retryRes.delivered;
+    agg.failed = Math.max(0, agg.failed - retryRes.delivered);
+    agg.stale.push(...retryRes.stale);
+    for (const err of retryRes.errors) {
+      if (!agg.errors.includes(err) && agg.errors.length < 5) agg.errors.push(err);
     }
   }
 
@@ -331,18 +390,27 @@ export async function sendPushInPages(
     return [];
   }
 
+  const baseData: Record<string, string> = { ...(data || {}) };
+  if (!baseData.eventId) {
+    baseData.eventId = baseData.notificationId || baseData.tag || `gc-${baseData.type || 'match_started'}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  }
+  if (!baseData.tag) baseData.tag = baseData.eventId;
+
+  const seenTokens = new Set<string>();
   const allStale: string[] = [];
   let totalSent = 0;
   let totalDelivered = 0;
 
   for await (const page of tokenPageGenerator) {
-    if (page.length === 0) continue;
-    totalSent += page.length;
-    const res = await sendPushToTokensDetailed(page, title, body, data);
+    const fresh = normalizeTokenList(page).filter((t) => !seenTokens.has(t));
+    if (fresh.length === 0) continue;
+    fresh.forEach((t) => seenTokens.add(t));
+    totalSent += fresh.length;
+    const res = await sendPushToTokensDetailed(fresh, title, body, baseData);
     totalDelivered += res.delivered;
     allStale.push(...res.stale);
   }
 
-  console.log(`[FCM] Total streamed: ${totalDelivered}/${totalSent} delivered`);
+  console.log(`[FCM] Total streamed [event=${baseData.eventId}]: ${totalDelivered}/${totalSent} delivered`);
   return allStale;
 }

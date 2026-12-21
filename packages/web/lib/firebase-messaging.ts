@@ -216,7 +216,24 @@ export interface PushRegisterResult {
   savedToDb?: boolean;
 }
 
+let inflightRegister: Promise<PushRegisterResult> | null = null;
+
 export async function registerDevicePush(
+  authToken?: string,
+  matchId?: string,
+  options?: { forceRefresh?: boolean }
+): Promise<PushRegisterResult> {
+  if (!options?.forceRefresh && inflightRegister) {
+    return inflightRegister;
+  }
+  const run = registerDevicePushInternal(authToken, matchId, options).finally(() => {
+    if (inflightRegister === run) inflightRegister = null;
+  });
+  inflightRegister = run;
+  return run;
+}
+
+async function registerDevicePushInternal(
   authToken?: string,
   matchId?: string,
   options?: { forceRefresh?: boolean }
@@ -372,29 +389,57 @@ export async function requestNotificationPermission(matchId?: string, authToken?
   return result.ok ? (result.token ?? null) : null;
 }
 
+const seenForegroundEvents = new Map<string, number>();
+const FG_DEDUPE_TTL_MS = 60_000;
+
+function isDuplicateForegroundEvent(payload: any): boolean {
+  const data = (payload?.data || {}) as Record<string, string>;
+  const title = payload?.notification?.title || data.title || '';
+  const body = payload?.notification?.body || data.body || '';
+  const key = String(data.eventId || data.notificationId || data.tag || `${data.type || 'match_started'}:${title}:${body}`).slice(0, 160);
+  if (!key) return false;
+  const now = Date.now();
+  const prev = seenForegroundEvents.get(key);
+  if (prev && now - prev < FG_DEDUPE_TTL_MS) return true;
+  seenForegroundEvents.set(key, now);
+  if (seenForegroundEvents.size > 120) {
+    const oldest = seenForegroundEvents.keys().next().value;
+    if (oldest) seenForegroundEvents.delete(oldest);
+  }
+  return false;
+}
+
 export async function onForegroundMessage(callback: (payload: any) => void) {
   if (typeof window === 'undefined') return () => {};
 
   const unsubs: (() => void)[] = [];
+  const dispatch = (payload: any) => {
+    if (isDuplicateForegroundEvent(payload)) return;
+    callback(payload);
+  };
 
-  // 1. Primary path: receive real pushes forwarded by unified root /sw.js
+  // Primary path: receive pushes forwarded by unified root /sw.js.
+  // Only fall back to Firebase SDK onMessage when /sw.js is not controlling this tab,
+  // preventing the exact same event from triggering two foreground handlers.
+  const hasSwController = 'serviceWorker' in navigator && Boolean(navigator.serviceWorker.controller);
   if ('serviceWorker' in navigator) {
     const onSwMessage = (event: MessageEvent) => {
       if (event.data?.type === 'GC_PUSH_MESSAGE' && event.data?.payload) {
-        callback(event.data.payload);
+        dispatch(event.data.payload);
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     unsubs.push(() => navigator.serviceWorker.removeEventListener('message', onSwMessage));
   }
 
-  // 2. Secondary fallback: Firebase SDK foreground hook (deduped by tag in consumer)
-  const msg = await getFirebaseMessaging();
-  if (msg) {
-    const unsubFcm = onMessage(msg, (payload) => {
-      callback(payload);
-    });
-    unsubs.push(unsubFcm);
+  if (!hasSwController) {
+    const msg = await getFirebaseMessaging();
+    if (msg) {
+      const unsubFcm = onMessage(msg, (payload) => {
+        dispatch(payload);
+      });
+      unsubs.push(unsubFcm);
+    }
   }
 
   return () => {

@@ -19,13 +19,18 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAudioUrlRef = useRef<string>('');
+  const latestApiAudioUrlRef = useRef<string>('');
   const lastVoiceRef = useRef<string>(voice);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[charId] ?? CAST.virat;
 
+  const isExternalCdnUrl = (rawUrl: string) =>
+    /^https?:\/\//i.test(rawUrl) && !rawUrl.includes('/commentary/') && (!API || !rawUrl.startsWith(API));
+
   const buildAudioUrl = (rawAudioUrl: string, selectedVoice: string) => {
     const trimmed = rawAudioUrl.trim();
     if (!trimmed) return '';
+    if (isExternalCdnUrl(trimmed)) return trimmed;
     const abs = /^https?:\/\//i.test(trimmed) ? trimmed : `${API}${trimmed}`;
     try {
       const u = new URL(abs, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
@@ -88,6 +93,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     if (!latest) {
       if (timerRef.current) clearTimeout(timerRef.current);
       latestAudioUrlRef.current = '';
+      latestApiAudioUrlRef.current = '';
       setVisible(false);
       setSpeaking(false);
       setText('');
@@ -106,6 +112,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     const audio = audioRef.current;
     if (!audio) return;
     latestAudioUrlRef.current = latest.audioUrl;
+    latestApiAudioUrlRef.current = latest.apiAudioUrl || '';
     const fullUrl = buildAudioUrl(latest.audioUrl, voice);
     if (!fullUrl) return;
     audio.pause();
@@ -120,7 +127,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   useEffect(() => {
     if (lastVoiceRef.current === voice) return;
     lastVoiceRef.current = voice;
-    const pendingUrl = latestAudioUrlRef.current;
+    const pendingUrl = latestApiAudioUrlRef.current || latestAudioUrlRef.current;
     if (!pendingUrl || !enabled || !unlocked) return;
     const audio = audioRef.current;
     if (!audio) return;

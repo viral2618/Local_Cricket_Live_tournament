@@ -165,6 +165,8 @@ router.post('/test', authMiddleware, adminOnly, async (req, res) => {
       type: 'match_started',
       matchId: '',
       url: '/',
+      eventId: `gc-broadcast-${Date.now()}`,
+      notificationId: `gc-broadcast-${Date.now()}`,
       tag: `gc-broadcast-${Date.now()}`,
     }
   );
@@ -328,11 +330,14 @@ async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireR
     await new Promise((r) => setTimeout(r, delayBeforeSendMs));
   }
 
+  const eventId = `gc-${type}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const fcmData: Record<string, string> = {
     type,
     matchId,
-    url: safeMatchPath(matchId),
-    tag: `gc-${type}-${Date.now()}`,
+    url: type === 'match_ended' && matchId ? `/match/${matchId}/score` : safeMatchPath(matchId),
+    eventId,
+    notificationId: eventId,
+    tag: eventId,
     ...(forceSystemBanner ? { forceSystemBanner: '1' } : {}),
     ...(msg.extraData || {}),
   };
@@ -430,11 +435,14 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
       results.push({ type: t, title: msg.title, body: msg.body, delivered: 0, rejected: 0, error: 'All tokens expired' });
       continue;
     }
+    const eventId = `gc-all-${t}-${Date.now()}-${i}`;
     const fcmData: Record<string, string> = {
       type: t,
       matchId,
-      url: safeMatchPath(matchId),
-      tag: `gc-all-${t}-${Date.now()}`,
+      url: t === 'match_ended' && matchId ? `/match/${matchId}/score` : safeMatchPath(matchId),
+      eventId,
+      notificationId: eventId,
+      tag: eventId,
       ...(forceSystemBanner ? { forceSystemBanner: '1' } : {}),
       ...(msg.extraData || {}),
     };

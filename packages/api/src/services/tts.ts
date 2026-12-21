@@ -1,3 +1,5 @@
+import { spawn } from 'child_process';
+import { v2 as cloudinary } from 'cloudinary';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 import { getGeminiAudioClient } from './gemini';
 import { stripSpeechTags } from './commentary';
@@ -206,19 +208,130 @@ async function googleTTS(text: string): Promise<TtsAudioResult> {
   return { buffer: Buffer.concat(buffers), mimeType: 'audio/mpeg', provider: 'google' };
 }
 
+// ── Zero-cost bandwidth optimization: transcode bulky WAV (~400 KB) to 32kbps mono MP3 (~40 KB) ──
+let ffmpegAvailable: boolean | null = null;
+function compressAudioBuffer(buffer: Buffer, mimeType: string): Promise<{ buffer: Buffer; mimeType: string }> {
+  if (ffmpegAvailable === false) return Promise.resolve({ buffer, mimeType });
+  if (!/wav|pcm|x-wav/i.test(mimeType) || buffer.length < 80_000) {
+    return Promise.resolve({ buffer, mimeType });
+  }
+  return new Promise((resolve) => {
+    const outChunks: Buffer[] = [];
+    let settled = false;
+    const finish = (res: { buffer: Buffer; mimeType: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+    const ff = spawn(
+      'ffmpeg',
+      [
+        '-loglevel', 'error',
+        '-i', 'pipe:0',
+        '-vn',
+        '-ar', '24000',
+        '-ac', '1',
+        '-b:a', '32k',
+        '-f', 'mp3',
+        'pipe:1',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'] }
+    );
+    const timer = setTimeout(() => {
+      try { ff.kill('SIGKILL'); } catch {}
+      finish({ buffer, mimeType });
+    }, 6000);
+    ff.stdout.on('data', (c: Buffer) => outChunks.push(c));
+    ff.on('error', () => {
+      clearTimeout(timer);
+      ffmpegAvailable = false;
+      finish({ buffer, mimeType });
+    });
+    ff.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0 && outChunks.length > 0) {
+        ffmpegAvailable = true;
+        const mp3 = Buffer.concat(outChunks);
+        if (mp3.length > 0 && mp3.length < buffer.length) {
+          console.log(`[TTS] Compressed WAV ${buffer.length}B -> MP3 ${mp3.length}B (${Math.round((mp3.length / buffer.length) * 100)}%)`);
+          return finish({ buffer: mp3, mimeType: 'audio/mpeg' });
+        }
+      }
+      finish({ buffer, mimeType });
+    });
+    ff.stdin.on('error', () => {});
+    ff.stdin.end(buffer);
+  });
+}
+
+function isCloudinaryReady(): boolean {
+  if (process.env.TTS_CDN_UPLOAD === 'false') return false;
+  return Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  );
+}
+
+/**
+ * Uploads one commentary audio clip to Cloudinary's free CDN so 2,000+ viewers
+ * download audio from CDN edge servers instead of draining Node server bandwidth.
+ * Returns null cleanly when Cloudinary is not configured or upload fails.
+ */
+export async function uploadCommentaryAudioToCdn(
+  buffer: Buffer,
+  mimeType: string,
+  publicId: string
+): Promise<string | null> {
+  if (!isCloudinaryReady() || !buffer.length) return null;
+  const isMp3 = /mpeg|mp3/i.test(mimeType);
+  const safeId = publicId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  try {
+    const url = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 8000);
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: 'gullycast/commentary',
+          public_id: safeId,
+          resource_type: 'video',
+          ...(isMp3 ? { format: 'mp3' } : {}),
+          overwrite: true,
+        },
+        (err, result) => {
+          clearTimeout(timer);
+          if (err || !result?.secure_url) return resolve(null);
+          resolve(result.secure_url);
+        }
+      );
+      stream.on('error', () => {
+        clearTimeout(timer);
+        resolve(null);
+      });
+      stream.end(buffer);
+    });
+    return url;
+  } catch {
+    return null;
+  }
+}
+
 // Primary = Gemini 3.8 Flash TTS (expressive Hinglish comedy + vocal bursts).
 // Falls back to Hindi Edge neural voice -> Hindi Google TTS if key missing or transient error.
+// Automatically compresses bulky WAV outputs to crisp 32kbps mono MP3 when ffmpeg is present.
 export async function textToSpeech(text: string, voice = DEFAULT_VOICE): Promise<TtsAudioResult> {
   const { key, meta } = resolveVoiceMeta(voice);
+  let result: TtsAudioResult;
   try {
-    return await geminiTTS(text, key, meta);
+    result = await geminiTTS(text, key, meta);
   } catch (e: any) {
     console.warn(`[TTS] Gemini failed (${e?.message || e}) — falling back to Edge Hindi neural TTS`);
     try {
-      return await edgeTTS(text, meta.edgeFallback);
+      result = await edgeTTS(text, meta.edgeFallback);
     } catch (e2: any) {
       console.warn(`[TTS] Edge failed (${e2?.message || e2}) — falling back to Google Hindi TTS`);
-      return await googleTTS(text);
+      result = await googleTTS(text);
     }
   }
+  const compact = await compressAudioBuffer(result.buffer, result.mimeType);
+  return { ...result, buffer: compact.buffer, mimeType: compact.mimeType };
 }

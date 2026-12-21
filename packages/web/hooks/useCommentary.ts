@@ -16,6 +16,7 @@ export interface CommentaryEvent {
   seq?: number;
   text: string;
   audioUrl: string;
+  apiAudioUrl?: string;
   matchId: string;
   ytSeconds?: number | null;
 }
@@ -61,7 +62,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       const key = ev.id || `${ev.ytSeconds}:${ev.audioUrl}`;
       if (key === lastShownKey) return;
       lastShownKey = key;
-      setLatest({ id: ev.id, seq: ev.seq, text: ev.text, audioUrl: ev.audioUrl, matchId, ytSeconds: ev.ytSeconds });
+      setLatest({ id: ev.id, seq: ev.seq, text: ev.text, audioUrl: ev.audioUrl, apiAudioUrl: ev.apiAudioUrl, matchId, ytSeconds: ev.ytSeconds });
     };
 
     const onConnect = () => {
@@ -95,6 +96,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
             ytSeconds: data.ytSeconds,
             text: data.text,
             audioUrl: data.audioUrl,
+            apiAudioUrl: data.apiAudioUrl,
             matchId: data.matchId,
           });
           applySynced();

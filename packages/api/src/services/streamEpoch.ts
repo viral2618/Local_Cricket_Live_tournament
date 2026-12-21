@@ -33,6 +33,7 @@ export interface PersistedCommentaryEvent {
   scoredAt: number;
   text: string;
   audioUrl: string;
+  apiAudioUrl?: string;
 }
 
 export interface StreamCandidate {

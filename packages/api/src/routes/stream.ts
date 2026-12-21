@@ -97,24 +97,76 @@ router.get('/mine', authMiddleware, async (req, res) => {
   res.json(data ?? []);
 });
 
-// GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL
+// 60s TTL cache + in-flight deduplication for /yt-proxy so bursts never trigger YouTube 429s
+const YT_PROXY_CACHE_TTL_MS = 60_000;
+const YT_PROXY_CACHE_MAX = 200;
+const ytProxyCache = new Map<string, { data: { url: string; title: string }; expiresAt: number }>();
+const ytProxyInFlight = new Map<string, Promise<{ url: string; title: string }>>();
+
+function normalizeYtCacheKey(raw: URL): string {
+  const host = raw.hostname.toLowerCase();
+  if (host === 'youtu.be') {
+    const id = raw.pathname.slice(1).split('/')[0];
+    if (id) return `id:${id}`;
+  }
+  const v = raw.searchParams.get('v');
+  if (v) return `id:${v}`;
+  const liveMatch = raw.pathname.match(/\/live\/([A-Za-z0-9_-]{6,})/);
+  if (liveMatch) return `id:${liveMatch[1]}`;
+  return `url:${raw.origin}${raw.pathname}`;
+}
+
+async function resolveYtProxyCached(parsed: URL): Promise<{ url: string; title: string; cached: boolean }> {
+  const key = normalizeYtCacheKey(parsed);
+  const now = Date.now();
+  const hit = ytProxyCache.get(key);
+  if (hit && hit.expiresAt > now) {
+    return { ...hit.data, cached: true };
+  }
+  if (hit) ytProxyCache.delete(key);
+
+  let pending = ytProxyInFlight.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const info = await ytdl.getInfo(parsed.toString());
+      const hlsUrl = info.formats.find((f) => f.isHLS)?.url
+        ?? info.formats.find((f) => f.mimeType?.includes('video/mp4') && f.hasVideo && f.hasAudio)?.url
+        ?? info.formats.find((f) => f.hasVideo && f.hasAudio)?.url;
+      if (!hlsUrl) throw new Error('NO_FORMAT');
+      const result = { url: hlsUrl, title: info.videoDetails.title };
+      if (ytProxyCache.size >= YT_PROXY_CACHE_MAX) {
+        const oldest = ytProxyCache.keys().next().value;
+        if (oldest) ytProxyCache.delete(oldest);
+      }
+      ytProxyCache.set(key, { data: result, expiresAt: Date.now() + YT_PROXY_CACHE_TTL_MS });
+      return result;
+    })().finally(() => {
+      ytProxyInFlight.delete(key);
+    });
+    ytProxyInFlight.set(key, pending);
+  }
+  const data = await pending;
+  return { ...data, cached: false };
+}
+
+// GET /api/streams/yt-proxy?url=...  — extract real YouTube HLS URL (60s cached + deduped)
 router.get('/yt-proxy', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
   try {
-        const parsed = new URL(url);
+    const parsed = new URL(url);
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      return res.status(400).json({ error: 'Only HTTP/HTTPS YouTube URLs allowed' });
+    }
     const host = parsed.hostname.toLowerCase();
     const yt = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
     if (!yt) return res.status(400).json({ error: 'Only YouTube URLs allowed' });
-    const info = await ytdl.getInfo(parsed.toString());
-    // Prefer HLS manifest for live streams
-    const hlsUrl = info.formats.find(f => f.isHLS)?.url
-      ?? info.formats.find(f => f.mimeType?.includes('video/mp4') && f.hasVideo && f.hasAudio)?.url
-      ?? info.formats.find(f => f.hasVideo && f.hasAudio)?.url;
-    if (!hlsUrl) return res.status(404).json({ error: 'No playable format found' });
-    res.json({ url: hlsUrl, title: info.videoDetails.title });
+    const result = await resolveYtProxyCached(parsed);
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
+    res.json({ url: result.url, title: result.title, cached: result.cached });
   } catch (e: any) {
-    res.status(500).json({ error: e.message });
+    if (e?.message === 'NO_FORMAT') return res.status(404).json({ error: 'No playable format found' });
+    res.status(502).json({ error: e?.message || 'Unable to resolve YouTube stream' });
   }
 });
 
@@ -123,7 +175,10 @@ router.get('/health', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
   try {
-    const parsed = await assertSafeOutboundUrl(url, { allowPrivate: true });
+    const allowPrivate = process.env.NODE_ENV === 'production'
+      ? process.env.ALLOW_PRIVATE_STREAM_URLS === 'true'
+      : process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
+    const parsed = await assertSafeOutboundUrl(url, { allowPrivate });
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
       const r = lib.get(parsed, { timeout: 4000 }, (resp) => {
@@ -139,43 +194,66 @@ router.get('/health', async (req, res) => {
   }
 });
 
-// GET /api/streams/proxy?url=...  - CORS proxy for IP Webcam MJPEG/HLS
+// Cap simultaneous raw stream proxies so MJPEG pipes can never choke the Node API
+const MAX_CONCURRENT_PROXIES = 12;
+let activeProxyCount = 0;
+
+// GET /api/streams/proxy?url=...  - CORS proxy for IP Webcam MJPEG/HLS (concurrency-capped)
 router.get('/proxy', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).send('url required');
+  if (activeProxyCount >= MAX_CONCURRENT_PROXIES) {
+    return res.status(503).send('Stream proxy busy — use YouTube Live for large audiences.');
+  }
+
   let parsed: URL;
-  const allowPrivate = process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
+  const allowPrivate = process.env.NODE_ENV === 'production'
+    ? process.env.ALLOW_PRIVATE_STREAM_URLS === 'true'
+    : process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
   try { parsed = await assertSafeOutboundUrl(url, { allowPrivate }); }
   catch (e: any) { return res.status(400).send(e?.message || 'invalid url'); }
 
+  activeProxyCount++;
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    activeProxyCount = Math.max(0, activeProxyCount - 1);
+  };
+
   const lib = parsed.protocol === 'https:' ? https : http;
-  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Cache-Control', 'no-cache, no-store');
 
   const upstream = lib.get(parsed, { timeout: 15000 }, (upRes) => {
     const ct = upRes.headers['content-type'] || 'application/octet-stream';
     res.setHeader('Content-Type', ct);
-    // Forward transfer-encoding for chunked MJPEG
     if (upRes.headers['transfer-encoding']) {
       res.setHeader('Transfer-Encoding', upRes.headers['transfer-encoding']);
     }
     res.writeHead(upRes.statusCode || 200);
     upRes.pipe(res, { end: true });
-    upRes.on('error', () => res.end());
+    upRes.on('error', () => { release(); res.end(); });
+    upRes.on('end', release);
   });
 
   upstream.on('error', (e) => {
+    release();
     if (!res.headersSent) res.status(502).send(e.message);
     else res.end();
   });
   upstream.on('timeout', () => {
     upstream.destroy();
+    release();
     if (!res.headersSent) res.status(504).send('upstream timeout');
     else res.end();
   });
 
   // Close the upstream when the client disconnects
-  req.on('close', () => upstream.destroy());
+  req.on('close', () => {
+    upstream.destroy();
+    release();
+  });
+  res.on('close', release);
 });
 
 // GET /api/streams/:matchId  — all active streams, Main Camera first, with clock offsetSec

@@ -1,16 +1,32 @@
-// Legacy FCM worker fallback — mirrors root /sw.js native push handling without external CDN imports.
+// Legacy FCM worker fallback — mirrors root /sw.js idempotency and event-specific templates.
 // New registrations bind directly to /sw.js on root scope '/'.
 
 const EVENT_TEMPLATES = {
-  six:               { icon: '/notifications/six-icon.png',               image: '/notifications/six-banner.png',               badge: '/icon-192.png', tag: 'gc-six',      vibrate: [100, 50, 100, 50, 300], cta: 'Watch Six Live' },
-  four:              { icon: '/notifications/four-icon.png',              image: '/notifications/four-banner.png',              badge: '/icon-192.png', tag: 'gc-four',     vibrate: [100, 50, 200],          cta: 'Follow Over' },
-  wicket:            { icon: '/notifications/wicket-icon.png',            image: '/notifications/wicket-banner.png',            badge: '/icon-192.png', tag: 'gc-wicket',   vibrate: [300, 100, 300, 100, 300], cta: 'Watch Replay' },
-  match_started:     { icon: '/notifications/match_started-icon.png',     image: '/notifications/match_started-banner.png',     badge: '/icon-192.png', tag: 'gc-match',    vibrate: [200, 100, 200],         cta: '\u25b6 Watch Live' },
-  match_ended:       { icon: '/notifications/match_ended-icon.png',       image: '/notifications/match_ended-banner.png',       badge: '/icon-192.png', tag: 'gc-result',   vibrate: [200, 100, 200],         cta: 'View Scorecard' },
-  upcoming_reminder: { icon: '/notifications/upcoming_reminder-icon.png', image: '/notifications/upcoming_reminder-banner.png', badge: '/icon-192.png', tag: 'gc-reminder', vibrate: [100, 100, 100],         cta: 'Open Match' },
-  special_moment:    { icon: '/notifications/special_moment-icon.png',    image: '/notifications/special_moment-banner.png',    badge: '/icon-192.png', tag: 'gc-moment',   vibrate: [150, 60, 150],          cta: 'See Moment' },
+  six:               { icon: '/notifications/six-icon.png',               image: '/notifications/six-banner.png',               badge: '/icon-192.png', tag: 'gc-six',      vibrate: [120, 60, 120, 60, 240], cta: 'Watch Six Live' },
+  four:              { icon: '/notifications/four-icon.png',              image: '/notifications/four-banner.png',              badge: '/icon-192.png', tag: 'gc-four',     vibrate: [120, 60, 180],          cta: 'Follow Over' },
+  wicket:            { icon: '/notifications/wicket-icon.png',            image: '/notifications/wicket-banner.png',            badge: '/icon-192.png', tag: 'gc-wicket',   vibrate: [260, 90, 260, 90, 260], cta: 'Watch Replay' },
+  match_started:     { icon: '/notifications/match_started-icon.png',     image: '/notifications/match_started-banner.png',     badge: '/icon-192.png', tag: 'gc-match',    vibrate: [180, 90, 180],          cta: 'Watch Live' },
+  match_ended:       { icon: '/notifications/match_ended-icon.png',       image: '/notifications/match_ended-banner.png',       badge: '/icon-192.png', tag: 'gc-result',   vibrate: [180, 90, 180],          cta: 'View Scorecard' },
+  upcoming_reminder: { icon: '/notifications/upcoming_reminder-icon.png', image: '/notifications/upcoming_reminder-banner.png', badge: '/icon-192.png', tag: 'gc-reminder', vibrate: [100, 80, 100],          cta: 'Open Match' },
+  special_moment:    { icon: '/notifications/special_moment-icon.png',    image: '/notifications/special_moment-banner.png',    badge: '/icon-192.png', tag: 'gc-moment',   vibrate: [160, 70, 160],          cta: 'See Moment' },
   custom:            { icon: '/notifications/custom-icon.png',            image: '/notifications/custom-banner.png',            badge: '/icon-192.png', tag: 'gc-custom',   vibrate: [120, 60, 120],          cta: 'Open Arena' },
 };
+
+const recentEventIds = new Map();
+const DEDUPE_TTL_MS = 60_000;
+
+function isDuplicate(eventId) {
+  if (!eventId) return false;
+  const now = Date.now();
+  const prev = recentEventIds.get(eventId);
+  if (prev && now - prev < DEDUPE_TTL_MS) return true;
+  recentEventIds.set(eventId, now);
+  if (recentEventIds.size > 100) {
+    const oldest = recentEventIds.keys().next().value;
+    if (oldest) recentEventIds.delete(oldest);
+  }
+  return false;
+}
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -34,7 +50,9 @@ self.addEventListener('push', (event) => {
   const title = notif.title || data.title || 'Gullycast';
   const body = notif.body || data.body || 'Tap to open live cricket updates.';
   const url = safeRelativeUrl(data.url || '/');
-  const tag = data.tag || `${tpl.tag}-${Date.now()}`;
+  const eventId = String(data.eventId || data.notificationId || data.tag || `${tpl.tag}:${title}:${body}`).slice(0, 140);
+
+  if (isDuplicate(eventId)) return;
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -42,12 +60,13 @@ self.addEventListener('push', (event) => {
       icon: tpl.icon,
       image: tpl.image,
       badge: tpl.badge,
-      tag,
-      renotify: true,
+      tag: eventId,
+      renotify: false,
+      timestamp: Date.now(),
       vibrate: tpl.vibrate,
-      data: { url, type },
+      data: { url, type, eventId },
       actions: [
-        { action: 'open', title: tpl.cta },
+        { action: 'open', title: data.cta || tpl.cta },
         { action: 'dismiss', title: 'Dismiss' },
       ],
     }),

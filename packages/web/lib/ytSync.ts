@@ -1,5 +1,5 @@
 export type YtSyncEvent = { ytSeconds: number; score: any; scoredAt: number };
-export type YtCommentaryEvent = { id?: string; seq?: number; ytSeconds: number | null; text: string; audioUrl: string; scoredAt?: number; matchId?: string };
+export type YtCommentaryEvent = { id?: string; seq?: number; ytSeconds: number | null; text: string; audioUrl: string; apiAudioUrl?: string; scoredAt?: number; matchId?: string };
 
 const timelines = new Map<string, YtSyncEvent[]>();
 const commentaryTimelines = new Map<string, YtCommentaryEvent[]>();

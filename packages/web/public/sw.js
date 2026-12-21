@@ -1,6 +1,7 @@
 // Unified Gullycast PWA + Web Push Service Worker (root scope '/')
-// Handles navigation offline fallback, custom per-event FCM Web Push banners,
-// foreground Dynamic Island forwarding, and notification tap deep-linking.
+// Handles offline navigation fallback, idempotent deduplication, rich per-event
+// native OS notifications (background/closed), single lightweight foreground forwarding,
+// and safe notification tap deep-linking.
 
 const EVENT_TEMPLATES = {
   six: {
@@ -8,56 +9,63 @@ const EVENT_TEMPLATES = {
     image: '/notifications/six-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-six',
-    vibrate: [100, 50, 100, 50, 300],
+    vibrate: [120, 60, 120, 60, 240],
     cta: 'Watch Six Live',
+    requireInteraction: false,
   },
   four: {
     icon: '/notifications/four-icon.png',
     image: '/notifications/four-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-four',
-    vibrate: [100, 50, 200],
+    vibrate: [120, 60, 180],
     cta: 'Follow Over',
+    requireInteraction: false,
   },
   wicket: {
     icon: '/notifications/wicket-icon.png',
     image: '/notifications/wicket-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-wicket',
-    vibrate: [300, 100, 300, 100, 300],
+    vibrate: [260, 90, 260, 90, 260],
     cta: 'Watch Replay',
+    requireInteraction: false,
   },
   match_started: {
     icon: '/notifications/match_started-icon.png',
     image: '/notifications/match_started-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-match',
-    vibrate: [200, 100, 200],
-    cta: '\u25b6 Watch Live',
+    vibrate: [180, 90, 180],
+    cta: 'Watch Live',
+    requireInteraction: true,
   },
   match_ended: {
     icon: '/notifications/match_ended-icon.png',
     image: '/notifications/match_ended-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-result',
-    vibrate: [200, 100, 200],
+    vibrate: [180, 90, 180],
     cta: 'View Scorecard',
+    requireInteraction: false,
   },
   upcoming_reminder: {
     icon: '/notifications/upcoming_reminder-icon.png',
     image: '/notifications/upcoming_reminder-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-reminder',
-    vibrate: [100, 100, 100],
+    vibrate: [100, 80, 100],
     cta: 'Open Match',
+    requireInteraction: false,
   },
   special_moment: {
     icon: '/notifications/special_moment-icon.png',
     image: '/notifications/special_moment-banner.png',
     badge: '/icon-192.png',
     tag: 'gc-moment',
-    vibrate: [150, 60, 150],
+    vibrate: [160, 70, 160],
     cta: 'See Moment',
+    requireInteraction: false,
   },
   custom: {
     icon: '/notifications/custom-icon.png',
@@ -66,8 +74,33 @@ const EVENT_TEMPLATES = {
     tag: 'gc-custom',
     vibrate: [120, 60, 120],
     cta: 'Open Arena',
+    requireInteraction: false,
   },
 };
+
+// Bounded in-SW idempotency cache prevents retries or duplicate pushes from showing twice
+const DEDUPE_TTL_MS = 60_000;
+const DEDUPE_MAX = 120;
+const recentEventIds = new Map();
+
+function markAndCheckDuplicate(eventId) {
+  if (!eventId) return false;
+  const now = Date.now();
+  const prev = recentEventIds.get(eventId);
+  if (prev && now - prev < DEDUPE_TTL_MS) {
+    return true;
+  }
+  recentEventIds.set(eventId, now);
+  if (recentEventIds.size > DEDUPE_MAX) {
+    for (const [k, ts] of recentEventIds) {
+      if (now - ts >= DEDUPE_TTL_MS || recentEventIds.size > DEDUPE_MAX) {
+        recentEventIds.delete(k);
+      }
+      if (recentEventIds.size <= DEDUPE_MAX - 20) break;
+    }
+  }
+  return false;
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -79,8 +112,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  // Let Next.js RSC navigations, chunks, APIs, sockets, and Firebase bypass SW
-  // directly so mobile iOS/Android route transitions never wait on a SW proxy hop.
   if (event.request.mode !== 'navigate') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
@@ -125,8 +156,15 @@ self.addEventListener('push', (event) => {
   const title = notif.title || data.title || 'Gullycast';
   const body = notif.body || data.body || 'Tap to open live cricket updates.';
   const url = safeRelativeUrl(data.url || (payload.fcmOptions && payload.fcmOptions.link) || '/');
-  const tag = data.tag || `${tpl.tag}-${Date.now()}`;
+  const eventId = String(
+    data.eventId || data.notificationId || data.tag || `${tpl.tag}:${title}:${body}`
+  ).slice(0, 140);
   const forceSystemBanner = data.forceSystemBanner === '1';
+
+  // Drop duplicate/retried delivery before touching OS tray or clients
+  if (markAndCheckDuplicate(eventId)) {
+    return;
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
@@ -134,39 +172,44 @@ self.addEventListener('push', (event) => {
         (c) => c.visibilityState === 'visible' && c.focused,
       );
 
-      // Forward to any open PWA window so in-app Dynamic Island animates smoothly
-      for (const client of clientList) {
-        try {
-          client.postMessage({
-            type: 'GC_PUSH_MESSAGE',
-            payload: {
-              notification: { title, body },
-              data: { ...data, type, title, body, url, tag },
-            },
-          });
-        } catch {
-          // ignore closed client
-        }
-      }
+      const showNative = focusedClients.length === 0 || forceSystemBanner;
 
-      // If app is in background, minimized, closed, or screen is locked (or forced),
-      // ALWAYS show a real OS / PWA notification banner with per-event custom icon + artwork.
-      if (focusedClients.length === 0 || forceSystemBanner) {
+      if (showNative) {
+        // Background, closed, or explicitly forced system banner ->
+        // show ONE native OS notification with per-event icon, artwork & action buttons.
+        // Do NOT also emit GC_PUSH_MESSAGE so foreground & system never double-alert.
         return self.registration.showNotification(title, {
           body,
           icon: tpl.icon,
           image: tpl.image,
           badge: tpl.badge,
-          tag,
-          renotify: true,
+          tag: eventId,
+          renotify: false,
+          timestamp: Date.now(),
           vibrate: tpl.vibrate,
-          data: { url, type },
-          requireInteraction: type === 'match_started' || type === 'match_ended',
+          data: { url, type, eventId },
+          requireInteraction: tpl.requireInteraction,
           actions: [
-            { action: 'open', title: tpl.cta },
+            { action: 'open', title: data.cta || tpl.cta },
             { action: 'dismiss', title: 'Dismiss' },
           ],
         });
+      }
+
+      // App is open & focused -> deliver to ONE active focused tab for a lightweight native-style alert
+      const targetClient = focusedClients[0];
+      if (targetClient) {
+        try {
+          targetClient.postMessage({
+            type: 'GC_PUSH_MESSAGE',
+            payload: {
+              notification: { title, body },
+              data: { ...data, type, title, body, url, eventId, notificationId: eventId, tag: eventId },
+            },
+          });
+        } catch {
+          // ignore closed client
+        }
       }
       return undefined;
     }),
@@ -184,7 +227,10 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if (client.url.startsWith(self.location.origin) && 'focus' in client) {
           if ('navigate' in client) {
-            return client.navigate(targetFullUrl).then((navigated) => (navigated || client).focus()).catch(() => client.focus());
+            return client
+              .navigate(targetFullUrl)
+              .then((navigated) => (navigated || client).focus())
+              .catch(() => client.focus());
           }
           return client.focus();
         }
