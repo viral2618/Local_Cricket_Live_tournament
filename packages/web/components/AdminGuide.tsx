@@ -6,19 +6,12 @@ const ADMIN_TOUR_KEY = 'gc_admin_guide_tour_v1';
 
 const ADMIN_STEPS: TourStep[] = [
   {
-    id: 'admin-welcome',
-    title: 'Organiser Desk — 1 min tour',
-    path: 'Admin → Getting started',
-    desc: 'Match banane se lekar live stream, ball-by-ball scoring, highlights aur sponsor ads tak — yeh interactive guide dikhayega admin panel me kaha se kaise kya hoga.',
-    tip: 'Next ya arrow keys se step-by-step chalo. Pages → Admin guide se kabhi bhi dubara khol sakte ho.',
-    icon: 'shield',
-    tone: 'ochre',
-  },
-  {
     id: 'admin-stats',
-    title: 'Live overview ek nazar me',
-    path: 'Admin → Top Summary',
-    desc: 'Yahan total matches, abhi kitne LIVE chal rahe hain, aur kitne active camera streams connected hain woh real time dikhta hai.',
+    title: 'Live match overview',
+    path: 'Admin → Summary',
+    category: 'Overview',
+    preview: 'admin-stats',
+    desc: 'Track total matches, active live games, and connected camera feeds in real time at the top of your desk.',
     icon: 'scoreboard',
     tone: 'slate',
     selectors: ['[data-tour="admin-stats"]'],
@@ -27,10 +20,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-matches',
-    title: 'Matches — naya match banao',
-    path: 'Admin → Matches Tab',
-    desc: 'Team names, logo, venue aur date set karo. Pehle match "Upcoming" rehta hai taaki viewers ko sirf ready hone par hi live dikhe.',
-    tip: 'Match card se hi seedhe Streams, Score ya Ads pe jump kar sakte ho.',
+    title: 'Create upcoming matches',
+    path: 'Admin → Matches',
+    category: 'Scheduling',
+    preview: 'admin-matches',
+    desc: 'Set team names, logos, venue, and start time. Matches stay Upcoming until you begin live scoring.',
     icon: 'trophy',
     tone: 'ochre',
     selectors: ['[data-tour="admin-tab-matches"]'],
@@ -39,10 +33,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-streams',
-    title: 'Streams — camera jodo',
-    path: 'Admin → Streams Tab',
-    desc: 'Match select karo → camera naam do → YouTube Live ya HLS link paste karo. Yehi stream watch page pe viewers ko chalti hai.',
-    tip: 'Ek match me multiple cameras add kar sakte ho aur ek tap se ON/OFF kar sakte ho.',
+    title: 'Connect camera streams',
+    path: 'Admin → Streams',
+    category: 'Broadcast',
+    preview: 'admin-streams',
+    desc: 'Paste YouTube Live or HLS links for one or more camera angles and switch each feed ON or OFF instantly.',
     icon: 'video',
     tone: 'slate',
     selectors: ['[data-tour="admin-tab-streams"]'],
@@ -51,10 +46,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-score',
-    title: 'Score — go live & ball-by-ball',
-    path: 'Admin → Score Tab',
-    desc: 'Match pick karo → toss wizard → Playing XI → openers → ball buttons se score. Pehli scoring activity match ko LIVE kar deti hai aur sab fans ko push alert chala jaata hai.',
-    tip: 'AI Commentary aur YT highlight auto-capture ("Mark stream start") bhi yahin se control hote hain.',
+    title: 'Go live & ball-by-ball',
+    path: 'Admin → Score',
+    category: 'Scoring',
+    preview: 'admin-score',
+    desc: 'Run the toss, pick Playing XI, and score every ball. First scoring action takes the match LIVE and notifies fans.',
     icon: 'radio',
     tone: 'live',
     selectors: ['[data-tour="admin-tab-score"]'],
@@ -63,9 +59,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-ads',
-    title: 'Advertise — sponsors & ad breaks',
-    path: 'Admin → Advertise Tab',
-    desc: 'Local sponsors ke banner upload karo, payment UTR verify karo, aur live match ke dauran ek tap me ad break on/off karo.',
+    title: 'Manage sponsors & ads',
+    path: 'Admin → Advertise',
+    category: 'Sponsors',
+    preview: 'admin-ads',
+    desc: 'Upload local sponsor banners, verify payment UTRs, and trigger clean ad breaks during match pauses.',
     icon: 'sparkle',
     tone: 'green',
     selectors: ['[data-tour="admin-tab-advertise"]'],
@@ -74,9 +72,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-setup',
-    title: 'Setup — go-live checklist',
-    path: 'Admin → Setup Tab',
-    desc: 'Streaming shuru karne se pehle URL test karo aur complete go-live checklist yahan dekho.',
+    title: 'Pre-match checklist',
+    path: 'Admin → Setup',
+    category: 'Checklist',
+    preview: 'admin-setup',
+    desc: 'Verify your stream link, scoring desk, and readiness checklist before going live to viewers.',
     icon: 'info',
     tone: 'plum',
     selectors: ['[data-tour="admin-tab-setup"]'],
@@ -85,10 +85,11 @@ const ADMIN_STEPS: TourStep[] = [
   },
   {
     id: 'admin-pages',
-    title: 'Saare tools & Guide replay',
-    path: 'Admin → Pages Menu',
-    desc: 'Tournaments, Scorers, Notifications, Turfs, Audits aur Settings sab yahan se khulte hain. Is guide ko wapas chalane ke liye Pages → Admin guide dabao.',
-    tip: 'Match khatam hone par "End Match" dabate hi scorecard snapshot aur highlight reel ready ho jaati hai.',
+    title: 'All organiser tools',
+    path: 'Admin → Pages',
+    category: 'Workspace',
+    preview: 'admin-pages',
+    desc: 'Open Tournaments, Scorers, Push Alerts, Turfs, Audits, and Settings — or replay this guide anytime.',
     icon: 'home',
     tone: 'brand',
     selectors: ['[data-tour="admin-pages-menu"]'],
@@ -103,10 +104,12 @@ export default function AdminGuide() {
       steps={ADMIN_STEPS}
       storageKey={ADMIN_TOUR_KEY}
       openEvent="gc-admin-guide-open"
-      dialogLabel="Organiser admin tour"
-      startLabel="Start tour"
-      doneLabel="Chalo shuru karein"
-      skipLabel="Skip"
+      dialogLabel="Organiser admin guide"
+      headline="Everything you need to run match day"
+      subtitle="Quick visual cards covering scheduling, multi-cam streams, live scoring, sponsors, and organiser tools."
+      searchPlaceholder="Search admin tools"
+      doneLabel="Start"
+      skipLabel="Got it"
     />
   );
 }

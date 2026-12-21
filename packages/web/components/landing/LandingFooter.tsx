@@ -47,8 +47,8 @@ export default function LandingFooter() {
       <div className="gcl-container gcl-footer__legal">
         <span>© 2026 Gullycast</span>
         <span className="flex items-center gap-6">
-          <span className="gcl-footer__note">Terms</span>
-          <span className="gcl-footer__note">Privacy</span>
+          <Link href="/terms" className="gcl-footer__link">Terms</Link>
+          <Link href="/privacy" className="gcl-footer__link">Privacy</Link>
         </span>
       </div>
     </footer>

@@ -7,7 +7,7 @@ import PageLoader from '../components/PageLoader';
 import PinchGuard from '../components/PinchGuard';
 import OfflineIndicator from '../components/OfflineIndicator';
 import type { Viewport } from "next";
-import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans } from "./fonts/fonts";
+import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans, gcSerif } from "./fonts/fonts";
 import Script from "next/script";
 import "./globals.css";
 
@@ -86,7 +86,7 @@ export default function RootLayout({
       /* the before-paint script sets data-theme on this element; without
          suppression React hydration wipes the attribute back to default */
       suppressHydrationWarning
-      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} h-full antialiased`}
+      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} ${gcSerif.variable} h-full antialiased`}
     >
       <head>
         {/* apply the saved theme and frost preference before first paint — every page, no flash */}

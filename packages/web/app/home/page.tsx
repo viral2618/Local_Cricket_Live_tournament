@@ -812,6 +812,14 @@ export default function Home() {
             >
               Take the app tour
             </button>
+            {' '}&middot;{' '}
+            <Link href="/privacy" className="underline underline-offset-2 hover:text-[var(--gc-text)] transition-colors">
+              Privacy
+            </Link>
+            {' '}&middot;{' '}
+            <Link href="/terms" className="underline underline-offset-2 hover:text-[var(--gc-text)] transition-colors">
+              Terms
+            </Link>
           </p>
         </footer>
 

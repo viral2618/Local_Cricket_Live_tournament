@@ -660,6 +660,8 @@ export default function ChampionsLanding() {
             <Link href="/matches" className="hover:text-[#111318] transition-colors">Matches</Link>
             <Link href="/turfs" className="hover:text-[#111318] transition-colors">Turfs</Link>
             <Link href="/chat" className="hover:text-[#111318] transition-colors">Community</Link>
+            <Link href="/privacy" className="hover:text-[#111318] transition-colors">Privacy</Link>
+            <Link href="/terms" className="hover:text-[#111318] transition-colors">Terms</Link>
             <Link href="/login" className="hover:text-[#111318] transition-colors">Sign in</Link>
           </nav>
         </footer>

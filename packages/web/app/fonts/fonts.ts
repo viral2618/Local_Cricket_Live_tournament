@@ -1,5 +1,13 @@
 import localFont from 'next/font/local';
-import { Bricolage_Grotesque, Figtree, Plus_Jakarta_Sans } from 'next/font/google';
+import { Bricolage_Grotesque, Figtree, Fraunces, Plus_Jakarta_Sans } from 'next/font/google';
+
+/* Editorial serif display face for the interactive tour gallery headline */
+export const gcSerif = Fraunces({
+  subsets: ['latin'],
+  axes: ['opsz'],
+  variable: '--font-gc-serif',
+  display: 'swap',
+});
 
 /* Home feed reference-scope fonts — "dusk cricket": Bricolage Grotesque
    display + Figtree body. Routes other than /home keep Barlow/DM Sans. */
