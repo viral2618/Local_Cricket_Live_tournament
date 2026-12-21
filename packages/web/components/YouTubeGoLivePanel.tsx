@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import type { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
@@ -58,6 +59,8 @@ interface Props {
   selectedMatchId: string;
   token?: string | null;
   onStreamCreated: () => void;
+  standalone?: boolean;
+  defaultSource?: 'phone' | 'prism';
 }
 
 export default function YouTubeGoLivePanel({
@@ -65,6 +68,8 @@ export default function YouTubeGoLivePanel({
   selectedMatchId,
   token,
   onStreamCreated,
+  standalone = false,
+  defaultSource = 'phone',
 }: Props) {
   const [status, setStatus] = useState<YouTubeStatus | null>(null);
   const [checking, setChecking] = useState(true);
@@ -96,11 +101,12 @@ export default function YouTubeGoLivePanel({
   const [camMicOn, setCamMicOn] = useState(true);
   const [camQuality, setCamQuality] = useState<'480p' | '720p'>('480p');
   const [camFullscreen, setCamFullscreen] = useState(false);
+  const [camRotate, setCamRotate] = useState(false);
   const [camSeconds, setCamSeconds] = useState(0);
   const [camMbSent, setCamMbSent] = useState(0);
   const [camMode, setCamMode] = useState('');
   const [camError, setCamError] = useState('');
-  const [showExternalDetails, setShowExternalDetails] = useState(false);
+  const [showExternalDetails, setShowExternalDetails] = useState(defaultSource === 'prism');
 
   const previewRef = useRef<HTMLVideoElement>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -234,7 +240,9 @@ export default function YouTubeGoLivePanel({
     setCamLive(false);
     setCamStarting(false);
     setCamFullscreen(false);
+    setCamRotate(false);
     setCamMode('');
+    try { (screen.orientation as any)?.unlock?.(); } catch {}
     if (!silent) {
       setNotice('Camera stream stopped.');
     }
@@ -284,6 +292,17 @@ export default function YouTubeGoLivePanel({
     setNotice('');
     setCamStarting(true);
     setCamFullscreen(true);
+    // Auto-switch into true landscape orientation on mobile phones
+    try {
+      const isPortraitPhone =
+        typeof window !== 'undefined' &&
+        window.innerWidth <= 900 &&
+        window.innerHeight > window.innerWidth;
+      if (isPortraitPhone) setCamRotate(true);
+      (screen.orientation as any)?.lock?.('landscape')?.then(() => {
+        setCamRotate(false);
+      }).catch(() => {});
+    } catch {}
     bytesSentRef.current = 0;
     setCamMbSent(0);
     setCamSeconds(0);
@@ -295,6 +314,7 @@ export default function YouTubeGoLivePanel({
           facingMode: { ideal: camFacing },
           width: { ideal: is720 ? 1280 : 854 },
           height: { ideal: is720 ? 720 : 480 },
+          aspectRatio: { ideal: 16 / 9 },
           frameRate: { ideal: 24, max: 24 },
         },
         audio: camMicOn
@@ -520,47 +540,70 @@ export default function YouTubeGoLivePanel({
     }
   }
 
-  async function handleTransition(broadcastStatus: 'live' | 'complete') {
+  async function handleTransition(broadcastStatus: 'live' | 'complete', attempt = 0) {
     if (!liveSession) return;
-    setError('');
-    setNotice('');
+    if (attempt === 0) {
+      setError('');
+      setNotice('');
+    }
     setTransitioning(true);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+
       const res = await fetch('/api/youtube/transition', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           broadcastId: liveSession.broadcastId,
           broadcastStatus,
           latencyPreference: liveSession.latencyPreference,
           matchId: matchId || undefined,
+          cameraName: cameraName.trim() || 'Main Camera',
         }),
       });
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || `Could not switch broadcast to ${broadcastStatus}.`);
+        setTransitioning(false);
         return;
       }
+
+      const nextLife = data.lifeCycleStatus || broadcastStatus;
       setIngestState((prev) => ({
-        streamStatus: prev?.streamStatus || 'active',
+        streamStatus: data.streamStatus && data.streamStatus !== 'unknown'
+          ? data.streamStatus
+          : prev?.streamStatus || 'active',
         healthStatus: prev?.healthStatus || 'good',
-        lifeCycleStatus: data.lifeCycleStatus || prev?.lifeCycleStatus || broadcastStatus,
+        lifeCycleStatus: nextLife,
       }));
+
+      if (data.attached || (broadcastStatus === 'live' && nextLife === 'live')) {
+        onStreamCreated();
+      }
       if (broadcastStatus === 'complete' && camLive) {
         stopBuiltInCamera(true);
       }
+
       setNotice(
         data?.message ||
           (broadcastStatus === 'live'
             ? 'Broadcast is LIVE and scoreboard timer is synced!'
             : 'Broadcast ended. Replay is saved automatically on YouTube.')
       );
+
+      // Auto-retry cleanly when YouTube is stepping through testStarting/liveStarting
+      if (broadcastStatus === 'live' && data.retryRecommended && nextLife !== 'live' && attempt < 4) {
+        setTimeout(() => {
+          void handleTransition('live', attempt + 1);
+        }, 3000);
+        return;
+      }
     } catch {
       setError('Network error while updating broadcast status.');
-    } finally {
-      setTransitioning(false);
     }
+    setTransitioning(false);
   }
 
   function copyValue(label: string, value: string) {
@@ -575,12 +618,22 @@ export default function YouTubeGoLivePanel({
       : status?.redirectUri || '/api/youtube/callback';
 
   return (
-    <AdminCard title="YouTube Direct Go Live">
+    <AdminCard title={standalone ? 'Live Broadcast Studio' : 'YouTube Direct Go Live'}>
       <div className="flex flex-col gap-3">
-        <p className="text-[var(--gc-text-3)] text-[11px] leading-relaxed">
-          Connect your YouTube account once — GullyCast creates the broadcast, grabs the stream URL
-          automatically, attaches it to your match, and locks the live score sync delay for viewers.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-[var(--gc-text-3)] text-[11px] leading-relaxed flex-1 min-w-[200px]">
+            Connect your YouTube account once — GullyCast creates the broadcast, attaches it to your
+            match, and locks the live score sync timer for viewers.
+          </p>
+          {!standalone && (
+            <Link
+              href={matchId ? `/admin/live?matchId=${encodeURIComponent(matchId)}` : '/admin/live'}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-live)] text-white text-[11px] font-bold hover:opacity-90"
+            >
+              Open Live Studio →
+            </Link>
+          )}
+        </div>
 
         {error && (
           <div className="rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-3 py-2 text-xs text-[var(--gc-live-ink)]">
@@ -819,12 +872,14 @@ export default function YouTubeGoLivePanel({
                     </p>
                   ) : (
                     <>
-                      {/* Single persistent video preview container — smoothly toggles between inline & YouTube-style Full Screen */}
+                      {/* Single persistent video preview container — supports TRUE Landscape 90° fullscreen on iOS/Android */}
                       <div
                         className={
                           camLive || camStarting
                             ? camFullscreen
-                              ? 'fixed inset-0 z-[9999] bg-black flex flex-col'
+                              ? camRotate
+                                ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 origin-center w-[100dvh] h-[100vw] z-[9999] bg-black flex flex-col'
+                                : 'fixed inset-0 z-[9999] bg-black flex flex-col'
                               : 'relative w-full rounded-xl bg-black aspect-video overflow-hidden border border-[var(--gc-border)]'
                             : 'hidden'
                         }
@@ -846,7 +901,7 @@ export default function YouTubeGoLivePanel({
                         <div
                           className="absolute top-0 left-0 right-0 flex items-center justify-between gap-2 px-3 py-2.5 bg-gradient-to-b from-black/75 to-transparent"
                           style={{
-                            paddingTop: camFullscreen
+                            paddingTop: camFullscreen && !camRotate
                               ? 'max(12px, env(safe-area-inset-top))'
                               : '10px',
                           }}
@@ -862,12 +917,31 @@ export default function YouTubeGoLivePanel({
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="hidden sm:inline text-[11px] font-medium tabular-nums text-white/80 mr-1">
-                              Uploaded: {camMbSent.toFixed(1)} MB
-                            </span>
+                            {camFullscreen && (
+                              <button
+                                type="button"
+                                onClick={() => setCamRotate((r) => !r)}
+                                className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
+                              >
+                                {camRotate ? 'Portrait' : 'Landscape 90°'}
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setCamFullscreen((v) => !v)}
+                              onClick={() => {
+                                if (camFullscreen) {
+                                  setCamFullscreen(false);
+                                  setCamRotate(false);
+                                  try { (screen.orientation as any)?.unlock?.(); } catch {}
+                                } else {
+                                  setCamFullscreen(true);
+                                  const portrait =
+                                    typeof window !== 'undefined' &&
+                                    window.innerWidth <= 900 &&
+                                    window.innerHeight > window.innerWidth;
+                                  if (portrait) setCamRotate(true);
+                                }
+                              }}
                               className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
                             >
                               {camFullscreen ? 'Exit Full' : 'Full Screen'}
@@ -880,7 +954,9 @@ export default function YouTubeGoLivePanel({
                           <div
                             className="absolute bottom-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 px-3 py-3 bg-gradient-to-t from-black/85 to-transparent"
                             style={{
-                              paddingBottom: 'max(14px, env(safe-area-inset-bottom))',
+                              paddingBottom: !camRotate
+                                ? 'max(14px, env(safe-area-inset-bottom))'
+                                : '12px',
                             }}
                           >
                             <div className="flex items-center gap-2 text-[11px] font-semibold text-white/90 tabular-nums">
@@ -889,20 +965,22 @@ export default function YouTubeGoLivePanel({
                               <span>YT: {ingestState?.streamStatus || 'connecting'}</span>
                             </div>
                             <div className="flex items-center gap-2">
-                              {ingestState?.streamStatus === 'active' &&
-                                ingestState?.lifeCycleStatus !== 'live' && (
-                                  <button
-                                    type="button"
-                                    disabled={transitioning}
-                                    onClick={() => handleTransition('live')}
-                                    className="h-10 px-3.5 rounded-full bg-[#16a34a] text-white text-xs font-bold"
-                                  >
-                                    Go Live & Sync
-                                  </button>
-                                )}
+                              {ingestState?.lifeCycleStatus !== 'live' && (
+                                <button
+                                  type="button"
+                                  disabled={transitioning}
+                                  onClick={() => handleTransition('live')}
+                                  className="h-10 px-3.5 rounded-full bg-[#16a34a] text-white text-xs font-bold disabled:opacity-50"
+                                >
+                                  {transitioning ? 'Going Live…' : 'Go Live & Sync'}
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setCamFullscreen(false)}
+                                onClick={() => {
+                                  setCamFullscreen(false);
+                                  setCamRotate(false);
+                                }}
                                 className="h-10 px-3.5 rounded-full bg-white/15 border border-white/25 text-white text-xs font-bold"
                               >
                                 Minimize
@@ -1067,25 +1145,32 @@ export default function YouTubeGoLivePanel({
                   {(() => {
                     const life = ingestState?.lifeCycleStatus || 'created';
                     const isLive = life === 'live';
-                    const isTransitioning = life === 'liveStarting' || life === 'testStarting';
                     const isVideoActive = ingestState?.streamStatus === 'active';
                     return (
                       <button
                         type="button"
-                        disabled={transitioning || isLive || isTransitioning || !isVideoActive}
+                        disabled={transitioning || isLive}
                         onClick={() => handleTransition('live')}
-                        className="flex-1 py-2 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-45"
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-45"
                       >
                         {isLive
-                          ? 'Live Now'
-                          : isTransitioning
-                            ? 'Starting on YouTube…'
-                            : !isVideoActive
-                              ? 'Waiting for video…'
-                              : 'Go Live & Sync'}
+                          ? 'Live Now ✓'
+                          : transitioning
+                            ? 'Going Live on YouTube…'
+                            : isVideoActive
+                              ? 'Go Live & Sync'
+                              : 'Go Live & Sync (Check Feed)'}
                       </button>
                     );
                   })()}
+                  {matchId && (
+                    <Link
+                      href={`/match/${encodeURIComponent(matchId)}/watch`}
+                      className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-xs font-semibold"
+                    >
+                      Watch Match →
+                    </Link>
+                  )}
                   <button
                     type="button"
                     disabled={

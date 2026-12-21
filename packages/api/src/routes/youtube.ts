@@ -688,7 +688,13 @@ router.post('/transition', async (req, res) => {
   const token = await ensureFreshAccessToken(found.sessionId, found.session);
   if (!token) return res.status(401).json({ error: 'YouTube session expired.' });
 
-  const { broadcastId, broadcastStatus, latencyPreference = 'ultraLow', matchId } = req.body || {};
+  const {
+    broadcastId,
+    broadcastStatus,
+    latencyPreference = 'ultraLow',
+    matchId,
+    cameraName = 'Main Camera',
+  } = req.body || {};
   if (!broadcastId || !['testing', 'live', 'complete'].includes(broadcastStatus)) {
     return res.status(400).json({ error: 'Valid broadcastId and broadcastStatus are required.' });
   }
@@ -696,29 +702,82 @@ router.post('/transition', async (req, res) => {
   const safeBroadcastId = String(broadcastId).trim();
   const safeLatency: 'ultraLow' | 'low' | 'normal' =
     latencyPreference === 'low' || latencyPreference === 'normal' ? latencyPreference : 'ultraLow';
+  const safeCamera = String(cameraName || 'Main Camera').trim().slice(0, 60) || 'Main Camera';
   const delaySec = LATENCY_SYNC_DELAY_SEC[safeLatency];
   const watchUrl = `https://www.youtube.com/watch?v=${safeBroadcastId}`;
 
-  async function syncMatchEpoch() {
+  async function ensureStreamAttachedAndSynced() {
     await setStreamSyncDelay(watchUrl, delaySec);
     let sharedEpochMs: number | null = null;
+    let attached = false;
+
     if (matchId) {
+      const mid = String(matchId);
       const { data: existingStreams } = await supabase
         .from('streams')
-        .select('hls_url')
-        .eq('match_id', String(matchId))
-        .eq('is_active', true);
+        .select('id, hls_url, is_active')
+        .eq('match_id', mid);
+
       for (const s of existingStreams || []) {
         const url = String((s as any).hls_url || '');
         if (!url || url === watchUrl) continue;
+        if (!(s as any).is_active) continue;
         const ep = await getStreamEpoch(url);
         if (ep) {
           sharedEpochMs = ep;
           break;
         }
       }
+
+      const existingSelf = (existingStreams || []).find(
+        (s: any) => String(s.hls_url || '').includes(safeBroadcastId)
+      ) as any;
+
+      const admin = readOptionalAdminUser(req);
+      if (admin?.role === 'admin') {
+        const { data: matchRow } = await supabase
+          .from('matches')
+          .select('id, created_by')
+          .eq('id', mid)
+          .single();
+        if (matchRow && (matchRow as any).created_by === admin.id) {
+          if (existingSelf) {
+            if (!existingSelf.is_active) {
+              await supabase.from('streams').update({ is_active: true }).eq('id', existingSelf.id);
+              invalidateStreamsCache(mid);
+              emitStreamsChanged(mid, 'updated');
+            }
+            attached = true;
+          } else {
+            const key = safeCamera.toLowerCase().replace(/\s+/g, '_');
+            const { data: created } = await supabase
+              .from('streams')
+              .insert({
+                match_id: mid,
+                camera_name: safeCamera,
+                rtmp_key: key,
+                hls_url: watchUrl,
+                stream_key: `yt_${safeBroadcastId}`,
+                is_active: true,
+              })
+              .select('id')
+              .single();
+            if (created) {
+              attached = true;
+              invalidateStreamsCache(mid);
+              emitStreamsChanged(mid, 'created');
+            }
+          }
+        }
+      }
     }
+
     await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now() - delaySec * 1000, { manual: true });
+    return attached;
+  }
+
+  async function sleep(ms: number) {
+    return new Promise((r) => setTimeout(r, ms));
   }
 
   // 1. Inspect current broadcast lifecycle & bound stream status first
@@ -727,7 +786,7 @@ router.post('/transition', async (req, res) => {
     `/liveBroadcasts?part=status,contentDetails&id=${encodeURIComponent(safeBroadcastId)}`
   );
   const bItem = bCheck.data?.items?.[0];
-  const currentLife: string = bItem?.status?.lifeCycleStatus || 'unknown';
+  let currentLife: string = bItem?.status?.lifeCycleStatus || 'unknown';
   const boundStreamId: string = bItem?.contentDetails?.boundStreamId || '';
   const autoStartEnabled = Boolean(bItem?.contentDetails?.enableAutoStart);
 
@@ -735,49 +794,56 @@ router.post('/transition', async (req, res) => {
     return res.status(404).json({ error: 'Broadcast not found on your YouTube channel.' });
   }
 
-  // Handle already-in-target or terminal states gracefully (prevents "Invalid transition")
+  let latestStreamStatus = 'unknown';
+  if (broadcastStatus === 'live' && boundStreamId) {
+    const sCheck = await ytFetch(
+      token,
+      `/liveStreams?part=status&id=${encodeURIComponent(boundStreamId)}`
+    );
+    latestStreamStatus = sCheck.data?.items?.[0]?.status?.streamStatus || 'unknown';
+  }
+
+  // Handle already-in-target or terminal states gracefully
   if (broadcastStatus === 'live') {
     if (currentLife === 'live' || currentLife === 'liveStarting') {
-      await syncMatchEpoch();
+      const attached = await ensureStreamAttachedAndSynced();
       return res.json({
         broadcastId: safeBroadcastId,
         lifeCycleStatus: currentLife,
+        streamStatus: latestStreamStatus,
         alreadyLive: true,
-        message: currentLife === 'live'
-          ? 'Broadcast is already live and synced!'
-          : 'YouTube is starting your broadcast now — give it a few seconds.',
+        attached,
+        message:
+          currentLife === 'live'
+            ? 'Broadcast is LIVE and synced with the match!'
+            : 'YouTube is starting your broadcast now — checking live status…',
+        retryRecommended: currentLife === 'liveStarting',
       });
     }
     if (currentLife === 'complete' || currentLife === 'revoked') {
       return res.status(400).json({
-        error: 'This broadcast has already ended. Click "+ Add Another Camera" to create a fresh broadcast.',
+        error: 'This broadcast has already ended. Create a fresh broadcast to go live again.',
         lifeCycleStatus: currentLife,
+        streamStatus: latestStreamStatus,
       });
     }
     if (currentLife === 'testStarting') {
       return res.status(202).json({
         broadcastId: safeBroadcastId,
         lifeCycleStatus: 'testStarting',
+        streamStatus: latestStreamStatus,
         retryRecommended: true,
-        message: 'YouTube is still preparing the video feed. Wait ~5 seconds and click again.',
+        message: 'Preparing video feed on YouTube — finishing Go Live automatically…',
       });
     }
 
-    // Verify YouTube is actually receiving video frames before requesting transition
-    if (boundStreamId) {
-      const sCheck = await ytFetch(
-        token,
-        `/liveStreams?part=status&id=${encodeURIComponent(boundStreamId)}`
-      );
-      const streamStatus: string = sCheck.data?.items?.[0]?.status?.streamStatus || 'unknown';
-      if (streamStatus !== 'active') {
-        return res.status(400).json({
-          error: `No live video reaching YouTube yet (status: ${streamStatus}). Start streaming from your camera first, wait 5–10 seconds until Camera shows "active", then click Go Live & Sync.`,
-          reason: 'streamNotActive',
-          streamStatus,
-          lifeCycleStatus: currentLife,
-        });
-      }
+    if (boundStreamId && latestStreamStatus !== 'active') {
+      return res.status(400).json({
+        error: `No live video reaching YouTube yet (status: ${latestStreamStatus}). Start streaming in PRISM / Phone Camera first, wait 5–10 seconds, then press Go Live & Sync.`,
+        reason: 'streamNotActive',
+        streamStatus: latestStreamStatus,
+        lifeCycleStatus: currentLife,
+      });
     }
   }
 
@@ -793,14 +859,19 @@ router.post('/transition', async (req, res) => {
     }
   }
 
-  const params = new URLSearchParams({
-    broadcastStatus,
-    id: safeBroadcastId,
-    part: 'id,status',
-  });
-  const tr = await ytFetch(token, `/liveBroadcasts/transition?${params.toString()}`, {
-    method: 'POST',
-  });
+  const accessToken: string = token;
+
+  // Helper: call transition endpoint
+  async function tryTransition(target: 'testing' | 'live' | 'complete') {
+    const p = new URLSearchParams({
+      broadcastStatus: target,
+      id: safeBroadcastId,
+      part: 'id,status',
+    });
+    return ytFetch(accessToken, `/liveBroadcasts/transition?${p.toString()}`, { method: 'POST' });
+  }
+
+  let tr = await tryTransition(broadcastStatus);
 
   if (!tr.ok) {
     const info = extractYtError(tr.data, `Failed to transition broadcast to ${broadcastStatus}.`);
@@ -809,51 +880,101 @@ router.post('/transition', async (req, res) => {
       info.reason === 'errorExecutingTransition' ||
       /invalid transition/i.test(info.message);
 
-    // If YouTube refuses direct ready -> live, step into testing first automatically
-    if (broadcastStatus === 'live' && isInvalidTransition && (currentLife === 'ready' || currentLife === 'created')) {
-      if (autoStartEnabled) {
-        await syncMatchEpoch();
-        return res.json({
-          broadcastId: safeBroadcastId,
-          lifeCycleStatus: currentLife,
-          autoStarting: true,
-          message: 'Auto-start is enabled — YouTube will switch to LIVE automatically once video stabilizes (usually 5–15s). Scoreboard timer is synced!',
-        });
-      }
-      const testParams = new URLSearchParams({
-        broadcastStatus: 'testing',
-        id: safeBroadcastId,
-        part: 'id,status',
-      });
-      const testTr = await ytFetch(token, `/liveBroadcasts/transition?${testParams.toString()}`, {
-        method: 'POST',
-      });
+    // PRISM / OBS fix: if YouTube refuses direct ready/created -> live,
+    // automatically step into `testing`, wait briefly, then promote to `live`!
+    if (
+      broadcastStatus === 'live' &&
+      isInvalidTransition &&
+      (currentLife === 'ready' || currentLife === 'created')
+    ) {
+      const testTr = await tryTransition('testing');
       if (testTr.ok) {
+        currentLife = testTr.data?.status?.lifeCycleStatus || 'testStarting';
+        // Poll up to ~4.5s right here so a single tap often goes all the way to LIVE
+        for (let i = 0; i < 3; i++) {
+          await sleep(1500);
+          const poll = await ytFetch(
+            token,
+            `/liveBroadcasts?part=status&id=${encodeURIComponent(safeBroadcastId)}`
+          );
+          const polledLife = poll.data?.items?.[0]?.status?.lifeCycleStatus || currentLife;
+          currentLife = polledLife;
+          if (polledLife === 'testing') {
+            tr = await tryTransition('live');
+            if (tr.ok) break;
+          }
+          if (polledLife === 'live' || polledLife === 'liveStarting') {
+            const attached = await ensureStreamAttachedAndSynced();
+            return res.json({
+              broadcastId: safeBroadcastId,
+              lifeCycleStatus: polledLife,
+              streamStatus: latestStreamStatus,
+              attached,
+              retryRecommended: polledLife === 'liveStarting',
+              message:
+                polledLife === 'live'
+                  ? 'Broadcast is LIVE and synced with the match!'
+                  : 'YouTube is going live now…',
+            });
+          }
+        }
+
+        if (!tr.ok) {
+          await ensureStreamAttachedAndSynced();
+          return res.status(202).json({
+            broadcastId: safeBroadcastId,
+            lifeCycleStatus: currentLife,
+            streamStatus: latestStreamStatus,
+            retryRecommended: true,
+            message: autoStartEnabled
+              ? 'Video feed received — finalizing YouTube LIVE transition…'
+              : 'Moved to YouTube testing — completing Go Live in a moment…',
+          });
+        }
+      } else if (autoStartEnabled) {
+        await ensureStreamAttachedAndSynced();
         return res.status(202).json({
           broadcastId: safeBroadcastId,
-          lifeCycleStatus: testTr.data?.status?.lifeCycleStatus || 'testStarting',
+          lifeCycleStatus: currentLife,
+          streamStatus: latestStreamStatus,
+          autoStarting: true,
           retryRecommended: true,
-          message: 'Moved broadcast into YouTube testing first. Wait ~5–10 seconds, then tap Go Live & Sync again.',
+          message:
+            'Auto-start is active — YouTube is locking onto your PRISM video feed. Rechecking automatically…',
         });
       }
     }
 
-    return res.status(400).json({
-      error: isInvalidTransition
-        ? `YouTube is not ready for this transition yet (current state: ${currentLife}). Make sure camera shows "active", wait 5–10 seconds, then retry.`
-        : info.message,
-      reason: info.reason,
-      lifeCycleStatus: currentLife,
-    });
+    if (!tr.ok) {
+      return res.status(400).json({
+        error: isInvalidTransition
+          ? `YouTube is still syncing your video feed (state: ${currentLife}, stream: ${latestStreamStatus}). Keep PRISM/Camera streaming and wait 5 seconds.`
+          : info.message,
+        reason: info.reason,
+        lifeCycleStatus: currentLife,
+        streamStatus: latestStreamStatus,
+      });
+    }
   }
 
+  let attached = false;
   if (broadcastStatus === 'live') {
-    await syncMatchEpoch();
+    attached = await ensureStreamAttachedAndSynced();
   }
 
+  const finalLife = tr.data?.status?.lifeCycleStatus || broadcastStatus;
   return res.json({
     broadcastId: safeBroadcastId,
-    lifeCycleStatus: tr.data?.status?.lifeCycleStatus || broadcastStatus,
+    lifeCycleStatus: finalLife,
+    streamStatus: latestStreamStatus,
+    attached,
+    retryRecommended: finalLife === 'liveStarting',
+    message:
+      broadcastStatus === 'live'
+        ? finalLife === 'live'
+          ? 'Broadcast is LIVE and synced with the match!'
+          : 'YouTube is finalizing your LIVE broadcast…'
+        : 'Broadcast ended. Replay is saved automatically on YouTube.',
   });
 });
 
