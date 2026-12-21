@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useLiveScore } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
@@ -8,6 +8,7 @@ import HighlightsNavbar from '@/components/HighlightsNavbar';
 import HighlightsScoreboard from '@/components/HighlightsScoreboard';
 import HighlightsFeed from '@/components/HighlightsFeed';
 import HighlightReel from '@/components/HighlightReel';
+import IgReelStudio from '@/components/IgReelStudio';
 import Watermark from '@/components/Watermark';
 import {
   Highlight,
@@ -34,6 +35,11 @@ export default function HighlightsPage() {
   const [loadingPkg, setLoadingPkg] = useState(true);
   const [mounted, setMounted] = useState(false);
   const [showReel, setShowReel] = useState(false);
+  const [showIgStudio, setShowIgStudio] = useState(false);
+  const pkgRef = useRef<HighlightPackage | null>(null);
+  const matchRef = useRef<Match | null>(null);
+  pkgRef.current = pkg;
+  matchRef.current = match;
 
   useEffect(() => { setMounted(true); }, []);
 
@@ -70,7 +76,10 @@ export default function HighlightsPage() {
       setLoadingPkg(false);
     });
     socket.on('highlight:list', (list: Highlight[]) => {
-      setHighlights(Array.isArray(list) ? list : []);
+      const ready = pkgRef.current?.ready === true || matchRef.current?.status === 'completed';
+      if (ready) {
+        setHighlights(Array.isArray(list) ? list : []);
+      }
     });
     socket.on('highlights:ready', () => {
       socket.emit('highlight:get', { matchId: id });
@@ -252,6 +261,7 @@ export default function HighlightsPage() {
                     <img
                       src={heroThumb}
                       alt=""
+                      referrerPolicy="no-referrer"
                       className="absolute inset-0 w-full h-full object-cover opacity-30"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[var(--gc-surface)] via-[var(--gc-surface)]/85 to-[var(--gc-surface)]/45" />
@@ -291,6 +301,19 @@ export default function HighlightsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap">
+                      {highlights.length > 0 && (
+                        <button
+                          onClick={() => setShowIgStudio(true)}
+                          className="flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm text-[#090C12] transition-transform hover:scale-[1.01] active:scale-[0.98]"
+                          style={{ background: '#F5EE4B' }}
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                            <rect x="4" y="2" width="16" height="20" rx="3" />
+                            <polygon points="10 9 15 12 10 15 10 9" fill="currentColor" />
+                          </svg>
+                          Create IG Reel
+                        </button>
+                      )}
                       {reelClips.length > 0 && (
                         <button
                           onClick={() => setShowReel(true)}
@@ -359,6 +382,19 @@ export default function HighlightsPage() {
                   highlights={highlights}
                   matchTitle={match?.title || 'Match Highlights'}
                   onClose={() => setShowReel(false)}
+                />
+              )}
+
+              {showIgStudio && (
+                <IgReelStudio
+                  highlights={highlights}
+                  matchTitle={match?.title || 'Match Highlights'}
+                  venue={match?.venue}
+                  onClose={() => setShowIgStudio(false)}
+                  onWatchClips={reelClips.length > 0 ? () => {
+                    setShowIgStudio(false);
+                    setShowReel(true);
+                  } : undefined}
                 />
               )}
             </>

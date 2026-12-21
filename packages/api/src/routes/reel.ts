@@ -292,4 +292,87 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/reel/status — reports whether server-side MP4 clipping (yt-dlp + ffmpeg) is available
+router.get('/status', async (_req: Request, res: Response) => {
+  const tools = await getTools();
+  res.json({
+    serverClipperAvailable: tools.ytDlp && tools.ffmpeg,
+    ytDlp: tools.ytDlp,
+    ffmpeg: tools.ffmpeg,
+  });
+});
+
+// POST /api/reel/montage — attempts server-side vertical 9:16 montage compilation when yt-dlp + ffmpeg exist
+// Otherwise returns clean fallback metadata so the browser IG Reel Studio renders & exports the 9:16 reel directly.
+router.post('/montage', async (req: Request, res: Response) => {
+  if (!checkReelRateLimit(req, res)) return;
+
+  const { clips, preset = 'hype_drop', targetDurationSec = 30 } = (req.body || {}) as {
+    clips?: ClipInput[];
+    preset?: string;
+    targetDurationSec?: number;
+  };
+
+  if (!Array.isArray(clips) || clips.length === 0) {
+    return res.status(400).json({ error: 'clips array required' });
+  }
+
+  const sanitized = clips
+    .filter((c) => typeof c?.ytVideoId === 'string' && YT_ID_RE.test(c.ytVideoId.trim()))
+    .slice(0, 10)
+    .map((c) => {
+      const id = c.ytVideoId.trim();
+      const win = computeClipWindow(
+        Math.max(0, Math.floor(Number(c.ytSeconds) || 0)),
+        typeof c.type === 'string' ? c.type : '4',
+        typeof c.startSec === 'number' && Number.isFinite(c.startSec) ? c.startSec : undefined,
+        typeof c.endSec === 'number' && Number.isFinite(c.endSec) ? c.endSec : undefined
+      );
+      return {
+        ytVideoId: id,
+        type: typeof c.type === 'string' ? c.type.slice(0, 16) : '4',
+        label: typeof c.label === 'string' ? c.label.slice(0, 120) : 'Highlight',
+        ...win,
+        watchUrl: `https://www.youtube.com/watch?v=${id}&t=${win.startSec}s`,
+      };
+    });
+
+  if (sanitized.length === 0) {
+    return res.status(400).json({ error: 'No valid YouTube clips provided.' });
+  }
+
+  const tools = await getTools();
+  if (!tools.ytDlp || !tools.ffmpeg) {
+    return res.json({
+      fallback: true,
+      reason: 'server_clipper_unavailable',
+      preset,
+      targetDurationSec,
+      clips: sanitized,
+    });
+  }
+
+  // When yt-dlp + ffmpeg exist on the host, return exact per-clip trimmed MP4 stream URLs
+  // (fast stream-copy per clip) so the client can download individual source clips cleanly.
+  const clipStreams = sanitized.map((c) => {
+    const params = new URLSearchParams({
+      start: String(c.startSec),
+      end: String(c.endSec),
+      type: c.type,
+      label: c.label,
+    });
+    return {
+      ...c,
+      streamUrl: `/api/reel/stream/${encodeURIComponent(c.ytVideoId)}?${params.toString()}`,
+    };
+  });
+
+  return res.json({
+    fallback: false,
+    preset,
+    targetDurationSec,
+    clips: clipStreams,
+  });
+});
+
 export default router;

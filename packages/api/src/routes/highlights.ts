@@ -1,4 +1,4 @@
-import { Router, Request, Response, NextFunction, raw } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enrichHighlight, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
@@ -128,29 +128,6 @@ export async function buildHighlightPackage(matchId: string) {
   };
 }
 
-// ── WebRTC highlight clip upload ──
-// Publisher phone records 12s of its local stream when an event fires and
-// uploads the raw milliseconds blob here; the clip's public URL lands on
-// the highlight row (clip_url) so feeds can play the moment without YouTube.
-const CLIP_BUCKET = 'highlight-clips';
-const CLIP_EXTS: Record<string, string> = { webm: 'video/webm', mp4: 'video/mp4', ogg: 'video/ogg' };
-let clipBucketReady = false;
-
-async function ensureClipBucket(): Promise<void> {
-  if (clipBucketReady) return;
-  try {
-    const { error } = await supabase.storage.createBucket(CLIP_BUCKET, { public: true });
-    // 'Duplicate' error = bucket already exists — fine, first call only
-    if (!error || /duplicate|exist/i.test(error.message || '')) clipBucketReady = true;
-  } catch { /* auto-create best-effort — manual bucket still works */ }
-}
-
-async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
-  if (!userId) return false;
-  const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
-  return !!data && (data as any).created_by === userId;
-}
-
 // GET /api/highlights/:matchId/package — gated post-match metadata + clipped moments
 router.get('/:matchId/package', async (req, res) => {
   try {
@@ -207,7 +184,7 @@ router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, n
     .single();
   if (error) return res.status(400).json({ error: error.message });
   invalidateHighlightsCache(req.params.matchId);
-  res.status(201).json({
+  const enriched = enrichHighlight({
     id: data.id,
     type: data.type,
     label: data.label,
@@ -216,6 +193,7 @@ router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, n
     batter: data.batter,
     created_at: data.created_at,
   });
+  res.status(201).json(enriched);
 });
 
 export default router;

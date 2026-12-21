@@ -77,8 +77,12 @@ function ClipPlayerModal({
   const [playing, setPlaying] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [useIframeFallback, setUseIframeFallback] = useState(false);
+  const [iframeReloadKey, setIframeReloadKey] = useState(0);
+  const [playerError, setPlayerError] = useState<string | null>(null);
 
   const playerRef = useRef<any>(null);
+  const awaitingSeekRef = useRef(true);
+  const loadStartedAtRef = useRef(0);
   const containerIdRef = useRef(`gc-clip-player-${Math.random().toString(36).slice(2, 8)}`);
   const h = clips[idx];
   const cfg = getCfg(h.type);
@@ -98,6 +102,9 @@ function ClipPlayerModal({
     setPlaying(false);
     setElapsed(0);
     setUseIframeFallback(false);
+    setPlayerError(null);
+    awaitingSeekRef.current = true;
+    loadStartedAtRef.current = Date.now();
 
     const startWatching = (player: any) => {
       if (pollId) window.clearInterval(pollId);
@@ -105,6 +112,27 @@ function ClipPlayerModal({
         if (!player?.getCurrentTime) return;
         const t = Number(player.getCurrentTime()) || 0;
         const curWin = winRef.current;
+
+        // Ignore stale timestamp from the previous clip until YouTube finishes seeking
+        if (awaitingSeekRef.current) {
+          const nearStart = t >= curWin.startSec - 1 && t < curWin.endSec - 0.5;
+          const timedOut = Date.now() - loadStartedAtRef.current > 2800;
+          if (nearStart) {
+            awaitingSeekRef.current = false;
+          } else if (!timedOut) {
+            return;
+          } else {
+            awaitingSeekRef.current = false;
+            // Force one clean seek if player stayed out of bounds
+            if (t < curWin.startSec - 1 || t >= curWin.endSec - 0.2) {
+              try {
+                player.seekTo(curWin.startSec, true);
+              } catch {}
+              return;
+            }
+          }
+        }
+
         const rel = Math.max(0, Math.min(curWin.durationSec, t - curWin.startSec));
         if (t >= curWin.startSec - 0.5) {
           setElapsed(rel);
@@ -162,12 +190,25 @@ function ClipPlayerModal({
               } catch {}
               startWatching(e.target);
             },
+            onError: () => {
+              if (cancelled) return;
+              setPlayerError('YouTube ne is clip ko embed play karne ki permission nahi di.');
+              setUseIframeFallback(true);
+            },
             onStateChange: (e: any) => {
               if (cancelled) return;
               const YTState = (window as any).YT?.PlayerState;
               if (!YTState) return;
               if (e.data === YTState.PLAYING) {
                 const t = Number(e.target.getCurrentTime?.()) || 0;
+                if (awaitingSeekRef.current) {
+                  if (t >= winRef.current.startSec - 1 && t < winRef.current.endSec - 0.5) {
+                    awaitingSeekRef.current = false;
+                  } else {
+                    try { e.target.seekTo(winRef.current.startSec, true); } catch {}
+                    return;
+                  }
+                }
                 if (t >= winRef.current.endSec - 0.2) {
                   try { e.target.pauseVideo(); } catch {}
                   setPlaying(false);
@@ -179,6 +220,9 @@ function ClipPlayerModal({
               } else if (e.data === YTState.PAUSED) {
                 setPlaying(false);
               } else if (e.data === YTState.ENDED) {
+                if (awaitingSeekRef.current && Date.now() - loadStartedAtRef.current < 1500) {
+                  return;
+                }
                 setPlaying(false);
                 setEnded(true);
                 setElapsed(winRef.current.durationSec);
@@ -218,16 +262,18 @@ function ClipPlayerModal({
   const replayClip = () => {
     setEnded(false);
     setElapsed(0);
-    if (playerRef.current?.seekTo) {
+    awaitingSeekRef.current = true;
+    loadStartedAtRef.current = Date.now();
+    if (!useIframeFallback && playerRef.current?.seekTo) {
       playerRef.current.seekTo(win.startSec, true);
       playerRef.current.playVideo();
     } else if (useIframeFallback) {
-      setIdx(idx);
+      setIframeReloadKey((k) => k + 1);
     }
   };
 
   const togglePlay = () => {
-    if (!playerRef.current) return;
+    if (!playerRef.current || useIframeFallback) return;
     if (ended) {
       replayClip();
       return;
@@ -237,10 +283,12 @@ function ClipPlayerModal({
   };
 
   const handleSeekBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!playerRef.current?.seekTo) return;
+    if (useIframeFallback || !playerRef.current?.seekTo || win.durationSec <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const targetSec = win.startSec + pct * win.durationSec;
+    awaitingSeekRef.current = false;
     setEnded(false);
     setElapsed(pct * win.durationSec);
     playerRef.current.seekTo(targetSec, true);
@@ -341,13 +389,28 @@ function ClipPlayerModal({
         {/* 16:9 Clipped Video Stage */}
         <div className="relative w-full bg-black" style={{ aspectRatio: '16/9' }}>
           {useIframeFallback ? (
-            <iframe
-              key={`${h.id}-${win.startSec}-${win.endSec}`}
-              src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${win.startSec}&end=${win.endSec}&rel=0&modestbranding=1&playsinline=1&controls=1`}
-              className="absolute inset-0 w-full h-full border-0"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-              allowFullScreen
-            />
+            playerError ? (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center bg-black/90">
+                <p className="text-white/80 text-sm max-w-xs">{playerError}</p>
+                <a
+                  href={`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${win.startSec}s`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 rounded-lg text-xs font-bold text-black"
+                  style={{ background: cfg.solid }}
+                >
+                  Open Moment on YouTube ({formatTime(win.startSec)})
+                </a>
+              </div>
+            ) : (
+              <iframe
+                key={`${h.id}-${win.startSec}-${win.endSec}-${iframeReloadKey}`}
+                src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${win.startSec}&end=${win.endSec}&rel=0&modestbranding=1&playsinline=1&controls=1`}
+                className="absolute inset-0 w-full h-full border-0"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            )
           ) : (
             <div className="absolute inset-0 w-full h-full">
               <div id={containerIdRef.current} className="w-full h-full" />
@@ -536,6 +599,7 @@ function HighlightCard({
             src={getYtThumbUrl(h.ytVideoId, 'hqdefault')}
             alt={h.label}
             loading="lazy"
+            referrerPolicy="no-referrer"
             className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
             onError={(e) => {
               const img = e.currentTarget;
