@@ -5,6 +5,8 @@ import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
+import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
+import { emitToMatch } from '../services/socketHub';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -190,10 +192,18 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  invalidateMatchesCache();
-  // Notify when match status changes
-  if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
-  if (status === 'completed') enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
+  if (status === 'completed') {
+    await finalizeMatchHighlights(req.params.id);
+    invalidateMatchesCache();
+    const readyPkg = await buildHighlightPackage(req.params.id);
+    emitToMatch(req.params.id, 'highlight:package', readyPkg);
+    emitToMatch(req.params.id, 'highlight:list', readyPkg.highlights);
+    emitToMatch(req.params.id, 'highlights:ready', { matchId: req.params.id, total: readyPkg.highlights.length });
+    enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
+  } else {
+    invalidateMatchesCache();
+    if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
+  }
   res.json(data);
 });
 

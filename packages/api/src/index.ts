@@ -15,7 +15,8 @@ import { v2 as cloudinary } from 'cloudinary';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider } from './routes/matches';
-import highlightRoutes, { invalidateHighlightsCache } from './routes/highlights';
+import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage } from './routes/highlights';
+import { enrichHighlight } from './utils/highlightClip';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import youtubeRoutes from './routes/youtube';
@@ -1127,7 +1128,9 @@ io.on('connection', (socket) => {
     const list = getHighlights(matchId);
     list.push(saved);
     if (list.length > 100) list.shift();
-    io.to(`match:${matchId}`).emit('highlight:list', list);
+    const pkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', pkg);
+    io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
   });
 
   // Admin â€” edit a saved highlight (fix seconds / backfill videoId / relabel)
@@ -1160,7 +1163,9 @@ io.on('connection', (socket) => {
     }));
     invalidateHighlightsCache(matchId);
     matchHighlights.set(matchId, list);
-    io.to(`match:${matchId}`).emit('highlight:list', list);
+    const pkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', pkg);
+    io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
   });
 
   // Admin â€” delete a wrongly captured highlight
@@ -1178,24 +1183,23 @@ io.on('connection', (socket) => {
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId).filter((h) => h.id !== id);
     matchHighlights.set(matchId, list);
-    io.to(`match:${matchId}`).emit('highlight:list', list);
+    const pkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', pkg);
+    io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
   });
 
   socket.on('highlight:get', async ({ matchId }: { matchId: string }) => {
-    // Always fetch from DB â€” ensures fresh data after score:reset
-    const { data } = await supabase
-      .from('highlights')
-      .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
-      .eq('match_id', matchId)
-      .order('created_at', { ascending: true });
-    const dbHighlights: Highlight[] = (data || []).map((h: any) => ({
-      id: h.id, type: h.type, label: h.label,
-      ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
-      batter: h.batter, created_at: h.created_at,
-    }));
-    // Always sync in-memory with DB â€” prevents stale cache after reset
-    matchHighlights.set(matchId, dbHighlights);
-    socket.emit('highlight:list', dbHighlights);
+    try {
+      const pkg = await buildHighlightPackage(matchId);
+      if (pkg.ready) {
+        matchHighlights.set(matchId, pkg.highlights);
+      }
+      socket.emit('highlight:package', pkg);
+      socket.emit('highlight:list', pkg.ready ? pkg.highlights : []);
+    } catch (err) {
+      console.error('highlight:get error:', err);
+      socket.emit('highlight:list', []);
+    }
   });
 
   // â”€â”€ Stream epoch â€” one continuous YT feed, many back-to-back matches â”€â”€
@@ -1434,11 +1438,23 @@ io.on('connection', (socket) => {
     // Delete highlights + ball history from DB so next requests don't return old data
     await supabase.from('highlights').delete().eq('match_id', matchId);
     await supabase.from('ball_history').delete().eq('match_id', matchId);
-    // Save reel clip IDs to match for home page display
-    if (currentHighlights.length > 0) {
-      const reelClips = currentHighlights
+    // Save enriched reel clip windows to match for home page & post-match highlights
+    const enrichedClips = currentHighlights.map((h) => enrichHighlight(h));
+    if (enrichedClips.length > 0) {
+      const reelClips = enrichedClips
         .filter((h) => h.ytVideoId)
-        .map((h) => ({ ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds, type: h.type, label: h.label, batter: h.batter }));
+        .map((h) => ({
+          id: h.id,
+          ytVideoId: h.ytVideoId,
+          ytSeconds: h.ytSeconds,
+          startSec: h.startSec,
+          endSec: h.endSec,
+          durationSec: h.durationSec,
+          type: h.type,
+          label: h.label,
+          batter: h.batter,
+          created_at: h.created_at,
+        }));
       if (reelClips.length > 0) {
         await supabase.from('matches').update({ reel_clips: reelClips }).eq('id', matchId);
       }
@@ -1449,13 +1465,13 @@ io.on('connection', (socket) => {
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);
+    invalidateHighlightsCache(matchId);
     const resetScore = defaultScore();
     matchScores.set(matchId, resetScore);
     await persistLiveScore(matchId, resetScore, { await: true });
     io.to(`match:${matchId}`).emit('score:reset:done', { matchId });
     io.to(`match:${matchId}`).emit('score', resetScore);
     io.to(`scores:${matchId}`).emit('score:match', { matchId, score: resetScore });
-    io.to(`match:${matchId}`).emit('highlight:list', []);
 
     // Lifecycle: end match → status completed + one match_ended notification,
     // so users stop seeing a ghost "live" match after a reset. The next
@@ -1463,6 +1479,11 @@ io.on('connection', (socket) => {
     const resetTitle = matchTitle || (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title || 'Match';
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
     invalidateMatchesCache();
+    // Publish finalized clipped highlights now that the match is completed
+    const readyPkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', readyPkg);
+    io.to(`match:${matchId}`).emit('highlight:list', readyPkg.highlights);
+    io.to(`match:${matchId}`).emit('highlights:ready', { matchId, total: readyPkg.highlights.length });
     enqueueNotification({ type: 'match_ended', matchId, matchTitle: resetTitle });
     console.log(`[Lifecycle] match ${slog(matchId)} completed on score:reset`);
   });

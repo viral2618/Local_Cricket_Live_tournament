@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
 import { Toggle } from '@/components/Ui';
 import { applyFrost, readFrost } from '@/lib/frost';
+import { applySplashTheme, readSplashTheme, previewSplashScreen, type SplashTheme } from '@/lib/splashTheme';
 
 interface AuditLog { id: string; actor: string; action: string; target: string; detail?: string; created_at: string; }
 
@@ -25,12 +26,20 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [qrUploading, setQrUploading] = useState(false);
   const [frostOn, setFrostOn] = useState(true);
+  const [splashTheme, setSplashTheme] = useState<SplashTheme>('dusk');
+  const [splashSaving, setSplashSaving] = useState(false);
 
   useEffect(() => {
     setFrostOn(readFrost());
+    setSplashTheme(readSplashTheme());
     const sync = () => setFrostOn(readFrost());
+    const syncSplash = () => setSplashTheme(readSplashTheme());
     window.addEventListener('gc-frost-change', sync);
-    return () => window.removeEventListener('gc-frost-change', sync);
+    window.addEventListener('gc-splash-theme-change', syncSplash);
+    return () => {
+      window.removeEventListener('gc-frost-change', sync);
+      window.removeEventListener('gc-splash-theme-change', syncSplash);
+    };
   }, []);
 
   useEffect(() => {
@@ -51,7 +60,30 @@ export default function SettingsPage() {
       setUpiQrUrl(s.upi_qr_url || '');
       setAdPrice(Number(s.ad_price_inr) || 199);
       setGcCut(Number(s.gullycast_cut_percent) || 50);
+      if (s.splash_theme === 'daylight' || s.splash_theme === 'dusk') {
+        setSplashTheme(s.splash_theme);
+        applySplashTheme(s.splash_theme);
+      }
     } catch {}
+  }
+
+  async function changeSplashTheme(next: SplashTheme) {
+    setSplashTheme(next);
+    applySplashTheme(next);
+    setSplashSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      await apiFetch('/api/admin/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ splash_theme: next }),
+      }, token || undefined);
+      setMsg(`Splash screen switched to ${next === 'daylight' ? 'Daylight Cricket' : 'Dusk Cricket'}.`);
+    } catch (e: any) {
+      setErr(e?.message || 'Failed to save splash theme');
+    } finally {
+      setSplashSaving(false);
+    }
   }
 
   async function loadLogs() {
@@ -106,21 +138,67 @@ export default function SettingsPage() {
 
       <div className="flex flex-col gap-5">
         <AdminCard title="Appearance">
-          <div className="flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-[var(--gc-text)]">Winter frost &amp; snow caps</p>
-              <p className="text-[12.5px] text-[var(--gc-text-3)] mt-0.5">
-                Show detailed snow caps, corner frost and rare crystal flakes on this device.
-              </p>
+          <div className="flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--gc-text)]">Winter frost &amp; snow caps</p>
+                <p className="text-[12.5px] text-[var(--gc-text-3)] mt-0.5">
+                  Show detailed snow caps, corner frost and rare crystal flakes on this device.
+                </p>
+              </div>
+              <Toggle
+                on={frostOn}
+                label="Winter frost"
+                onChange={(v) => {
+                  setFrostOn(v);
+                  applyFrost(v);
+                }}
+              />
             </div>
-            <Toggle
-              on={frostOn}
-              label="Winter frost"
-              onChange={(v) => {
-                setFrostOn(v);
-                applyFrost(v);
-              }}
-            />
+
+            <div className="border-t border-[var(--gc-border)] pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--gc-text)]">PWA splash screen theme</p>
+                <p className="text-[12.5px] text-[var(--gc-text-3)] mt-0.5">
+                  Switch the animated 3D cricket launch screen shown to users on every open.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                <div className="inline-flex items-center p-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)]">
+                  <button
+                    type="button"
+                    disabled={splashSaving}
+                    onClick={() => changeSplashTheme('dusk')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      splashTheme === 'dusk'
+                        ? 'bg-[#1a2140] text-[#f3c53a] shadow-sm'
+                        : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    Dusk Cricket
+                  </button>
+                  <button
+                    type="button"
+                    disabled={splashSaving}
+                    onClick={() => changeSplashTheme('daylight')}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                      splashTheme === 'daylight'
+                        ? 'bg-[#efece2] text-[#1a2140] shadow-sm'
+                        : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    Daylight Cricket
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => previewSplashScreen(splashTheme)}
+                  className="px-3.5 py-2 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-raised)] hover:bg-[var(--gc-glass-lens)] text-[var(--gc-text)] text-xs font-semibold transition-colors whitespace-nowrap"
+                >
+                  Preview Splash
+                </button>
+              </div>
+            </div>
           </div>
         </AdminCard>
 

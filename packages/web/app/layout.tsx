@@ -4,6 +4,7 @@ const Analytics = () => null;
 import NotificationToast from '../components/NotificationToast';
 import Feedback from '../components/Feedback';
 import PageLoader from '../components/PageLoader';
+import MobilePwaSplash from '../components/MobilePwaSplash';
 import PinchGuard from '../components/PinchGuard';
 import OfflineIndicator from '../components/OfflineIndicator';
 import type { Viewport } from "next";
@@ -105,6 +106,7 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col">
+        <MobilePwaSplash />
         <PageLoader />
         <PinchGuard />
         {children}

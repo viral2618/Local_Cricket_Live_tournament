@@ -587,9 +587,9 @@ export default function Home() {
   const heroLive = heroMatch?.status === 'live' ? heroMatch : null;
   const heroScore = heroLive ? scores[heroLive.id] ?? null : null;
 
-  /* real highlights: reel_clips recorded off finished and live matches */
+  /* real highlights: only show finalized clips after a match completes */
   const clips: Clip[] = matches
-    .filter((m) => Array.isArray(m.reel_clips) && m.reel_clips.length > 0)
+    .filter((m) => m.status === 'completed' && Array.isArray(m.reel_clips) && m.reel_clips.length > 0)
     .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id })));
 
   const watch = (id: string) => router.push(`/match/${id}/watch`);

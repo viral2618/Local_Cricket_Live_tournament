@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS settings (
   id TEXT PRIMARY KEY DEFAULT 'app',
   brand TEXT DEFAULT 'Gullycast',
   default_format TEXT DEFAULT 'T20',
+  splash_theme TEXT DEFAULT 'dusk',
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE settings ADD COLUMN IF NOT EXISTS splash_theme TEXT DEFAULT 'dusk';
 INSERT INTO settings (id) VALUES ('app') ON CONFLICT (id) DO NOTHING;

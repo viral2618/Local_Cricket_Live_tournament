@@ -198,6 +198,8 @@ function AuthPageInner() {
     }
     if (searchParams.get('forgot') === '1') {
       setMode('forgot');
+    } else if (searchParams.get('mode') === 'signup') {
+      setMode('signup');
     }
   }, [searchParams]);
 
