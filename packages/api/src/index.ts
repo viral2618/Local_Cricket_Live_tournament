@@ -577,6 +577,7 @@ const MATCH_META_CACHE_TTL_MS = 30_000;
 onStreamCacheInvalidate((matchId) => {
   activeStreamUrlCache.delete(matchId);
   canonicalStreamCache.delete(matchId);
+  canonicalStreamCache.delete(matchId);
   invalidateStreamsCache(matchId);
 });
 
@@ -1571,6 +1572,7 @@ io.on('connection', (socket) => {
     matchHighlights.set(matchId, []);
     matchScoreTimeline.delete(matchId);
     matchCommentaryTimeline.delete(matchId);
+    void clearMatchTimelines(matchId);
     void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);

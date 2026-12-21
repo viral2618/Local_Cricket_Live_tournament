@@ -104,6 +104,13 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
         ? Math.max(0, activeStream.offsetSec)
         : 0;
   }, [activeStream]);
+  const activeOffsetRef = useRef(0);
+  useEffect(() => {
+    activeOffsetRef.current =
+      typeof activeStream?.offsetSec === 'number' && Number.isFinite(activeStream.offsetSec)
+        ? Math.max(0, activeStream.offsetSec)
+        : 0;
+  }, [activeStream]);
 
   const { resolvedUrl, streamType, ytEmbedUrl } = useMemo(() => {
   const raw = activeStream?.hls_url ?? '';

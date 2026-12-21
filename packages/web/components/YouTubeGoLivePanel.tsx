@@ -111,6 +111,8 @@ export default function YouTubeGoLivePanel({
   const [showExternalDetails, setShowExternalDetails] = useState(defaultSource === 'prism');
   const [showPhoneBackup, setShowPhoneBackup] = useState(defaultSource !== 'prism');
   const [everActive, setEverActive] = useState(false);
+  const [showPhoneBackup, setShowPhoneBackup] = useState(defaultSource !== 'prism');
+  const [everActive, setEverActive] = useState(false);
 
   const previewRef = useRef<HTMLVideoElement>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
