@@ -5726,7 +5726,7 @@ body {
 .gc-tour-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(10, 14, 30, 0.7);
+  background: rgba(10, 14, 30, 0.72);
   transition: opacity 220ms ease;
 }
 .gc-tour-spot {
@@ -5735,32 +5735,87 @@ body {
   pointer-events: none;
   box-shadow:
     0 0 0 9999px rgba(10, 14, 30, 0.72),
-    0 0 0 2px var(--gc-brand),
-    0 0 0 6px var(--gc-brand-tint);
+    0 0 0 2px var(--gc-brand);
   transition:
-    top 280ms var(--gc-ease),
-    left 280ms var(--gc-ease),
-    width 280ms var(--gc-ease),
-    height 280ms var(--gc-ease),
-    border-radius 240ms ease;
+    top 260ms var(--gc-ease),
+    left 260ms var(--gc-ease),
+    width 260ms var(--gc-ease),
+    height 260ms var(--gc-ease),
+    border-radius 220ms ease;
+}
+.gc-tour-spot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: inherit;
+  border: 2px solid var(--gc-brand);
+  opacity: 0.45;
+  pointer-events: none;
+  animation: gc-tour-ring 2.4s ease-in-out infinite;
+}
+@keyframes gc-tour-ring {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 0.14;
+  }
 }
 .gc-tour-card {
   position: fixed;
   z-index: 9992;
-  width: min(368px, calc(100vw - 24px));
   background: var(--gc-surface);
   border: 1px solid var(--gc-border-strong);
   border-radius: 18px;
-  padding: 18px;
+  padding: 16px 18px;
   color: var(--gc-text);
   box-shadow:
-    0 24px 60px rgba(4, 8, 20, 0.52),
-    0 2px 8px rgba(0, 0, 0, 0.16);
+    0 20px 56px rgba(4, 8, 20, 0.54),
+    0 2px 10px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
   transition:
-    top 280ms var(--gc-ease),
-    left 280ms var(--gc-ease),
-    transform 280ms var(--gc-ease),
-    opacity 200ms ease;
+    top 260ms var(--gc-ease),
+    left 260ms var(--gc-ease),
+    bottom 260ms var(--gc-ease),
+    transform 260ms var(--gc-ease),
+    opacity 180ms ease;
+  touch-action: pan-y;
+}
+.gc-tour-card--sheet {
+  border-radius: 22px;
+  padding: 14px 16px 16px;
+}
+/* Crisp Claude-style directional pointer caret connecting card to spotlighted target */
+.gc-tour-arrow {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: var(--gc-surface);
+  border: 1px solid var(--gc-border-strong);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.gc-tour-arrow--bottom {
+  top: -8px;
+  border-right: none;
+  border-bottom: none;
+}
+.gc-tour-arrow--top {
+  bottom: -8px;
+  border-left: none;
+  border-top: none;
+}
+.gc-tour-arrow--right {
+  left: -8px;
+  border-right: none;
+  border-top: none;
+}
+.gc-tour-arrow--left {
+  right: -8px;
+  border-left: none;
+  border-bottom: none;
 }
 /* Battery saver: pause all infinite ambient loops when tab is hidden or screen locked */
 html[data-tab-hidden="1"] .gc-nav-drop,
@@ -5775,13 +5830,16 @@ html[data-tab-hidden="1"] .gc-hero-sleigh-runner,
 html[data-tab-hidden="1"] .gc-hero-trail-dash,
 html[data-tab-hidden="1"] .gc-wet-ripple,
 html[data-tab-hidden="1"] .gc-live-dot,
+html[data-tab-hidden="1"] .gc-tour-spot::after,
 html[data-tab-hidden="1"] .animate-ticker {
   animation-play-state: paused !important;
 }
 @media (prefers-reduced-motion: reduce) {
   .gc-tour-spot,
-  .gc-tour-card {
+  .gc-tour-card,
+  .gc-tour-spot::after {
     transition: none;
+    animation: none;
   }
 }
 
