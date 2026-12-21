@@ -264,6 +264,13 @@ function AuthPageInner() {
     oauthConsumedRef.current = false;
     stopPopupPoll();
 
+    let inIframe = false;
+    try {
+      inIframe = window.self !== window.top;
+    } catch {
+      inIframe = true;
+    }
+
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
@@ -281,10 +288,16 @@ function AuthPageInner() {
       return;
     }
 
+    // Outside iframes (installed PWA, mobile browsers, standalone desktop),
+    // redirect directly inside the app so no OS/browser popup permission is requested.
+    if (!inIframe) {
+      window.location.assign(data.url);
+      return;
+    }
+
     const popup = window.open(data.url, 'gc_google_login', 'width=600,height=700');
     if (!popup) {
-      fail('Popup was blocked. Please allow popups for this site and try again.');
-      setLoading(false);
+      window.location.assign(data.url);
       return;
     }
     popupRef.current = popup;

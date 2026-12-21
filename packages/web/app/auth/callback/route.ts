@@ -36,7 +36,7 @@ function renderPopupHtml(
             return;
           }
         } catch (e) {}
-        window.location.href = ${safeFallback};
+        window.location.replace(${safeFallback});
       })();
     </script>
     <p>${statusText}</p>
