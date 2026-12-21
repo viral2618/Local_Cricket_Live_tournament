@@ -34,8 +34,18 @@ const pendingStates = (globalStore.__gcYtPendingStates ??= new Map());
 const sessions = (globalStore.__gcYtSessions ??= new Map());
 
 export function getAppUrl(): string {
-  const raw = process.env['APP_URL'] || 'http://localhost:3000';
-  return raw.replace(/\/+$/, '');
+  const candidates = [
+    process.env['APP_URL'],
+    process.env['WEB_URL'],
+    process.env['NEXT_PUBLIC_WEB_URL'],
+  ];
+  for (const raw of candidates) {
+    const clean = (raw || '').trim().replace(/\/+$/, '');
+    if (clean && !/MY_APP_URL|yourdomain\.com|your-api\.up\.railway\.app/i.test(clean)) {
+      return clean;
+    }
+  }
+  return 'http://localhost:3000';
 }
 
 export function getExpectedOrigin(): string {

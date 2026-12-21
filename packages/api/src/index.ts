@@ -64,18 +64,21 @@ const server = http.createServer(app);
 const PORT = process.env.PORT || 4000;
 
 const ALLOWED_ORIGINS = [
-  process.env.WEB_URL,
-  process.env.APP_URL ? process.env.APP_URL.replace(/\/+$/, '') : '',
+  process.env.WEB_URL ? process.env.WEB_URL.trim().replace(/\/+$/, '') : '',
+  process.env.APP_URL ? process.env.APP_URL.trim().replace(/\/+$/, '') : '',
   'http://localhost:3000',
   'http://localhost:3001',
   'http://127.0.0.1:3000',
-  ...(process.env.EXTRA_ORIGINS ? process.env.EXTRA_ORIGINS.split(',').map((s) => s.trim()) : []),
+  ...(process.env.EXTRA_ORIGINS
+    ? process.env.EXTRA_ORIGINS.split(',').map((s) => s.trim().replace(/\/+$/, ''))
+    : []),
 ].filter(Boolean) as string[];
 
 const isOriginAllowed = (origin: string | undefined): boolean => {
   if (!origin) return true;
-  if (ALLOWED_ORIGINS.includes(origin)) return true;
-  if (origin.endsWith('.run.app') || origin.endsWith('.vercel.app')) return true;
+  const clean = origin.trim().replace(/\/+$/, '');
+  if (ALLOWED_ORIGINS.includes(clean)) return true;
+  if (clean.endsWith('.run.app') || clean.endsWith('.vercel.app')) return true;
   return false;
 };
 

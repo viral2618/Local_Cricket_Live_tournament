@@ -100,11 +100,22 @@ export default function YouTubeGoLivePanel({
         credentials: 'include',
         cache: 'no-store',
       });
-      const data = await res.json();
-      if (res.ok) {
+      const raw = await res.text();
+      let data: any = null;
+      try {
+        data = raw ? JSON.parse(raw) : null;
+      } catch {
+        data = null;
+      }
+      if (res.ok && data) {
         setStatus(data);
+        setError('');
+      } else if (data?.error) {
+        setError(data.error);
+      } else if (res.status === 404) {
+        setError('YouTube API proxy (/api/youtube/status) is not deployed yet on this web build. Push latest code & redeploy Vercel.');
       } else {
-        setError(data?.error || 'Could not check YouTube status.');
+        setError(`YouTube setup API returned HTTP ${res.status}.`);
       }
     } catch {
       setError('Could not reach YouTube setup API.');
