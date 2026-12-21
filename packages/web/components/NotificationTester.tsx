@@ -14,6 +14,11 @@ interface TestPreset {
   tag: string;
   visualNote: string;
   icon: IconName;
+  iconPath: string;
+  bannerPath: string;
+  actionLabel: string;
+  cardBg: string;
+  accentHex: string;
   ink: string;
   bg: string;
   border: string;
@@ -43,6 +48,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Countdown → Live',
     visualNote: 'Live ticking clock, team crests & bouncing pitch ball that flips to Live.',
     icon: 'clock',
+    iconPath: '/notifications/upcoming_reminder-icon.png',
+    bannerPath: '/notifications/upcoming_reminder-banner.png',
+    actionLabel: 'Open Match',
+    cardBg: '#161e3f',
+    accentHex: '#f3c53a',
     ink: 'var(--gc-ochre-ink)',
     bg: 'var(--gc-ochre-tint)',
     border: 'var(--gc-ochre)',
@@ -56,6 +66,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Live Broadcast',
     visualNote: 'Pulsing live indicator between both team crests with quick open CTA.',
     icon: 'radio',
+    iconPath: '/notifications/match_started-icon.png',
+    bannerPath: '/notifications/match_started-banner.png',
+    actionLabel: '▶ Watch Live',
+    cardBg: '#11262d',
+    accentHex: '#5fc48a',
     ink: 'var(--gc-green-ink)',
     bg: 'var(--gc-green-tint)',
     border: 'var(--gc-green)',
@@ -68,6 +83,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Gold Arc',
     visualNote: 'Warm gold island with dotted ball trajectory and popping 4 numeral.',
     icon: 'bolt',
+    iconPath: '/notifications/four-icon.png',
+    bannerPath: '/notifications/four-banner.png',
+    actionLabel: 'Follow Over',
+    cardBg: '#272009',
+    accentHex: '#f3c53a',
     ink: 'var(--gc-ochre-ink)',
     bg: 'var(--gc-ochre-tint)',
     border: 'var(--gc-ochre)',
@@ -80,6 +100,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Green Arc + Chip',
     visualNote: 'Broadcast green ball arc + popping 6 that settles into a compact live chip.',
     icon: 'bolt',
+    iconPath: '/notifications/six-icon.png',
+    bannerPath: '/notifications/six-banner.png',
+    actionLabel: 'Watch Six Live',
+    cardBg: '#0c2719',
+    accentHex: '#5fc48a',
     ink: 'var(--gc-green-ink)',
     bg: 'var(--gc-green-tint)',
     border: 'var(--gc-green)',
@@ -92,6 +117,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Red Shake + Stumps',
     visualNote: 'Crimson island shivers while stumps wobble & bails fly, then pins a live chip.',
     icon: 'stumps',
+    iconPath: '/notifications/wicket-icon.png',
+    bannerPath: '/notifications/wicket-banner.png',
+    actionLabel: 'Watch Replay',
+    cardBg: '#2a0d12',
+    accentHex: '#e8452c',
     ink: 'var(--gc-live-ink)',
     bg: 'var(--gc-live-tint)',
     border: 'var(--gc-live)',
@@ -104,6 +134,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Highlight Alert',
     visualNote: 'Plum broadcast card for hat-tricks, fifties, super overs & big highlights.',
     icon: 'sparkle',
+    iconPath: '/notifications/special_moment-icon.png',
+    bannerPath: '/notifications/special_moment-banner.png',
+    actionLabel: 'See Moment',
+    cardBg: '#23163b',
+    accentHex: '#a78bd8',
     ink: 'var(--gc-plum-ink)',
     bg: 'var(--gc-plum-tint)',
     border: 'var(--gc-plum)',
@@ -116,6 +151,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Score Bar Race',
     visualNote: 'Animated dual score bars race across with a golden Won badge for the winner.',
     icon: 'trophy',
+    iconPath: '/notifications/match_ended-icon.png',
+    bannerPath: '/notifications/match_ended-banner.png',
+    actionLabel: 'View Scorecard',
+    cardBg: '#241e11',
+    accentHex: '#f3c53a',
     ink: 'var(--gc-ochre-ink)',
     bg: 'var(--gc-ochre-tint)',
     border: 'var(--gc-ochre)',
@@ -128,6 +168,11 @@ const PRESETS: TestPreset[] = [
     tag: 'Announcement',
     visualNote: 'General organiser announcement with custom headline and body text.',
     icon: 'bell',
+    iconPath: '/notifications/custom-icon.png',
+    bannerPath: '/notifications/custom-banner.png',
+    actionLabel: 'Open Arena',
+    cardBg: '#162040',
+    accentHex: '#f3c53a',
     ink: 'var(--gc-ochre-ink)',
     bg: 'var(--gc-ochre-tint)',
     border: 'var(--gc-ochre)',
@@ -474,33 +519,46 @@ export default function NotificationTester() {
           </span>
         </div>
 
-        <div className="rounded-[18px] bg-[#142038] text-[#f1eee4] border border-white/15 p-3.5 sm:p-4 shadow-[0_14px_34px_-12px_rgba(0,0,0,0.55)]">
+        <div
+          className="rounded-[18px] text-[#f1eee4] border p-3.5 sm:p-4 shadow-[0_14px_34px_-12px_rgba(0,0,0,0.55)] transition-colors"
+          style={{ background: selected.cardBg, borderColor: `${selected.accentHex}66` }}
+        >
           <div className="flex items-start gap-3">
             <img
-              src="/icon-192.png"
-              alt="Gullycast app icon"
-              width={44}
-              height={44}
-              className="w-11 h-11 rounded-[11px] object-cover shrink-0 ring-1 ring-white/20"
+              src={selected.iconPath}
+              alt={`${selected.label} icon`}
+              width={48}
+              height={48}
+              className="w-12 h-12 rounded-[12px] object-cover shrink-0 ring-1 ring-white/20"
             />
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-[.12em] text-white/65">
-                  Gullycast
+                <span className="text-[11px] font-semibold uppercase tracking-[.12em] text-white/70">
+                  Gullycast &bull; {selected.tag}
                 </span>
-                <span className="text-[11px] text-white/50">now</span>
+                <span className="text-[11px] text-white/55">now</span>
               </div>
-              <p className="text-[14px] font-bold text-white leading-snug mt-0.5">
+              <p className="text-[14.5px] font-bold text-white leading-snug mt-0.5">
                 {selected.title}
               </p>
               <p className="text-[12.5px] text-white/80 leading-snug mt-0.5">
                 {selected.body}
               </p>
+              <div className="mt-2.5 overflow-hidden rounded-[12px] border border-white/15">
+                <img
+                  src={selected.bannerPath}
+                  alt={`${selected.label} notification artwork`}
+                  className="w-full h-auto max-h-[150px] object-cover block"
+                />
+              </div>
               <div className="mt-2.5 flex items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold text-white">
-                  &#9654; Watch Live
+                <span
+                  className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-semibold text-[#101530]"
+                  style={{ background: selected.accentHex }}
+                >
+                  {selected.actionLabel}
                 </span>
-                <span className="inline-flex items-center rounded-full bg-white/5 px-3 py-1 text-[11px] font-medium text-white/70">
+                <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-[11px] font-medium text-white/80">
                   Dismiss
                 </span>
               </div>
@@ -523,12 +581,13 @@ export default function NotificationTester() {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-9 h-9 shrink-0 rounded-[10px] grid place-items-center"
-                    style={{ background: p.bg, color: p.ink, border: `1px solid ${p.border}` }}
-                  >
-                    <Icon name={p.icon} size={17} />
-                  </span>
+                  <img
+                    src={p.iconPath}
+                    alt={`${p.label} badge`}
+                    width={38}
+                    height={38}
+                    className="w-9.5 h-9.5 shrink-0 rounded-[10px] object-cover ring-1 ring-white/15"
+                  />
                   <div className="min-w-0">
                     <p className="text-[14px] font-bold text-[var(--gc-text)] truncate">{p.label}</p>
                     <p className="text-[11px] font-medium" style={{ color: p.ink }}>{p.tag}</p>

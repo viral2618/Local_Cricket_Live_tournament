@@ -151,6 +151,17 @@ function resolveHttpsLink(safeRelativePath: string): string | null {
   return null;
 }
 
+const EVENT_COLORS: Record<string, string> = {
+  wicket: '#e8452c',
+  six: '#5fc48a',
+  four: '#f3c53a',
+  match_started: '#5fc48a',
+  match_ended: '#f3c53a',
+  upcoming_reminder: '#f3c53a',
+  special_moment: '#a78bd8',
+  custom: '#f3c53a',
+};
+
 export function buildFcmMulticastPayload(
   tokens: string[],
   title: string,
@@ -169,11 +180,16 @@ export function buildFcmMulticastPayload(
     }
   }
 
+  const eventType = EVENT_COLORS[payloadData.type] ? payloadData.type : 'match_started';
+  const androidColor = EVENT_COLORS[eventType];
+  const androidTag = payloadData.tag || `gc-${eventType}`;
+
   // FCM HTTP v1 strictly requires webpush.fcm_options.link to be a full https:// URL.
   // Passing a relative path like '/alerts' makes FCM reject the ENTIRE message with
   // INVALID_ARGUMENT! Only include fcmOptions.link when we have a real https:// origin;
   // root /sw.js notificationclick already opens data.url relative to self.location.origin.
   const httpsLink = resolveHttpsLink(safeUrl);
+  const bannerUrl = resolveHttpsLink(`/notifications/${eventType}-banner.png`);
 
   return {
     tokens,
@@ -185,7 +201,17 @@ export function buildFcmMulticastPayload(
       },
       ...(httpsLink ? { fcmOptions: { link: httpsLink } } : {}),
     },
-    android: { priority: 'high', notification: { title, body, sound: 'default' } },
+    android: {
+      priority: 'high',
+      notification: {
+        title,
+        body,
+        sound: 'default',
+        color: androidColor,
+        tag: androidTag,
+        ...(bannerUrl ? { imageUrl: bannerUrl } : {}),
+      },
+    },
     apns: {
       headers: { 'apns-priority': '10' },
       payload: { aps: { alert: { title, body }, sound: 'default', badge: 1 } },

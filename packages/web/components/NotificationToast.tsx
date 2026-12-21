@@ -55,8 +55,8 @@ const EXPAND_MS = 450;
 const SETTLE_MS = 5400;
 /* safeguard so a settled chip never outlives the match moment */
 const STAY_MS = 26000;
-/* keep at most this many waiting behind the one that is showing */
-const QUEUE_MAX = 3;
+/* keep enough room for full 8-event test batches and rapid bursts */
+const QUEUE_MAX = 10;
 
 /* ---------- small parsers: the push body carries the match facts ---------- */
 
@@ -129,7 +129,7 @@ function settleMs(n: Notice): number {
   return SETTLE_MS;
 }
 
-/* ---------- the six designed bodies ---------- */
+/* ---------- the eight designed bodies ---------- */
 
 function NoticeHeader({ n, onDismiss }: { n: Notice; onDismiss: () => void }) {
   const st = EV[n.type] ?? EV.match_started;
@@ -234,6 +234,22 @@ function LiveNow({ label }: { label: string }) {
 
 function ResultBody({ n }: { n: Notice }) {
   const rows = resultRows(n.body);
+  if (rows.length < 2) {
+    return (
+      <span className="gc-island__hl">
+        <span className="gc-island__hl-emblem" style={{ background: 'var(--gc-ochre-tint)', color: 'var(--gc-ochre-ink)' }}>
+          <Icon name="trophy" size={22} strokeWidth={2.2} />
+        </span>
+        <span className="gc-island__wk-col">
+          <b className="gc-island__t">{n.title || 'Match Result'}</b>
+          <span className="gc-island__wk-b">{n.body || 'Match finished — open full scorecard.'}</span>
+          <span className="gc-island__rbar" style={{ marginTop: 8 }}>
+            <i style={{ width: '100%', background: 'var(--gc-ochre)' }} />
+          </span>
+        </span>
+      </span>
+    );
+  }
   const max = Math.max(...rows.map((r) => r.runs), 1);
   return (
     <>
@@ -266,28 +282,40 @@ function ResultBody({ n }: { n: Notice }) {
   );
 }
 
-function PlainBody({ n }: { n: Notice }) {
-  const st = EV[n.type] ?? EV.match_started;
+function HighlightBody({ n }: { n: Notice }) {
   return (
-    <span className="gc-island__row">
-      <span className="gc-island__disc" style={{ background: st.tint, color: st.ink }}>
-        <Icon name={st.icon} size={17} strokeWidth={2} />
+    <span className="gc-island__hl">
+      <span className="gc-island__hl-emblem" style={{ background: 'var(--gc-plum-tint)', color: 'var(--gc-plum-ink)' }}>
+        <Icon name="sparkle" size={22} strokeWidth={2.2} />
       </span>
-      <span className="min-w-0">
-        <span className="gc-island__t">{n.title}</span>
-        {n.body && <span className="gc-island__b">{n.body}</span>}
+      <span className="gc-island__wk-col">
+        <b className="gc-island__t" style={{ color: 'var(--gc-plum-ink)' }}>{n.title || 'Special Moment!'}</b>
+        <span className="gc-island__wk-b">{n.body || 'Unforgettable highlight on the turf.'}</span>
       </span>
     </span>
   );
 }
 
-/* full card content: the designed body when the data fits, the plain one otherwise */
+function BroadcastBody({ n }: { n: Notice }) {
+  return (
+    <span className="gc-island__hl">
+      <span className="gc-island__hl-emblem" style={{ background: 'var(--gc-ochre-tint)', color: 'var(--gc-ochre-ink)' }}>
+        <Icon name="bell" size={22} strokeWidth={2.2} />
+      </span>
+      <span className="gc-island__wk-col">
+        <b className="gc-island__t" style={{ color: 'var(--gc-ochre-ink)' }}>{n.title || 'Broadcast Alert'}</b>
+        <span className="gc-island__wk-b">{n.body || 'Tournament bulletin — tap to view.'}</span>
+      </span>
+    </span>
+  );
+}
+
+/* full card content: every single one of the 8 types has a distinct visual template */
 function FullBody({ n, remaining }: { n: Notice; remaining: number | null }) {
   if (n.type === 'wicket') return <StumpsBody n={n} />;
   if (n.type === 'six' || n.type === 'four') return <ArcBody n={n} kind={n.type} />;
   if (n.type === 'upcoming_reminder' || n.type === 'match_started') {
-    const t = teams(n.title);
-    if (!t) return <PlainBody n={n} />;
+    const t = teams(n.title) ?? [n.title || 'Home', 'GullyCast'];
     const live = n.type === 'match_started' || remaining === 0;
     const center = live
       ? <LiveNow label="Live now" />
@@ -295,10 +323,11 @@ function FullBody({ n, remaining }: { n: Notice; remaining: number | null }) {
         ? <b className="gc-island__clock">{clockText(remaining)}</b>
         : <LiveNow label="Starting soon" />;
     const cap = live ? (n.type === 'match_started' ? n.body : 'Toss done. Open the match for the first ball.') : n.body;
-    return <CrestFrame home={t[0]} away={t[1]} center={center} caption={cap || 'Open the match.'} />;
+    return <CrestFrame home={t[0]} away={t[1]} center={center} caption={cap || n.title || 'Open the match.'} />;
   }
-  if (n.type === 'match_ended' && resultRows(n.body).length >= 2) return <ResultBody n={n} />;
-  return <PlainBody n={n} />;
+  if (n.type === 'match_ended') return <ResultBody n={n} />;
+  if (n.type === 'special_moment') return <HighlightBody n={n} />;
+  return <BroadcastBody n={n} />;
 }
 
 /* compact chip: one short piece per type */
@@ -488,6 +517,13 @@ export default function NotificationToast() {
     setQueue((q) => q.slice(1));
   }, [active, queue, next]);
 
+  /* if a wicket/six settled to its chip and another alert arrives in the queue, advance quickly */
+  useEffect(() => {
+    if (!active || !settled || queue.length === 0 || phase === 'out') return;
+    const t = window.setTimeout(() => setPhase('out'), 900);
+    return () => window.clearTimeout(t);
+  }, [active, settled, queue.length, phase]);
+
   /* the wicket island shivers just before it pops open */
   useEffect(() => {
     if (!active || active.type !== 'wicket') return;
@@ -511,7 +547,7 @@ export default function NotificationToast() {
   /* chip → full card → settle: chip stays for wicket/six, others contract */
   useEffect(() => {
     if (!active) return;
-    const stayDuration = active.preview ? 2400 : STAY_MS;
+    const stayDuration = active.preview ? 2000 : STAY_MS;
     const timers: number[] = [
       window.setTimeout(() => setState('full'), EXPAND_MS),
       window.setTimeout(() => {

@@ -818,12 +818,26 @@ a, button, [role="button"], select, summary {
 /* ── designed island bodies (live-activity-designs.html): the reminder
    countdown that flips to live, four/six ball arc, the wicket shake with
    falling stumps, and the result race. Colour only where the game is. ── */
-/* per-event island tint: red wicket, green six, yellow four, plum moment, gold custom */
+/* per-event island palette + scoped high-contrast dark-card tokens (stays readable even in Daylight mode) */
+.gc-island {
+  --gc-text: #f1eee4;
+  --gc-text-2: #c9cde0;
+  --gc-text-3: #a9b2cf;
+  --gc-bg: #141933;
+  --gc-live-ink: #ff9c8a;
+  --gc-green-ink: #7cd4a6;
+  --gc-ochre-ink: #f3c53a;
+  --gc-plum-ink: #c9b4ec;
+  --gc-glass-pill: rgba(241, 238, 228, 0.12);
+}
 .gc-island[data-ev="w"] { background: #2b0d12; border-color: rgba(232, 69, 44, 0.6); }
 .gc-island[data-ev="s"] { background: #0d2a1c; border-color: rgba(95, 196, 138, 0.6); }
 .gc-island[data-ev="f"] { background: #2b230a; border-color: rgba(243, 197, 58, 0.55); }
 .gc-island[data-ev="m"] { background: #23173a; border-color: rgba(167, 139, 216, 0.55); }
 .gc-island[data-ev="a"] { background: #192242; border-color: rgba(243, 197, 58, 0.45); }
+.gc-island[data-ev="l"] { background: #112628; border-color: rgba(95, 196, 138, 0.55); }
+.gc-island[data-ev="c"] { background: #1a2346; border-color: rgba(243, 197, 58, 0.5); }
+.gc-island[data-ev="r"] { background: #251e10; border-color: rgba(243, 197, 58, 0.55); }
 /* the wicket shiver runs on the wrap so it never fights the island's own spring */
 .gc-island-wrap[data-shake="1"] { animation: gc-island-shk 0.55s both; }
 @keyframes gc-island-shk {
@@ -852,6 +866,22 @@ a, button, [role="button"], select, summary {
 .gc-island[data-ev="r"][data-state="full"] { height: 196px; }
 .gc-island[data-ev="m"][data-state="full"],
 .gc-island[data-ev="a"][data-state="full"] { height: 156px; }
+.gc-island__hl {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-height: 0;
+}
+.gc-island__hl-emblem {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  flex: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
 
 /* detailed notification header + close button + scoreline + auto-dismiss bar */
 .gc-island__head {
