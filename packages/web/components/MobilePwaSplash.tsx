@@ -26,38 +26,42 @@ const PRELOAD_ASSETS = [
   '/splash/seam-ball-cut.webp',
 ];
 
+const FROST_MOTES = [
+  { x: '14%', y: '22%', s: 4, d: '0s', t: '5.6s' },
+  { x: '84%', y: '18%', s: 5, d: '0.8s', t: '6.4s' },
+  { x: '24%', y: '72%', s: 3, d: '1.5s', t: '5.8s' },
+  { x: '78%', y: '68%', s: 4, d: '0.4s', t: '6.8s' },
+  { x: '52%', y: '12%', s: 3, d: '1.1s', t: '5.2s' },
+  { x: '10%', y: '48%', s: 3, d: '2.1s', t: '6.2s' },
+  { x: '90%', y: '44%', s: 4, d: '1.4s', t: '5.4s' },
+];
+
 interface SplashScene {
   id: Exclude<Phase, 'hidden' | 'exit'>;
   lines: string[];
-  /** Horizontal offset class for each stacked line — echoes editorial poster rhythm */
-  align: ('left' | 'center' | 'right')[];
-  metaLines: string[];
+  sub?: string;
 }
 
 const SCENES: SplashScene[] = [
   {
     id: 'stumps',
-    lines: ['LIVE', 'GULLY', 'CRICKET'],
-    align: ['left', 'right', 'center'],
-    metaLines: ['Ball-by-ball live scores', '+ Multi-cam street streams', 'Built for local grounds'],
+    lines: ['LIVE GULLY', 'CRICKET'],
+    sub: 'Every ball, live as it happens.',
   },
   {
     id: 'flight',
-    lines: ['PLAY', 'LOCAL', 'GO LIVE'],
-    align: ['right', 'left', 'center'],
-    metaLines: ['Broadcast from your phone', '+ Synced live scoreboards', 'Zero studio gear needed'],
+    lines: ['PLAY LOCAL', 'GO LIVE'],
+    sub: 'Your own match broadcast.',
   },
   {
     id: 'trophy',
-    lines: ['OWN', 'THE', 'MOMENT'],
-    align: ['left', 'center', 'right'],
-    metaLines: ['Auto-cut boundary reels', '+ Full post-match highlights', 'Every trophy remembered'],
+    lines: ['OWN THE', 'MOMENT'],
+    sub: 'Reels and highlights, ready.',
   },
   {
     id: 'finale',
-    lines: ['GULLY', 'CAST'],
-    align: ['center', 'center'],
-    metaLines: ['Your local cricket,', 'your own broadcast.', 'Tap anywhere to enter'],
+    lines: ['GULLYCAST'],
+    sub: 'Live local cricket.',
   },
 ];
 
@@ -102,7 +106,6 @@ export default function MobilePwaSplash() {
       if (nextTheme) setTheme(nextTheme);
       setRunId((n) => n + 1);
 
-      // Warm GPU decode for all transparent 3D cutouts immediately
       if (typeof window !== 'undefined') {
         PRELOAD_ASSETS.forEach((src) => {
           const img = new window.Image();
@@ -116,31 +119,31 @@ export default function MobilePwaSplash() {
 
       if (reduced) {
         setPhase('finale');
-        const tExit = window.setTimeout(() => setPhase('exit'), 1000);
+        const tExit = window.setTimeout(() => setPhase('exit'), 950);
         const tHide = window.setTimeout(() => {
           setPhase('hidden');
           cleanSplashQuery();
-        }, 1350);
+        }, 1300);
         timersRef.current.push(tExit, tHide);
         return;
       }
 
       setPhase('stumps');
-      const tFlight = window.setTimeout(() => setPhase('flight'), 1000);
-      const tTrophy = window.setTimeout(() => setPhase('trophy'), 1950);
-      const tFinale = window.setTimeout(() => setPhase('finale'), 2850);
-      const tExit = window.setTimeout(() => setPhase('exit'), 4150);
+      const tFlight = window.setTimeout(() => setPhase('flight'), 980);
+      const tTrophy = window.setTimeout(() => setPhase('trophy'), 1940);
+      const tFinale = window.setTimeout(() => setPhase('finale'), 2860);
+      const tExit = window.setTimeout(() => setPhase('exit'), 4180);
       const tHide = window.setTimeout(() => {
         setPhase('hidden');
         cleanSplashQuery();
-      }, 4580);
+      }, 4600);
 
       timersRef.current.push(tFlight, tTrophy, tFinale, tExit, tHide);
     },
     [clearTimers, cleanSplashQuery]
   );
 
-  // Play on every fresh app open / reload (no localStorage lock blocking repeats)
+  // Play on every fresh mobile/tablet open or reload (no localStorage lock)
   useEffect(() => {
     if (mountedOnceRef.current) return;
     mountedOnceRef.current = true;
@@ -153,13 +156,22 @@ export default function MobilePwaSplash() {
       forceSplash = new URLSearchParams(window.location.search).get('splash') === '1';
     } catch {}
 
-    // Keep splash theme synced with Admin Settings in the background
     fetchPublicSplashTheme().then((remote) => {
       if (remote) setTheme(remote);
     });
 
+    const clearBootCurtain = () => {
+      try {
+        delete document.documentElement.dataset.gcSplashBoot;
+      } catch {}
+    };
+
     if (forceSplash || (!shouldSkipAutoSplash(pathname) && isMobileOrTabletViewport())) {
       startSequence(initialTheme);
+      // Let .gc-sp paint over the identical pre-paint curtain before removing it
+      requestAnimationFrame(() => requestAnimationFrame(clearBootCurtain));
+    } else {
+      clearBootCurtain();
     }
 
     const onThemeChange = (e: Event) => {
@@ -213,66 +225,38 @@ export default function MobilePwaSplash() {
       aria-label="Gullycast launch screen"
       onClick={dismiss}
     >
-      {/* Atmospheric misty-sky stadium canvas + fine analog frost grain */}
+      {/* Pure atmospheric sky, subtle horizon glow, fine frost grain & drifting motes */}
       <div className="gc-sp-bg" aria-hidden="true">
         <div className={`gc-sp-sky gc-sp-sky--${activeIdx}`} />
-        <div className="gc-sp-horizon" />
+        <div className="gc-sp-halo" />
         <div className="gc-sp-grain" />
-        <div className="gc-sp-frost-vignette" />
+        <div className="gc-sp-motes">
+          {FROST_MOTES.map((m, i) => (
+            <span
+              key={i}
+              className="gc-sp-mote"
+              style={{
+                left: m.x,
+                top: m.y,
+                width: m.s,
+                height: m.s,
+                animationDelay: m.d,
+                animationDuration: m.t,
+              }}
+            />
+          ))}
+        </div>
+        <div className="gc-sp-vignette" />
       </div>
 
-      {/* Top minimal frosted rail + editorial kicker + Skip */}
-      <div className="gc-sp-top">
-        <div className="gc-sp-rail" aria-hidden="true">
-          <span className="gc-sp-rail-fill" />
-        </div>
-        <button
-          type="button"
-          className="gc-sp-skip"
-          onClick={(e) => {
-            e.stopPropagation();
-            dismiss();
-          }}
-        >
-          Skip
-        </button>
-      </div>
-
-      <p className="gc-sp-kicker gc-sp-ice-text">Gullycast presents:</p>
-
-      {/* Depth-Layered Poster Stage: Giant Frosted Ice Text BEHIND floating 3D Cutouts */}
-      <div className="gc-sp-stage">
-        {/* BACK LAYER: Massive editorial stacked frosted-ice typography */}
-        <div className="gc-sp-type-layer" aria-hidden="false">
-          {SCENES.map((scene) => {
-            const active = phase === scene.id || (phase === 'exit' && scene.id === 'finale');
-            return (
-              <div
-                key={scene.id}
-                className={`gc-sp-poster-stack ${layerClass(scene.id)} ${
-                  scene.id === 'finale' ? 'is-finale' : ''
-                }`}
-                aria-hidden={!active}
-              >
-                {scene.lines.map((line, i) => (
-                  <span
-                    key={line}
-                    className={`gc-sp-poster-line gc-sp-ice-text gc-sp-align-${scene.align[i]}`}
-                    style={{ transitionDelay: `${i * 55}ms` }}
-                  >
-                    {line}
-                  </span>
-                ))}
-              </div>
-            );
-          })}
-        </div>
-
-        {/* FRONT LAYER: Floating 3D Cricket Cutouts overlapping the frosted poster letters */}
-        <div className="gc-sp-fg-layer">
+      {/* Zero top bar, zero bottom bar — pure responsive 2-zone focus */}
+      <main className="gc-sp-layout">
+        {/* Visual Zone: Unobstructed 3D cricket artwork */}
+        <div className="gc-sp-visual">
           {/* Scene 1: Marbled Stumps + Bouncing Stitched Ball */}
           <div className={`gc-sp-act gc-sp-act--stumps ${layerClass('stumps')}`}>
             <div className="gc-sp-media">
+              <div className="gc-sp-burst" aria-hidden="true" />
               <div className="gc-sp-shadow gc-sp-shadow--stumps" aria-hidden="true" />
               <img
                 src="/splash/stumps-cut.webp"
@@ -308,9 +292,10 @@ export default function MobilePwaSplash() {
             </div>
           </div>
 
-          {/* Scene 3: Sculpted Championship Trophy */}
+          {/* Scene 3: Championship Trophy */}
           <div className={`gc-sp-act gc-sp-act--trophy ${layerClass('trophy')}`}>
             <div className="gc-sp-media">
+              <div className="gc-sp-burst is-trophy" aria-hidden="true" />
               <div className="gc-sp-shadow gc-sp-shadow--trophy" aria-hidden="true" />
               <img
                 src="/splash/trophy-cut.webp"
@@ -322,9 +307,10 @@ export default function MobilePwaSplash() {
             </div>
           </div>
 
-          {/* Scene 4: Turf Cricket Globe + True 3D Ellipse Orbiting Stitched Balls */}
+          {/* Scene 4: Turf Cricket Globe + 3D Ellipse Orbiting Stitched Balls */}
           <div className={`gc-sp-act gc-sp-act--finale ${layerClass('finale')}`}>
             <div className="gc-sp-media gc-sp-media--globe">
+              <div className="gc-sp-burst is-globe" aria-hidden="true" />
               <div className="gc-sp-shadow gc-sp-shadow--globe" aria-hidden="true" />
 
               <svg
@@ -385,41 +371,36 @@ export default function MobilePwaSplash() {
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Bottom editorial bar: frosted poster credits on left + iconic Gullycast mini pitch loader on right */}
-      <div className="gc-sp-footer">
-        <div className="gc-sp-meta-stack">
+        {/* Text Zone: 100% visible, unobstructed, shimmering frosted glacier-ice headline */}
+        <div className="gc-sp-copy-zone" aria-live="polite">
           {SCENES.map((scene) => {
             const active = phase === scene.id || (phase === 'exit' && scene.id === 'finale');
             return (
               <div
                 key={scene.id}
-                className={`gc-sp-meta ${active ? 'is-active' : ''}`}
+                className={`gc-sp-copy-card ${layerClass(scene.id)} ${
+                  scene.id === 'finale' ? 'is-finale' : ''
+                }`}
                 aria-hidden={!active}
               >
-                {scene.metaLines.map((line) => (
-                  <p key={line} className="gc-sp-meta-line gc-sp-ice-text">
-                    {line}
-                  </p>
-                ))}
+                <h1 className="gc-sp-title">
+                  {scene.lines.map((line, i) => (
+                    <span
+                      key={line}
+                      className="gc-sp-title-line gc-sp-ice-text"
+                      style={{ transitionDelay: `${i * 70}ms` }}
+                    >
+                      {line}
+                    </span>
+                  ))}
+                </h1>
+                {scene.sub && <p className="gc-sp-subtitle gc-sp-ice-sub">{scene.sub}</p>}
               </div>
             );
           })}
         </div>
-
-        {/* Iconic miniature stumps-and-ball pitch loader echoing PageLoader.tsx */}
-        <div className="gc-sp-pitch-loader" aria-hidden="true">
-          <span className="gc-sp-pl-ball" />
-          <span className="gc-sp-pl-stumps">
-            <i />
-            <i />
-            <i />
-            <b />
-            <b />
-          </span>
-        </div>
-      </div>
+      </main>
     </div>
   );
 }
