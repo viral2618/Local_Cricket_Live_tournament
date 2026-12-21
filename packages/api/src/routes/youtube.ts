@@ -6,7 +6,9 @@ import { invalidateStreamsCache } from './stream';
 import {
   DEFAULT_YT_SYNC_DELAY_SEC,
   getStreamEpoch,
+  pickCanonicalStream,
   setStreamEpoch,
+  setStreamOffsetSec,
   setStreamSyncDelay,
 } from '../services/streamEpoch';
 import {
@@ -571,24 +573,33 @@ router.post('/go-live', async (req, res) => {
     const watchUrl = `https://www.youtube.com/watch?v=${broadcastId}`;
     const embedUrl = `https://www.youtube.com/embed/${broadcastId}`;
 
-    // 4. Configure tighter sync delay & lock to existing match epoch (multi-camera sync!)
+    // 4. Configure tighter sync delay, lock to canonical Main Camera epoch, and record segment/camera offsetSec
     const syncDelaySec = await setStreamSyncDelay(watchUrl, LATENCY_SYNC_DELAY_SEC[safeLatency]);
     let sharedEpochMs: number | null = null;
     if (matchId) {
       const { data: existingStreams } = await supabase
         .from('streams')
-        .select('hls_url')
+        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state, created_at')
         .eq('match_id', String(matchId))
         .eq('is_active', true);
-      for (const s of existingStreams || []) {
-        const ep = await getStreamEpoch(String((s as any).hls_url || ''));
-        if (ep) {
-          sharedEpochMs = ep;
-          break;
+      const { stream: canonical } = pickCanonicalStream(existingStreams || []);
+      if (canonical?.hls_url) {
+        const ep = await getStreamEpoch(String(canonical.hls_url));
+        if (ep) sharedEpochMs = ep;
+      }
+      if (!sharedEpochMs) {
+        for (const s of existingStreams || []) {
+          const ep = await getStreamEpoch(String((s as any).hls_url || ''));
+          if (ep) { sharedEpochMs = ep; break; }
         }
       }
     }
-    await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now() - syncDelaySec * 1000, { manual: false });
+    const nowEpoch = Date.now() - syncDelaySec * 1000;
+    const effectiveEpoch = sharedEpochMs ?? nowEpoch;
+    await setStreamEpoch(watchUrl, effectiveEpoch, { manual: false });
+    // Secondary cameras / resumed segments store their start offset relative to the unified match clock
+    const offsetSec = sharedEpochMs ? Math.max(0, Math.round((nowEpoch - sharedEpochMs) / 1000)) : 0;
+    await setStreamOffsetSec(watchUrl, offsetSec);
 
     // 5. Optionally attach directly to the GullyCast match if admin owns it
     let savedToMatch = false;
@@ -642,6 +653,7 @@ router.post('/go-live', async (req, res) => {
       privacyStatus: safePrivacy,
       latencyPreference: safeLatency,
       syncDelaySec,
+      offsetSec,
       savedToMatch,
       matchStreamId,
       relayId,

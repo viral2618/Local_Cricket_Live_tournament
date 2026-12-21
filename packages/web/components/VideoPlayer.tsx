@@ -11,6 +11,8 @@ export interface Stream {
   label: string;
   hls_url: string;
   cameraKey?: string;
+  offsetSec?: number;
+  isPrimary?: boolean;
 }
 
 interface Props {
@@ -95,6 +97,13 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   }, []);
 
   const activeStream = streams.find((s) => s.key === activeCam);
+  const activeOffsetRef = useRef(0);
+  useEffect(() => {
+    activeOffsetRef.current =
+      typeof activeStream?.offsetSec === 'number' && Number.isFinite(activeStream.offsetSec)
+        ? Math.max(0, activeStream.offsetSec)
+        : 0;
+  }, [activeStream]);
 
   const { resolvedUrl, streamType, ytEmbedUrl } = useMemo(() => {
   const raw = activeStream?.hls_url ?? '';
@@ -461,7 +470,8 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       const rawTime = info?.currentTime ?? (d.event === 'infoDelivery' ? d.info?.currentTime : undefined) ?? d.currentTime;
       if (typeof rawTime === 'number' && isFinite(rawTime) && rawTime >= 0) {
         ytTimeRef.current = rawTime;
-        setYtCurrentTime(matchId, rawTime);
+        // Convert per-camera raw seconds to unified match timeline seconds
+        setYtCurrentTime(matchId, rawTime + activeOffsetRef.current);
         gotInfo = true;
       }
       if (gotInfo) lastInfoAtRef.current = Date.now();

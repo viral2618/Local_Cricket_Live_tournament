@@ -52,6 +52,8 @@ interface LiveSession {
   matchStreamId: string | null;
   relayId?: string | null;
   relayAvailable?: boolean;
+  offsetSec?: number;
+  cameraName?: string;
 }
 
 interface Props {
@@ -83,7 +85,7 @@ export default function YouTubeGoLivePanel({
   const [cameraName, setCameraName] = useState('Main Camera');
   const [title, setTitle] = useState('');
   const [privacy, setPrivacy] = useState<'unlisted' | 'public'>('unlisted');
-  const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('ultraLow');
+  const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('low');
 
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -107,6 +109,8 @@ export default function YouTubeGoLivePanel({
   const [camMode, setCamMode] = useState('');
   const [camError, setCamError] = useState('');
   const [showExternalDetails, setShowExternalDetails] = useState(defaultSource === 'prism');
+  const [showPhoneBackup, setShowPhoneBackup] = useState(defaultSource !== 'prism');
+  const [everActive, setEverActive] = useState(false);
 
   const previewRef = useRef<HTMLVideoElement>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -199,7 +203,12 @@ export default function YouTubeGoLivePanel({
         );
         if (!res.ok || !active) return;
         const data = await res.json();
-        if (active) setIngestState(data);
+        if (active) {
+          setIngestState(data);
+          if (data?.streamStatus === 'active' || data?.lifeCycleStatus === 'live') {
+            setEverActive(true);
+          }
+        }
       } catch {}
     };
     check();
@@ -485,6 +494,7 @@ export default function YouTubeGoLivePanel({
       stopBuiltInCamera(true);
       setLiveSession(null);
       setIngestState(null);
+      setEverActive(false);
       setNotice('YouTube account disconnected.');
       fetchStatus();
     } catch {
@@ -525,11 +535,17 @@ export default function YouTubeGoLivePanel({
         setError(data?.error || 'Failed to create YouTube broadcast.');
         return;
       }
-      setLiveSession(data);
+      const resolvedCam = cameraName.trim() || 'Main Camera';
+      setLiveSession({ ...data, cameraName: resolvedCam });
+      setEverActive(false);
       setIngestState({ streamStatus: 'ready', healthStatus: 'noData', lifeCycleStatus: 'created' });
+      const offsetNote =
+        (data.offsetSec ?? 0) > 0
+          ? ` Clock resumed at +${fmtDur(data.offsetSec)} (scoring untouched).`
+          : '';
       setNotice(
         data.savedToMatch
-          ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s.`
+          ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s.${offsetNote}`
           : 'YouTube broadcast created! Copy the RTMP details below into your camera app.'
       );
       if (data.savedToMatch) onStreamCreated();
@@ -571,6 +587,9 @@ export default function YouTubeGoLivePanel({
       }
 
       const nextLife = data.lifeCycleStatus || broadcastStatus;
+      if (nextLife === 'live' || data.streamStatus === 'active') {
+        setEverActive(true);
+      }
       setIngestState((prev) => ({
         streamStatus: data.streamStatus && data.streamStatus !== 'unknown'
           ? data.streamStatus
@@ -800,8 +819,8 @@ export default function YouTubeGoLivePanel({
                       setLatency(e.target.value as 'ultraLow' | 'low' | 'normal')
                     }
                   >
+                    <option value="low">Low latency (~12s) — best for commentary</option>
                     <option value="ultraLow">Ultra-low sync (~3–6s)</option>
-                    <option value="low">Low latency (~12s)</option>
                     <option value="normal">Normal (~20s)</option>
                   </select>
                 </div>
@@ -831,380 +850,479 @@ export default function YouTubeGoLivePanel({
                 </button>
               </form>
             ) : (
-              /* Active broadcast details: built-in FREE camera + live controls + optional external app */
-              <div className="rounded-xl border border-[var(--gc-green)]/30 bg-[var(--gc-surface)] p-3.5 flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-bold text-[var(--gc-text)]">
-                    Broadcast ready ({ingestState?.lifeCycleStatus || 'created'})
-                  </div>
-                  <span className="text-[11.5px] font-medium tabular-nums text-[var(--gc-text-2)]">
-                    Camera: {ingestState?.streamStatus || 'waiting'} · Sync delay:{' '}
-                    {liveSession.syncDelaySec}s
-                  </span>
-                </div>
+              /* Active broadcast details: PRISM-first 2-step workflow (or Phone first) + reconnect safety */
+              (() => {
+                const activeCamName = liveSession.cameraName || cameraName.trim() || 'Main Camera';
+                const normCam = activeCamName.toLowerCase();
+                const isMainCam =
+                  normCam === 'main camera' ||
+                  normCam === 'main cam' ||
+                  normCam === 'main' ||
+                  normCam.includes('primary');
+                const life = ingestState?.lifeCycleStatus || 'created';
+                const streamSt = ingestState?.streamStatus || 'waiting';
+                const isSignalLost =
+                  everActive &&
+                  life !== 'complete' &&
+                  (streamSt === 'noData' || streamSt === 'inactive');
+                const isPrismPrimary = defaultSource === 'prism';
 
-                {/* Built-in FREE phone/browser camera -> YouTube (optimized for Render + cool mobile battery) */}
-                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3 flex flex-col gap-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-xs font-bold text-[var(--gc-text)]">
-                      Stream from This Phone (Free · No Time Limit)
-                    </div>
-                    {camLive && (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tabular-nums text-[var(--gc-live-ink)]">
-                        <span className="w-2 h-2 rounded-full bg-[var(--gc-live)] animate-pulse" />
-                        LIVE {fmtDur(camSeconds)} · Uploaded {camMbSent.toFixed(1)} MB
+                const resetToNewSegment = () => {
+                  stopBuiltInCamera(true);
+                  setLiveSession(null);
+                  setIngestState(null);
+                  setEverActive(false);
+                  setCamError('');
+                  setNotice(
+                    `Ready to start a new segment for ${activeCamName}. Scoring and match clock stay untouched.`
+                  );
+                };
+
+                const rtmpCredentialsBlock = (
+                  <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-[var(--gc-text)]">
+                        {isPrismPrimary
+                          ? 'Step 1 · Paste into PRISM Live / OBS'
+                          : 'External App Credentials (PRISM Live / OBS / YouTube)'}
+                      </div>
+                      <span className="text-[10.5px] font-semibold text-[var(--gc-green-ink)]">
+                        100% Free · HD · No Heat
                       </span>
-                    )}
-                  </div>
-
-                  {camError && (
-                    <div className="rounded-lg border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-2.5 py-2 text-[11px] text-[var(--gc-live-ink)]">
-                      {camError}
                     </div>
-                  )}
+                    {isPrismPrimary && (
+                      <p className="text-[11px] text-[var(--gc-text-3)] leading-relaxed">
+                        Open <strong>PRISM Live</strong> → <strong>Live</strong> →{' '}
+                        <strong>Custom RTMP</strong>, paste the Server &amp; Stream Key below, press{' '}
+                        <strong>Go Live</strong> in PRISM, then tap{' '}
+                        <strong>Go Live &amp; Sync</strong> below.
+                      </p>
+                    )}
 
-                  {liveSession.relayAvailable === false ? (
-                    <p className="text-[11px] text-[var(--gc-ochre-ink)] leading-relaxed">
-                      Direct browser relay needs FFmpeg on your API server. Stream 100% free with{' '}
-                      <strong>no time limit & zero phone heat</strong> using{' '}
-                      <strong>PRISM Live Studio</strong> or the official{' '}
-                      <strong>YouTube mobile app</strong> (expand below).
-                    </p>
-                  ) : (
-                    <>
-                      {/* Single persistent video preview container — supports TRUE Landscape 90° fullscreen on iOS/Android */}
-                      <div
-                        className={
-                          camLive || camStarting
-                            ? camFullscreen
-                              ? camRotate
-                                ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 origin-center w-[100dvh] h-[100vw] z-[9999] bg-black flex flex-col'
-                                : 'fixed inset-0 z-[9999] bg-black flex flex-col'
-                              : 'relative w-full rounded-xl bg-black aspect-video overflow-hidden border border-[var(--gc-border)]'
-                            : 'hidden'
-                        }
-                      >
-                        <video
-                          ref={previewRef}
-                          muted
-                          playsInline
-                          autoPlay
-                          disablePictureInPicture
-                          className={
-                            camFullscreen
-                              ? 'flex-1 w-full h-full min-h-0 object-cover'
-                              : 'w-full h-full object-cover'
-                          }
-                        />
-
-                        {/* YouTube-style minimal top HUD */}
-                        <div
-                          className="absolute top-0 left-0 right-0 flex items-center justify-between gap-2 px-3 py-2.5 bg-gradient-to-b from-black/75 to-transparent"
-                          style={{
-                            paddingTop: camFullscreen && !camRotate
-                              ? 'max(12px, env(safe-area-inset-top))'
-                              : '10px',
-                          }}
+                    <div className="flex flex-col gap-2 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Full URL</span>
+                        <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                          {showKey ? liveSession.rtmpFullUrl : `${liveSession.rtmpServerUrl}/••••••••`}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copyValue('full', liveSession.rtmpFullUrl)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[var(--gc-text)] text-[var(--gc-bg)] text-[11px] font-bold"
                         >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <span className="inline-flex items-center gap-1.5 rounded-md bg-[#E62117] px-2 py-0.5 text-[11px] font-extrabold text-white tracking-wide">
-                              <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                              {camLive ? `LIVE ${fmtDur(camSeconds)}` : 'STARTING'}
-                            </span>
-                            <span className="text-[11px] font-semibold text-white/90 truncate">
-                              {cameraName} · {camQuality}
-                              {camMode === 'copy' ? ' · Direct' : ''}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            {camFullscreen && (
-                              <button
-                                type="button"
-                                onClick={() => setCamRotate((r) => !r)}
-                                className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
-                              >
-                                {camRotate ? 'Portrait' : 'Landscape 90°'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (camFullscreen) {
-                                  setCamFullscreen(false);
-                                  setCamRotate(false);
-                                  try { (screen.orientation as any)?.unlock?.(); } catch {}
-                                } else {
-                                  setCamFullscreen(true);
-                                  const portrait =
-                                    typeof window !== 'undefined' &&
-                                    window.innerWidth <= 900 &&
-                                    window.innerHeight > window.innerWidth;
-                                  if (portrait) setCamRotate(true);
-                                }
-                              }}
-                              className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
-                            >
-                              {camFullscreen ? 'Exit Full' : 'Full Screen'}
-                            </button>
-                          </div>
-                        </div>
+                          {copiedField === 'full' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
 
-                        {/* YouTube-style minimal bottom controls bar */}
-                        {camFullscreen && (
+                      <div className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Server</span>
+                        <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                          {liveSession.rtmpServerUrl}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copyValue('rtmp', liveSession.rtmpServerUrl)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[11px] font-semibold"
+                        >
+                          {copiedField === 'rtmp' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-[var(--gc-text-3)]">Stream Key</span>
+                        <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                          {showKey ? liveSession.streamKey : '••••••••••••••••••••'}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => setShowKey((s) => !s)}
+                          className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[11px]"
+                        >
+                          {showKey ? 'Hide' : 'Show'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyValue('key', liveSession.streamKey)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[11px] font-semibold"
+                        >
+                          {copiedField === 'key' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="w-24 shrink-0 text-[var(--gc-text-3)]">YouTube URL</span>
+                        <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
+                          {liveSession.watchUrl}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => copyValue('url', liveSession.watchUrl)}
+                          className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[11px] font-semibold"
+                        >
+                          {copiedField === 'url' ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+
+                const phoneCameraBlock = (
+                  <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-3 flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs font-bold text-[var(--gc-text)]">
+                        Stream from This Phone (Backup · Free · No Time Limit)
+                      </div>
+                      {camLive && (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold tabular-nums text-[var(--gc-live-ink)]">
+                          <span className="w-2 h-2 rounded-full bg-[var(--gc-live)] animate-pulse" />
+                          LIVE {fmtDur(camSeconds)} · Uploaded {camMbSent.toFixed(1)} MB
+                        </span>
+                      )}
+                    </div>
+
+                    {camError && (
+                      <div className="rounded-lg border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-2.5 py-2 text-[11px] text-[var(--gc-live-ink)]">
+                        {camError}
+                      </div>
+                    )}
+
+                    {liveSession.relayAvailable === false ? (
+                      <p className="text-[11px] text-[var(--gc-ochre-ink)] leading-relaxed">
+                        Direct browser relay needs FFmpeg on your API server. Stream 100% free with{' '}
+                        <strong>no time limit &amp; zero phone heat</strong> using{' '}
+                        <strong>PRISM Live Studio</strong> or <strong>OBS</strong>.
+                      </p>
+                    ) : (
+                      <>
+                        {/* Single persistent video preview container — supports TRUE Landscape 90° fullscreen on iOS/Android */}
+                        <div
+                          className={
+                            camLive || camStarting
+                              ? camFullscreen
+                                ? camRotate
+                                  ? 'fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rotate-90 origin-center w-[100dvh] h-[100vw] z-[9999] bg-black flex flex-col'
+                                  : 'fixed inset-0 z-[9999] bg-black flex flex-col'
+                                : 'relative w-full rounded-xl bg-black aspect-video overflow-hidden border border-[var(--gc-border)]'
+                              : 'hidden'
+                          }
+                        >
+                          <video
+                            ref={previewRef}
+                            muted
+                            playsInline
+                            autoPlay
+                            disablePictureInPicture
+                            className={
+                              camFullscreen
+                                ? 'flex-1 w-full h-full min-h-0 object-cover'
+                                : 'w-full h-full object-cover'
+                            }
+                          />
+
+                          {/* YouTube-style minimal top HUD */}
                           <div
-                            className="absolute bottom-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 px-3 py-3 bg-gradient-to-t from-black/85 to-transparent"
+                            className="absolute top-0 left-0 right-0 flex items-center justify-between gap-2 px-3 py-2.5 bg-gradient-to-b from-black/75 to-transparent"
                             style={{
-                              paddingBottom: !camRotate
-                                ? 'max(14px, env(safe-area-inset-bottom))'
-                                : '12px',
+                              paddingTop:
+                                camFullscreen && !camRotate
+                                  ? 'max(12px, env(safe-area-inset-top))'
+                                  : '10px',
                             }}
                           >
-                            <div className="flex items-center gap-2 text-[11px] font-semibold text-white/90 tabular-nums">
-                              <span>Uploaded: {camMbSent.toFixed(1)} MB</span>
-                              <span>·</span>
-                              <span>YT: {ingestState?.streamStatus || 'connecting'}</span>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="inline-flex items-center gap-1.5 rounded-md bg-[#E62117] px-2 py-0.5 text-[11px] font-extrabold text-white tracking-wide">
+                                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                                {camLive ? `LIVE ${fmtDur(camSeconds)}` : 'STARTING'}
+                              </span>
+                              <span className="text-[11px] font-semibold text-white/90 truncate">
+                                {activeCamName} · {camQuality}
+                                {camMode === 'copy' ? ' · Direct' : ''}
+                              </span>
                             </div>
-                            <div className="flex items-center gap-2">
-                              {ingestState?.lifeCycleStatus !== 'live' && (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {camFullscreen && (
                                 <button
                                   type="button"
-                                  disabled={transitioning}
-                                  onClick={() => handleTransition('live')}
-                                  className="h-10 px-3.5 rounded-full bg-[#16a34a] text-white text-xs font-bold disabled:opacity-50"
+                                  onClick={() => setCamRotate((r) => !r)}
+                                  className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
                                 >
-                                  {transitioning ? 'Going Live…' : 'Go Live & Sync'}
+                                  {camRotate ? 'Portrait' : 'Landscape 90°'}
                                 </button>
                               )}
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setCamFullscreen(false);
-                                  setCamRotate(false);
+                                  if (camFullscreen) {
+                                    setCamFullscreen(false);
+                                    setCamRotate(false);
+                                    try { (screen.orientation as any)?.unlock?.(); } catch {}
+                                  } else {
+                                    setCamFullscreen(true);
+                                    const portrait =
+                                      typeof window !== 'undefined' &&
+                                      window.innerWidth <= 900 &&
+                                      window.innerHeight > window.innerWidth;
+                                    if (portrait) setCamRotate(true);
+                                  }
                                 }}
-                                className="h-10 px-3.5 rounded-full bg-white/15 border border-white/25 text-white text-xs font-bold"
+                                className="h-9 px-3 rounded-lg bg-black/55 border border-white/25 text-white text-[11px] font-bold"
                               >
-                                Minimize
+                                {camFullscreen ? 'Exit Full' : 'Full Screen'}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* YouTube-style minimal bottom controls bar */}
+                          {camFullscreen && (
+                            <div
+                              className="absolute bottom-0 left-0 right-0 flex flex-wrap items-center justify-between gap-2 px-3 py-3 bg-gradient-to-t from-black/85 to-transparent"
+                              style={{
+                                paddingBottom: !camRotate
+                                  ? 'max(14px, env(safe-area-inset-bottom))'
+                                  : '12px',
+                              }}
+                            >
+                              <div className="flex items-center gap-2 text-[11px] font-semibold text-white/90 tabular-nums">
+                                <span>Uploaded: {camMbSent.toFixed(1)} MB</span>
+                                <span>·</span>
+                                <span>YT: {streamSt}</span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {life !== 'live' && (
+                                  <button
+                                    type="button"
+                                    disabled={transitioning}
+                                    onClick={() => handleTransition('live')}
+                                    className="h-10 px-3.5 rounded-full bg-[#16a34a] text-white text-xs font-bold disabled:opacity-50"
+                                  >
+                                    {transitioning ? 'Going Live…' : 'Go Live & Sync'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCamFullscreen(false);
+                                    setCamRotate(false);
+                                  }}
+                                  className="h-10 px-3.5 rounded-full bg-white/15 border border-white/25 text-white text-xs font-bold"
+                                >
+                                  Minimize
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => stopBuiltInCamera(false)}
+                                  className="h-10 px-4 rounded-full bg-[#E62117] text-white text-xs font-bold"
+                                >
+                                  Stop Live
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {!camLive ? (
+                            <button
+                              type="button"
+                              onClick={startBuiltInCamera}
+                              disabled={camStarting}
+                              className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[var(--gc-live)] hover:opacity-90 text-white font-bold text-xs disabled:opacity-50"
+                            >
+                              {camStarting ? 'Starting camera…' : 'Start Camera Live (Full Screen)'}
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setCamFullscreen(true)}
+                                className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-[var(--gc-text)] text-[var(--gc-bg)] font-bold text-xs"
+                              >
+                                Open Full Screen
                               </button>
                               <button
                                 type="button"
                                 onClick={() => stopBuiltInCamera(false)}
-                                className="h-10 px-4 rounded-full bg-[#E62117] text-white text-xs font-bold"
+                                className="flex-1 min-w-[120px] py-2.5 px-3 rounded-xl bg-[#272c38] hover:opacity-90 text-white font-bold text-xs"
                               >
-                                Stop Live
+                                Stop Camera
                               </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {!camLive ? (
+                            </>
+                          )}
                           <button
                             type="button"
-                            onClick={startBuiltInCamera}
-                            disabled={camStarting}
-                            className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[var(--gc-live)] hover:opacity-90 text-white font-bold text-xs disabled:opacity-50"
+                            disabled={camLive || camStarting}
+                            onClick={() =>
+                              setCamQuality((q) => (q === '480p' ? '720p' : '480p'))
+                            }
+                            className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                            title="480p keeps phone cooler and runs smoother on Render"
                           >
-                            {camStarting ? 'Starting camera…' : 'Start Camera Live (Full Screen)'}
+                            {camQuality === '480p' ? '480p Cool' : '720p HD'}
                           </button>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setCamFullscreen(true)}
-                              className="flex-1 min-w-[130px] py-2.5 px-3 rounded-xl bg-[var(--gc-text)] text-[var(--gc-bg)] font-bold text-xs"
-                            >
-                              Open Full Screen
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => stopBuiltInCamera(false)}
-                              className="flex-1 min-w-[120px] py-2.5 px-3 rounded-xl bg-[#272c38] hover:opacity-90 text-white font-bold text-xs"
-                            >
-                              Stop Camera
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            disabled={camLive || camStarting}
+                            onClick={() =>
+                              setCamFacing((f) => (f === 'environment' ? 'user' : 'environment'))
+                            }
+                            className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                          >
+                            {camFacing === 'environment' ? 'Back Cam' : 'Front Cam'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={camLive || camStarting}
+                            onClick={() => setCamMicOn((m) => !m)}
+                            className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
+                          >
+                            {camMicOn ? 'Mic On' : 'Mic Off'}
+                          </button>
+                        </div>
+                        <p className="text-[10.5px] text-[var(--gc-text-3)] leading-relaxed">
+                          <strong>480p Cool</strong> preset keeps phone battery cooler &amp; runs
+                          smoothly on Render. For <strong>zero phone heat + HD 1080p</strong>, use{' '}
+                          <strong>PRISM Live Studio</strong> (100% free, unlimited time).
+                        </p>
+                      </>
+                    )}
+                  </div>
+                );
+
+                return (
+                  <div className="rounded-xl border border-[var(--gc-green)]/30 bg-[var(--gc-surface)] p-3.5 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-bold text-[var(--gc-text)]">
+                          {life === 'live' ? 'LIVE on YouTube' : `Broadcast ready (${life})`}
+                        </span>
+                        <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded-md border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)]">
+                          {isMainCam
+                            ? 'Highlight Source: Main Camera'
+                            : `Angle: ${activeCamName} (Main Camera used for highlights)`}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium tabular-nums text-[var(--gc-text-2)]">
+                        Feed: {streamSt} · Sync delay: {liveSession.syncDelaySec}s
+                        {(liveSession.offsetSec ?? 0) > 0 && (
+                          <> · Resumed at +{fmtDur(liveSession.offsetSec ?? 0)}</>
                         )}
+                      </span>
+                    </div>
+
+                    {/* Signal Lost reconnect banner — only shown after feed was previously active */}
+                    {isSignalLost && (
+                      <div className="rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="text-[11.5px] text-[var(--gc-ochre-ink)] leading-relaxed">
+                          <strong>Signal Lost — Scoring Safe &amp; Untouched.</strong> Press{' '}
+                          <strong>Go Live</strong> again in PRISM/OBS with the same stream key to
+                          resume this stream seamlessly, or start a new segment on the same match
+                          clock.
+                        </div>
                         <button
                           type="button"
-                          disabled={camLive || camStarting}
-                          onClick={() =>
-                            setCamQuality((q) => (q === '480p' ? '720p' : '480p'))
-                          }
-                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
-                          title="480p keeps phone cooler and runs smoother on Render"
+                          onClick={resetToNewSegment}
+                          className="shrink-0 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
                         >
-                          {camQuality === '480p' ? '480p Cool' : '720p HD'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={camLive || camStarting}
-                          onClick={() =>
-                            setCamFacing((f) => (f === 'environment' ? 'user' : 'environment'))
-                          }
-                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
-                        >
-                          {camFacing === 'environment' ? 'Back Cam' : 'Front Cam'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={camLive || camStarting}
-                          onClick={() => setCamMicOn((m) => !m)}
-                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold disabled:opacity-40"
-                        >
-                          {camMicOn ? 'Mic On' : 'Mic Off'}
+                          Start New Segment
                         </button>
                       </div>
-                      <p className="text-[10.5px] text-[var(--gc-text-3)] leading-relaxed">
-                        <strong>480p Cool</strong> preset keeps phone battery cooler &amp; runs
-                        smoothly on Render. For <strong>zero phone heat + HD 1080p</strong>, use{' '}
-                        <strong>PRISM Live Studio</strong> (100% free, unlimited time) below.
-                      </p>
-                    </>
-                  )}
-                </div>
+                    )}
 
-                {/* Collapsible RTMP credentials for free external apps (PRISM Live / OBS / YouTube) */}
-                <button
-                  type="button"
-                  onClick={() => setShowExternalDetails((v) => !v)}
-                  className="text-left text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-between px-1"
-                >
-                  <span>Use External App instead (Free: PRISM Live / OBS / YouTube)</span>
-                  <span>{showExternalDetails ? '▲' : '▼'}</span>
-                </button>
+                    {/* Primary & Secondary source ordering based on defaultSource */}
+                    {isPrismPrimary ? (
+                      <>
+                        {rtmpCredentialsBlock}
+                        <button
+                          type="button"
+                          onClick={() => setShowPhoneBackup((v) => !v)}
+                          className="text-left text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-between px-1"
+                        >
+                          <span>Use Phone Camera instead (Backup · Free · In-Browser)</span>
+                          <span>{showPhoneBackup ? '▲' : '▼'}</span>
+                        </button>
+                        {showPhoneBackup && phoneCameraBlock}
+                      </>
+                    ) : (
+                      <>
+                        {phoneCameraBlock}
+                        <button
+                          type="button"
+                          onClick={() => setShowExternalDetails((v) => !v)}
+                          className="text-left text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-between px-1"
+                        >
+                          <span>Use External App instead (Free: PRISM Live / OBS / YouTube)</span>
+                          <span>{showExternalDetails ? '▲' : '▼'}</span>
+                        </button>
+                        {showExternalDetails && rtmpCredentialsBlock}
+                      </>
+                    )}
 
-                {showExternalDetails && (
-                  <div className="flex flex-col gap-2 text-xs pt-1 border-t border-[var(--gc-border)]">
-                    <div className="flex items-center gap-2">
-                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">YouTube URL</span>
-                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                        {liveSession.watchUrl}
-                      </code>
+                    <div className="flex flex-wrap gap-2">
+                      {(() => {
+                        const isLive = life === 'live';
+                        const isVideoActive = streamSt === 'active';
+                        return (
+                          <button
+                            type="button"
+                            disabled={transitioning || isLive}
+                            onClick={() => handleTransition('live')}
+                            className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-45"
+                          >
+                            {isLive
+                              ? 'Live & Synced ✓'
+                              : transitioning
+                                ? 'Going Live on YouTube…'
+                                : isVideoActive
+                                  ? 'Step 2 · Go Live & Sync'
+                                  : 'Step 2 · Go Live & Sync (Check Feed)'}
+                          </button>
+                        );
+                      })()}
+                      {matchId && (
+                        <Link
+                          href={`/match/${encodeURIComponent(matchId)}/watch`}
+                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-xs font-semibold"
+                        >
+                          Watch Match →
+                        </Link>
+                      )}
                       <button
                         type="button"
-                        onClick={() => copyValue('url', liveSession.watchUrl)}
-                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                        disabled={
+                          transitioning ||
+                          life === 'complete' ||
+                          life === 'created' ||
+                          life === 'ready'
+                        }
+                        onClick={() => handleTransition('complete')}
+                        className="flex-1 py-2 px-3 rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] font-bold text-xs disabled:opacity-40"
                       >
-                        {copiedField === 'url' ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Full URL</span>
-                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                        {showKey ? liveSession.rtmpFullUrl : `${liveSession.rtmpServerUrl}/••••••••`}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => copyValue('full', liveSession.rtmpFullUrl)}
-                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
-                      >
-                        {copiedField === 'full' ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">RTMP Server</span>
-                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                        {liveSession.rtmpServerUrl}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => copyValue('rtmp', liveSession.rtmpServerUrl)}
-                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
-                      >
-                        {copiedField === 'rtmp' ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="w-24 shrink-0 text-[var(--gc-text-3)]">Stream Key</span>
-                      <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 py-1.5 font-mono text-[11px]">
-                        {showKey ? liveSession.streamKey : '••••••••••••••••••••'}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => setShowKey((s) => !s)}
-                        className="shrink-0 px-2 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px]"
-                      >
-                        {showKey ? 'Hide' : 'Show'}
+                        End Broadcast
                       </button>
                       <button
                         type="button"
-                        onClick={() => copyValue('key', liveSession.streamKey)}
-                        className="shrink-0 px-2.5 py-1.5 rounded-lg border border-[var(--gc-border)] text-[11px] font-semibold"
+                        onClick={() => {
+                          stopBuiltInCamera(true);
+                          setLiveSession(null);
+                          setIngestState(null);
+                          setEverActive(false);
+                          setCamError('');
+                          setCameraName((prev) =>
+                            prev === 'Main Camera'
+                              ? 'Bowler End'
+                              : prev === 'Bowler End'
+                                ? 'Boundary Cam'
+                                : 'Side Angle'
+                          );
+                        }}
+                        className="py-2 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold"
                       >
-                        {copiedField === 'key' ? 'Copied' : 'Copy'}
+                        + Add Another Camera
                       </button>
                     </div>
                   </div>
-                )}
-
-                <div className="flex flex-wrap gap-2">
-                  {(() => {
-                    const life = ingestState?.lifeCycleStatus || 'created';
-                    const isLive = life === 'live';
-                    const isVideoActive = ingestState?.streamStatus === 'active';
-                    return (
-                      <button
-                        type="button"
-                        disabled={transitioning || isLive}
-                        onClick={() => handleTransition('live')}
-                        className="flex-1 py-2.5 px-3 rounded-xl bg-[var(--gc-green)] text-white font-bold text-xs disabled:opacity-45"
-                      >
-                        {isLive
-                          ? 'Live Now ✓'
-                          : transitioning
-                            ? 'Going Live on YouTube…'
-                            : isVideoActive
-                              ? 'Go Live & Sync'
-                              : 'Go Live & Sync (Check Feed)'}
-                      </button>
-                    );
-                  })()}
-                  {matchId && (
-                    <Link
-                      href={`/match/${encodeURIComponent(matchId)}/watch`}
-                      className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-xs font-semibold"
-                    >
-                      Watch Match →
-                    </Link>
-                  )}
-                  <button
-                    type="button"
-                    disabled={
-                      transitioning ||
-                      ingestState?.lifeCycleStatus === 'complete' ||
-                      ingestState?.lifeCycleStatus === 'created' ||
-                      ingestState?.lifeCycleStatus === 'ready'
-                    }
-                    onClick={() => handleTransition('complete')}
-                    className="flex-1 py-2 px-3 rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] font-bold text-xs disabled:opacity-40"
-                  >
-                    End Broadcast
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopBuiltInCamera(true);
-                      setLiveSession(null);
-                      setIngestState(null);
-                      setCamError('');
-                      setCameraName((prev) =>
-                        prev === 'Main Camera'
-                          ? 'Bowler End'
-                          : prev === 'Bowler End'
-                            ? 'Boundary Cam'
-                            : 'Side Angle'
-                      );
-                    }}
-                    className="py-2 px-3 rounded-xl border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold"
-                  >
-                    + Add Another Camera
-                  </button>
-                </div>
-              </div>
+                );
+              })()
             )}
           </div>
         )}

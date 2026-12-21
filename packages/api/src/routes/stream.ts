@@ -6,6 +6,7 @@ import net from 'net';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { emitStreamsChanged } from '../services/socketHub';
+import { getStreamOffsetSec, isMainCameraName } from '../services/streamEpoch';
 import ytdl from '@distube/ytdl-core';
 
 const router = Router();
@@ -177,7 +178,7 @@ router.get('/proxy', async (req, res) => {
   req.on('close', () => upstream.destroy());
 });
 
-// GET /api/streams/:matchId  — all streams for a match (active only, with valid hls_url)
+// GET /api/streams/:matchId  — all active streams, Main Camera first, with clock offsetSec
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
   const cached = streamsCache.get(matchId);
@@ -186,16 +187,37 @@ router.get('/:matchId', async (req, res) => {
   }
   const { data, error } = await supabase
     .from('streams')
-    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state, created_at')
     .eq('match_id', matchId)
     .eq('is_active', true)
     .not('hls_url', 'is', null)
     .neq('hls_url', '')
     .neq('hls_url', 'webrtc');
   if (error) return res.status(500).json({ error: error.message });
-  const rows = data ?? [];
-  streamsCache.set(matchId, { data: rows, ts: Date.now() });
-  res.json(rows);
+  const rawRows = data ?? [];
+  const enriched = await Promise.all(
+    rawRows.map(async (s: any) => ({
+      id: s.id,
+      camera_name: s.camera_name,
+      rtmp_key: s.rtmp_key,
+      hls_url: s.hls_url,
+      is_active: s.is_active,
+      stream_key: s.stream_key,
+      health_state: s.health_state,
+      created_at: s.created_at,
+      isPrimary: isMainCameraName(s.camera_name),
+      offsetSec: await getStreamOffsetSec(String(s.hls_url || '')),
+    }))
+  );
+  // Sort Main Camera first so viewers always land on the canonical highlight/sync angle
+  enriched.sort((a, b) => {
+    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+    const ta = a.created_at ? Date.parse(a.created_at) : 0;
+    const tb = b.created_at ? Date.parse(b.created_at) : 0;
+    return ta - tb;
+  });
+  streamsCache.set(matchId, { data: enriched, ts: Date.now() });
+  res.json(enriched);
 });
 
 // POST /api/streams  — admin only

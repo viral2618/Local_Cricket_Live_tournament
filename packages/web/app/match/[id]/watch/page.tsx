@@ -27,6 +27,8 @@ function mapStreams(data: any[]): Stream[] {
     label: s.camera_name,
     hls_url: s.hls_url,
     cameraKey: s.rtmp_key || '',
+    offsetSec: typeof s.offsetSec === 'number' && Number.isFinite(s.offsetSec) ? s.offsetSec : 0,
+    isPrimary: Boolean(s.isPrimary),
   }));
 }
 

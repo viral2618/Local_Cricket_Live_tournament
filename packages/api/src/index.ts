@@ -40,6 +40,9 @@ import { startStreamHealthChecker } from './services/streamHealth';
 import {
   setStreamEpoch, getStreamEpoch, clearStreamEpoch, isYouTubeUrl,
   isManualStreamEpoch, setStreamSyncDelay, getStreamSyncDelay,
+  getStreamOffsetSec, pickCanonicalStream,
+  saveScoreTimeline, loadScoreTimeline,
+  saveCommentaryTimeline, loadCommentaryTimeline, clearMatchTimelines,
   DEFAULT_YT_SYNC_DELAY_SEC,
 } from './services/streamEpoch';
 import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
@@ -573,6 +576,7 @@ const MATCH_META_CACHE_TTL_MS = 30_000;
 
 onStreamCacheInvalidate((matchId) => {
   activeStreamUrlCache.delete(matchId);
+  canonicalStreamCache.delete(matchId);
   invalidateStreamsCache(matchId);
 });
 
@@ -587,19 +591,40 @@ async function getMatchMeta(matchId: string): Promise<{ title: string; status: s
   return entry;
 }
 
-async function getActiveStreamUrl(matchId: string): Promise<string> {
-  if (!matchId) return '';
-  const hit = activeStreamUrlCache.get(matchId);
-  if (hit && Date.now() - hit.ts < STREAM_URL_CACHE_TTL_MS) return hit.url;
+interface CanonicalStreamInfo {
+  url: string;
+  cameraName: string;
+  isFallbackCamera: boolean;
+  offsetSec: number;
+}
+
+const canonicalStreamCache = new Map<string, { info: CanonicalStreamInfo; ts: number }>();
+
+async function getCanonicalStreamInfo(matchId: string): Promise<CanonicalStreamInfo> {
+  if (!matchId) return { url: '', cameraName: '', isFallbackCamera: false, offsetSec: 0 };
+  const hit = canonicalStreamCache.get(matchId);
+  if (hit && Date.now() - hit.ts < STREAM_URL_CACHE_TTL_MS) return hit.info;
   const { data } = await supabase
     .from('streams')
-    .select('hls_url')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, health_state, created_at')
     .eq('match_id', matchId)
-    .eq('is_active', true)
-    .limit(1);
-  const url = data?.[0]?.hls_url || '';
+    .eq('is_active', true);
+  const { stream, isFallbackCamera } = pickCanonicalStream(data || []);
+  const url = String(stream?.hls_url || '');
+  const info: CanonicalStreamInfo = {
+    url,
+    cameraName: String(stream?.camera_name || 'Main Camera'),
+    isFallbackCamera,
+    offsetSec: url ? await getStreamOffsetSec(url) : 0,
+  };
+  canonicalStreamCache.set(matchId, { info, ts: Date.now() });
   activeStreamUrlCache.set(matchId, { url, ts: Date.now() });
-  return url;
+  return info;
+}
+
+async function getActiveStreamUrl(matchId: string): Promise<string> {
+  const info = await getCanonicalStreamInfo(matchId);
+  return info.url;
 }
 
 io.on('connection', (socket) => {
@@ -656,7 +681,8 @@ io.on('connection', (socket) => {
     socket.join(`match:${matchId}`);
     // YT-sync mode: send timeline + epoch + delaySec so client renders score at the video's playhead.
     try {
-      const sUrl = await getActiveStreamUrl(matchId);
+      const sInfo = await getCanonicalStreamInfo(matchId);
+      const sUrl = sInfo.url;
       if (sUrl && isYouTubeUrl(sUrl)) {
         const delaySec = await getStreamSyncDelay(sUrl);
         let ep = await getStreamEpoch(sUrl);
@@ -664,11 +690,31 @@ io.on('connection', (socket) => {
           ep = Date.now() - delaySec * 1000;
           await setStreamEpoch(sUrl, ep, { manual: false });
         }
-        const tl = matchScoreTimeline.get(matchId) || [];
-        const ctl = matchCommentaryTimeline.get(matchId) || [];
-        socket.emit('score:sync-mode', { matchId, mode: 'yt' });
-        socket.emit('score:timeline', { matchId, events: tl.slice(-200), epochMs: ep || null, delaySec });
-        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-100) });
+        let tl = matchScoreTimeline.get(matchId) || [];
+        if (tl.length === 0) {
+          const persisted = await loadScoreTimeline(matchId);
+          if (persisted.length > 0) {
+            tl = persisted.map((e) => ({ ytSeconds: e.ytSeconds, scoredAt: e.scoredAt, score: e.score as MatchScore }));
+            matchScoreTimeline.set(matchId, tl);
+          }
+        }
+        let ctl = matchCommentaryTimeline.get(matchId) || [];
+        if (ctl.length === 0) {
+          const persistedCmt = await loadCommentaryTimeline(matchId);
+          if (persistedCmt.length > 0) {
+            ctl = persistedCmt;
+            matchCommentaryTimeline.set(matchId, ctl);
+          }
+        }
+        socket.emit('score:sync-mode', {
+          matchId,
+          mode: 'yt',
+          primaryCamera: sInfo.cameraName,
+          isFallbackCamera: sInfo.isFallbackCamera,
+          delaySec,
+        });
+        socket.emit('score:timeline', { matchId, events: tl.slice(-250), epochMs: ep || null, delaySec });
+        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-120) });
       }
     } catch {}
     // Hydrate from DB if RAM is cold or empty, then send current score.
@@ -883,7 +929,8 @@ io.on('connection', (socket) => {
     let baselineEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let isYtMatch = false;
     try {
-      const streamUrl = await getActiveStreamUrl(matchId);
+      const streamInfo = await getCanonicalStreamInfo(matchId);
+      const streamUrl = streamInfo.url;
       if (streamUrl && isYouTubeUrl(streamUrl)) {
         isYtMatch = true;
         const delaySec = await getStreamSyncDelay(streamUrl);
@@ -893,8 +940,15 @@ io.on('connection', (socket) => {
           await setStreamEpoch(streamUrl, epoch, { manual: false });
           console.log('[ScoreSync] auto-set epoch for', slog(matchId));
         }
+        // Tag unified match timeline seconds (epoch-based, continuous across reconnects & cameras)
         const ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
-        const arr = matchScoreTimeline.get(matchId) || [];
+        let arr = matchScoreTimeline.get(matchId) || [];
+        if (arr.length === 0) {
+          const persisted = await loadScoreTimeline(matchId);
+          if (persisted.length > 0) {
+            arr = persisted.map((e) => ({ ytSeconds: e.ytSeconds, scoredAt: e.scoredAt, score: e.score as MatchScore }));
+          }
+        }
         if (arr.length === 0) {
           // Record pre-ball snapshot 1s earlier so viewers waiting for ytSeconds never see a spoiler or blank gap.
           baselineEvent = { ytSeconds: Math.max(0, ytSeconds - 1), scoredAt: Date.now() - 1000, score: { ...current } };
@@ -904,6 +958,7 @@ io.on('connection', (socket) => {
         arr.push(scoreEvent);
         if (arr.length > 400) arr.splice(0, arr.length - 400);
         matchScoreTimeline.set(matchId, arr);
+        void saveScoreTimeline(matchId, arr);
       }
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
@@ -998,10 +1053,15 @@ io.on('connection', (socket) => {
                 const cYtSeconds = scoreEvent ? scoreEvent.ytSeconds : null;
                 const scoredAt = Date.now();
                 if (typeof cYtSeconds === 'number') {
-                  const ctl = matchCommentaryTimeline.get(matchId) || [];
+                  let ctl = matchCommentaryTimeline.get(matchId) || [];
+                  if (ctl.length === 0) {
+                    const persistedCmt = await loadCommentaryTimeline(matchId);
+                    if (persistedCmt.length > 0) ctl = persistedCmt;
+                  }
                   ctl.push({ id: clipId, seq: snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl });
                   if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
                   matchCommentaryTimeline.set(matchId, ctl);
+                  void saveCommentaryTimeline(matchId, ctl);
                 }
                 io.to(`match:${matchId}`).emit('commentary:audio', {
                   id: clipId,
@@ -1104,16 +1164,22 @@ io.on('connection', (socket) => {
     // The admin's local clock is stale/unreliable (device drift, second tabs,
     // refreshes) AND re-zeroing per match breaks a continuous feed â€” the epoch
     // (marked once per stream URL) always wins when it exists.
+    // Always anchor highlights to canonical Main Camera (graceful fallback if offline)
     let ytSeconds = highlight.ytSeconds || 0;
     let ytVideoId = (highlight.ytVideoId || '').trim();
-    const streamUrl = await getActiveStreamUrl(matchId);
+    const sInfo = await getCanonicalStreamInfo(matchId);
+    const streamUrl = sInfo.url;
     if (streamUrl) {
       if (!ytVideoId) {
         const m = streamUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
         if (m) ytVideoId = m[1];
       }
       const epoch = await getStreamEpoch(streamUrl);
-      if (epoch) ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
+      if (epoch) {
+        // Subtract camera segment offset so clips land on the exact second inside that recording!
+        const unifiedElapsed = Math.max(0, Math.floor((Date.now() - epoch) / 1000));
+        ytSeconds = Math.max(0, unifiedElapsed - sInfo.offsetSec);
+      }
     }
     // Save to Supabase
     const { data } = await supabase.from('highlights').insert({
@@ -1505,6 +1571,7 @@ io.on('connection', (socket) => {
     matchHighlights.set(matchId, []);
     matchScoreTimeline.delete(matchId);
     matchCommentaryTimeline.delete(matchId);
+    void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);

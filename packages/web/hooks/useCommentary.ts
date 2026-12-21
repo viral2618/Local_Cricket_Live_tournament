@@ -54,6 +54,10 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
         }
         return;
       }
+      // Freshness gate: never speak commentary from a ball that already happened >12s ago
+      if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 12) {
+        return;
+      }
       const key = ev.id || `${ev.ytSeconds}:${ev.audioUrl}`;
       if (key === lastShownKey) return;
       lastShownKey = key;

@@ -20,7 +20,8 @@ function LiveStudioInner() {
 
   const [matches, setMatches] = useState<MatchOption[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState(initialMatchId);
-  const [source, setSource] = useState<'phone' | 'prism'>('phone');
+  // Confirmed primary workflow: Simple 2-step PRISM/OBS guide with one-tap sync
+  const [source, setSource] = useState<'prism' | 'phone'>('prism');
   const [loading, setLoading] = useState(true);
 
   const loadMatches = useCallback(async () => {
@@ -54,33 +55,33 @@ function LiveStudioInner() {
     <div className="max-w-[960px] mx-auto px-4 sm:px-6 py-4 sm:py-7 flex flex-col gap-5">
       <AdminSubHeader
         title="Live Studio"
-        subtitle="Go live straight to YouTube from this phone (landscape full-screen) or PRISM Live Studio with zero fees and synced match timing."
+        subtitle="Simple 2-step PRISM / OBS setup with zero-spoiler sync, Main Camera highlights, and safe reconnects that never disturb scoring."
       />
 
-      {/* Quick match selector & mode toggle */}
+      {/* Primary PRISM/OBS mode + backup Phone Camera */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-3.5">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setSource('prism')}
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
+              source === 'prism'
+                ? 'bg-[var(--gc-ochre)] text-[var(--gc-bg)]'
+                : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border border-[var(--gc-border)]'
+            }`}
+          >
+            PRISM Live / OBS (Recommended)
+          </button>
           <button
             type="button"
             onClick={() => setSource('phone')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
+            className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold transition-colors ${
               source === 'phone'
                 ? 'bg-[var(--gc-live)] text-white'
                 : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border border-[var(--gc-border)]'
             }`}
           >
-            Phone Camera (Landscape)
-          </button>
-          <button
-            type="button"
-            onClick={() => setSource('prism')}
-            className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-colors ${
-              source === 'prism'
-                ? 'bg-[var(--gc-text)] text-[var(--gc-bg)]'
-                : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border border-[var(--gc-border)]'
-            }`}
-          >
-            PRISM Live / OBS (Free HD)
+            Phone Camera (Backup)
           </button>
         </div>
 
@@ -88,19 +89,45 @@ function LiveStudioInner() {
           {activeMatch && (
             <Link
               href={`/match/${encodeURIComponent(activeMatch.id)}/watch`}
-              className="px-3 py-2 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-xs font-semibold text-[var(--gc-text)] hover:border-[var(--gc-border-strong)]"
+              className="min-h-[42px] inline-flex items-center px-3.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-xs font-semibold text-[var(--gc-text)] hover:border-[var(--gc-border-strong)]"
             >
               Watch Match →
             </Link>
           )}
           <Link
             href="/admin"
-            className="px-3 py-2 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
+            className="min-h-[42px] inline-flex items-center px-3 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
           >
             ← Admin
           </Link>
         </div>
       </div>
+
+      {/* Clear 2-Step Guide Banner */}
+      {source === 'prism' && (
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 flex flex-col gap-1">
+            <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--gc-ochre-ink)]">
+              Step 1 · Create &amp; Paste Key
+            </div>
+            <p className="text-xs text-[var(--gc-text-2)] leading-relaxed">
+              Select match (<strong>Main Camera</strong> powers highlights), create broadcast, and
+              paste <strong>RTMP Server + Stream Key</strong> into PRISM Live / OBS (720p, 30fps,
+              2500 kbps).
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 flex flex-col gap-1">
+            <div className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--gc-green-ink)]">
+              Step 2 · Start &amp; One-Tap Sync
+            </div>
+            <p className="text-xs text-[var(--gc-text-2)] leading-relaxed">
+              Press Go Live in PRISM first. When signal shows green, tap{' '}
+              <strong>Go Live &amp; Sync</strong>. If internet drops, just press Go Live again in
+              PRISM with the same key — scoring stays 100% untouched.
+            </p>
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex justify-center py-12">
@@ -117,24 +144,6 @@ function LiveStudioInner() {
           defaultSource={source}
         />
       )}
-
-      {/* Concise quick-reference checklist */}
-      <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 text-xs text-[var(--gc-text-2)] flex flex-col gap-1.5 leading-relaxed">
-        <div className="font-bold text-[var(--gc-text)]">Quick Tips</div>
-        {source === 'phone' ? (
-          <>
-            <p>1. Create the broadcast below → tap <strong>Start Camera Live (Full Screen)</strong>.</p>
-            <p>2. It opens in <strong>Landscape full-screen</strong> automatically (use <strong>Landscape 90° / Portrait</strong> button anytime on iPhone).</p>
-            <p>3. Use <strong>480p Cool</strong> on mobile data so the phone stays cool and Render stays lag-free.</p>
-          </>
-        ) : (
-          <>
-            <p>1. Create the broadcast below → copy <strong>RTMP Server</strong> + <strong>Stream Key</strong> into PRISM Live Studio → Custom RTMP.</p>
-            <p>2. Keep PRISM at <strong>720p, 30fps, 2500 kbps</strong> and press Go Live in PRISM first.</p>
-            <p>3. Wait 5–10 seconds, then press <strong>Go Live &amp; Sync</strong> below — it automatically steps YouTube to LIVE and attaches the stream to your match.</p>
-          </>
-        )}
-      </div>
     </div>
   );
 }

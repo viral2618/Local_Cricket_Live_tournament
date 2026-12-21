@@ -160,8 +160,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       }
       const t = currentPlayhead();
       if (t === null) {
-        // Playhead not known yet: if timeline already has events, wait instead of leaking live score
-        if (!hasTimeline(matchId) && latestLive) commitScore(latestLive);
+        // Strict zero-spoiler gate: wait for real YouTube playhead instead of flashing un-delayed live score
         return;
       }
       const synced = resolveSyncedScoreAt(matchId, t);
@@ -170,8 +169,6 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       } else if (hasTimeline(matchId)) {
         // Rewound before earliest timeline event — roll back cleanly instead of leaving future score stuck
         setScore(null);
-      } else if (latestLive) {
-        commitScore(latestLive);
       }
     };
 
