@@ -32,11 +32,7 @@ function mapStreams(data: any[]): Stream[] {
 export type WatchTab = 'score' | 'chat' | 'history' | 'report';
 
 function parseTab(raw: string | null): WatchTab {
-  if (raw === 'history' || raw === 'report' || raw === 'score') return raw;
-  if (raw === 'chat') {
-    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 1024px)').matches) return 'score';
-    return 'chat';
-  }
+  if (raw === 'history' || raw === 'report' || raw === 'score' || raw === 'chat') return raw;
   return 'score';
 }
 

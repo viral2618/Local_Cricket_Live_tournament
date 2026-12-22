@@ -7,7 +7,7 @@ import { useAuthStore } from '@/store/authStore';
 
 /* Turbopack rewrites import.meta.url, so maplibre can't locate its own worker
    chunk — point it at the copy in /public instead */
-maplibregl.setWorkerUrl('/maplibre-gl-worker.js');
+maplibregl.setWorkerUrl(`/maplibre-gl-worker.js?v=${encodeURIComponent(maplibregl.getVersion())}`);
 
 interface Turf {
   id: string;
