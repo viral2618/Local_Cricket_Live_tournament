@@ -280,7 +280,7 @@ router.get('/:matchId', async (req, res) => {
   }
   const { data, error } = await supabase
     .from('streams')
-    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state, created_at')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
     .eq('match_id', matchId)
     .eq('is_active', true)
     .not('hls_url', 'is', null)
@@ -297,7 +297,6 @@ router.get('/:matchId', async (req, res) => {
       is_active: s.is_active,
       stream_key: s.stream_key,
       health_state: s.health_state,
-      created_at: s.created_at,
       isPrimary: isMainCameraName(s.camera_name),
       offsetSec: await getStreamOffsetSec(String(s.hls_url || '')),
     }))
@@ -305,9 +304,7 @@ router.get('/:matchId', async (req, res) => {
   // Sort Main Camera first so viewers always land on the canonical highlight/sync angle
   enriched.sort((a, b) => {
     if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-    const ta = a.created_at ? Date.parse(a.created_at) : 0;
-    const tb = b.created_at ? Date.parse(b.created_at) : 0;
-    return ta - tb;
+    return 0;
   });
   streamsCache.set(matchId, { data: enriched, ts: Date.now() });
   res.json(enriched);

@@ -710,7 +710,7 @@ async function getCanonicalStreamInfo(matchId: string): Promise<CanonicalStreamI
   if (hit && Date.now() - hit.ts < STREAM_URL_CACHE_TTL_MS) return hit.info;
   const { data } = await supabase
     .from('streams')
-    .select('id, camera_name, rtmp_key, hls_url, is_active, health_state, created_at')
+    .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
     .eq('match_id', matchId)
     .eq('is_active', true);
   const { stream, isFallbackCamera } = pickCanonicalStream(data || []);

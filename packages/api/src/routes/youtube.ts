@@ -580,7 +580,7 @@ router.post('/go-live', async (req, res) => {
     if (matchId) {
       const { data: existingStreams } = await supabase
         .from('streams')
-        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state, created_at')
+        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
         .eq('match_id', String(matchId))
         .eq('is_active', true);
       const { stream: canonical } = pickCanonicalStream(existingStreams || []);
