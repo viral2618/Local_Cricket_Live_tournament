@@ -586,7 +586,7 @@ export default function VoiceScorerPanel(props: Props) {
 
       {/* Compact live floating strip when voice mode is running (or Hold-to-Talk active) and modal is closed */}
       {!open && (listening || listenMode === 'ptt') && (
-        <div className="fixed bottom-[92px] lg:bottom-5 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-[115] rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-green)]/60 shadow-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
+        <div className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-sm z-40 rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-green)]/60 shadow-2xl px-3.5 py-2.5 flex items-center justify-between gap-2.5">
           {listenMode === 'ptt' ? (
             <>
               <button
@@ -650,11 +650,11 @@ export default function VoiceScorerPanel(props: Props) {
       {/* Hands-Free Voice Control Sheet */}
       {open && (
         <div
-          className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
           onClick={() => setOpen(false)}
         >
           <div
-            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-border-strong)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-4 shadow-2xl"
+            className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-border-strong)] p-5 flex flex-col gap-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-2">

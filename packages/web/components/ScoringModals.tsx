@@ -130,7 +130,7 @@ export function WicketModal({
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
@@ -428,7 +428,7 @@ export function WicketModal({
         </div>
 
         {/* Footer */}
-        <div className="sticky bottom-0 z-10 flex items-center gap-2.5 px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[var(--gc-border)] bg-[var(--gc-surface)]">
+        <div className="sticky bottom-0 z-10 flex items-center gap-2.5 px-5 py-4 border-t border-[var(--gc-border)] bg-[var(--gc-surface)]">
           <button
             type="button"
             disabled={isInvalidOnFreeHit}
@@ -500,14 +500,14 @@ export function ExtrasModal({
 
   return (
     <div
-      className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] text-[var(--gc-text)] shadow-2xl p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-4"
+        className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] text-[var(--gc-text)] shadow-2xl p-5 flex flex-col gap-4"
       >
         <div className="flex items-center justify-between gap-3">
           <div>

@@ -71,7 +71,7 @@ export default function TurfPosterModal({ matchId, matchTitle, venue, onClose }:
   }
 
   return (
-    <div className="fixed inset-0 z-[200] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
       <style>{`
         @media print {
           body * { visibility: hidden !important; }

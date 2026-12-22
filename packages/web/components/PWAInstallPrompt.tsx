@@ -27,7 +27,7 @@ export default function PWAInstallPrompt() {
 
   return (
     <div
-      className="fixed bottom-[92px] lg:bottom-5 left-4 right-4 z-[9000] sm:left-auto sm:right-5 sm:w-[370px] rounded-[16px] border border-[var(--gc-border-strong)] bg-[var(--gc-raised)] p-4"
+      className="fixed bottom-20 left-4 right-4 z-[9000] sm:bottom-5 sm:left-auto sm:right-5 sm:w-[370px] rounded-[16px] border border-[var(--gc-border-strong)] bg-[var(--gc-raised)] p-4"
       style={{ boxShadow: '0 12px 30px rgba(0,0,0,.45)' }}
       role="dialog"
       aria-label="Install Gullycast"

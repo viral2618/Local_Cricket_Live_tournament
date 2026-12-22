@@ -413,7 +413,7 @@ export default function IgReelStudio({
   };
 
   return (
-    <div className="fixed inset-0 z-[200] bg-[var(--gc-bg)]/95 backdrop-blur-md flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-[var(--gc-bg)]/95 backdrop-blur-md flex flex-col overflow-hidden">
       {/* Top Studio Header */}
       <header className="flex items-center justify-between gap-3 px-4 sm:px-6 h-14 border-b border-[var(--gc-border)] bg-[var(--gc-surface)] flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">

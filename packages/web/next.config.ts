@@ -27,6 +27,8 @@ const nextConfig: NextConfig = {
     'ais-pre-4uqdq5nhntmuudkg4r6xnz-389206883088.asia-southeast1.run.app',
     'ais-dev-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
     'ais-pre-epw2q7xi2cohwf2q3h6zr2-389206883088.asia-southeast1.run.app',
+    'ais-dev-osyzhruc64inolyl3slbkv-230779955647.asia-northeast1.run.app',
+    'ais-pre-osyzhruc64inolyl3slbkv-230779955647.asia-northeast1.run.app',
   ],
   async headers() {
     return [
