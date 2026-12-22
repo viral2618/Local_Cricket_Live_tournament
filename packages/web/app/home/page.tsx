@@ -190,9 +190,10 @@ function HomeSectionHead({ title, count, action, href }: {
    live tag, the matchup on one big line, venue, the giant score and the
    chase line. Right — a sunken panel with "This over" and the crease rows.
    Upcoming matches run the same geometry with a countdown panel. */
-function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
+function Hero({ match, score, viewerCount, reminded, onRemind, onWatch, onSummary }: {
   match: Match;
   score: MatchScore | null;
+  viewerCount: number | null;
   reminded: boolean;
   onRemind: () => void;
   onWatch: () => void;
@@ -238,12 +239,27 @@ function Hero({ match, score, reminded, onRemind, onWatch, onSummary }: {
 
         {/* main: tag, matchup, venue, the giant score, the chase line */}
         <div className="gch-hero-main">
-          <span className="gch-tag gch-line" style={anim(0)}>
-            {live
-              ? <i className="gc-live-dot" aria-hidden="true" />
-              : <i className="gch-dot" aria-hidden="true" />}
-            {live ? `Live now${score ? `, over ${score.overs}` : ''}` : 'Next up'}
-          </span>
+          <div className="gch-line flex items-center flex-wrap gap-x-2.5 gap-y-1" style={anim(0)}>
+            <span className="gch-tag">
+              {live
+                ? <i className="gc-live-dot" aria-hidden="true" />
+                : <i className="gch-dot" aria-hidden="true" />}
+              {live ? `Live now${score ? `, over ${score.overs}` : ''}` : 'Next up'}
+            </span>
+            {live && viewerCount !== null && (
+              <>
+                <span aria-hidden="true" className="text-[var(--gc-text-3)]/70 select-none">·</span>
+                <span
+                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--gc-text-2)] tabular-nums leading-none"
+                  aria-label={`${viewerCount.toLocaleString()} watching live`}
+                >
+                  <Icon name="eye" size={14} className="opacity-80 shrink-0" />
+                  <span className="font-semibold text-[var(--gc-text)]">{viewerCount.toLocaleString()}</span>
+                  <span className="text-[var(--gc-text-3)]">watching</span>
+                </span>
+              </>
+            )}
+          </div>
 
           <h1 className="gch-title gch-line" style={anim(90)}>
             {home} <span className="gc-dim">vs</span> {away}
@@ -584,10 +600,12 @@ export default function Home() {
   const soon = filtered.filter((m) => m.status === 'upcoming');
   const done = filtered.filter((m) => m.status === 'completed');
 
-  const { scores } = useAllLiveScores(live.map((m) => m.id));
-  const heroMatch = live[0] ?? soon[0] ?? null;
+  const { scores, viewers } = useAllLiveScores(live.map((m) => m.id));
+  const sortedLive = [...live].sort((a, b) => (viewers[b.id] ?? 0) - (viewers[a.id] ?? 0));
+  const heroMatch = sortedLive[0] ?? soon[0] ?? null;
   const heroLive = heroMatch?.status === 'live' ? heroMatch : null;
   const heroScore = heroLive ? scores[heroLive.id] ?? null : null;
+  const heroViewers = heroLive ? (viewers[heroLive.id] ?? null) : null;
 
   /* real highlights: only show finalized clips after a match completes */
   const clips: Clip[] = matches
@@ -704,6 +722,7 @@ export default function Home() {
                       <Hero
                         match={heroMatch}
                         score={heroScore}
+                        viewerCount={heroViewers}
                         reminded={!!reminded[heroMatch.id]}
                         onRemind={() => toggleRemind(heroMatch.id)}
                         onWatch={() => watch(heroMatch.id)}
@@ -714,17 +733,18 @@ export default function Home() {
 
                   {/* also live — the other live games as rows; the hero is the
                       first live match, so it does not appear twice */}
-                  {live.length > 1 && (
+                  {sortedLive.length > 1 && (
                     <section>
                       <HomeSectionHead title="Also live" action="All matches" href="/matches" />
                       <div className="gch-live-list">
-                        {live.slice(1).map((m, i) => {
+                        {sortedLive.slice(1).map((m, i) => {
                           const [home, away] = teamPair(m);
                           const s = scores[m.id] ?? null;
                           return (
                             <Link
                               key={m.id}
                               href={`/match/${m.id}/watch`}
+                              prefetch={false}
                               className="gch-live opacity-0 animate-float-up"
                               style={{ animationDelay: `${90 + i * 70}ms`, animationFillMode: 'forwards' }}
                             >

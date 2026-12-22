@@ -36,6 +36,7 @@ import {
   type ExtrasModalKind,
 } from './ScoringModals';
 import DrsScorerPanel from './DrsScorerPanel';
+import VoiceScorerPanel from './VoiceScorerPanel';
 
 function ballChipStyle(code: string, isBox: boolean): string {
   if (!code) return 'bg-[var(--gc-raised)] text-[var(--gc-text)]';
@@ -1929,6 +1930,29 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 teamHome={teamHome || score.teamHome || 'Home'}
                 teamAway={teamAway || score.teamAway || 'Away'}
                 battingTeam={score.battingTeam}
+              />
+              <VoiceScorerPanel
+                score={score}
+                isBoxCricket={isBoxCricket}
+                freeHit={freeHit}
+                freeHitEnabled={freeHitEnabled}
+                matchOver={matchOver}
+                batterPrompt={batterPrompt}
+                bowlerPrompt={bowlerPrompt}
+                eligibleBatters={eligibleReplacementBatters}
+                eligibleBowlers={bowlingSquad.filter((p) => p !== score.bowlerName)}
+                onRecordDelivery={recordDelivery}
+                onOpenWicketModal={(kind) => openWicketModal(kind, 'legal')}
+                onUndo={undoLastBall}
+                onSwapStrike={swapStrike}
+                onPickBatter={(name) => finishBatterPrompt(name)}
+                onPickBowler={(name) => {
+                  if (name) setActiveBowler(name);
+                }}
+                onSkipBowlerPrompt={() => {
+                  setBowlerPrompt(false);
+                  setNewBowlerName('');
+                }}
               />
             </div>
           </section>

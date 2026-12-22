@@ -18,9 +18,14 @@ export function isYtSyncActive(matchId: string): boolean {
 }
 
 export function setYtCurrentTime(matchId: string, seconds: number) {
+  const prev = currentTime.get(matchId);
   currentTime.set(matchId, seconds);
   lastTickAt.set(matchId, Date.now());
-  notify(matchId);
+  // Server ytSeconds uses integer seconds: only wake sync listeners when the integer second changes
+  // (or on the first tick / large seek jump), cutting sub-second listener churn by ~3-4x.
+  if (prev === undefined || Math.floor(prev) !== Math.floor(seconds) || Math.abs(seconds - prev) > 1) {
+    notify(matchId);
+  }
 }
 
 export function getYtCurrentTime(matchId: string): number | null {
@@ -71,6 +76,12 @@ export function getLatestTimelineYtSeconds(matchId: string): number | null {
   if (!arr || arr.length === 0) return null;
   const last = arr[arr.length - 1];
   return typeof last?.ytSeconds === 'number' ? last.ytSeconds : null;
+}
+
+export function getEarliestTimelineScore(matchId: string): any | null {
+  const arr = timelines.get(matchId);
+  if (!arr || arr.length === 0) return null;
+  return arr[0]?.score ?? null;
 }
 
 export function clearTimeline(matchId: string) {
@@ -126,6 +137,18 @@ export function pushCommentaryEvent(matchId: string, ev: YtCommentaryEvent) {
   arr.sort((a, b) => (a.ytSeconds as number) - (b.ytSeconds as number) || (a.seq ?? 0) - (b.seq ?? 0));
   commentaryTimelines.set(matchId, arr);
   notify(matchId);
+}
+
+export function hasCommentaryTimeline(matchId: string): boolean {
+  const arr = commentaryTimelines.get(matchId);
+  return !!arr && arr.length > 0;
+}
+
+export function getLatestCommentaryYtSeconds(matchId: string): number | null {
+  const arr = commentaryTimelines.get(matchId);
+  if (!arr || arr.length === 0) return null;
+  const last = arr[arr.length - 1];
+  return typeof last?.ytSeconds === 'number' ? last.ytSeconds : null;
 }
 
 export function resolveSyncedCommentaryAt(matchId: string, t: number): YtCommentaryEvent | null {

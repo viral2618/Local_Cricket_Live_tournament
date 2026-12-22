@@ -116,7 +116,7 @@ const io = new Server({
     methods: ['GET', 'POST'],
     credentials: true,
   },
-  pingTimeout: 20000,
+  pingTimeout: 15000,
   pingInterval: 10000,
   maxHttpBufferSize: 4 * 1024 * 1024,
   transports: ['websocket', 'polling'],
@@ -634,7 +634,7 @@ setMatchDeletedHandler((matchId: string) => {
   matchScoreTimeline.delete(matchId);
   matchCommentaryTimeline.delete(matchId);
   activeStreamUrlCache.delete(matchId);
-  matchViewers.delete(matchId);
+  clearMatchViewers(matchId);
   commentaryClipCache.delete(matchId);
   commentaryAudioCache.delete(matchId);
   commentaryTextCache.delete(matchId);
@@ -648,20 +648,121 @@ function getChatHistory(matchId: string) {
   return chatHistory.get(matchId)!;
 }
 
-// Per-match actual viewer tracking (socket.id set)
-const matchViewers = new Map<string, Set<string>>();
+// Per-match unique viewer tracking: matchId -> (viewerKey -> Set<socketId>)
+// Two tabs or a quick refresh from the same browser share one viewerKey and count as 1.
+const matchViewers = new Map<string, Map<string, Set<string>>>();
+// Reverse index: socketId -> Map<matchId, viewerKey> for O(1) leak-free cleanup
+const socketViewerEntries = new Map<string, Map<string, string>>();
+const VIEWER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizeViewerKey(raw: unknown, socketId: string): string {
+  if (typeof raw !== 'string') return `s:${socketId}`;
+  const trimmed = raw.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (trimmed.length >= 6 && trimmed.length <= 64) return `v:${trimmed}`;
+  return `s:${socketId}`;
+}
 
 function getViewerCount(matchId: string) {
   return matchViewers.get(matchId)?.size ?? 0;
 }
 
-function addViewer(matchId: string, socketId: string) {
-  if (!matchViewers.has(matchId)) matchViewers.set(matchId, new Set());
-  matchViewers.get(matchId)!.add(socketId);
+// Coalesce viewer-count room broadcasts per match (max 1/sec) to prevent O(N^2) storms on viral spikes.
+// The joining socket still receives its exact count immediately at 0ms.
+const viewerBroadcastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function emitViewerCountNow(matchId: string) {
+  const count = getViewerCount(matchId);
+  io.to(`match:${matchId}`).emit('viewers', count);
+  io.to(`scores:${matchId}`).emit('viewers:match', { matchId, count });
+  return count;
 }
 
-function removeViewer(matchId: string, socketId: string) {
-  matchViewers.get(matchId)?.delete(socketId);
+function broadcastViewerCount(matchId: string) {
+  if (viewerBroadcastTimers.has(matchId)) return;
+  const t = setTimeout(() => {
+    viewerBroadcastTimers.delete(matchId);
+    emitViewerCountNow(matchId);
+  }, 1000);
+  if (typeof (t as any).unref === 'function') (t as any).unref();
+  viewerBroadcastTimers.set(matchId, t);
+}
+
+function addViewer(matchId: string, socketId: string, viewerKey: string): boolean {
+  const prevEntries = socketViewerEntries.get(socketId);
+  const existingKey = prevEntries?.get(matchId);
+  let changed = false;
+
+  if (existingKey && existingKey !== viewerKey) {
+    if (removeViewer(matchId, socketId)) changed = true;
+  }
+
+  if (!matchViewers.has(matchId)) matchViewers.set(matchId, new Map());
+  const byViewer = matchViewers.get(matchId)!;
+  const prevCount = byViewer.size;
+  if (!byViewer.has(viewerKey)) byViewer.set(viewerKey, new Set());
+  byViewer.get(viewerKey)!.add(socketId);
+
+  if (!socketViewerEntries.has(socketId)) socketViewerEntries.set(socketId, new Map());
+  socketViewerEntries.get(socketId)!.set(matchId, viewerKey);
+
+  return changed || byViewer.size !== prevCount;
+}
+
+function removeViewer(matchId: string, socketId: string): boolean {
+  const entries = socketViewerEntries.get(socketId);
+  const viewerKey = entries?.get(matchId);
+  entries?.delete(matchId);
+  if (entries && entries.size === 0) socketViewerEntries.delete(socketId);
+
+  const byViewer = matchViewers.get(matchId);
+  if (!byViewer) return false;
+  const prevCount = byViewer.size;
+
+  if (viewerKey) {
+    const sockets = byViewer.get(viewerKey);
+    if (sockets) {
+      sockets.delete(socketId);
+      if (sockets.size === 0) byViewer.delete(viewerKey);
+    }
+  } else {
+    for (const [vk, sockets] of byViewer.entries()) {
+      if (sockets.delete(socketId) && sockets.size === 0) {
+        byViewer.delete(vk);
+      }
+    }
+  }
+  if (byViewer.size === 0) matchViewers.delete(matchId);
+  return byViewer.size !== prevCount;
+}
+
+function removeSocketFromAllViewers(socketId: string): string[] {
+  const entries = socketViewerEntries.get(socketId);
+  if (!entries || entries.size === 0) return [];
+  const affected: string[] = [];
+  for (const matchId of [...entries.keys()]) {
+    if (removeViewer(matchId, socketId)) affected.push(matchId);
+  }
+  return affected;
+}
+
+function clearMatchViewers(matchId: string) {
+  const pendingTimer = viewerBroadcastTimers.get(matchId);
+  if (pendingTimer) {
+    clearTimeout(pendingTimer);
+    viewerBroadcastTimers.delete(matchId);
+  }
+  const byViewer = matchViewers.get(matchId);
+  if (byViewer) {
+    for (const sockets of byViewer.values()) {
+      for (const sid of sockets) {
+        const e = socketViewerEntries.get(sid);
+        e?.delete(matchId);
+        if (e && e.size === 0) socketViewerEntries.delete(sid);
+      }
+    }
+  }
+  matchViewers.delete(matchId);
+  io.to(`scores:${matchId}`).emit('viewers:match', { matchId, count: 0 });
 }
 
 // â”€â”€ WebRTC gully mode (P2P mesh, server is signaling-only) â”€â”€
@@ -895,17 +996,19 @@ io.on('connection', (socket) => {
     return ok;
   };
 
-  // Lightweight multi-match score subscription (1 socket, 0 DB queries) for /home and /matches
+  // Lightweight multi-match score + viewer subscription (1 socket, 0 DB queries) for /home and /matches
   socket.on('subscribe:scores', (matchIds: string[]) => {
     if (!Array.isArray(matchIds)) return;
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const batch: Record<string, MatchScore> = {};
+    const viewersBatch: Record<string, number> = {};
     for (const rawId of matchIds.slice(0, 50)) {
-      if (typeof rawId !== 'string' || !uuidRegex.test(rawId)) continue;
+      if (typeof rawId !== 'string' || !VIEWER_UUID_RE.test(rawId)) continue;
       socket.join(`scores:${rawId}`);
       batch[rawId] = getScore(rawId);
+      viewersBatch[rawId] = getViewerCount(rawId);
     }
     socket.emit('scores:batch', batch);
+    socket.emit('viewers:batch', viewersBatch);
   });
 
   socket.on('join:match', async (matchId: string) => {
@@ -982,21 +1085,34 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Separate viewer tracking â€” sirf watch page se call hoga
-  socket.on('viewer:join', (matchId: string) => {
+  // Separate viewer tracking — sirf watch page se call hoga
+  socket.on('viewer:join', (payload: string | { matchId?: string; viewerId?: string }) => {
+    const matchId = typeof payload === 'string' ? payload : payload?.matchId;
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    const viewerKey = sanitizeViewerKey(
+      typeof payload === 'object' && payload ? payload.viewerId : undefined,
+      socket.id
+    );
     if (currentMatchId && currentMatchId !== matchId) {
-      removeViewer(currentMatchId, socket.id);
-      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
+      const prevChanged = removeViewer(currentMatchId, socket.id);
+      if (prevChanged) broadcastViewerCount(currentMatchId);
     }
     currentMatchId = matchId;
-    addViewer(matchId, socket.id);
-    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
+    // Guarantee caller is in the match room even if viewer:join arrives before join:match
+    socket.join(`match:${matchId}`);
+    const changed = addViewer(matchId, socket.id, viewerKey);
+    const count = getViewerCount(matchId);
+    // Instant direct count for the joining viewer (0ms perceived delay)
+    socket.emit('viewers', count);
+    if (changed) broadcastViewerCount(matchId);
   });
 
-  socket.on('viewer:leave', (matchId: string) => {
-    removeViewer(matchId, socket.id);
-    currentMatchId = null;
-    io.to(`match:${matchId}`).emit('viewers', getViewerCount(matchId));
+  socket.on('viewer:leave', (payload: string | { matchId?: string; viewerId?: string }) => {
+    const matchId = typeof payload === 'string' ? payload : payload?.matchId;
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    const changed = removeViewer(matchId, socket.id);
+    if (currentMatchId === matchId) currentMatchId = null;
+    if (changed) broadcastViewerCount(matchId);
   });
 
   // Rate limiting â€” max 1 message per second per socket
@@ -2182,9 +2298,9 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     stopRelayForSocket(socket.id);
-    if (currentMatchId) {
-      removeViewer(currentMatchId, socket.id);
-      io.to(`match:${currentMatchId}`).emit('viewers', getViewerCount(currentMatchId));
+    const affectedViewerMatches = removeSocketFromAllViewers(socket.id);
+    for (const mid of affectedViewerMatches) {
+      broadcastViewerCount(mid);
     }
     // WebRTC cleanup â€” detour through every camera slot of this socket:
     // publisher drop â†’ viewers must see offline state; viewer drop â†’ slot free

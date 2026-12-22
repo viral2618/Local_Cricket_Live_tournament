@@ -21,6 +21,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const latestAudioUrlRef = useRef<string>('');
   const latestApiAudioUrlRef = useRef<string>('');
   const triedApiFallbackRef = useRef<boolean>(false);
+  const lastPlayedKeyRef = useRef<string>('');
   const lastVoiceRef = useRef<string>(voice);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[charId] ?? CAST.virat;
@@ -95,6 +96,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
       if (timerRef.current) clearTimeout(timerRef.current);
       latestAudioUrlRef.current = '';
       latestApiAudioUrlRef.current = '';
+      lastPlayedKeyRef.current = '';
       setVisible(false);
       setSpeaking(false);
       setText('');
@@ -102,6 +104,9 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
       return;
     }
     if (!enabled) return;
+    const playKey = latest.id || `${latest.ytSeconds ?? 'live'}:${latest.audioUrl}`;
+    if (playKey === lastPlayedKeyRef.current) return;
+    lastPlayedKeyRef.current = playKey;
     setText(latest.text);
     setVisible(true);
     if (timerRef.current) clearTimeout(timerRef.current);

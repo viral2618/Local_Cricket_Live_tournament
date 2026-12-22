@@ -5,7 +5,8 @@ import { appSocket } from '@/lib/appSocket';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
-  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh, getLatestTimelineYtSeconds,
+  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh,
+  getLatestTimelineYtSeconds, getEarliestTimelineScore,
 } from '@/lib/ytSync';
 
 export type { MatchScore };
@@ -141,7 +142,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         }
         return s;
       });
-      if (isMeaningfulScore(s) || opts?.allowBlank) {
+      if (isMeaningfulScore(s)) {
         try {
           window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(s));
         } catch {}
@@ -165,10 +166,18 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
           commitScore(synced);
           return;
         }
+        // Playhead IS fresh and timeline IS populated, so video simply hasn't reached
+        // the next scored event yet: hold the pre-ball baseline (never spoil latestLive early).
+        const baseline = getEarliestTimelineScore(matchId);
+        if (baseline) {
+          commitScore(baseline, { allowBlank: !isMeaningfulScore(baseline) });
+        }
+        return;
       }
-      // Fallback: render authoritative instant live score so watch page never stays stuck at 0/0
-      if (latestLive && isMeaningfulScore(latestLive)) {
-        commitScore(latestLive);
+      // Fallback when playhead is unavailable/stale or timeline is empty: always render
+      // latest authoritative score (including a valid fresh 0/0 match) so pages never hang.
+      if (latestLive) {
+        commitScore(latestLive, { allowBlank: !isMeaningfulScore(latestLive) });
       }
     };
 
@@ -179,8 +188,10 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         .then((m) => {
           if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
           const dbScore = m.live_score as MatchScore;
-          if (!isMeaningfulScore(dbScore)) return;
-          if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) >= (latestLive.seq ?? 0)) {
+          const dbMeaningful = isMeaningfulScore(dbScore);
+          const liveMeaningful = latestLive ? isMeaningfulScore(latestLive) : false;
+          if (!dbMeaningful && liveMeaningful) return;
+          if (!latestLive || (dbMeaningful && !liveMeaningful) || (dbScore.seq ?? 0) >= (latestLive.seq ?? 0)) {
             latestLive = dbScore;
             apply();
           }
@@ -189,6 +200,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     };
 
     const onScore = (s: MatchScore) => {
+      if (!s || typeof s !== 'object') return;
       if (!isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
         return;
       }
@@ -272,6 +284,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     // smoothly fall back to latestLive instead of freezing score for minutes.
     const freshnessTimer = syncToVideo
       ? setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
           if (syncMode) apply();
         }, 2000)
       : null;

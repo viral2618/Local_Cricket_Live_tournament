@@ -597,7 +597,7 @@ export default function WatchVideoSection(props: Props) {
               >
                 {teamA} <span className="text-[var(--gc-text-3)] font-medium">vs</span> {teamB}
               </h1>
-              <div className="flex items-center gap-1.5 text-[11.5px] sm:text-[12px] text-[var(--gc-text-3)] min-w-0 truncate">
+              <div className="flex items-center gap-2 mt-0.5 text-[11.5px] sm:text-[12px] text-[var(--gc-text-3)] min-w-0">
                 {!matchEnded ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gc-live-ink)] shrink-0">
                     <i className="gc-live-dot" aria-hidden="true" />
@@ -606,17 +606,18 @@ export default function WatchVideoSection(props: Props) {
                 ) : (
                   <span className="font-semibold text-[var(--gc-green-ink)] shrink-0">Final</span>
                 )}
-                {viewerCount !== null && (
+                {!(streamingEnabled && hasStreams) && viewerCount !== null && (
                   <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums shrink-0">
-                      {viewerCount.toLocaleString()} watching
+                    <span aria-hidden="true" className="shrink-0">·</span>
+                    <span className="inline-flex items-center gap-1 tabular-nums text-[var(--gc-text-2)] shrink-0">
+                      <Icon name="eye" size={12} className="opacity-80 shrink-0" />
+                      <span>{viewerCount.toLocaleString()} watching</span>
                     </span>
                   </>
                 )}
                 {matchVenue && (
                   <>
-                    <span aria-hidden="true" className="hidden sm:inline">·</span>
+                    <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
                     <span className="hidden sm:inline truncate">{matchVenue}</span>
                   </>
                 )}
@@ -684,6 +685,7 @@ export default function WatchVideoSection(props: Props) {
                 reloadKey={streamReloadKey}
                 matchId={matchId}
                 scoreOverlay={scoreOverlayNode}
+                viewerCount={viewerCount}
               />
               {!adBreak && (
                 <DrsOverlay matchId={matchId} />

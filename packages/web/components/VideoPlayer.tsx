@@ -20,6 +20,7 @@ interface Props {
   scoreOverlay?: React.ReactNode;
   reloadKey?: number;
   matchId?: string;
+  viewerCount?: number | null;
 }
 
 const API = process.env.NEXT_PUBLIC_API_URL || '';
@@ -58,7 +59,7 @@ function getYouTubeEmbedUrl(url: string, origin: string): string {
   } catch { return ''; }
 }
 
-function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) {
+function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCount }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -868,16 +869,29 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
         </div>
         {/* Top mask: hides YouTube title/channel chrome */}
         <div className="absolute top-0 left-0 right-0 h-14 sm:h-16 bg-gradient-to-b from-black via-black/95 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
-        <div className="absolute top-0 left-0 right-0 h-12 sm:h-14 flex items-center justify-between px-3 sm:px-4" style={{ zIndex: 4, pointerEvents: 'none' }}>
+        <div className="absolute top-0 left-0 right-0 h-12 sm:h-14 flex items-center justify-between px-3 sm:px-4" style={{ zIndex: 5, pointerEvents: 'none' }}>
           <div className="flex items-center gap-2 min-w-0">
             <div className="flex items-center gap-1.5 bg-[var(--gc-live)] px-2 py-0.5 rounded-[4px] shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
               <span className="text-white text-[10px] tracking-[.08em]" style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}>LIVE</span>
             </div>
+            {viewerCount != null && (
+              <div
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-[4px] bg-black/65 border border-white/12 text-white/95 text-[11px] sm:text-[12px] font-semibold tabular-nums leading-none shrink-0"
+                aria-label={`${viewerCount.toLocaleString()} watching now`}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="opacity-85 shrink-0" aria-hidden="true">
+                  <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+                <span>{viewerCount.toLocaleString()}</span>
+                <span className="hidden md:inline text-white/75 font-medium">watching</span>
+              </div>
+            )}
             <span className="text-white/90 text-[12px] sm:text-[13px] font-medium truncate">{activeStream?.label}</span>
           </div>
           {fullScreen && (
-            <div className="flex items-center gap-2" style={{ pointerEvents: 'auto' }}>
+            <div className="flex items-center gap-2 shrink-0" style={{ pointerEvents: 'auto' }}>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); setRotateFs((r) => !r); }}
@@ -900,7 +914,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
         {/* Bottom masks: hide YouTube watermark/logo/copy-link chrome */}
         <div className="absolute bottom-0 left-0 right-0 h-16 sm:h-20 bg-gradient-to-t from-black/85 via-black/35 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
         <div className="absolute bottom-0 right-0 flex items-end" style={{ zIndex: 4, pointerEvents: 'none' }}>
-          <div className="flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-black/80 backdrop-blur-sm border-t border-l border-white/10 rounded-tl-xl">
+          <div className="flex items-center gap-2 px-3 py-1.5 sm:px-4 sm:py-2 bg-black/85 border-t border-l border-white/10 rounded-tl-xl">
             <Wordmark height={14} />
             <span className="gc-live-dot" style={{ marginLeft: 2 }} />
             <span style={{ fontSize: 9, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--gc-live-ink)', fontWeight: 700 }}>Live</span>
@@ -935,9 +949,24 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       />
     )}
 
-    {/* Exit + Rotate overlay button in Fullscreen for non-YT */}
+    {/* Translucent watching counter (top-left, clear of top-right score bug) for non-YT */}
+    {!isYT && viewerCount != null && (
+      <div
+        className="absolute top-3 left-3 z-20 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[4px] bg-black/65 border border-white/12 text-white/95 text-[11px] sm:text-[12px] font-semibold tabular-nums leading-none pointer-events-none"
+        aria-label={`${viewerCount.toLocaleString()} watching now`}
+      >
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="opacity-85 shrink-0" aria-hidden="true">
+          <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+        <span>{viewerCount.toLocaleString()}</span>
+        <span className="hidden md:inline text-white/75 font-medium">watching</span>
+      </div>
+    )}
+
+    {/* Fullscreen Exit/Rotate controls (top-right) for non-YT */}
     {!isYT && fullScreen && (
-      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-2 pointer-events-auto">
         <button
           type="button"
           onClick={(e) => { e.stopPropagation(); setRotateFs((r) => !r); }}
@@ -995,9 +1024,14 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
       </div>
     )}
 
-    {/* Score overlay — always render, independent of stream status */}
+    {/* Score overlay — always render, independent of stream status; nudge below Exit button in fullscreen */}
     {scoreOverlay && (
-      <div className="absolute inset-0 pointer-events-none" style={{ zIndex: 4 }}>{scoreOverlay}</div>
+      <div
+        className="absolute inset-0 pointer-events-none"
+        style={{ zIndex: 4, '--gc-score-bug-top': fullScreen ? '3.75rem' : '0.75rem' } as React.CSSProperties}
+      >
+        {scoreOverlay}
+      </div>
     )}
   </div>
 

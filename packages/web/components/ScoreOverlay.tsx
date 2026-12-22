@@ -552,7 +552,7 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
   return (
     <div className="absolute inset-0 pointer-events-none select-none">
       {/* Compact top-right world-feed score bug (desktop/tablet; mobile uses strip below) */}
-      <div className="absolute top-3 right-3 hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] bg-[#0b1020]/88 backdrop-blur-sm border border-[#f1eee4]/16 shadow-lg">
+      <div className="absolute top-[var(--gc-score-bug-top,0.75rem)] right-3 hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] bg-[#0b1020]/92 border border-[#f1eee4]/16 shadow-lg">
         <div className="flex flex-col min-w-0">
           <span
             className="text-[#f1eee4] text-[12px] font-bold uppercase leading-none tracking-[0.04em] truncate max-w-[110px]"

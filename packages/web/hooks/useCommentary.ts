@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from './useLiveScore';
 import {
   getYtCurrentTime,
+  hasCommentaryTimeline,
   isYtPlayheadFresh,
   pushCommentaryEvent,
   resolveSyncedCommentaryAt,
@@ -20,6 +21,7 @@ export interface CommentaryEvent {
   apiAudioUrl?: string;
   matchId: string;
   ytSeconds?: number | null;
+  scoredAt?: number;
 }
 
 export interface TtsVoice {
@@ -55,27 +57,38 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
     const applySynced = () => {
       if (!syncToVideo || !ytMode) return;
       const t = getYtCurrentTime(matchId);
-      if (t !== null && isYtPlayheadFresh(matchId, 4500)) {
+      const hasFreshPlayhead = t !== null && isYtPlayheadFresh(matchId, 4500);
+      if (hasFreshPlayhead) {
+        if (!hasCommentaryTimeline(matchId)) return;
         const ev = resolveSyncedCommentaryAt(matchId, t);
-        if (ev) {
-          if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 18) {
-            return;
-          }
-          showCommentary({
-            id: ev.id,
-            seq: ev.seq,
-            text: ev.text,
-            audioUrl: ev.audioUrl,
-            apiAudioUrl: ev.apiAudioUrl,
-            matchId,
-            ytSeconds: ev.ytSeconds,
-          });
+        if (!ev) {
+          // Video hasn't reached this ball's ytSeconds yet — wait silently (zero spoiler).
           return;
         }
+        // Drop commentary older than 18s behind current playhead (never play 10-ball-old commentary).
+        if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 18) {
+          return;
+        }
+        showCommentary({
+          id: ev.id,
+          seq: ev.seq,
+          text: ev.text,
+          audioUrl: ev.audioUrl,
+          apiAudioUrl: ev.apiAudioUrl,
+          matchId,
+          ytSeconds: ev.ytSeconds,
+          scoredAt: ev.scoredAt,
+        });
+        return;
       }
-      // Fallback: if YouTube playhead ticks aren't fresh yet, show latest live commentary
+      // Fallback only when playhead ticks are paused/unavailable AND clip is recent (<= 25s old).
       if (latestLiveCommentary) {
-        showCommentary(latestLiveCommentary);
+        const ageMs = typeof latestLiveCommentary.scoredAt === 'number'
+          ? Date.now() - latestLiveCommentary.scoredAt
+          : 0;
+        if (ageMs <= 25000) {
+          showCommentary(latestLiveCommentary);
+        }
       }
     };
 
@@ -112,6 +125,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
             text: data.text,
             audioUrl: data.audioUrl,
             apiAudioUrl: data.apiAudioUrl,
+            scoredAt: data.scoredAt,
             matchId: data.matchId,
           });
         }
