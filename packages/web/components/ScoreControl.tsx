@@ -1364,7 +1364,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       {/* End Match Modal */}
       {endMatchPrompt && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/80 p-4"
           onClick={(e) => { if (e.target === e.currentTarget) { setEndMatchPrompt(false); setEndMatchTitle(''); } }}
         >
           <div className="bg-[var(--gc-raised)] border border-[var(--gc-border-strong)] rounded-2xl p-6 flex flex-col gap-4 w-full max-w-sm shadow-2xl">

@@ -340,7 +340,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
 
   if (!clips.length) {
     return (
-      <div className="fixed inset-0 z-50 bg-black flex items-center justify-center p-6">
+      <div className="fixed inset-0 z-[200] bg-black flex items-center justify-center p-6">
         <div className="flex flex-col items-center gap-4 text-center max-w-sm">
           <div className="w-14 h-14 rounded-2xl bg-white/5 border border-white/15 flex items-center justify-center">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="1.8">
@@ -359,7 +359,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const clipPct = Math.max(0, Math.min(100, (elapsed / Math.max(1, activeWindow.durationSec)) * 100));
 
   return (
-    <div className="fixed inset-0 z-50 bg-[#050608] flex flex-col select-none">
+    <div className="fixed inset-0 z-[200] bg-[#050608] flex flex-col select-none">
       {/* Top Broadcast Bar */}
       <div className="relative z-20 flex items-center justify-between px-4 sm:px-6 h-14 bg-gradient-to-b from-black/90 to-transparent flex-shrink-0">
         <div className="flex items-center gap-3 min-w-0">
