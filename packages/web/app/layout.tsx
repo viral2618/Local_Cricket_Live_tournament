@@ -7,6 +7,8 @@ import PageLoader from '../components/PageLoader';
 import MobilePwaSplash from '../components/MobilePwaSplash';
 import PinchGuard from '../components/PinchGuard';
 import OfflineIndicator from '../components/OfflineIndicator';
+import SentryBootstrap from '../components/SentryBootstrap';
+import AutoPushPrompt from '../components/AutoPushPrompt';
 import type { Viewport } from "next";
 import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans, gcSerif } from "./fonts/fonts";
 import Script from "next/script";
@@ -125,6 +127,8 @@ export default function RootLayout({
         <PinchGuard />
         {children}
         <NotificationToast />
+        <AutoPushPrompt />
+        <SentryBootstrap />
         <OfflineIndicator />
         <Feedback />
         <SpeedInsights />

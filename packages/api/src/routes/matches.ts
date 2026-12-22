@@ -9,6 +9,8 @@ import { enqueueNotification } from '../notifications/queue';
 import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
 import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
+import { invalidateStreamsCache } from './stream';
+import { invalidateHighlightsCache } from './highlights';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -47,6 +49,11 @@ export function invalidateMatchesCache() {
 let liveScoreProvider: ((matchId: string) => any | null) | null = null;
 export function setLiveScoreProvider(fn: (matchId: string) => any | null) {
   liveScoreProvider = fn;
+}
+
+let matchDeletedHandler: ((matchId: string) => void) | null = null;
+export function setMatchDeletedHandler(fn: (matchId: string) => void) {
+  matchDeletedHandler = fn;
 }
 
 // GET /api/matches — public, returns all matches (5s cached to avoid remote DB roundtrip bursts)
@@ -342,16 +349,73 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   res.json(data);
 });
 
+// Helper: delete or nullify optional child table references without failing if a table isn't provisioned
+async function cleanChildRef(
+  mode: 'delete' | 'nullify',
+  table: string,
+  matchId: string,
+): Promise<void> {
+  try {
+    const query =
+      mode === 'delete'
+        ? supabase.from(table).delete().eq('match_id', matchId)
+        : supabase.from(table).update({ match_id: null }).eq('match_id', matchId);
+    const { error } = await query;
+    if (error && !/does not exist|schema cache|Could not find/i.test(error.message || '')) {
+      console.warn(`[matches:delete] cleanup warning on ${table}:`, error.message);
+    }
+  } catch (e: any) {
+    console.warn(`[matches:delete] cleanup skipped for ${table}:`, e?.message || e);
+  }
+}
+
 // DELETE /api/matches/:id — admin only, own matches only
 router.delete('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const matchId = String(req.params.id || '').trim();
+  const userId = (req as any).user.id;
+
+  // Verify ownership before removing any child rows
+  const { data: existing, error: fetchErr } = await supabase
+    .from('matches')
+    .select('id, created_by')
+    .eq('id', matchId)
+    .maybeSingle();
+  if (fetchErr) return res.status(400).json({ error: fetchErr.message });
+  if (!existing) return res.status(404).json({ error: 'Match not found' });
+  if (existing.created_by !== userId) return res.status(403).json({ error: 'Forbidden' });
+
+  // Remove dependent rows in dependency order so Postgres FK constraints (e.g. chat_messages_match_id_fkey) never block deletion
+  await cleanChildRef('delete', 'chat_messages', matchId);
+  await cleanChildRef('delete', 'ball_history', matchId);
+  await cleanChildRef('delete', 'highlights', matchId);
+  await cleanChildRef('delete', 'summaries', matchId);
+  await cleanChildRef('delete', 'match_summaries', matchId);
+  await cleanChildRef('delete', 'streams', matchId);
+  await cleanChildRef('delete', 'moderation_reports', matchId);
+  // Preserve reusable records (push tokens, scorer accounts, paid ads, notification logs) by detaching match_id
+  await cleanChildRef('nullify', 'fcm_tokens', matchId);
+  await cleanChildRef('nullify', 'scorers', matchId);
+  await cleanChildRef('nullify', 'advertisements', matchId);
+  await cleanChildRef('nullify', 'notifications', matchId);
+  await cleanChildRef('nullify', 'admin_notifications', matchId);
+
   const { error } = await supabase
     .from('matches')
     .delete()
-    .eq('id', req.params.id)
-    .eq('created_by', (req as any).user.id);
+    .eq('id', matchId)
+    .eq('created_by', userId);
   if (error) return res.status(400).json({ error: error.message });
+
   invalidateMatchesCache();
+  invalidateStreamsCache(matchId);
+  invalidateHighlightsCache(matchId);
+  try {
+    matchDeletedHandler?.(matchId);
+  } catch (e: any) {
+    console.warn('[matches:delete] RAM cleanup warning:', e?.message || e);
+  }
+  emitToMatch(matchId, 'match:deleted', { matchId });
   res.json({ success: true });
 });
 

@@ -186,21 +186,58 @@ interface AdsProps {
   onToggleAdBreak:(v:boolean)=>void; onAdFilesSelected:(files:FileList)=>void; onUploadAllSlots:()=>void; onSaveAllAds:()=>void;
   onToggleAd:(id:string,current:boolean)=>void; onDeleteAd:(id:string)=>void;
   onSubmitPayment:(id:string,utr:string,note:string)=>void; onVerifyPayment:(id:string,action:'approve'|'reject')=>void;
+  onQrUploaded?:(url:string)=>void;
   setAdSlots:any;
 }
 export function AdminAdsTab({
   ads, adSlots, adSaving, sliderActive, token,
   matches, adMatchId, setAdMatchId, payment,
   onToggleAdBreak, onAdFilesSelected, onUploadAllSlots, onSaveAllAds,
-  onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, setAdSlots,
+  onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, onQrUploaded, setAdSlots,
 }: AdsProps) {
-  const activeAds = ads.filter((a:any)=>a.is_active && a.payment_status === 'paid');
+  const paidActiveAds = ads.filter((a:any)=>a.is_active && a.payment_status === 'paid');
   const [utrById, setUtrById] = useState<Record<string,string>>({});
   const [noteById, setNoteById] = useState<Record<string,string>>({});
+  const [qrUploading, setQrUploading] = useState(false);
+  const [qrErr, setQrErr] = useState('');
+  const [qrMsg, setQrMsg] = useState('');
   const price = payment?.ad_price_inr ?? 199;
   const cut = payment?.gullycast_cut_percent ?? 50;
   const gcShare = payment?.gullycast_share_inr ?? Math.round(price * cut / 100);
   const sponsorShare = payment?.sponsor_share_inr ?? Math.max(0, price - gcShare);
+
+  async function handleInlineQrUpload(file: File) {
+    if (!file.type.startsWith('image/')) {
+      setQrErr('Please select a valid image file (PNG, JPG, WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setQrErr('QR image must be under 5 MB.');
+      return;
+    }
+    setQrUploading(true);
+    setQrErr('');
+    setQrMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('qr', file);
+      const API = process.env.NEXT_PUBLIC_API_URL || '';
+      const res = await fetch(`${API}/api/admin/settings/upi-qr`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'QR upload failed');
+      if (json.upi_qr_url) onQrUploaded?.(json.upi_qr_url);
+      setQrMsg('UPI QR updated successfully.');
+      quickNote('UPI QR uploaded');
+    } catch (e: any) {
+      setQrErr(e?.message || 'Could not upload UPI QR.');
+    } finally {
+      setQrUploading(false);
+    }
+  }
 
   return (
   <div className="flex flex-col gap-5">
@@ -222,11 +259,55 @@ export function AdminAdsTab({
         <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">UPI ID</p><p className="font-semibold text-[var(--gc-text)] mt-0.5 break-all">{payment?.upi_id || 'Set in Settings'}</p></div>
       </div>
       <div className="flex flex-wrap items-center gap-4">
-        {payment?.upi_qr_url ? <img src={payment.upi_qr_url} alt="Gullycast UPI QR" className="w-28 h-28 rounded-xl border border-[var(--gc-border)] bg-white object-contain p-2" /> : <div className="w-28 h-28 rounded-xl border border-dashed border-[var(--gc-border)] grid place-items-center text-[11px] text-[var(--gc-text-3)] text-center px-2">Upload QR in Settings</div>}
-        <div className="text-[12.5px] text-[var(--gc-text-2)]">
+        <label className="relative group w-28 h-28 rounded-xl border border-dashed border-[var(--gc-border)] hover:border-[var(--gc-ochre)] transition-colors cursor-pointer overflow-hidden shrink-0 grid place-items-center bg-[var(--gc-glass-field)]">
+          {payment?.upi_qr_url ? (
+            <img src={payment.upi_qr_url} alt="Gullycast UPI QR" className="w-full h-full bg-white object-contain p-2" />
+          ) : (
+            <div className="flex flex-col items-center gap-1 px-2 text-center text-[11px] text-[var(--gc-text-3)] group-hover:text-[var(--gc-ochre-ink)]">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <span>{qrUploading ? 'Uploading…' : 'Upload QR'}</span>
+            </div>
+          )}
+          <input
+            type="file"
+            accept="image/*"
+            disabled={qrUploading}
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleInlineQrUpload(f);
+              e.currentTarget.value = '';
+            }}
+          />
+        </label>
+        <div className="text-[12.5px] text-[var(--gc-text-2)] flex flex-col gap-1.5 min-w-0">
           <p><span className="text-[var(--gc-text-3)]">Payee:</span> {payment?.upi_payee_name || 'Gullycast'}</p>
           <p><span className="text-[var(--gc-text-3)]">After payment:</span> add UTR below, then approve.</p>
           <p><span className="text-[var(--gc-text-3)]">Rule:</span> unpaid ads stay off the live stream.</p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] cursor-pointer transition-colors">
+              <input
+                type="file"
+                accept="image/*"
+                disabled={qrUploading}
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleInlineQrUpload(f);
+                  e.currentTarget.value = '';
+                }}
+              />
+              {qrUploading ? 'Uploading…' : payment?.upi_qr_url ? 'Replace UPI QR' : 'Upload UPI QR'}
+            </label>
+            <Link
+              href="/admin/settings"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--gc-border)] text-[12px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors"
+            >
+              Open Settings
+            </Link>
+          </div>
+          {qrErr && <p className="text-[12px] text-[var(--gc-live-ink)]">{qrErr}</p>}
+          {qrMsg && <p className="text-[12px] text-[var(--gc-green-ink)]">{qrMsg}</p>}
         </div>
       </div>
     </div>
@@ -240,13 +321,19 @@ export function AdminAdsTab({
     </div>
 
     <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex items-center justify-between gap-4">
-      <div><p className="text-[var(--gc-text)] font-bold text-sm">Ad break</p><p className="text-[var(--gc-text-3)] text-xs mt-0.5">Shows only paid active ads to viewers of selected match.</p></div>
+      <div><p className="text-[var(--gc-text)] font-bold text-sm">Full-screen Ad Break</p><p className="text-[var(--gc-text-3)] text-xs mt-0.5">Paid active ads rotate automatically as a live overlay banner. Toggle this ON for a full-screen Ad Break takeover.</p></div>
       <button onClick={() => onToggleAdBreak(!sliderActive)} className={`relative w-14 h-7 rounded-full transition-all flex-shrink-0 ${sliderActive ? 'bg-[var(--gc-green)] ' : 'bg-[var(--gc-border)]'}`}>
         <span className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-200 ${sliderActive ? 'left-8' : 'left-1'}`} />
       </button>
     </div>
 
-    {activeAds.length > 0 && <AdminCard title="Live preview (paid ads only)"><AdSliderPreview ads={activeAds} /></AdminCard>}
+    {ads.length > 0 && (
+      <AdminCard
+        title={paidActiveAds.length > 0 ? `Ad preview (${paidActiveAds.length} live · ${ads.length} total)` : `Ad preview (${ads.length} uploaded — approve payment to go live)`}
+      >
+        <AdSliderPreview ads={ads} />
+      </AdminCard>
+    )}
 
     <AdminCard title={`Upload sponsor ad (${ads.length}/10)`}>
       {adSlots.length === 0 ? (

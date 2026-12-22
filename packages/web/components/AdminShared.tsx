@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
@@ -94,7 +95,6 @@ export const PAGE_LINKS: { href: string; label: string; group: 'matchday' | 'des
   { href: '/admin/highlights', label: 'Highlights Library', group: 'matchday' },
   { href: '/admin/turfs', label: 'Turfs & Bookings', group: 'matchday' },
   { href: '/admin/notifications', label: 'Push Notifications', group: 'desk' },
-  { href: '/admin/notify', label: 'Test Alert', group: 'desk' },
   { href: '/admin/reports', label: 'Reports & Numbers', group: 'desk' },
   { href: '/admin/moderation', label: 'Moderation', group: 'desk' },
   { href: '/admin/settings', label: 'Settings & Audit Log', group: 'desk' },
@@ -110,8 +110,8 @@ export const btnGhost =
   'inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-sm font-medium whitespace-nowrap shrink-0 transition-colors hover:bg-[var(--gc-glass-lens)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)]/40';
 
 /**
- * Compact popover listing all 10 organiser subpages + Admin guide.
- * Sits cleanly inside the workspace row below the shared AppShell navbar.
+ * Compact portal-mounted popover listing all organiser subpages + Admin guide.
+ * Rendered directly into document.body so parent stacking/overflow contexts never clip it.
  */
 function AdminPagesMenu({
   email,
@@ -125,8 +125,36 @@ function AdminPagesMenu({
   const pathname = usePathname();
   const { user } = useAuthStore();
   const [open, setOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number; width: number; isMobile: boolean }>({
+    top: 72,
+    left: 12,
+    width: 420,
+    isMobile: false,
+  });
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const displayEmail = email || user?.email || '';
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const updatePosition = useCallback(() => {
+    if (!btnRef.current || typeof window === 'undefined') return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isMobile = vw < 640;
+    if (isMobile) {
+      setPos({ top: Math.max(64, Math.min(rect.bottom + 8, vh - 260)), left: 12, width: vw - 24, isMobile: true });
+      return;
+    }
+    const width = Math.min(420, vw - 24);
+    const left = Math.max(12, Math.min(rect.right - width, vw - width - 12));
+    const top = Math.max(12, Math.min(rect.bottom + 8, vh - 120));
+    setPos({ top, left, width, isMobile: false });
+  }, []);
 
   useEffect(() => {
     setOpen(false);
@@ -134,21 +162,27 @@ function AdminPagesMenu({
 
   useEffect(() => {
     if (!open) return;
+    updatePosition();
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') setOpen(false);
     }
-    function onClick(e: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+    function onPointerDown(e: MouseEvent) {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target)) return;
+      if (panelRef.current?.contains(target)) return;
+      setOpen(false);
     }
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     document.addEventListener('keydown', onKey);
-    document.addEventListener('mousedown', onClick);
+    document.addEventListener('mousedown', onPointerDown);
     return () => {
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
       document.removeEventListener('keydown', onKey);
-      document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [open]);
+  }, [open, updatePosition]);
 
   function handleHelp() {
     setOpen(false);
@@ -157,13 +191,17 @@ function AdminPagesMenu({
   }
 
   return (
-    <div className="relative shrink-0" ref={menuRef} data-tour="admin-pages-menu">
+    <div className="relative shrink-0" data-tour="admin-pages-menu">
       <button
+        ref={btnRef}
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (!open) updatePosition();
+          setOpen((v) => !v);
+        }}
         aria-expanded={open}
         aria-haspopup="menu"
-        className="inline-flex items-center justify-center gap-2 min-h-[38px] px-3.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text)] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)]/50"
+        className="inline-flex items-center justify-center gap-2 min-h-[38px] px-3.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text)] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)]/50"
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
           <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -174,85 +212,104 @@ function AdminPagesMenu({
         <span>{label}</span>
       </button>
 
-      {open && (
+      {mounted && open && createPortal(
         <>
           <div
-            className="fixed inset-0 bg-black/45 sm:hidden z-40"
+            className="fixed inset-0 bg-black/45 z-[9998]"
             onClick={() => setOpen(false)}
             aria-hidden="true"
           />
           <div
+            ref={panelRef}
             role="menu"
-            className="fixed inset-x-3 top-16 max-h-[calc(100dvh-160px)] sm:inset-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[420px] sm:max-h-[calc(100vh-140px)] overflow-y-auto rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] shadow-2xl p-4 flex flex-col gap-4 z-50"
+            style={{
+              top: pos.top,
+              left: pos.left,
+              width: pos.width,
+              maxHeight: pos.isMobile ? 'calc(100dvh - 110px)' : 'calc(100vh - 100px)',
+            }}
+            className="fixed overflow-y-auto rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] shadow-2xl p-4 flex flex-col gap-4 z-[9999]"
           >
-          <div className="flex flex-col gap-3">
-            <div>
-              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">
-                Matchday
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-0.5">
-                {PAGE_LINKS.filter((p) => p.group === 'matchday').map((p) => {
-                  const on = pathname === p.href;
-                  return (
-                    <Link
-                      key={p.href}
-                      href={p.href}
-                      onClick={() => setOpen(false)}
-                      className={`min-h-[38px] px-2.5 rounded-lg flex items-center text-[13px] transition-colors ${
-                        on
-                          ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] font-semibold'
-                          : 'text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)]'
-                      }`}
-                    >
-                      {p.label}
-                    </Link>
-                  );
-                })}
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--gc-border)] sm:hidden">
+              <span className="text-[13px] font-semibold text-[var(--gc-text)]">Organiser Pages</span>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                aria-label="Close pages menu"
+                className="w-8 h-8 rounded-lg grid place-items-center text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)]"
+              >
+                ×
+              </button>
+            </div>
+            <div className="flex flex-col gap-3">
+              <div>
+                <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">
+                  Matchday
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-0.5">
+                  {PAGE_LINKS.filter((p) => p.group === 'matchday').map((p) => {
+                    const on = pathname === p.href;
+                    return (
+                      <Link
+                        key={p.href}
+                        href={p.href}
+                        onClick={() => setOpen(false)}
+                        className={`min-h-[38px] px-2.5 rounded-lg flex items-center text-[13px] transition-colors ${
+                          on
+                            ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] font-semibold'
+                            : 'text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)]'
+                        }`}
+                      >
+                        {p.label}
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--gc-border)]">
+                <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">
+                  Operations
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-0.5">
+                  {PAGE_LINKS.filter((p) => p.group === 'desk').map((p) => {
+                    const on = pathname === p.href;
+                    return (
+                      <Link
+                        key={p.href}
+                        href={p.href}
+                        onClick={() => setOpen(false)}
+                        className={`min-h-[38px] px-2.5 rounded-lg flex items-center text-[13px] transition-colors ${
+                          on
+                            ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] font-semibold'
+                            : 'text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)]'
+                        }`}
+                      >
+                        {p.label}
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            <div className="pt-2 border-t border-[var(--gc-border)]">
-              <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">
-                Operations
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-0.5">
-                {PAGE_LINKS.filter((p) => p.group === 'desk').map((p) => {
-                  const on = pathname === p.href;
-                  return (
-                    <Link
-                      key={p.href}
-                      href={p.href}
-                      onClick={() => setOpen(false)}
-                      className={`min-h-[38px] px-2.5 rounded-lg flex items-center text-[13px] transition-colors ${
-                        on
-                          ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] font-semibold'
-                          : 'text-[var(--gc-text-2)] hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)]'
-                      }`}
-                    >
-                      {p.label}
-                    </Link>
-                  );
-                })}
-              </div>
+            <div className="pt-3 border-t border-[var(--gc-border)] flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleHelp}
+                className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[13px] font-medium text-[var(--gc-text)] transition-colors cursor-pointer"
+              >
+                Admin guide
+              </button>
+              {displayEmail && (
+                <p className="px-1 text-[12px] text-[var(--gc-text-3)] truncate" title={displayEmail}>
+                  Signed in as {displayEmail}
+                </p>
+              )}
             </div>
           </div>
-
-          <div className="pt-3 border-t border-[var(--gc-border)] flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={handleHelp}
-              className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[13px] font-medium text-[var(--gc-text)] transition-colors"
-            >
-              Admin guide
-            </button>
-            {displayEmail && (
-              <p className="px-1 text-[12px] text-[var(--gc-text-3)] truncate" title={displayEmail}>
-                Signed in as {displayEmail}
-              </p>
-            )}
-          </div>
-        </div>
-        </>
+        </>,
+        document.body
       )}
     </div>
   );

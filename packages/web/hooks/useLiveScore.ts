@@ -5,7 +5,7 @@ import { appSocket } from '@/lib/appSocket';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
-  subscribeYtSync, getYtCurrentTime, hasTimeline,
+  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh,
 } from '@/lib/ytSync';
 
 export type { MatchScore };
@@ -84,15 +84,16 @@ export function releaseMatchSocket(matchId: string) {
 }
 
 export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) {
-  // Only sync on watch page (video present). Scorer/admin panels stay realtime.
+  // Hybrid mode on watch page: hydrate instant live score immediately,
+  // then smoothly sync to YouTube playhead whenever video ticks are fresh.
   const syncToVideo = opts?.syncToVideo === true;
-  const [score, setScore] = useState<MatchScore | null>(() => (!syncToVideo ? readCachedScore(matchId) : null));
+  const [score, setScore] = useState<MatchScore | null>(() => readCachedScore(matchId));
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) return;
 
-    const cached = !syncToVideo ? readCachedScore(matchId) : null;
+    const cached = readCachedScore(matchId);
     if (cached && isMeaningfulScore(cached)) {
       setScore(cached);
     }
@@ -102,11 +103,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
     let active = true;
 
-    const currentPlayhead = () => {
-      // Strictly use real YouTube player currentTime — never fall back to epochMs
-      // (which assumes 0s behind live and leaks spoilers to delayed viewers).
-      return getYtCurrentTime(matchId);
-    };
+    const currentPlayhead = () => getYtCurrentTime(matchId);
 
     const commitScore = (s: MatchScore, opts?: { allowBlank?: boolean }) => {
       if (!active) return;
@@ -145,31 +142,48 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         return s;
       });
       if (isMeaningfulScore(s) || opts?.allowBlank) {
-        if (!syncToVideo) {
-          try {
-            window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(s));
-          } catch {}
-        }
+        try {
+          window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(s));
+        } catch {}
       }
     };
 
-    const apply = () => {
-      if (!syncMode) {
-        if (latestLive) commitScore(latestLive);
-        return;
-      }
+    const canUsePlayheadSync = (): number | null => {
+      if (!syncToVideo || !syncMode || !hasTimeline(matchId)) return null;
       const t = currentPlayhead();
-      if (t === null) {
-        // Strict zero-spoiler gate: wait for real YouTube playhead instead of flashing un-delayed live score
-        return;
+      if (t === null || !isYtPlayheadFresh(matchId, 4500)) return null;
+      return t;
+    };
+
+    const apply = () => {
+      const t = canUsePlayheadSync();
+      if (t !== null) {
+        const synced = resolveSyncedScoreAt(matchId, t);
+        if (synced && isMeaningfulScore(synced)) {
+          commitScore(synced);
+          return;
+        }
       }
-      const synced = resolveSyncedScoreAt(matchId, t);
-      if (synced) {
-        commitScore(synced, { allowBlank: true });
-      } else if (hasTimeline(matchId)) {
-        // Rewound before earliest timeline event — roll back cleanly instead of leaving future score stuck
-        setScore(null);
+      // Fallback: render authoritative instant live score so watch page never stays stuck at 0/0
+      if (latestLive && isMeaningfulScore(latestLive)) {
+        commitScore(latestLive);
       }
+    };
+
+    const hydrateHttp = () => {
+      const API = process.env.NEXT_PUBLIC_API_URL || '';
+      fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((m) => {
+          if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
+          const dbScore = m.live_score as MatchScore;
+          if (!isMeaningfulScore(dbScore)) return;
+          if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) >= (latestLive.seq ?? 0)) {
+            latestLive = dbScore;
+            apply();
+          }
+        })
+        .catch(() => {});
     };
 
     const onScore = (s: MatchScore) => {
@@ -177,7 +191,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         return;
       }
       latestLive = s;
-      if (!syncMode && !hasTimeline(matchId)) commitScore(s);
+      apply();
     };
 
     const onResetDone = (payload: { matchId?: string }) => {
@@ -219,32 +233,27 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (!ev || !syncToVideo) return;
       syncMode = true;
       pushTimelineEvent(matchId, { ytSeconds: ev.ytSeconds, score: ev.score, scoredAt: ev.scoredAt });
+      if (ev.score && isMeaningfulScore(ev.score)) {
+        latestLive = ev.score;
+      }
       apply();
     };
 
     const onSyncMode = (p?: { mode?: string }) => {
       if (syncToVideo && (!p?.mode || p.mode === 'yt')) {
         syncMode = true;
+        apply();
       }
     };
 
-    // Fast HTTP hydration for live_score (skipped once YT sync mode/timeline is active)
-    const API = process.env.NEXT_PUBLIC_API_URL || '';
-    if (!syncToVideo) {
-      fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((m) => {
-          if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
-          const dbScore = m.live_score as MatchScore;
-          if (!isMeaningfulScore(dbScore)) return;
-          if (!latestLive || !isMeaningfulScore(latestLive) || (dbScore.seq ?? 0) > (latestLive.seq ?? 0)) {
-            latestLive = dbScore;
-            commitScore(dbScore);
-          }
-        })
-        .catch(() => {});
-    }
+    const onConnect = () => {
+      hydrateHttp();
+    };
 
+    // Always hydrate live_score immediately over HTTP (never leave watch page stuck at 0/0)
+    hydrateHttp();
+
+    socket.on('connect', onConnect);
     socket.on('score', onScore);
     socket.on('score:reset:done', onResetDone);
     socket.on('score:timeline', onTimeline);
@@ -257,8 +266,18 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (syncMode) apply();
     });
 
+    // Freshness guard: if YouTube iframe pauses or stops sending currentTime ticks,
+    // smoothly fall back to latestLive instead of freezing score for minutes.
+    const freshnessTimer = syncToVideo
+      ? setInterval(() => {
+          if (syncMode) apply();
+        }, 2000)
+      : null;
+
     return () => {
       active = false;
+      if (freshnessTimer) clearInterval(freshnessTimer);
+      socket.off('connect', onConnect);
       socket.off('score', onScore);
       socket.off('score:reset:done', onResetDone);
       socket.off('score:timeline', onTimeline);

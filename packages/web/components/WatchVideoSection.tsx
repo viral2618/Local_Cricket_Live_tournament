@@ -7,7 +7,7 @@ import VideoPlayer, { type Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
 import ScoreHistory from '@/components/ScoreHistory';
 import LiveChat from '@/components/LiveChat';
-import AdBanner from '@/components/AdBanner';
+import AdBanner, { LiveAdOverlayStrip } from '@/components/AdBanner';
 import StreamOffScreen from '@/components/StreamOffScreen';
 import { Icon, type IconName } from '@/components/Icon';
 import { quickNote } from '@/components/Feedback';
@@ -32,6 +32,7 @@ interface AdItem {
   image_url: string;
   link_url: string | null;
   title: string;
+  sponsor_name?: string;
 }
 
 interface Props {
@@ -45,6 +46,7 @@ interface Props {
   streamReloadKey: number;
   adBreak: boolean;
   adList: AdItem[];
+  overlayAds?: AdItem[];
   viewerCount: number | null;
   score: MatchScore | null;
   matchEnded: boolean;
@@ -478,6 +480,7 @@ export default function WatchVideoSection(props: Props) {
     streamReloadKey,
     adBreak,
     adList,
+    overlayAds = [],
     viewerCount,
     score,
     matchEnded,
@@ -674,15 +677,22 @@ export default function WatchVideoSection(props: Props) {
         </div>
         <div className="relative w-full max-w-[1120px] mx-auto">
           {streamingEnabled && hasStreams ? (
-            <>
+            <div className="relative w-full">
               <VideoPlayer
                 streams={streams}
                 reloadKey={streamReloadKey}
                 matchId={matchId}
                 scoreOverlay={scoreOverlayNode}
               />
-              {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
-            </>
+              {!adBreak && overlayAds.length > 0 && (
+                <LiveAdOverlayStrip ads={overlayAds} />
+              )}
+              {adBreak && (adList.length > 0 || overlayAds.length > 0) && (
+                <div className="absolute inset-0 z-30">
+                  <AdBanner ads={adList.length > 0 ? adList : overlayAds} />
+                </div>
+              )}
+            </div>
           ) : streamOff ? (
             <StreamOffScreen
               matchTitle={matchTitle}

@@ -2,7 +2,93 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 
-interface Ad { id: string; title: string; image_url: string; link_url: string | null; }
+interface Ad { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; }
+
+export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
+  const [idx, setIdx] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const trackedImpressions = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (idx >= ads.length) setIdx(0);
+  }, [ads.length, idx]);
+
+  useEffect(() => {
+    if (ads.length <= 1 || dismissed) return;
+    const t = setInterval(() => setIdx((i) => (i + 1) % ads.length), 12000);
+    return () => clearInterval(t);
+  }, [ads.length, dismissed]);
+
+  const activeAd = ads[idx < ads.length ? idx : 0];
+
+  useEffect(() => {
+    if (dismissed || !activeAd?.id || trackedImpressions.current.has(activeAd.id)) return;
+    trackedImpressions.current.add(activeAd.id);
+    apiFetch(`/api/advertisements/${activeAd.id}/track`, {
+      method: 'POST',
+      body: JSON.stringify({ event: 'impression' }),
+    }).catch(() => {});
+  }, [activeAd?.id, dismissed]);
+
+  if (dismissed || !ads.length || !activeAd) return null;
+
+  function trackClick(adId: string) {
+    if (!adId) return;
+    apiFetch(`/api/advertisements/${adId}/track`, {
+      method: 'POST',
+      keepalive: true,
+      body: JSON.stringify({ event: 'click' }),
+    }).catch(() => {});
+  }
+
+  const inner = (
+    <div className="flex items-center gap-2.5 min-w-0">
+      <div className="w-14 h-9 sm:w-16 sm:h-10 rounded-lg overflow-hidden bg-black/70 border border-white/15 shrink-0 flex items-center justify-center">
+        <img src={activeAd.image_url} alt={activeAd.title} className="w-full h-full object-cover" />
+      </div>
+      <div className="min-w-0 flex-1 pr-1">
+        <div className="flex items-center gap-1.5">
+          <span className="text-[9px] font-bold uppercase tracking-[0.09em] text-[var(--gc-ochre-ink)]">Sponsored</span>
+          {ads.length > 1 && (
+            <span className="text-[9px] text-white/55 tabular-nums">{(idx % ads.length) + 1}/{ads.length}</span>
+          )}
+        </div>
+        <p className="text-[11.5px] sm:text-[12px] font-semibold text-white truncate leading-tight">
+          {activeAd.sponsor_name || activeAd.title}
+        </p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="absolute top-2.5 right-2.5 z-20 max-w-[230px] sm:max-w-[270px] rounded-xl border border-white/15 bg-[#070b16]/88 backdrop-blur-md shadow-xl p-1.5 pr-7 transition-opacity duration-300">
+      {activeAd.link_url ? (
+        <a
+          href={activeAd.link_url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => trackClick(activeAd.id)}
+          className="block hover:opacity-95 transition-opacity"
+        >
+          {inner}
+        </a>
+      ) : (
+        inner
+      )}
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Hide sponsor banner"
+        className="absolute top-1 right-1 w-5 h-5 rounded-md flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+      >
+        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+          <line x1="18" y1="6" x2="6" y2="18" />
+          <line x1="6" y1="6" x2="18" y2="18" />
+        </svg>
+      </button>
+    </div>
+  );
+}
 
 export default function AdSlider({ ads }: { ads: Ad[] }) {
   const [idx, setIdx] = useState(0);
@@ -21,7 +107,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
     return () => clearInterval(t);
   }, [idx]);
 
-  const activeAd = ads[idx];
+  const activeAd = ads[idx < ads.length ? idx : 0];
 
   useEffect(() => {
     if (!activeAd?.id || trackedImpressions.current.has(activeAd.id)) return;
@@ -41,11 +127,12 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
     }).catch(() => {});
   }
 
-  if (!ads.length) return null;
+  if (!ads.length || !activeAd) return null;
   const ad = activeAd;
+  const safeIdx = idx < ads.length ? idx : 0;
 
   return (
-    <div className="w-full bg-black rounded-2xl overflow-hidden" style={{ aspectRatio: '16/9' }}>
+    <div className="w-full h-full bg-black overflow-hidden" style={{ minHeight: '100%' }}>
       <div className="relative w-full h-full flex flex-col">
 
         {/* Top bar */}
@@ -60,7 +147,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
             </span>
           </div>
           <div className="flex items-center gap-2">
-            {ads.length > 1 && <span className="text-[var(--gc-text-3)] text-[10px]">{idx + 1}/{ads.length}</span>}
+            {ads.length > 1 && <span className="text-[var(--gc-text-3)] text-[10px]">{safeIdx + 1}/{ads.length}</span>}
             <div className="flex items-center gap-1 bg-black/50 px-2 py-0.5 rounded-full">
               <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-[var(--gc-text-3)]"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <span className="text-[var(--gc-text-2)] text-[10px] font-mono w-3 text-center">{timer}s</span>
@@ -81,7 +168,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
           return (
             <div
               key={a.id}
-              className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${i === idx ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+              className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${i === safeIdx ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             >
               {/* Blurred bg */}
               <img src={a.image_url} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-110 opacity-60" style={{ filter: 'blur(28px)' }} />
@@ -124,13 +211,13 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
           <>
             <button
               onClick={() => setIdx((i) => (i - 1 + ads.length) % ads.length)}
-              className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/90 flex items-center justify-center transition-colors z-10"
+              className="absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/90 flex items-center justify-center transition-colors z-10 cursor-pointer"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="m15 18-6-6 6-6"/></svg>
             </button>
             <button
               onClick={() => setIdx((i) => (i + 1) % ads.length)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/90 flex items-center justify-center transition-colors z-10"
+              className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/90 flex items-center justify-center transition-colors z-10 cursor-pointer"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><path d="m9 18 6-6-6-6"/></svg>
             </button>
@@ -145,7 +232,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
                 <button
                   key={i}
                   onClick={() => setIdx(i)}
-                  className={`h-1 rounded-full transition-all duration-300 ${i === idx ? 'bg-[var(--gc-ochre)] w-6' : 'bg-white/30 w-1.5'}`}
+                  className={`h-1 rounded-full transition-all duration-300 cursor-pointer ${i === safeIdx ? 'bg-[var(--gc-ochre)] w-6' : 'bg-white/30 w-1.5'}`}
                 />
               ))}
             </div>

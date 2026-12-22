@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, inputCls, selectCls, useAdminGuard } from '@/components/AdminShared';
 
@@ -57,14 +56,6 @@ export default function NotificationsPage() {
       <AdminSubHeader
         title="Push Notifications"
         subtitle={'Send your own alerts: "Match starts in 10 minutes", "Final tonight". Pick who gets it: followers of a team, or people near a turf.'}
-        action={
-          <Link
-            href="/admin/notify"
-            className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text)] text-sm font-medium hover:bg-[var(--gc-raised)] transition-colors"
-          >
-            Test single alert
-          </Link>
-        }
       />
 
       {err && <div className="px-4 py-3 rounded-xl border border-[var(--gc-live)]/25 bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] text-sm">{err}</div>}

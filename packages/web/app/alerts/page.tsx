@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import { Icon, type IconName } from '@/components/Icon';
 import { Button, Chip, EmptyState, PitchLoader, SkeletonCard, Stitch } from '@/components/Ui';
-import NotificationTester from '@/components/NotificationTester';
 import { teamColor, teamInitials } from '@/components/Photo';
 import { apiFetch } from '@/lib/api';
 import { registerDevicePush, showLocalTestBanner } from '@/lib/firebase-messaging';
@@ -180,7 +179,7 @@ function AlertRow({
 export default function AlertsPage() {
   const router = useRouter();
   const { user, token } = useAuthStore();
-  const [tab, setTab] = useState<'all' | 'live' | 'upcoming' | 'results' | 'test'>('all');
+  const [tab, setTab] = useState<'all' | 'live' | 'upcoming' | 'results'>('all');
   const [matches, setMatches] = useState<Match[]>([]);
   const [loading, setLoading] = useState(true);
   const [pushBusy, setPushBusy] = useState(false);
@@ -410,12 +409,9 @@ export default function AlertsPage() {
             <Chip on={tab === 'live'} icon="radio" count={liveCount} onClick={() => setTab('live')}>Live</Chip>
             <Chip on={tab === 'upcoming'} icon="clock" count={upcomingCount} onClick={() => setTab('upcoming')}>Upcoming</Chip>
             <Chip on={tab === 'results'} icon="trophy" count={resultCount} onClick={() => setTab('results')}>Results</Chip>
-            <Chip on={tab === 'test'} icon="sparkle" count={8} onClick={() => setTab('test')}>Real Push &amp; Test</Chip>
           </div>
 
-          {tab === 'test' ? (
-            <NotificationTester />
-          ) : loading ? (
+          {loading ? (
             <div className="flex flex-col items-center justify-center py-10 gap-6">
               <PitchLoader sm text="Checking notifications…" sub="Syncing match alerts and reminders" />
               <div className="w-full flex flex-col gap-3">
@@ -443,9 +439,7 @@ export default function AlertsPage() {
 
           <Stitch />
           <p className="text-[12px] text-[var(--gc-text-3)] text-center">
-            {tab === 'test'
-              ? 'Preview all 8 Gullycast notification visuals directly on your screen.'
-              : 'Alerts come straight from the live match feed — nothing staged.'}
+            Alerts come straight from the live match feed — nothing staged.
           </p>
         </main>
       </div>

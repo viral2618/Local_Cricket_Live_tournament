@@ -292,6 +292,7 @@ export default function AdminPage() {
                   onDeleteAd={deleteAd}
                   onSubmitPayment={submitAdPayment}
                   onVerifyPayment={verifyAdPayment}
+                  onQrUploaded={(url) => setAdPayment((prev) => prev ? { ...prev, upi_qr_url: url } : prev)}
                   setAdSlots={setAdSlots}
                 />
               )}

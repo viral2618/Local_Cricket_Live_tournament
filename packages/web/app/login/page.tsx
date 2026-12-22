@@ -6,6 +6,7 @@ import { Icon, Wordmark } from '@/components/Icon';
 import { Notice, PasswordStrength, Segmented } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
 import { supabase } from '@/lib/supabase';
+import { requestNotificationPermission } from '@/lib/firebase-messaging';
 import { anim, useCountUp } from '@/lib/motion';
 
 type Tab = 'user' | 'admin';
@@ -150,6 +151,7 @@ function AuthPageInner() {
       const { token, user } = await res.json();
       if (token && user) {
         setAuth(token, user);
+        void requestNotificationPermission(undefined, token).catch(() => {});
         router.push('/home');
         return true;
       }
@@ -240,6 +242,7 @@ function AuthPageInner() {
           body: JSON.stringify({ email: email.trim().toLowerCase(), password }),
         });
         setAuth(token, user);
+        void requestNotificationPermission(undefined, token).catch(() => {});
         if (isAdmin) {
           if (user.role !== 'admin') { fail('You are not an admin.'); setLoading(false); return; }
           router.push('/admin');

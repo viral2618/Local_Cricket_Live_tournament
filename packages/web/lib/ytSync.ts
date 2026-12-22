@@ -5,6 +5,7 @@ const timelines = new Map<string, YtSyncEvent[]>();
 const commentaryTimelines = new Map<string, YtCommentaryEvent[]>();
 const ytSyncActive = new Map<string, boolean>();
 const currentTime = new Map<string, number>();
+const lastTickAt = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
 
 export function setYtSyncActive(matchId: string, active: boolean) {
@@ -18,11 +19,22 @@ export function isYtSyncActive(matchId: string): boolean {
 
 export function setYtCurrentTime(matchId: string, seconds: number) {
   currentTime.set(matchId, seconds);
+  lastTickAt.set(matchId, Date.now());
   notify(matchId);
 }
 
 export function getYtCurrentTime(matchId: string): number | null {
   return currentTime.has(matchId) ? (currentTime.get(matchId) as number) : null;
+}
+
+export function getYtPlayheadAgeMs(matchId: string): number {
+  const ts = lastTickAt.get(matchId);
+  if (typeof ts !== 'number') return Infinity;
+  return Math.max(0, Date.now() - ts);
+}
+
+export function isYtPlayheadFresh(matchId: string, maxAgeMs = 4500): boolean {
+  return getYtPlayheadAgeMs(matchId) <= maxAgeMs;
 }
 
 export function setTimeline(matchId: string, events: YtSyncEvent[]) {
@@ -59,6 +71,7 @@ export function clearTimeline(matchId: string) {
   commentaryTimelines.delete(matchId);
   ytSyncActive.delete(matchId);
   currentTime.delete(matchId);
+  lastTickAt.delete(matchId);
 }
 
 export function clearTimelineOnly(matchId: string) {

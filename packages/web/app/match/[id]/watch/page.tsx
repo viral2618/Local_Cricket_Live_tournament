@@ -10,7 +10,7 @@ import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
 import { PitchLoader } from '@/components/Ui';
 
-interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
+interface AdItem { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; match_id?: string | null; }
 interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
 
 const TEST_STREAMS: Stream[] = [
@@ -104,6 +104,20 @@ function WatchPageContent() {
     if (typeof window === 'undefined') return [];
     try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
   });
+  const [overlayAds, setOverlayAds] = useState<AdItem[]>([]);
+
+  // Fetch public paid active ads for non-blocking live stream overlay rotation
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch('/api/advertisements', { cache: 'no-store' })
+      .then((rows) => {
+        if (cancelled || !Array.isArray(rows)) return;
+        const matching = rows.filter((a: AdItem) => !a.match_id || a.match_id === id);
+        setOverlayAds(matching);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]);
 
   const applyStreams = useCallback((streamData: unknown): boolean => {
     if (!Array.isArray(streamData)) return false;
@@ -298,6 +312,7 @@ function WatchPageContent() {
             streamReloadKey={streamReloadKey}
             adBreak={adBreak}
             adList={adList}
+            overlayAds={overlayAds}
             viewerCount={viewerCount}
             score={score}
             matchEnded={!!matchEnded}

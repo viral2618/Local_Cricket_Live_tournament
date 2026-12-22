@@ -19,7 +19,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { closeRedis, isRedisConfigured, isRedisConnected } from './notifications/redis';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
-import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider } from './routes/matches';
+import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setMatchDeletedHandler } from './routes/matches';
 import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage } from './routes/highlights';
 import { enrichHighlight } from './utils/highlightClip';
 import summaryRoutes from './routes/summaries';
@@ -58,7 +58,10 @@ import {
   writeRelayChunk,
 } from './services/ytRtmpRelay';
 import { spawnSync } from 'child_process';
+import { initApiSentry, captureApiError } from './services/sentry';
+import { startWatchdog, recordServerError } from './services/watchdog';
 
+initApiSentry();
 initFirebase();
 initNotificationQueue();
 
@@ -514,6 +517,21 @@ async function hydrateScoreFromDb(matchId: string): Promise<MatchScore> {
 setLiveScoreProvider((matchId: string) => {
   const s = matchScores.get(matchId);
   return s && isMeaningfulScore(s) ? s : null;
+});
+
+setMatchDeletedHandler((matchId: string) => {
+  matchScores.delete(matchId);
+  chatHistory.delete(matchId);
+  matchHighlights.delete(matchId);
+  matchSummaries.delete(matchId);
+  matchScoreTimeline.delete(matchId);
+  matchCommentaryTimeline.delete(matchId);
+  activeStreamUrlCache.delete(matchId);
+  matchViewers.delete(matchId);
+  commentaryClipCache.delete(matchId);
+  commentaryAudioCache.delete(matchId);
+  commentaryTextCache.delete(matchId);
+  void clearMatchTimelines(matchId);
 });
 
 function getChatHistory(matchId: string) {
@@ -1989,24 +2007,34 @@ setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
 // â”€â”€ Global error handler (P0) â€” must be last middleware, AFTER all routes â”€â”€
 // Any unhandled route error â†’ JSON response instead of raw HTML crash page
 app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} â€” ${err?.stack || err}`);
+  console.error(`[ERROR] ${slog(req.method)} ${slog(req.originalUrl)} — ${err?.stack || err}`);
+  const status = err?.status || err?.statusCode || 500;
+  if (status >= 500) {
+    captureApiError(err, { method: req.method, url: req.originalUrl });
+    recordServerError(err, `${req.method} ${req.originalUrl}`);
+  }
   if (res.headersSent) return res.end();
-  res.status(err?.status || err?.statusCode || 500).json({ error: err?.message || 'Internal server error' });
+  res.status(status).json({ error: err?.message || 'Internal server error' });
 });
 
-// unhandledRejection â€” log instead of crash (live match ke beech process mat maro)
+// unhandledRejection — log instead of crash (live match ke beech process mat maro)
 process.on('unhandledRejection', (reason) => {
   console.error('[unhandledRejection]', reason);
+  captureApiError(reason, { extra: { type: 'unhandledRejection' } });
+  recordServerError(reason, 'unhandledRejection');
 });
-// uncaughtException â€” yahi day ka surface hai: keep-alive for event-testing day
+// uncaughtException — yahi day ka surface hai: keep-alive for event-testing day
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err?.stack || err);
+  captureApiError(err, { extra: { type: 'uncaughtException' } });
+  recordServerError(err, 'uncaughtException');
 });
 
 
 export function startApiRuntime() {
   seedLiveScoresFromDb();
   startStreamHealthChecker();
+  startWatchdog(() => io.engine?.clientsCount ?? 0);
 
   // Edge case #8 â€” deployment check: yt-dlp must be on PATH for reel compile
   try {
