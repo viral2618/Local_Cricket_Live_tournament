@@ -12,7 +12,13 @@ const API_BASE = (() => {
 const POPULAR_CITIES = ['mumbai', 'pune', 'bengaluru', 'hyderabad', 'delhi', 'ahmedabad', 'surat', 'chennai'];
 
 function formatCityName(slug: string): string {
-  return decodeURIComponent(slug || '')
+  let decoded = slug || '';
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {
+    // keep raw slug if percent-encoding is malformed
+  }
+  return decoded
     .replace(/-/g, ' ')
     .trim()
     .split(/\s+/)
@@ -24,8 +30,8 @@ function formatCityName(slug: string): string {
 async function fetchCityData(cityName: string) {
   try {
     const [turfsRes, matchesRes] = await Promise.all([
-      fetch(`${API_BASE}/api/turfs`, { cache: 'no-store', signal: AbortSignal.timeout(1800) }).catch(() => null),
-      fetch(`${API_BASE}/api/matches`, { cache: 'no-store', signal: AbortSignal.timeout(1800) }).catch(() => null),
+      fetch(`${API_BASE}/api/turfs`, { cache: 'no-store', signal: AbortSignal.timeout(3000) }).catch(() => null),
+      fetch(`${API_BASE}/api/matches`, { cache: 'no-store', signal: AbortSignal.timeout(3000) }).catch(() => null),
     ]);
     const allTurfs = turfsRes?.ok ? await turfsRes.json() : [];
     const allMatches = matchesRes?.ok ? await matchesRes.json() : [];

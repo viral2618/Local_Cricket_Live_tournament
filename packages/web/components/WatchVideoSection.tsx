@@ -58,6 +58,7 @@ interface Props {
   chatConnected: boolean;
   onChatSend: (message: string, username: string) => void;
   syncToVideo: boolean;
+  onRetryStream?: () => void;
 }
 
 const TABS: { key: WatchTab; label: string; icon: IconName }[] = [
@@ -488,6 +489,7 @@ export default function WatchVideoSection(props: Props) {
     chatConnected,
     onChatSend,
     syncToVideo,
+    onRetryStream,
   } = props;
 
   const router = useRouter();
@@ -682,7 +684,12 @@ export default function WatchVideoSection(props: Props) {
               {adBreak && adList.length > 0 && <AdBanner ads={adList} />}
             </>
           ) : streamOff ? (
-            <StreamOffScreen matchTitle={matchTitle} matchId={matchId} />
+            <StreamOffScreen
+              matchTitle={matchTitle}
+              matchId={matchId}
+              streamingEnabled={streamingEnabled}
+              onRetry={onRetryStream}
+            />
           ) : (
             <div className="w-full aspect-video bg-[#0b0f1c] grid place-items-center">
               <div className="flex flex-col items-center gap-3">

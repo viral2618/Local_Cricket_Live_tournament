@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next';
+import { getSiteUrl } from '@/lib/seo';
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+const BASE_URL = getSiteUrl();
 const API_BASE = (() => {
   const raw = (process.env.NEXT_PUBLIC_API_URL || '').trim();
   if (!raw || /your-api\.up\.railway\.app|yourdomain\.com/i.test(raw)) {
@@ -31,16 +32,23 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const res = await fetch(`${API_BASE}/api/matches`, {
       next: { revalidate: 3600 },
-      signal: AbortSignal.timeout(2000),
+      signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
-      const matches: { id: string; match_date?: string }[] = await res.json();
-      const matchRoutes: MetadataRoute.Sitemap = matches.map((m) => ({
-        url: `${BASE_URL}/match/${m.id}/watch`,
-        lastModified: m.match_date ? new Date(m.match_date) : new Date(),
-        changeFrequency: 'hourly',
-        priority: 0.8,
-      }));
+      const payload = await res.json();
+      const matches: { id: string; match_date?: string }[] = Array.isArray(payload) ? payload : [];
+      const matchRoutes: MetadataRoute.Sitemap = matches
+        .filter((m) => m && m.id)
+        .map((m) => {
+          const parsed = m.match_date ? new Date(m.match_date) : null;
+          const lastModified = parsed && !Number.isNaN(parsed.getTime()) ? parsed : new Date();
+          return {
+            url: `${BASE_URL}/match/${encodeURIComponent(m.id)}/watch`,
+            lastModified,
+            changeFrequency: 'hourly',
+            priority: 0.8,
+          };
+        });
       return [...staticRoutes, ...matchRoutes];
     }
   } catch {

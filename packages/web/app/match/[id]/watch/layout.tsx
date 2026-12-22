@@ -12,7 +12,7 @@ async function fetchMatchSummary(id: string) {
   try {
     const res = await fetch(`${API_BASE}/api/matches/${encodeURIComponent(id)}`, {
       cache: 'no-store',
-      signal: AbortSignal.timeout(1800),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return null;
     return await res.json();

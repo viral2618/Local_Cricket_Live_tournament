@@ -56,6 +56,7 @@ function WatchPageContent() {
   const streamReqRef = useRef(0);
   const streamAppliedRef = useRef(0);
   const trackedRef = useRef<string | null>(null);
+  const [streamFetchFailed, setStreamFetchFailed] = useState(false);
 
   // Track referral attribution (?src=wa|qr|reel|captain) once per session/match
   useEffect(() => {
@@ -104,8 +105,8 @@ function WatchPageContent() {
     try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
   });
 
-  const applyStreams = useCallback((streamData: unknown) => {
-    if (!Array.isArray(streamData)) return;
+  const applyStreams = useCallback((streamData: unknown): boolean => {
+    if (!Array.isArray(streamData)) return false;
     const mapped = mapStreams(streamData);
     const next = mapped.length > 0 ? mapped : TEST_STREAMS;
     setStreams((prev) =>
@@ -115,12 +116,17 @@ function WatchPageContent() {
         : next,
     );
     setHasRealStream(mapped.length > 0);
+    setStreamFetchFailed(false);
+    return true;
   }, []);
 
   const applyLatestStreams = useCallback((streamData: unknown, req: number) => {
     if (req < streamAppliedRef.current) return;
-    streamAppliedRef.current = req;
-    applyStreams(streamData);
+    if (applyStreams(streamData)) {
+      streamAppliedRef.current = req;
+    } else {
+      setStreamFetchFailed(true);
+    }
   }, [applyStreams]);
 
   const refreshStreams = useCallback(async () => {
@@ -146,7 +152,9 @@ function WatchPageContent() {
     ]).then(([streamData, matchData]) => {
       if (cancelled) return;
       applyLatestStreams(streamData, req);
-      setMatch(matchData);
+      if (matchData && typeof matchData === 'object' && 'id' in matchData) {
+        setMatch(matchData);
+      }
       if (matchData?.status === 'completed') {
         apiFetch(`/api/summaries/${id}`).then((list) => {
           if (cancelled || !Array.isArray(list) || list.length === 0) return;
@@ -168,6 +176,20 @@ function WatchPageContent() {
       });
     };
   }, [id, applyLatestStreams]);
+
+  const streamingEnabled = match?.streaming_enabled ?? true;
+  const isWaitingForStream = !loading && (!streamingEnabled || streams.length === 0 || streamFetchFailed);
+
+  // Auto-recheck stream status while paused/empty so viewers never stay stuck if a socket event was missed
+  useEffect(() => {
+    if (!isWaitingForStream || !id) return;
+    const retryMs = streamFetchFailed ? 3000 : 8000;
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshStreams();
+    }, retryMs);
+    return () => clearInterval(timer);
+  }, [isWaitingForStream, streamFetchFailed, id, refreshStreams]);
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -199,13 +221,22 @@ function WatchPageContent() {
               ...(patch.title !== undefined ? { title: patch.title } : {}),
               ...(patch.venue !== undefined ? { venue: patch.venue } : {}),
             }
-          : prev
+          : {
+              id,
+              title: patch.title || 'Live Match',
+              venue: patch.venue || '',
+              status: patch.status || 'live',
+              streaming_enabled: patch.streaming_enabled ?? true,
+            }
       );
-      if (patch?.streaming_enabled) {
+      if (patch?.streaming_enabled !== undefined) {
         queueRefresh();
       }
     };
-    const onStreamReload = () => setStreamReloadKey(k => k + 1);
+    const onStreamReload = () => {
+      queueRefresh();
+      setStreamReloadKey(k => k + 1);
+    };
     const onAdBreak = ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
       if (isActive && ads?.length) {
@@ -263,7 +294,7 @@ function WatchPageContent() {
             streams={streams}
             hasRealStream={hasRealStream}
             loading={loading}
-            streamingEnabled={match?.streaming_enabled ?? true}
+            streamingEnabled={streamingEnabled}
             streamReloadKey={streamReloadKey}
             adBreak={adBreak}
             adList={adList}
@@ -280,6 +311,7 @@ function WatchPageContent() {
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
             syncToVideo={syncToVideo}
+            onRetryStream={refreshStreams}
           />
         </div>
 

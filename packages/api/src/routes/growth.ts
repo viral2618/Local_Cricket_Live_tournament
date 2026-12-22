@@ -56,7 +56,7 @@ export interface PlayerAgg {
   recentMatches: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
 }
 
-let leaderboardCache: { key: string; ts: number; data: { players: PlayerAgg[]; cities: string[] } } | null = null;
+const leaderboardCache = new Map<string, { ts: number; data: { players: PlayerAgg[]; cities: string[] } }>();
 const LEADERBOARD_TTL_MS = 30_000;
 
 async function getClaimedSet(): Promise<Set<string>> {
@@ -138,8 +138,9 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
   };
 
   for (const m of rows) {
-    const ts = m.match_date ? new Date(m.match_date).getTime() : 0;
-    if (period === 'week' && ts > 0 && ts < weekCutoff) continue;
+    const rawTs = m.match_date ? new Date(m.match_date).getTime() : 0;
+    const ts = Number.isFinite(rawTs) ? rawTs : 0;
+    if (period === 'week' && m.status !== 'live' && (ts === 0 || ts < weekCutoff)) continue;
 
     const score = m.live_score;
     if (!score || typeof score !== 'object') continue;
@@ -330,12 +331,13 @@ router.get('/leaderboard', async (req, res) => {
   const sort = String(req.query.sort || 'impact');
 
   const cacheKey = period;
+  const cached = leaderboardCache.get(cacheKey);
   let base: { players: PlayerAgg[]; cities: string[] };
-  if (leaderboardCache && leaderboardCache.key === cacheKey && Date.now() - leaderboardCache.ts < LEADERBOARD_TTL_MS) {
-    base = leaderboardCache.data;
+  if (cached && Date.now() - cached.ts < LEADERBOARD_TTL_MS) {
+    base = cached.data;
   } else {
     base = await computeAggregates(period);
-    leaderboardCache = { key: cacheKey, ts: Date.now(), data: base };
+    leaderboardCache.set(cacheKey, { ts: Date.now(), data: base });
   }
 
   let list = base.players;
@@ -347,7 +349,7 @@ router.get('/leaderboard', async (req, res) => {
   const sorted = list.slice().sort((a, b) => {
     if (sort === 'runs') return b.runs - a.runs || b.impactScore - a.impactScore;
     if (sort === 'sixes') return b.sixes - a.sixes || b.runs - a.runs;
-    if (sort === 'wickets') return b.wickets - a.wickets || b.economy - a.economy;
+    if (sort === 'wickets') return b.wickets - a.wickets || (a.economy || Infinity) - (b.economy || Infinity);
     return b.impactScore - a.impactScore;
   });
 
@@ -404,7 +406,7 @@ router.post('/claim-player', authMiddleware, async (req, res) => {
     const set = new Set<string>(rawList ? JSON.parse(rawList) : []);
     set.add(slug);
     await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', 60 * 60 * 24 * 365);
-    leaderboardCache = null;
+    leaderboardCache.clear();
 
     const base = await computeAggregates('all');
     const player = base.players.find((p) => p.slug === slug) || null;

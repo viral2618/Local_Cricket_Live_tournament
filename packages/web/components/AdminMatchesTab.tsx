@@ -91,9 +91,14 @@ export default function AdminMatchesTab({
       );
       const url = typeof window !== 'undefined' ? `${window.location.origin}${res.invitePath}` : res.invitePath;
       const waMsg = `Hey Skipper! Add your ${res.teamName} Playing XI for "${match.title}" (no login needed):\n${url}`;
-      await navigator.clipboard.writeText(waMsg);
-      setMsg(`Captain invite for ${res.teamName} copied! Paste directly in WhatsApp.`);
-      quickNote(`${res.teamName} captain link copied`);
+      try {
+        await navigator.clipboard.writeText(waMsg);
+        setMsg(`Captain invite for ${res.teamName} copied! Paste directly in WhatsApp.`);
+        quickNote(`${res.teamName} captain link copied`);
+      } catch {
+        setMsg(`Captain invite ready for ${res.teamName}: ${url}`);
+        quickNote('Copy blocked — link shown above');
+      }
     } catch (e: any) {
       setErr(e?.message || 'Could not create captain link');
     }

@@ -14,7 +14,17 @@ const EVENTS: Record<string, { label: string; sub: string; color: string; bg: st
   'NB': { label: 'NB', sub: 'NO BALL',      color: '#d18a5a', bg: 'rgba(40,18,5,0.97)'  },
 };
 
-export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: string; matchId: string }) {
+export default function StreamOffScreen({
+  matchTitle,
+  matchId,
+  streamingEnabled = false,
+  onRetry,
+}: {
+  matchTitle?: string;
+  matchId: string;
+  streamingEnabled?: boolean;
+  onRetry?: () => void;
+}) {
   const score = useLiveScore(matchId);
   const prevBalls = useRef<string[]>([]);
   const [event, setEvent] = useState<string | null>(null);
@@ -83,11 +93,11 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         }}>
           <span style={{
             width: 7, height: 7, borderRadius: '50%',
-            background: '#c2703c', display: 'inline-block',
+            background: streamingEnabled ? '#e5a93c' : '#c2703c', display: 'inline-block',
             animation: 'pulseDot 1.4s ease-in-out infinite',
           }} />
-          <span style={{ color: '#c2703c', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
-            Stream Paused
+          <span style={{ color: streamingEnabled ? '#e5a93c' : '#c2703c', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
+            {streamingEnabled ? 'Connecting Stream' : 'Stream Paused'}
           </span>
         </div>
       </div>
@@ -168,11 +178,31 @@ export default function StreamOffScreen({ matchTitle, matchId }: { matchTitle?: 
         position: 'absolute', bottom: 0, left: 0, right: 0,
         borderTop: '1px solid rgba(255,255,255,0.05)',
         padding: '8px 16px',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
       }}>
-        <span style={{ color: '#4c4239', fontSize: 11 }}>
-          Admin stream shuru karenge tab live aayega
+        <span style={{ color: '#8f8478', fontSize: 11 }}>
+          {streamingEnabled
+            ? 'Stream ON hai — video feed connect ho rahi hai…'
+            : 'Admin stream shuru karenge tab live aayega'}
         </span>
+        {onRetry && (
+          <button
+            type="button"
+            onClick={onRetry}
+            style={{
+              background: 'rgba(255,255,255,0.08)',
+              border: '1px solid rgba(255,255,255,0.16)',
+              color: '#f3ece0',
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '3px 10px',
+              borderRadius: 6,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        )}
       </div>
 
       <style>{`

@@ -10,22 +10,50 @@ import OfflineIndicator from '../components/OfflineIndicator';
 import type { Viewport } from "next";
 import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans, gcSerif } from "./fonts/fonts";
 import Script from "next/script";
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  SITE_NAME,
+  buildRootJsonLd,
+  getSiteUrl,
+} from "@/lib/seo";
 import "./globals.css";
 
-const BASE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://cricketlive.com';
+const BASE_URL = getSiteUrl();
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID || '';
 const ADSENSE_ID = process.env.NEXT_PUBLIC_ADSENSE_ID || '';
 
 export const metadata: Metadata = {
   metadataBase: new URL(BASE_URL),
-  title: { default: 'Gullycast', template: '%s | Gullycast' },
-  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-  keywords: ['cricket', 'live cricket', 'cricket streaming', 'live scores', 'IPL', 'cricket match', 'gullycast'],
+  title: { default: DEFAULT_TITLE, template: `%s | ${SITE_NAME}` },
+  description: DEFAULT_DESCRIPTION,
+  keywords: [
+    'gullycast',
+    'gully cricket live',
+    'live local cricket streaming',
+    'box cricket live score',
+    'local cricket tournament streaming',
+    'ball by ball live score',
+    'cricket turf booking near me',
+    'live cricket chat',
+  ],
+  applicationName: SITE_NAME,
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'black-translucent',
-    title: 'Gullycast',
+    title: SITE_NAME,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
   },
   icons: {
     icon: [
@@ -39,36 +67,22 @@ export const metadata: Metadata = {
   openGraph: {
     type: 'website',
     url: BASE_URL,
-    siteName: 'Gullycast',
-    title: 'Gullycast — Watch Cricket Live & Free',
-    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: [{ url: '/icon-512.png', width: 512, height: 512, alt: 'Gullycast' }],
+    siteName: SITE_NAME,
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    locale: 'en_IN',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Gullycast — Watch Cricket Live & Free',
-    description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-    images: ['/icon-512.png'],
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
   },
-  alternates: { canonical: BASE_URL },
-  other: {
-    'Cache-Control': 'no-store, no-cache, must-revalidate',
-    'Pragma': 'no-cache',
-  },
+  ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? { verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION } }
+    : {}),
 };
 
-const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'WebSite',
-  name: 'Gullycast',
-  url: BASE_URL,
-  description: 'Live cricket streaming with real-time ball-by-ball scores, multi-camera streams and live chat.',
-  potentialAction: {
-    '@type': 'SearchAction',
-    target: { '@type': 'EntryPoint', urlTemplate: `${BASE_URL}/?q={search_term_string}` },
-    'query-input': 'required name=search_term_string',
-  },
-};
+const jsonLd = buildRootJsonLd();
 
 export const viewport: Viewport = {
   themeColor: '#142038',

@@ -39,7 +39,10 @@ export default function LeaderboardPage() {
     apiFetch(`/api/growth/leaderboard?${params.toString()}`, { cache: 'no-store' })
       .then((res) => {
         setPlayers(Array.isArray(res?.players) ? res.players : []);
-        if (Array.isArray(res?.cities)) setCities(res.cities);
+        if (Array.isArray(res?.cities)) {
+          setCities(res.cities);
+          setCity((prev) => (prev !== 'all' && !res.cities.includes(prev) ? 'all' : prev));
+        }
       })
       .catch(() => setPlayers([]))
       .finally(() => setLoading(false));
@@ -89,6 +92,15 @@ export default function LeaderboardPage() {
       setPlayers((prev) =>
         prev.map((p) => (p.name === playerName ? { ...p, claimed: true } : p))
       );
+      setCardPlayer((cp) => {
+        if (!cp || cp.name !== playerName) return cp;
+        const updated = { ...cp, claimed: true };
+        try {
+          const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
+          setCardDataUrl(renderCareerCardDataUrl(updated, origin));
+        } catch {}
+        return updated;
+      });
       quickNote(`Claimed player handle: ${playerName}`);
     } catch (e: any) {
       quickNote(e?.message || 'Could not claim handle');

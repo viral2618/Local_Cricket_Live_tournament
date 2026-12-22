@@ -8,6 +8,7 @@ import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
 import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
 import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
+import { getJwtSecret } from '../services/jwtSecret';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -86,7 +87,7 @@ router.get('/mine', authMiddleware, async (req, res) => {
 function verifyCaptainToken(token: unknown) {
   if (typeof token !== 'string' || !token.trim()) return null;
   try {
-    const payload = jwt.verify(token.trim(), process.env.JWT_SECRET!, {
+    const payload = jwt.verify(token.trim(), getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'cricket-live',
       audience: 'gullycast-captain-invite',
@@ -225,7 +226,7 @@ router.post('/:id/captain-invite', authMiddleware, async (req, res) => {
 
   const token = jwt.sign(
     { role: 'captain', matchId: data.id, side, teamName },
-    process.env.JWT_SECRET!,
+    getJwtSecret(),
     {
       algorithm: 'HS256',
       expiresIn: '48h',

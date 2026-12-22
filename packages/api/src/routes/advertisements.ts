@@ -13,6 +13,7 @@ cloudinary.config({
 });
 
 const router = Router();
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 let publicAdsCache: { data: any[]; ts: number } | null = null;
 const ADS_CACHE_TTL_MS = 15_000;
@@ -132,7 +133,7 @@ router.get('/', async (_req, res) => {
 router.post('/:id/track', async (req, res) => {
   const adId = String(req.params.id || '').trim();
   const event = req.body?.event === 'click' ? 'click' : req.body?.event === 'impression' ? 'impression' : null;
-  if (!adId || !event) return res.status(400).json({ error: 'Invalid tracking event' });
+  if (!UUID_RE.test(adId) || !event) return res.status(400).json({ error: 'Invalid tracking event' });
   const key = `gc:ad:metrics:${adId}`;
   try {
     const client = getRedis();
