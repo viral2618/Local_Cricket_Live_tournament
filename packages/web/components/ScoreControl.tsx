@@ -35,6 +35,7 @@ import {
   MiniScorecard,
   type ExtrasModalKind,
 } from './ScoringModals';
+import DrsScorerPanel from './DrsScorerPanel';
 
 function ballChipStyle(code: string, isBox: boolean): string {
   if (!code) return 'bg-[var(--gc-raised)] text-[var(--gc-text)]';
@@ -1923,6 +1924,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               >
                 Retired hurt
               </button>
+              <DrsScorerPanel
+                matchId={matchId}
+                teamHome={teamHome || score.teamHome || 'Home'}
+                teamAway={teamAway || score.teamAway || 'Away'}
+                battingTeam={score.battingTeam}
+              />
             </div>
           </section>
         </div>

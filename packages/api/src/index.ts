@@ -16,7 +16,7 @@ import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
 import { v2 as cloudinary } from 'cloudinary';
-import { closeRedis, isRedisConfigured, isRedisConnected } from './notifications/redis';
+import { closeRedis, getRedis, isRedisConfigured, isRedisConnected } from './notifications/redis';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setMatchDeletedHandler } from './routes/matches';
@@ -39,6 +39,7 @@ import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
 import growthRoutes from './routes/growth';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
+import { authMiddleware } from './middleware/auth';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
@@ -57,6 +58,15 @@ import {
   stopRelayForSocket,
   writeRelayChunk,
 } from './services/ytRtmpRelay';
+import {
+  getDrsStatePublic,
+  hasDrsActivity,
+  startDrsReview,
+  castDrsVote,
+  decideDrsReview,
+  closeDrsReview,
+  clearDrsMatch,
+} from './services/drs';
 import { spawnSync } from 'child_process';
 import { initApiSentry, captureApiError } from './services/sentry';
 import { startWatchdog, recordServerError } from './services/watchdog';
@@ -213,6 +223,7 @@ app.use((req, res, next) => {
     req.path.startsWith('/api/notifications') ||
     req.path.startsWith('/api/matches') ||
     req.path.startsWith('/api/streams') ||
+    req.path.startsWith('/api/ad-break') ||
     req.path.startsWith('/api/growth/my-claimed') ||
     req.path.startsWith('/api/growth/match-stats');
   if (isDynamicOrPrivate || req.method !== 'GET') {
@@ -255,6 +266,52 @@ app.get('/health', (_req, res) => {
     ...(supabaseConfigIssue ? { dbIssue: supabaseConfigIssue } : {}),
     timestamp: new Date().toISOString(),
   });
+});
+
+// Ad Break REST endpoints — persistent source of truth synced with Socket.IO
+app.get('/api/ad-break', authMiddleware, async (req, res) => {
+  const user = (req as any).user;
+  if (user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  try {
+    const { data: owned, error } = await supabase
+      .from('matches')
+      .select('id')
+      .eq('created_by', user.id);
+    if (error) return res.status(500).json({ error: error.message });
+    const ids = (owned || []).map((m: any) => String(m.id));
+    const states = await Promise.all(ids.map(async (id) => ({ id, state: await getAdBreakState(id) })));
+    const activeMatchIds = states.filter((x) => x.state.isActive).map((x) => x.id);
+    return res.json({ activeMatchIds });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Failed to read ad break state' });
+  }
+});
+
+app.get('/api/ad-break/:matchId', async (req, res) => {
+  const matchId = String(req.params.matchId || '').trim();
+  if (!matchId) return res.status(400).json({ error: 'matchId required' });
+  const state = await getAdBreakState(matchId);
+  return res.json({ matchId, ...state });
+});
+
+app.post('/api/ad-break/:matchId', authMiddleware, async (req, res) => {
+  const user = (req as any).user;
+  const matchId = String(req.params.matchId || '').trim();
+  if (!matchId) return res.status(400).json({ error: 'matchId required' });
+  if (user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const { data: matchRow, error: matchErr } = await supabase
+    .from('matches')
+    .select('id, created_by')
+    .eq('id', matchId)
+    .maybeSingle();
+  if (matchErr || !matchRow) return res.status(404).json({ error: 'Match not found' });
+  if (matchRow.created_by !== user.id) return res.status(403).json({ error: 'Not authorised for this match' });
+
+  const nextActive = Boolean(req.body?.isActive);
+  const adList = nextActive ? await loadPaidActiveAdsForMatch(matchId) : [];
+  await setAdBreakState(matchId, nextActive, adList);
+  io.to(`match:${matchId}`).emit('ad:break', { matchId, isActive: nextActive, ads: adList });
+  return res.json({ ok: true, matchId, isActive: nextActive, count: adList.length, ads: adList });
 });
 
 // Commentary audio endpoint — serves exact immutable audio clip for a match (?clip=id&voice=...)
@@ -519,6 +576,56 @@ setLiveScoreProvider((matchId: string) => {
   return s && isMeaningfulScore(s) ? s : null;
 });
 
+const activeAdBreaks = new Map<string, { isActive: boolean; ads: any[] }>();
+const AD_BREAK_PREFIX = 'ad:break:';
+const AD_BREAK_TTL_SECONDS = 60 * 60 * 24;
+
+async function getAdBreakState(matchId: string): Promise<{ isActive: boolean; ads: any[] }> {
+  const mem = activeAdBreaks.get(matchId);
+  if (mem) return mem;
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const raw = await redis.get(`${AD_BREAK_PREFIX}${matchId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const state = { isActive: Boolean(parsed?.isActive), ads: Array.isArray(parsed?.ads) ? parsed.ads : [] };
+        if (state.isActive) activeAdBreaks.set(matchId, state);
+        return state;
+      }
+    } catch {}
+  }
+  return { isActive: false, ads: [] };
+}
+
+async function loadPaidActiveAdsForMatch(matchId: string): Promise<any[]> {
+  const { data } = await supabase
+    .from('advertisements')
+    .select('id, title, image_url, link_url, sponsor_name, match_id, payment_status')
+    .eq('is_active', true)
+    .order('display_order', { ascending: true });
+  return (data || [])
+    .filter((a: any) => a.payment_status === 'paid' && (!a.match_id || a.match_id === matchId))
+    .map(({ payment_status: _ps, ...rest }: any) => rest);
+}
+
+async function setAdBreakState(matchId: string, isActive: boolean, ads: any[]): Promise<void> {
+  if (isActive) {
+    const state = { isActive: true, ads };
+    activeAdBreaks.set(matchId, state);
+    const redis = getRedis();
+    if (redis) {
+      try { await redis.set(`${AD_BREAK_PREFIX}${matchId}`, JSON.stringify(state), 'EX', AD_BREAK_TTL_SECONDS); } catch {}
+    }
+  } else {
+    activeAdBreaks.delete(matchId);
+    const redis = getRedis();
+    if (redis) {
+      try { await redis.del(`${AD_BREAK_PREFIX}${matchId}`); } catch {}
+    }
+  }
+}
+
 setMatchDeletedHandler((matchId: string) => {
   matchScores.delete(matchId);
   chatHistory.delete(matchId);
@@ -531,6 +638,8 @@ setMatchDeletedHandler((matchId: string) => {
   commentaryClipCache.delete(matchId);
   commentaryAudioCache.delete(matchId);
   commentaryTextCache.delete(matchId);
+  void setAdBreakState(matchId, false, []);
+  clearDrsMatch(matchId);
   void clearMatchTimelines(matchId);
 });
 
@@ -842,6 +951,11 @@ io.on('connection', (socket) => {
     // Hydrate from DB if RAM is cold or empty, then send current score.
     const currentScore = await hydrateScoreFromDb(matchId);
     socket.emit('score', currentScore);
+    const currentAdBreak = await getAdBreakState(matchId);
+    socket.emit('ad:break', { matchId, ...currentAdBreak });
+    if (hasDrsActivity(matchId)) {
+      socket.emit('drs:state', getDrsStatePublic(matchId));
+    }
     // Only send chat history once per socket per match - prevents duplicate on reconnect
     if (!joinedMatches.has(matchId)) {
       joinedMatches.add(matchId);
@@ -1112,9 +1226,8 @@ io.on('connection', (socket) => {
       const newBall = updated.lastBalls[updated.lastBalls.length - 1];
       if (newBall) {
         const overLabel = Math.floor(updated.overs) + 1;
-        supabase.from('ball_history').insert({
+        const ballRow = {
           match_id: matchId,
-          client_event_id: clientEventId || null,
           inning: updated.inning,
           over_label: overLabel,
           ball: newBall,
@@ -1123,97 +1236,122 @@ io.on('connection', (socket) => {
           batter1_runs: updated.batter1Runs || 0,
           batter2_name: updated.batter2Name || '',
           batter2_runs: updated.batter2Runs || 0,
-        }).then(({ error }) => { if (error) console.error('ball_history insert error:', error.message); });
+        };
+        supabase.from('ball_history').insert({
+          ...ballRow,
+          client_event_id: clientEventId || null,
+        }).then(async ({ error }) => {
+          if (!error) return;
+          if (/client_event_id/i.test(error.message || '')) {
+            const { error: retryErr } = await supabase.from('ball_history').insert(ballRow);
+            if (retryErr) console.error('ball_history fallback insert error:', retryErr.message);
+            return;
+          }
+          console.error('ball_history insert error:', error.message);
+        });
 
-        // AI Commentary on score:update too â€” triggered when lastBalls changes
+        // AI Commentary on score:update — queue latest ball if previous TTS is still rendering
         console.log(`[CMT] score:update ball=${slog(newBall)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
-        if (commentaryEnabled.get(matchId) && !commentaryBusy.get(matchId)) {
-          commentaryBusy.set(matchId, true);
-          const snap = { ...updated };
-          const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
-          setImmediate(async () => {
-            try {
-              console.log(`[CMT] generating text for ball=${slog(newBall)}...`);
-              const meta = await getMatchMeta(matchId).catch(() => null);
-              const rawTitle = meta?.title || '';
-              const dashIdx = rawTitle.indexOf(' - ');
-              const tournamentName = dashIdx > 0 ? rawTitle.slice(dashIdx + 3).trim() : undefined;
-              const text = await generateCommentary({
-                ball: newBall,
-                batter: snap.batter1Name || 'Batter',
-                bowler: snap.bowlerName || 'Bowler',
-                runs: snap.runs, wickets: snap.wickets,
-                overs: snap.overs, totalOvers: snap.totalOvers,
-                battingTeam: snap.battingTeam, bowlingTeam: snap.bowlingTeam,
-                inning: snap.inning, target: snap.target,
-                crr: snap.crr, rrr: snap.rrr, lastBalls: snap.lastBalls,
-                matchTitle: rawTitle || undefined,
-                tournamentName,
-              });
-              console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
-              if (text) {
-                const displayText = stripSpeechTags(text);
-                const rendered = await textToSpeech(text, voice);
-                console.log(`[CMT] audio provider=${rendered.provider} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
-                const clipId = `${Date.now()}-${snap.seq}`;
-                const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
-                const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
-                let clips = commentaryClipCache.get(matchId);
-                if (!clips) {
-                  clips = new Map();
-                  commentaryClipCache.set(matchId, clips);
-                }
-                const audioByVoice = new Map<string, CommentaryAudioBlob>();
-                const cdnUrlByVoice = new Map<string, string>();
-                audioByVoice.set(voice, blob);
-                // Offload once to Cloudinary CDN when configured so Node egress drops to ~0
-                const cdnUrl = await uploadCommentaryAudioToCdn(
-                  rendered.buffer,
-                  rendered.mimeType,
-                  `${matchId}_${clipId}_${voice}`
-                );
-                if (cdnUrl) cdnUrlByVoice.set(voice, cdnUrl);
-                clips.set(clipId, { speechText: text, audioByVoice, cdnUrlByVoice });
-                while (clips.size > MAX_COMMENTARY_CLIPS) {
-                  const oldest = clips.keys().next().value;
-                  if (!oldest) break;
-                  clips.delete(oldest);
-                }
-                commentaryTextCache.set(matchId, text);
-                commentaryAudioCache.set(matchId, blob);
-                const apiAudioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
-                const audioUrl = cdnUrl || apiAudioUrl;
-                const cYtSeconds = scoreEvent ? scoreEvent.ytSeconds : null;
-                const scoredAt = Date.now();
-                if (typeof cYtSeconds === 'number') {
-                  let ctl = matchCommentaryTimeline.get(matchId) || [];
-                  if (ctl.length === 0) {
-                    const persistedCmt = await loadCommentaryTimeline(matchId);
-                    if (persistedCmt.length > 0) ctl = persistedCmt;
-                  }
-                  ctl.push({ id: clipId, seq: snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl });
-                  if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
-                  matchCommentaryTimeline.set(matchId, ctl);
-                  void saveCommentaryTimeline(matchId, ctl);
-                }
-                io.to(`match:${matchId}`).emit('commentary:audio', {
-                  id: clipId,
-                  seq: snap.seq,
-                  text: displayText,
-                  audioUrl,
-                  apiAudioUrl,
-                  matchId,
-                  ytSeconds: cYtSeconds,
-                  scoredAt,
+        if (commentaryEnabled.get(matchId)) {
+          const pendingMap: Map<string, { newBall: string; snap: MatchScore; cYtSeconds: number | null }> =
+            (global as any).__gcPendingCommentary || ((global as any).__gcPendingCommentary = new Map());
+          const job = { newBall, snap: { ...updated }, cYtSeconds: scoreEvent ? scoreEvent.ytSeconds : null };
+          if (commentaryBusy.get(matchId)) {
+            pendingMap.set(matchId, job);
+          } else {
+            const runCommentaryJob = async (currentJob: { newBall: string; snap: MatchScore; cYtSeconds: number | null }) => {
+              commentaryBusy.set(matchId, true);
+              const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+              try {
+                console.log(`[CMT] generating text for ball=${slog(currentJob.newBall)}...`);
+                const meta = await getMatchMeta(matchId).catch(() => null);
+                const rawTitle = meta?.title || '';
+                const dashIdx = rawTitle.indexOf(' - ');
+                const tournamentName = dashIdx > 0 ? rawTitle.slice(dashIdx + 3).trim() : undefined;
+                const text = await generateCommentary({
+                  ball: currentJob.newBall,
+                  batter: currentJob.snap.batter1Name || 'Batter',
+                  bowler: currentJob.snap.bowlerName || 'Bowler',
+                  runs: currentJob.snap.runs, wickets: currentJob.snap.wickets,
+                  overs: currentJob.snap.overs, totalOvers: currentJob.snap.totalOvers,
+                  battingTeam: currentJob.snap.battingTeam, bowlingTeam: currentJob.snap.bowlingTeam,
+                  inning: currentJob.snap.inning, target: currentJob.snap.target,
+                  crr: currentJob.snap.crr, rrr: currentJob.snap.rrr, lastBalls: currentJob.snap.lastBalls,
+                  matchTitle: rawTitle || undefined,
+                  tournamentName,
                 });
-                console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
+                console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
+                if (text) {
+                  const displayText = stripSpeechTags(text);
+                  const rendered = await textToSpeech(text, voice);
+                  console.log(`[CMT] audio provider=${rendered.provider} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
+                  const clipId = `${Date.now()}-${currentJob.snap.seq}`;
+                  const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
+                  const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
+                  let clips = commentaryClipCache.get(matchId);
+                  if (!clips) {
+                    clips = new Map();
+                    commentaryClipCache.set(matchId, clips);
+                  }
+                  const audioByVoice = new Map<string, CommentaryAudioBlob>();
+                  const cdnUrlByVoice = new Map<string, string>();
+                  audioByVoice.set(voice, blob);
+                  const cdnUrl = await uploadCommentaryAudioToCdn(
+                    rendered.buffer,
+                    rendered.mimeType,
+                    `${matchId}_${clipId}_${voice}`
+                  );
+                  if (cdnUrl) cdnUrlByVoice.set(voice, cdnUrl);
+                  clips.set(clipId, { speechText: text, audioByVoice, cdnUrlByVoice });
+                  while (clips.size > MAX_COMMENTARY_CLIPS) {
+                    const oldest = clips.keys().next().value;
+                    if (!oldest) break;
+                    clips.delete(oldest);
+                  }
+                  commentaryTextCache.set(matchId, text);
+                  commentaryAudioCache.set(matchId, blob);
+                  const apiAudioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
+                  const audioUrl = cdnUrl || apiAudioUrl;
+                  const cYtSeconds = currentJob.cYtSeconds;
+                  const scoredAt = Date.now();
+                  if (typeof cYtSeconds === 'number') {
+                    let ctl = matchCommentaryTimeline.get(matchId) || [];
+                    if (ctl.length === 0) {
+                      const persistedCmt = await loadCommentaryTimeline(matchId);
+                      if (persistedCmt.length > 0) ctl = persistedCmt;
+                    }
+                    ctl.push({ id: clipId, seq: currentJob.snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl });
+                    if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
+                    matchCommentaryTimeline.set(matchId, ctl);
+                    void saveCommentaryTimeline(matchId, ctl);
+                  }
+                  io.to(`match:${matchId}`).emit('commentary:audio', {
+                    id: clipId,
+                    seq: currentJob.snap.seq,
+                    text: displayText,
+                    audioUrl,
+                    apiAudioUrl,
+                    matchId,
+                    ytSeconds: cYtSeconds,
+                    scoredAt,
+                  });
+                  console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
+                }
+              } catch (e: any) {
+                console.error('[CMT] error:', e.message);
+              } finally {
+                commentaryBusy.set(matchId, false);
+                const nextJob = pendingMap.get(matchId);
+                if (nextJob && commentaryEnabled.get(matchId)) {
+                  pendingMap.delete(matchId);
+                  setImmediate(() => { void runCommentaryJob(nextJob); });
+                } else {
+                  pendingMap.delete(matchId);
+                }
               }
-            } catch (e: any) {
-              console.error('[CMT] error:', e.message);
-            } finally {
-              commentaryBusy.set(matchId, false);
-            }
-          });
+            };
+            setImmediate(() => { void runCommentaryJob(job); });
+          }
         }
       }
     }
@@ -1743,6 +1881,8 @@ io.on('connection', (socket) => {
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);
+    void setAdBreakState(matchId, false, []);
+    clearDrsMatch(matchId);
     invalidateHighlightsCache(matchId);
     const resetScore = defaultScore();
     matchScores.set(matchId, resetScore);
@@ -1801,23 +1941,105 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('stream:reload');
   });
 
-  // Admin â€” ad break toggle (broadcast active ads to all viewers; role +
-  // ownership required)
-  socket.on('ad:break', async ({ matchId, isActive }: { matchId: string; isActive: boolean }) => {
-    if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
+  // Public — query current persistent Ad Break state for a match
+  socket.on('ad:break:get', async ({ matchId }: { matchId: string }) => {
+    if (!matchId || typeof matchId !== 'string') return;
+    const state = await getAdBreakState(matchId);
+    socket.emit('ad:break', { matchId, ...state });
+  });
+
+  // Admin â€” ad break toggle (persistent ON/OFF + broadcast to all viewers)
+  socket.on('ad:break', async (
+    { matchId, isActive }: { matchId: string; isActive: boolean },
+    ack?: (res: { ok: boolean; isActive?: boolean; count?: number; error?: string }) => void
+  ) => {
+    if (!matchId || !isAdmin(socket) || !(await ownsMatch(matchId))) {
       console.warn('ad:break rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      if (typeof ack === 'function') ack({ ok: false, error: 'Not authorised for this match' });
       return;
     }
-    let adList: any[] = [];
-    if (isActive) {
-      const { data } = await supabase
-        .from('advertisements')
-        .select('id, title, image_url, link_url, payment_status')
-        .eq('is_active', true)
-        .order('display_order', { ascending: true });
-      adList = (data || []).filter((a: any) => a.payment_status === 'paid').map(({ payment_status: _ps, ...rest }: any) => rest);
+    const nextActive = Boolean(isActive);
+    const adList = nextActive ? await loadPaidActiveAdsForMatch(matchId) : [];
+    await setAdBreakState(matchId, nextActive, adList);
+    io.to(`match:${matchId}`).emit('ad:break', { matchId, isActive: nextActive, ads: adList });
+    if (typeof ack === 'function') ack({ ok: true, isActive: nextActive, count: adList.length });
+  });
+
+  // ── Third Umpire / DRS Review System ──
+  socket.on('drs:state:get', ({ matchId }: { matchId: string }) => {
+    if (!matchId || typeof matchId !== 'string') return;
+    socket.emit('drs:state', getDrsStatePublic(matchId));
+  });
+
+  socket.on('drs:start', async (payload: {
+    matchId: string;
+    type: string;
+    reviewingSide: string;
+    reviewingTeamSlot?: string;
+    reviewingTeamName?: string;
+    note?: string;
+  }, ack?: (res: any) => void) => {
+    const matchId = payload?.matchId;
+    if (!matchId || !(await canScoreMatch(matchId))) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Not authorised' });
+      return;
     }
-    io.to(`match:${matchId}`).emit('ad:break', { isActive, ads: adList });
+    let ytSeconds: number | null = null;
+    try {
+      const sInfo = await getCanonicalStreamInfo(matchId);
+      if (sInfo.url) {
+        const epoch = await getStreamEpoch(sInfo.url);
+        if (epoch) {
+          ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000) - sInfo.offsetSec);
+        }
+      }
+    } catch {}
+    const res = startDrsReview(matchId, {
+      id: uuidv4(),
+      type: payload.type,
+      reviewingSide: payload.reviewingSide,
+      reviewingTeamSlot: payload.reviewingTeamSlot,
+      reviewingTeamName: payload.reviewingTeamName,
+      note: payload.note,
+      ytSeconds,
+    });
+    if (res.ok) {
+      io.to(`match:${matchId}`).emit('drs:state', res.state);
+    }
+    if (typeof ack === 'function') ack(res);
+  });
+
+  let lastDrsVoteAt = 0;
+  socket.on('drs:vote', (payload: { matchId: string; reviewId: string; vote: string; voterId?: string }) => {
+    const now = Date.now();
+    if (now - lastDrsVoteAt < 250) return;
+    lastDrsVoteAt = now;
+    const matchId = payload?.matchId;
+    if (!matchId || typeof matchId !== 'string') return;
+    const voterKey = String(socket.data?.user?.id || payload?.voterId || socket.id).slice(0, 80);
+    const res = castDrsVote(matchId, String(payload?.reviewId || ''), voterKey, payload?.vote);
+    if (res.ok) {
+      io.to(`match:${matchId}`).emit('drs:state', res.state);
+    }
+  });
+
+  socket.on('drs:decision', async (payload: { matchId: string; decision: string }, ack?: (res: any) => void) => {
+    const matchId = payload?.matchId;
+    if (!matchId || !(await canScoreMatch(matchId))) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Not authorised' });
+      return;
+    }
+    const res = decideDrsReview(matchId, payload?.decision);
+    if (res.ok) {
+      io.to(`match:${matchId}`).emit('drs:state', res.state);
+    }
+    if (typeof ack === 'function') ack(res);
+  });
+
+  socket.on('drs:close', async ({ matchId }: { matchId: string }) => {
+    if (!matchId || !(await canScoreMatch(matchId))) return;
+    const state = closeDrsReview(matchId);
+    io.to(`match:${matchId}`).emit('drs:state', state);
   });
 
   // â”€â”€ WebRTC signaling â€” server only routes, media is P2P â”€â”€

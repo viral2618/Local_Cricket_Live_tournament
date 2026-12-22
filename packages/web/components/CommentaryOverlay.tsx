@@ -20,6 +20,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAudioUrlRef = useRef<string>('');
   const latestApiAudioUrlRef = useRef<string>('');
+  const triedApiFallbackRef = useRef<boolean>(false);
   const lastVoiceRef = useRef<string>(voice);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[charId] ?? CAST.virat;
@@ -113,6 +114,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     if (!audio) return;
     latestAudioUrlRef.current = latest.audioUrl;
     latestApiAudioUrlRef.current = latest.apiAudioUrl || '';
+    triedApiFallbackRef.current = false;
     const fullUrl = buildAudioUrl(latest.audioUrl, voice);
     if (!fullUrl) return;
     audio.pause();
@@ -151,7 +153,18 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
         onPlaying={() => setSpeaking(true)}
         onPause={() => setSpeaking(false)}
         onEnded={() => setSpeaking(false)}
-        onError={() => setSpeaking(false)}
+        onError={() => {
+          const audio = audioRef.current;
+          const fallback = latestApiAudioUrlRef.current;
+          if (audio && fallback && !triedApiFallbackRef.current && fallback !== latestAudioUrlRef.current) {
+            triedApiFallbackRef.current = true;
+            audio.src = buildAudioUrl(fallback, voice);
+            audio.load();
+            audio.play().catch(() => setSpeaking(false));
+            return;
+          }
+          setSpeaking(false);
+        }}
       />
 
       <Commentator visible={visible} text={text} speaking={speaking} charId={charId} />

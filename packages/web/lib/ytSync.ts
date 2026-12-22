@@ -66,6 +66,13 @@ export function hasTimeline(matchId: string): boolean {
   return !!arr && arr.length > 0;
 }
 
+export function getLatestTimelineYtSeconds(matchId: string): number | null {
+  const arr = timelines.get(matchId);
+  if (!arr || arr.length === 0) return null;
+  const last = arr[arr.length - 1];
+  return typeof last?.ytSeconds === 'number' ? last.ytSeconds : null;
+}
+
 export function clearTimeline(matchId: string) {
   timelines.delete(matchId);
   commentaryTimelines.delete(matchId);

@@ -27,10 +27,14 @@ interface OverGroup {
 }
 
 function ballRuns(b: string): number {
-  const u = b.toUpperCase();
-  if (u === 'W' || u === '0' || u === '•') return 0;
+  const u = (b || '').trim().toUpperCase();
+  if (u === 'W' || u === 'OUT' || u === '0' || u === '•') return 0;
   if (u === 'WD' || u === 'NB') return 1;
-  const n = parseInt(b, 10);
+  const plusMatch = u.match(/^(?:WD|NB)\+(\d+)$/);
+  if (plusMatch) return 1 + parseInt(plusMatch[1], 10);
+  const byeMatch = u.match(/^(\d+)(?:LB|B)$/) || u.match(/^(?:LB|B)(\d+)$/);
+  if (byeMatch) return parseInt(byeMatch[1], 10);
+  const n = parseInt(u, 10);
   return Number.isNaN(n) ? 0 : n;
 }
 
@@ -83,8 +87,9 @@ function ScoreHistoryContent({
     if (!socket) return;
 
     const onHistory = (entries: BallEntry[]) => {
-      if (syncToVideo && (isYtSyncActive(matchId) || hasTimeline(matchId))) return;
       if (seededRef.current || !Array.isArray(entries) || entries.length === 0) return;
+      // Avoid spoiling future balls only when an active YT timeline is already synced ahead
+      if (syncToVideo && isYtSyncActive(matchId) && hasTimeline(matchId) && prevBallsKeyRef.current !== '') return;
       seededRef.current = true;
       setHistory(entries);
       const last = entries[entries.length - 1];
@@ -174,7 +179,8 @@ function ScoreHistoryContent({
       }
       g.balls.push(e);
       g.runs += ballRuns(e.ball);
-      if (e.ball === 'W') g.wickets++;
+      const upper = (e.ball || '').trim().toUpperCase();
+      if (upper === 'W' || upper === 'OUT') g.wickets++;
       g.bowler = e.bowler;
     }
     // Newest overs at the top so live viewers immediately see the current over

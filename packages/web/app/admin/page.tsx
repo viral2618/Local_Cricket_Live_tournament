@@ -43,8 +43,11 @@ export default function AdminPage() {
   const [adSlots, setAdSlots] = useState<{ file: File; preview: string; title: string; link: string; sponsor: string; matchId: string; tempId: string; uploading: boolean; saved: boolean }[]>([]);
   const [adSaving, setAdSaving] = useState(false);
   const [sliderActive, setSliderActive] = useState(false);
-  const [adMatchId, setAdMatchId] = useState('');
+  const [adBreakSaving, setAdBreakSaving] = useState(false);
+  const [activeAdMatchIds, setActiveAdMatchIds] = useState<string[]>([]);
+  const [adMatchId, setAdMatchIdState] = useState('');
   const [adPayment, setAdPayment] = useState<AdPaymentConfig | null>(null);
+  const [adminSocket, setAdminSocket] = useState<Socket | null>(null);
 
   const [sMatchId, setSMatchId] = useState('');
   const [sCamName, setSCamName] = useState('');
@@ -53,11 +56,87 @@ export default function AdminPage() {
   const [sLoading, setSLoading] = useState(false);
   const [selectedMatchForScore, setSelectedMatchForScore] = useState('');
 
+  const setAdMatchId = (id: string) => {
+    setAdMatchIdState(id);
+    if (typeof window !== 'undefined') {
+      try {
+        if (id) localStorage.setItem('gc_admin_ad_match_id', id);
+        else localStorage.removeItem('gc_admin_ad_match_id');
+      } catch {}
+    }
+  };
+
+  // Connect admin socket AFTER auth hydrates so handshake always carries the JWT
   useEffect(() => {
+    if (!_hasHydrated || !token) return;
     const API = process.env.NEXT_PUBLIC_API_URL || '';
-    socketRef.current = appSocket(API);
-    return () => { socketRef.current?.disconnect(); };
-  }, []);
+    const s = appSocket(API);
+    socketRef.current = s;
+    setAdminSocket(s);
+    return () => {
+      s.disconnect();
+      if (socketRef.current === s) socketRef.current = null;
+      setAdminSocket(null);
+    };
+  }, [_hasHydrated, token]);
+
+  async function refreshActiveAdBreaks() {
+    if (!token) return [] as string[];
+    try {
+      const res = await apiFetch('/api/ad-break', { cache: 'no-store' }, token);
+      const ids = Array.isArray(res?.activeMatchIds) ? res.activeMatchIds.map(String) : [];
+      setActiveAdMatchIds(ids);
+      return ids;
+    } catch {
+      return [] as string[];
+    }
+  }
+
+  // Keep admin Ad Break toggle synced with real persistent server state (REST + socket)
+  useEffect(() => {
+    if (!adMatchId) {
+      setSliderActive(false);
+      return;
+    }
+    let cancelled = false;
+
+    // 1. Instant authoritative REST read (works even if socket is still connecting)
+    apiFetch(`/api/ad-break/${adMatchId}`, { cache: 'no-store' })
+      .then((res) => {
+        if (cancelled) return;
+        const active = Boolean(res?.isActive);
+        setSliderActive(active);
+        setActiveAdMatchIds((prev) =>
+          active
+            ? (prev.includes(adMatchId) ? prev : [...prev, adMatchId])
+            : prev.filter((id) => id !== adMatchId)
+        );
+      })
+      .catch(() => {});
+
+    // 2. Real-time Socket.IO sync
+    if (!adminSocket) return () => { cancelled = true; };
+    const onAdBreakState = (payload: { matchId?: string; isActive?: boolean }) => {
+      const mId = payload?.matchId || adMatchId;
+      const active = Boolean(payload?.isActive);
+      setActiveAdMatchIds((prev) =>
+        active ? (prev.includes(mId) ? prev : [...prev, mId]) : prev.filter((id) => id !== mId)
+      );
+      if (mId === adMatchId) setSliderActive(active);
+    };
+    const syncState = () => {
+      adminSocket.emit('join:match', adMatchId);
+      adminSocket.emit('ad:break:get', { matchId: adMatchId });
+    };
+    adminSocket.on('ad:break', onAdBreakState);
+    adminSocket.on('connect', syncState);
+    if (adminSocket.connected) syncState();
+    return () => {
+      cancelled = true;
+      adminSocket.off('ad:break', onAdBreakState);
+      adminSocket.off('connect', syncState);
+    };
+  }, [adMatchId, adminSocket]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -78,12 +157,26 @@ export default function AdminPage() {
   async function loadAll() {
     setLoading(true);
     try {
-      const [m, s] = await Promise.all([
+      const [m, s, activeIds] = await Promise.all([
         apiFetch('/api/matches/mine', { cache: 'no-store' }, token || undefined),
         apiFetch('/api/streams/mine', { cache: 'no-store' }, token || undefined).catch(() => []),
+        refreshActiveAdBreaks(),
       ]);
-      setMatches(Array.isArray(m) ? m : []);
+      const matchRows: Match[] = Array.isArray(m) ? m : [];
+      setMatches(matchRows);
       setStreams(Array.isArray(s) ? s : []);
+      if (matchRows.length > 0) {
+        setAdMatchIdState((cur) => {
+          if (cur && matchRows.some((r) => r.id === cur)) return cur;
+          let saved = '';
+          try { saved = localStorage.getItem('gc_admin_ad_match_id') || ''; } catch {}
+          if (saved && matchRows.some((r) => r.id === saved)) return saved;
+          const activeMatch = matchRows.find((r) => activeIds.includes(r.id));
+          if (activeMatch) return activeMatch.id;
+          const liveMatch = matchRows.find((r) => r.status === 'live');
+          return liveMatch ? liveMatch.id : matchRows[0].id;
+        });
+      }
     } catch { setErr('Failed to load data'); }
     finally { setLoading(false); }
   }
@@ -142,13 +235,56 @@ export default function AdminPage() {
     socketRef.current.emit('stream:reload', { matchId });
     setMsg('Stream reload signal sent.');
   }
-  async function toggleAdBreak(newVal: boolean) {
-    if (!adMatchId) { setErr('Choose a match first'); return; }
-    setSliderActive(newVal);
-    if (!socketRef.current) return;
-    socketRef.current.emit('join:match', adMatchId);
-    socketRef.current.emit('ad:break', { matchId: adMatchId, isActive: newVal });
-    setMsg(newVal ? 'Ad break started' : 'Ad break ended');
+  async function toggleAdBreak(newVal: boolean, overrideMatchId?: string) {
+    const targetId = overrideMatchId || adMatchId;
+    if (!targetId) { setErr('Choose a match first'); return; }
+    const isCurrent = targetId === adMatchId;
+    const prev = sliderActive;
+    if (isCurrent) setSliderActive(newVal);
+    setAdBreakSaving(true);
+    setErr('');
+    setMsg('');
+    try {
+      const res = await apiFetch(
+        `/api/ad-break/${targetId}`,
+        { method: 'POST', body: JSON.stringify({ isActive: newVal }) },
+        token || undefined
+      );
+      const next = Boolean(res?.isActive);
+      if (isCurrent) setSliderActive(next);
+      setActiveAdMatchIds((list) =>
+        next ? (list.includes(targetId) ? list : [...list, targetId]) : list.filter((id) => id !== targetId)
+      );
+      setMsg(next ? `Ad break ON (${res?.count ?? 0} ad${res?.count === 1 ? '' : 's'})` : 'Ad break OFF — live video restored');
+    } catch (e: any) {
+      // Fallback to authenticated Socket.IO if live API hasn't rolled out REST route yet
+      const s = socketRef.current;
+      if (s && s.connected) {
+        s.emit('join:match', targetId);
+        s.emit(
+          'ad:break',
+          { matchId: targetId, isActive: newVal },
+          (res?: { ok: boolean; isActive?: boolean; count?: number; error?: string }) => {
+            if (!res || !res.ok) {
+              if (isCurrent) setSliderActive(prev);
+              setErr(res?.error || e?.message || 'Could not update ad break state');
+              return;
+            }
+            const next = Boolean(res.isActive);
+            if (isCurrent) setSliderActive(next);
+            setActiveAdMatchIds((list) =>
+              next ? (list.includes(targetId) ? list : [...list, targetId]) : list.filter((id) => id !== targetId)
+            );
+            setMsg(next ? `Ad break ON (${res.count ?? 0} ad${res.count === 1 ? '' : 's'})` : 'Ad break OFF — live video restored');
+          }
+        );
+      } else {
+        if (isCurrent) setSliderActive(prev);
+        setErr(e?.message || 'Could not update ad break state');
+      }
+    } finally {
+      setAdBreakSaving(false);
+    }
   }
   function onAdFilesSelected(files: FileList) {
     const remaining = 10 - ads.length;
@@ -281,7 +417,7 @@ export default function AdminPage() {
               {tab === 'advertise' && (
                 <AdminAdsTab
                   ads={ads} adSlots={adSlots} adSaving={adSaving}
-                  sliderActive={sliderActive} token={token}
+                  sliderActive={sliderActive} adBreakSaving={adBreakSaving} activeAdMatchIds={activeAdMatchIds} token={token}
                   matches={matches} adMatchId={adMatchId} setAdMatchId={setAdMatchId}
                   payment={adPayment}
                   onToggleAdBreak={toggleAdBreak}

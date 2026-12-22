@@ -50,12 +50,11 @@ function getYouTubeEmbedUrl(url: string, origin: string): string {
   videoId = u.pathname.slice(1).split('?')[0];
   }
   if (!videoId) return '';
-  /* Keep every YouTube branding surface off the player while letting ABR pick
-     a smooth bitrate across mobile and multi-tab viewers (no forced vq=hd720). */
+  /* Keep YouTube branding off the player while requesting crisp 720p HD start. */
   const originParams = origin
     ? `&widget_referrer=${encodeURIComponent(origin)}&origin=${encodeURIComponent(origin)}`
     : '';
-  return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&cc_load_policy=0${originParams}`;
+  return `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=0&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&showinfo=0&iv_load_policy=3&cc_load_policy=0&vq=hd720${originParams}`;
   } catch { return ''; }
 }
 
@@ -459,9 +458,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
               applyYtQuality(q);
             } else {
               const conn = (navigator as any)?.connection;
-              const slow = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g' || conn?.effectiveType === '3g';
+              const slow = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g';
               if (!slow) {
-                postYtCommand('setPlaybackQualityRange', ['large', 'hd1080']);
+                postYtCommand('setPlaybackQualityRange', ['hd720', 'hd1080']);
                 postYtCommand('setPlaybackQuality', ['hd720']);
               }
             }
@@ -695,6 +694,56 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
     setPaused(false);
     setTimeout(load, 300);
   }
+
+  // DRS Third Umpire replay control bridge (seek / nudge / slow-mo rate / back to live)
+  useEffect(() => {
+    if (!matchId) return;
+    const onReplay = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ matchId?: string; action?: string; seconds?: number; deltaSec?: number; rate?: number }>).detail;
+      if (!detail || detail.matchId !== matchId) return;
+      const action = detail.action;
+      if (isYT) {
+        if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+          userPausedYtRef.current = true;
+          postYtCommand('seekTo', [Math.max(0, detail.seconds), true]);
+        } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
+          const base = ytTimeRef.current ?? ytDurationRef.current ?? 0;
+          userPausedYtRef.current = true;
+          postYtCommand('seekTo', [Math.max(0, base + detail.deltaSec), true]);
+        } else if (action === 'rate' && typeof detail.rate === 'number') {
+          postYtCommand('setPlaybackRate', [detail.rate]);
+        } else if (action === 'pause') {
+          userPausedYtRef.current = true;
+          postYtCommand('pauseVideo', []);
+        } else if (action === 'play') {
+          postYtCommand('playVideo', []);
+        } else if (action === 'live') {
+          postYtCommand('setPlaybackRate', [1]);
+          userPausedYtRef.current = false;
+          pinYtToLive('manual');
+        }
+        return;
+      }
+      const video = videoRef.current;
+      if (!video) return;
+      if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+        try { video.currentTime = Math.max(0, detail.seconds); } catch {}
+      } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
+        try { video.currentTime = Math.max(0, video.currentTime + detail.deltaSec); } catch {}
+      } else if (action === 'rate' && typeof detail.rate === 'number') {
+        video.playbackRate = detail.rate;
+      } else if (action === 'pause') {
+        video.pause();
+      } else if (action === 'play') {
+        video.play().catch(() => {});
+      } else if (action === 'live') {
+        video.playbackRate = 1;
+        snapHlsToLive();
+      }
+    };
+    window.addEventListener('gc:player-replay', onReplay);
+    return () => window.removeEventListener('gc:player-replay', onReplay);
+  }, [matchId, isYT, postYtCommand, pinYtToLive, snapHlsToLive]);
 
   async function toggleFullscreen() {
     const wrapper = fsWrapperRef.current as any;

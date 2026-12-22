@@ -40,6 +40,8 @@ export const metadata: Metadata = {
     'live cricket chat',
   ],
   applicationName: SITE_NAME,
+  creator: SITE_NAME,
+  alternates: { canonical: BASE_URL },
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,

@@ -5,7 +5,7 @@ import { appSocket } from '@/lib/appSocket';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
-  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh,
+  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh, getLatestTimelineYtSeconds,
 } from '@/lib/ytSync';
 
 export type { MatchScore };
@@ -152,6 +152,8 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (!syncToVideo || !syncMode || !hasTimeline(matchId)) return null;
       const t = currentPlayhead();
       if (t === null || !isYtPlayheadFresh(matchId, 4500)) return null;
+      const latestYt = getLatestTimelineYtSeconds(matchId);
+      if (latestYt !== null && latestYt - t > 90) return null;
       return t;
     };
 

@@ -95,18 +95,35 @@ function WatchPageContent() {
     return () => mq.removeEventListener('change', syncDesktopTab);
   }, []);
 
-  const adKey = `ad_break_${id}`;
-  const [adBreak, setAdBreak] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return sessionStorage.getItem(adKey) === '1';
-  });
-  const [adList, setAdList] = useState<AdItem[]>(() => {
-    if (typeof window === 'undefined') return [];
-    try { return JSON.parse(sessionStorage.getItem(`${adKey}_list`) || '[]'); } catch { return []; }
-  });
+  const [adBreak, setAdBreak] = useState(false);
+  const [adList, setAdList] = useState<AdItem[]>([]);
   const [overlayAds, setOverlayAds] = useState<AdItem[]>([]);
 
-  // Fetch public paid active ads for non-blocking live stream overlay rotation
+  // Clear any legacy sessionStorage ad-break flags so stale ON state never sticks
+  useEffect(() => {
+    if (typeof window === 'undefined' || !id) return;
+    try {
+      sessionStorage.removeItem(`ad_break_${id}`);
+      sessionStorage.removeItem(`ad_break_${id}_list`);
+    } catch {}
+  }, [id]);
+
+  // Hydrate persistent ad-break state immediately via REST (works even before WS connects)
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    apiFetch(`/api/ad-break/${id}`, { cache: 'no-store' })
+      .then((res) => {
+        if (cancelled || res?.isActive === undefined) return;
+        const active = Boolean(res.isActive);
+        setAdBreak(active);
+        setAdList(active && Array.isArray(res?.ads) ? res.ads : []);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id]);
+
+  // Fetch public paid active ads for Ad Break overlay
   useEffect(() => {
     let cancelled = false;
     apiFetch('/api/advertisements', { cache: 'no-store' })
@@ -219,6 +236,7 @@ function WatchPageContent() {
     };
     const onConnect = () => {
       queueRefresh();
+      socket.emit('ad:break:get', { matchId: id });
     };
     const onStreamsUpdate = ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
@@ -251,17 +269,11 @@ function WatchPageContent() {
       queueRefresh();
       setStreamReloadKey(k => k + 1);
     };
-    const onAdBreak = ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
-      setAdBreak(isActive);
-      if (isActive && ads?.length) {
-        setAdList(ads);
-        sessionStorage.setItem(adKey, '1');
-        sessionStorage.setItem(`${adKey}_list`, JSON.stringify(ads));
-      } else {
-        setAdList([]);
-        sessionStorage.removeItem(adKey);
-        sessionStorage.removeItem(`${adKey}_list`);
-      }
+    const onAdBreak = (payload: { matchId?: string; isActive: boolean; ads?: AdItem[] }) => {
+      if (payload?.matchId && payload.matchId !== id) return;
+      const active = Boolean(payload?.isActive);
+      setAdBreak(active);
+      setAdList(active && Array.isArray(payload?.ads) ? payload.ads : []);
     };
     socket.on('connect', onConnect);
     socket.on('streams:update', onStreamsUpdate);
@@ -278,7 +290,7 @@ function WatchPageContent() {
       socket.off('ad:break', onAdBreak);
       releaseMatchSocket(id);
     };
-  }, [id, adKey, refreshStreams]);
+  }, [id, refreshStreams]);
 
   const syncToVideo = (loading || hasRealStream) && !adBreak;
   const liveScore = useLiveScore(id, { syncToVideo });
@@ -291,7 +303,7 @@ function WatchPageContent() {
 
   const matchEnded = match?.status === 'completed' || (
     !!score && score.inning === 2 && score.target !== null && (
-      score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
+      score.runs >= score.target || score.wickets >= (score.maxWickets ?? 10) || score.overs >= score.totalOvers
     )
   );
 

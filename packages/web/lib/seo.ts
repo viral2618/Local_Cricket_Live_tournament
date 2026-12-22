@@ -26,7 +26,7 @@ export function getSiteUrl(): string {
     process.env.NEXT_PUBLIC_WEB_URL,
     process.env.APP_URL,
   ];
-  const chosen = candidates.find(isValidPublicUrl) || 'https://gullycast.com';
+  const chosen = candidates.find(isValidPublicUrl) || 'https://gullycast.dpdns.org';
   return chosen.replace(/\/+$/, '');
 }
 

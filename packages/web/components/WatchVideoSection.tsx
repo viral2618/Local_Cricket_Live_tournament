@@ -7,7 +7,8 @@ import VideoPlayer, { type Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
 import ScoreHistory from '@/components/ScoreHistory';
 import LiveChat from '@/components/LiveChat';
-import AdBanner, { LiveAdOverlayStrip } from '@/components/AdBanner';
+import AdBanner from '@/components/AdBanner';
+import DrsOverlay from '@/components/DrsOverlay';
 import StreamOffScreen from '@/components/StreamOffScreen';
 import { Icon, type IconName } from '@/components/Icon';
 import { quickNote } from '@/components/Feedback';
@@ -684,8 +685,8 @@ export default function WatchVideoSection(props: Props) {
                 matchId={matchId}
                 scoreOverlay={scoreOverlayNode}
               />
-              {!adBreak && overlayAds.length > 0 && (
-                <LiveAdOverlayStrip ads={overlayAds} />
+              {!adBreak && (
+                <DrsOverlay matchId={matchId} />
               )}
               {adBreak && (adList.length > 0 || overlayAds.length > 0) && (
                 <div className="absolute inset-0 z-30">

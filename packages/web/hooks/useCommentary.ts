@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from './useLiveScore';
 import {
   getYtCurrentTime,
+  isYtPlayheadFresh,
   pushCommentaryEvent,
   resolveSyncedCommentaryAt,
   setCommentaryTimeline,
@@ -42,27 +43,40 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
     socketRef.current = socket;
     let ytMode = false;
     let lastShownKey = '';
+    let latestLiveCommentary: CommentaryEvent | null = null;
+
+    const showCommentary = (ev: CommentaryEvent) => {
+      const key = ev.id || `${ev.ytSeconds ?? 'live'}:${ev.audioUrl}`;
+      if (key === lastShownKey) return;
+      lastShownKey = key;
+      setLatest(ev);
+    };
 
     const applySynced = () => {
       if (!syncToVideo || !ytMode) return;
       const t = getYtCurrentTime(matchId);
-      if (t === null) return;
-      const ev = resolveSyncedCommentaryAt(matchId, t);
-      if (!ev) {
-        if (lastShownKey !== '') {
-          lastShownKey = '';
-          setLatest(null);
+      if (t !== null && isYtPlayheadFresh(matchId, 4500)) {
+        const ev = resolveSyncedCommentaryAt(matchId, t);
+        if (ev) {
+          if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 18) {
+            return;
+          }
+          showCommentary({
+            id: ev.id,
+            seq: ev.seq,
+            text: ev.text,
+            audioUrl: ev.audioUrl,
+            apiAudioUrl: ev.apiAudioUrl,
+            matchId,
+            ytSeconds: ev.ytSeconds,
+          });
+          return;
         }
-        return;
       }
-      // Freshness gate: never speak commentary from a ball that already happened >12s ago
-      if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 12) {
-        return;
+      // Fallback: if YouTube playhead ticks aren't fresh yet, show latest live commentary
+      if (latestLiveCommentary) {
+        showCommentary(latestLiveCommentary);
       }
-      const key = ev.id || `${ev.ytSeconds}:${ev.audioUrl}`;
-      if (key === lastShownKey) return;
-      lastShownKey = key;
-      setLatest({ id: ev.id, seq: ev.seq, text: ev.text, audioUrl: ev.audioUrl, apiAudioUrl: ev.apiAudioUrl, matchId, ytSeconds: ev.ytSeconds });
     };
 
     const onConnect = () => {
@@ -86,6 +100,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
 
     const onAudio = (data: CommentaryEvent) => {
       if (data.matchId !== matchId) return;
+      latestLiveCommentary = data;
       if (syncToVideo && (ytMode || typeof data.ytSeconds === 'number')) {
         ytMode = true;
         setYtSyncActive(matchId, true);
@@ -99,11 +114,11 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
             apiAudioUrl: data.apiAudioUrl,
             matchId: data.matchId,
           });
-          applySynced();
         }
+        applySynced();
         return;
       }
-      setLatest(data);
+      showCommentary(data);
     };
 
     const onState = ({ enabled: e, voice: v, voices: vs }: { enabled: boolean; voice?: string; voices?: Record<string, TtsVoice> }) => {

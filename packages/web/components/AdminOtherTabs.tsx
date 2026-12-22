@@ -45,8 +45,27 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   setShowMatchList(false);
   }
 
-  // Reset commentary toggle when match changes
-  useEffect(() => { setCommentaryOn(false); }, [selected]);
+  // Sync commentary toggle from server whenever match changes or socket reconnects
+  useEffect(() => {
+  const s = socketRef.current;
+  if (!s || !selected) {
+    setCommentaryOn(false);
+    return;
+  }
+  const onState = (payload: { enabled?: boolean }) => {
+    setCommentaryOn(Boolean(payload?.enabled));
+  };
+  const fetchState = () => {
+    s.emit('commentary:state:get', { matchId: selected });
+  };
+  s.on('commentary:state', onState);
+  s.on('connect', fetchState);
+  if (s.connected) fetchState();
+  return () => {
+    s.off('commentary:state', onState);
+    s.off('connect', fetchState);
+  };
+  }, [selected]);
 
   // Show list when no match selected
   useEffect(() => { if (!selected) setShowMatchList(true); }, [selected]);
@@ -181,21 +200,22 @@ export function AdminSetupTab({ onGoToStreams }: SetupProps) {
 // ── Ads Tab ─────────────────────────────────────────────────
 interface AdPaymentConfig { ad_price_inr:number; gullycast_cut_percent:number; gullycast_share_inr:number; sponsor_share_inr:number; upi_id:string; upi_qr_url:string; upi_payee_name:string; }
 interface AdsProps {
-  ads:any[]; adSlots:any[]; adSaving:boolean; sliderActive:boolean; token:string|null;
+  ads:any[]; adSlots:any[]; adSaving:boolean; sliderActive:boolean; adBreakSaving?:boolean; activeAdMatchIds?:string[]; token:string|null;
   matches:any[]; adMatchId:string; setAdMatchId:(v:string)=>void; payment:AdPaymentConfig|null;
-  onToggleAdBreak:(v:boolean)=>void; onAdFilesSelected:(files:FileList)=>void; onUploadAllSlots:()=>void; onSaveAllAds:()=>void;
+  onToggleAdBreak:(v:boolean, matchId?:string)=>void; onAdFilesSelected:(files:FileList)=>void; onUploadAllSlots:()=>void; onSaveAllAds:()=>void;
   onToggleAd:(id:string,current:boolean)=>void; onDeleteAd:(id:string)=>void;
   onSubmitPayment:(id:string,utr:string,note:string)=>void; onVerifyPayment:(id:string,action:'approve'|'reject')=>void;
   onQrUploaded?:(url:string)=>void;
   setAdSlots:any;
 }
 export function AdminAdsTab({
-  ads, adSlots, adSaving, sliderActive, token,
+  ads, adSlots, adSaving, sliderActive, adBreakSaving = false, activeAdMatchIds = [], token,
   matches, adMatchId, setAdMatchId, payment,
   onToggleAdBreak, onAdFilesSelected, onUploadAllSlots, onSaveAllAds,
   onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, onQrUploaded, setAdSlots,
 }: AdsProps) {
   const paidActiveAds = ads.filter((a:any)=>a.is_active && a.payment_status === 'paid');
+  const otherActiveMatches = matches.filter((m:any) => activeAdMatchIds.includes(m.id) && m.id !== adMatchId);
   const [utrById, setUtrById] = useState<Record<string,string>>({});
   const [noteById, setNoteById] = useState<Record<string,string>>({});
   const [qrUploading, setQrUploading] = useState(false);
@@ -312,24 +332,106 @@ export function AdminAdsTab({
       </div>
     </div>
 
+    {otherActiveMatches.length > 0 && (
+      <div className="bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/35 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[var(--gc-green-ink)] font-bold text-xs uppercase tracking-[0.06em]">
+            Ad break currently ON on another match
+          </p>
+          <p className="text-[var(--gc-text)] text-sm font-medium mt-0.5 truncate">
+            {otherActiveMatches.map((m:any) => m.title).join(', ')}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {otherActiveMatches.map((m:any) => (
+            <button
+              key={m.id}
+              type="button"
+              disabled={adBreakSaving}
+              onClick={() => onToggleAdBreak(false, m.id)}
+              className="px-3 py-1.5 rounded-lg bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/35 text-[var(--gc-live-ink)] text-xs font-bold hover:brightness-110 transition-all disabled:opacity-45 cursor-pointer"
+            >
+              Turn OFF · {m.title}
+            </button>
+          ))}
+        </div>
+      </div>
+    )}
+
     <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-2">
-      <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Match for ad break</p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[var(--gc-text-2)] text-xs uppercase tracking-widest">Match for ad break</p>
+        {activeAdMatchIds.length > 0 && (
+          <span className="text-[11px] font-semibold text-[var(--gc-green-ink)] tabular-nums">
+            {activeAdMatchIds.length} match{activeAdMatchIds.length === 1 ? '' : 'es'} running ads
+          </span>
+        )}
+      </div>
       <select className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]" value={adMatchId} onChange={e => setAdMatchId(e.target.value)}>
         <option value="">-- Choose a match --</option>
-        {matches.map((m:any)=> <option key={m.id} value={m.id}>{m.title}</option>)}
+        {matches.map((m:any)=> (
+          <option key={m.id} value={m.id}>
+            {m.title}{m.status === 'live' ? ' · LIVE' : ''}{activeAdMatchIds.includes(m.id) ? ' · AD ON' : ''}
+          </option>
+        ))}
       </select>
     </div>
 
-    <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex items-center justify-between gap-4">
-      <div><p className="text-[var(--gc-text)] font-bold text-sm">Full-screen Ad Break</p><p className="text-[var(--gc-text-3)] text-xs mt-0.5">Paid active ads rotate automatically as a live overlay banner. Toggle this ON for a full-screen Ad Break takeover.</p></div>
-      <button onClick={() => onToggleAdBreak(!sliderActive)} className={`relative w-14 h-7 rounded-full transition-all flex-shrink-0 ${sliderActive ? 'bg-[var(--gc-green)] ' : 'bg-[var(--gc-border)]'}`}>
-        <span className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-200 ${sliderActive ? 'left-8' : 'left-1'}`} />
-      </button>
+    <div className={`bg-[var(--gc-surface)] border rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 transition-colors ${sliderActive ? 'border-[var(--gc-green)]/50' : 'border-[var(--gc-border)]'}`}>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <p className="text-[var(--gc-text)] font-bold text-sm">Full-screen Ad Break</p>
+          <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold uppercase tracking-[0.06em] ${
+            sliderActive
+              ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/40 text-[var(--gc-green-ink)]'
+              : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+          }`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${sliderActive ? 'bg-[var(--gc-green)] animate-pulse' : 'bg-[var(--gc-text-3)]'}`} />
+            {adBreakSaving ? 'Saving…' : sliderActive ? 'ON · Live' : 'OFF'}
+          </span>
+        </div>
+        <p className="text-[var(--gc-text-3)] text-xs mt-1 leading-relaxed">
+          {!adMatchId
+            ? 'Choose a match above to view and control its Ad Break toggle.'
+            : sliderActive
+              ? 'Paid active ads are currently shown over this match’s live watch preview. Turn OFF to return immediately to live video.'
+              : 'Turn ON to show paid active ads full-screen over this match’s live watch preview. While OFF, viewers see uninterrupted live video.'}
+        </p>
+      </div>
+      <div className="flex items-center gap-3 flex-shrink-0">
+        {sliderActive && (
+          <button
+            type="button"
+            disabled={adBreakSaving}
+            onClick={() => onToggleAdBreak(false)}
+            className="px-3 py-1.5 rounded-lg bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/35 text-[var(--gc-live-ink)] text-xs font-bold hover:brightness-110 transition-all disabled:opacity-45 cursor-pointer"
+          >
+            Turn OFF ads
+          </button>
+        )}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={sliderActive}
+          aria-label="Toggle full-screen ad break"
+          disabled={!adMatchId || adBreakSaving}
+          onClick={() => onToggleAdBreak(!sliderActive)}
+          className={`relative w-14 h-7 rounded-full transition-all flex-shrink-0 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${sliderActive ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-border)]'}`}
+        >
+          <span className={`absolute top-1 w-5 h-5 bg-white rounded-full shadow-md transition-all duration-200 ${sliderActive ? 'left-8' : 'left-1'}`} />
+        </button>
+      </div>
     </div>
 
     {ads.length > 0 && (
       <AdminCard
-        title={paidActiveAds.length > 0 ? `Ad preview (${paidActiveAds.length} live · ${ads.length} total)` : `Ad preview (${ads.length} uploaded — approve payment to go live)`}
+        title={
+          sliderActive
+            ? `Ad Break preview · LIVE on selected match (${paidActiveAds.length} active)`
+            : paidActiveAds.length > 0
+              ? `Ad Break preview · OFF on match (${paidActiveAds.length} ready · ${ads.length} total)`
+              : `Ad Break preview (${ads.length} uploaded — approve payment to go live)`
+        }
       >
         <AdSliderPreview ads={ads} />
       </AdminCard>

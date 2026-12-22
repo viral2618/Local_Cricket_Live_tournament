@@ -526,12 +526,13 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
   /* Win detection: stays visible until dismissed */
   useEffect(() => {
     if (!score || score.inning !== 2 || !score.target) return;
+    const maxW = score.maxWickets ?? 10;
     const chaseWon = score.runs >= score.target;
     const defenceWon =
-      (score.wickets >= 10 || score.overs >= score.totalOvers) && score.runs < score.target;
+      (score.wickets >= maxW || score.overs >= score.totalOvers) && score.runs < score.target;
 
     if (chaseWon) {
-      const margin = Math.max(0, 10 - score.wickets);
+      const margin = Math.max(0, maxW - score.wickets);
       setWinnerName(score.battingTeam || teamA);
       setWinnerResult(`won by ${margin} wicket${margin !== 1 ? 's' : ''}`);
     } else if (defenceWon) {

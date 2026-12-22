@@ -1,30 +1,70 @@
-name: Deploy
+name: Deploy API to EC2
 
 on:
   push:
     branches: [main]
+    paths:
+      - 'packages/api/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ec2-api-deploy
+  cancel-in-progress: false
 
 jobs:
   deploy-api:
-    name: Deploy API to Render
+    name: Build & Restart gullycast-api on EC2
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Trigger Render Deploy
-        run: |
-          curl -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
-
-  deploy-web:
-    name: Deploy Web to Vercel
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - run: npm ci
-      - name: Deploy to Vercel
-        run: npx vercel --prod --token=${{ secrets.VERCEL_TOKEN }} --yes
-        working-directory: packages/web
+      - name: Deploy over SSH
         env:
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_APP_DIR: ${{ secrets.EC2_APP_DIR }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/id_ec2
+          chmod 600 ~/.ssh/id_ec2
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          APP_DIR="${EC2_APP_DIR:-~/Local_Cricket_Live_tournament}"
+          ssh -i ~/.ssh/id_ec2 -o StrictHostKeyChecking=yes "${EC2_USER:-ubuntu}@${EC2_HOST}" bash -s -- "$APP_DIR" <<'EOF'
+            set -euo pipefail
+            APP_DIR="$1"
+            APP_DIR="${APP_DIR/#\~/$HOME}"
+            cd "$APP_DIR"
+
+            echo "==> Pulling latest code"
+            git fetch origin main
+            git reset --hard origin/main
+
+            echo "==> Installing API dependencies"
+            cd packages/api
+            npm install --no-audit --no-fund
+
+            echo "==> Building API"
+            NODE_OPTIONS="--max-old-space-size=768" npm run build
+
+            echo "==> Restarting PM2 process"
+            pm2 restart gullycast-api --update-env
+            pm2 save
+
+            echo "==> Health check"
+            for i in 1 2 3 4 5 6; do
+              if curl -sf http://127.0.0.1:4000/health > /dev/null; then
+                echo "API healthy!"
+                exit 0
+              fi
+              sleep 3
+            done
+            echo "Health check failed!"
+            pm2 logs gullycast-api --lines 40 --nostream
+            exit 1
+          EOF
