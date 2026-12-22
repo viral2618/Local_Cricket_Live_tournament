@@ -2,247 +2,332 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
-import { Icon } from '@/components/Icon';
-import { EmptyState, PitchLoader } from '@/components/Ui';
+import { Chip, EmptyState, PitchLoader, SectionHead } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
+import { useAuthStore } from '@/store/authStore';
+import { renderCareerCardDataUrl, type CareerCardPlayer } from '@/lib/careerCard';
+import { quickNote } from '@/components/Feedback';
 
-interface PlayerAgg {
-  name: string;
-  team: string;
-  matches: number;
-  runs: number;
-  balls: number;
-  fours: number;
-  sixes: number;
-  wickets: number;
-  runsConceded: number;
-  legalBalls: number;
-}
-
-type BoardTab = 'orange' | 'purple' | 'sixes' | 'economy';
-
-function toRows(card: any): any[] {
-  if (!card) return [];
-  return Array.isArray(card) ? card : Object.values(card);
+interface PlayerRow extends CareerCardPlayer {
+  slug: string;
+  recentMatches?: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
 }
 
 export default function LeaderboardPage() {
-  const [matches, setMatches] = useState<any[]>([]);
+  const router = useRouter();
+  const { token, isAuthenticated } = useAuthStore();
+  const [period, setPeriod] = useState<'week' | 'all'>('all');
+  const [city, setCity] = useState<string>('all');
+  const [sort, setSort] = useState<'impact' | 'runs' | 'sixes' | 'wickets'>('impact');
+  const [players, setPlayers] = useState<PlayerRow[]>([]);
+  const [cities, setCities] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<BoardTab>('orange');
+  const [search, setSearch] = useState('');
+
+  // Career Card Modal
+  const [cardPlayer, setCardPlayer] = useState<PlayerRow | null>(null);
+  const [cardDataUrl, setCardDataUrl] = useState<string>('');
+
+  // Claim flow
+  const [claiming, setClaiming] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch('/api/matches')
-      .then((rows) => setMatches(Array.isArray(rows) ? rows : []))
-      .catch(() => setMatches([]))
+    setLoading(true);
+    const params = new URLSearchParams({ period, city, sort });
+    apiFetch(`/api/growth/leaderboard?${params.toString()}`, { cache: 'no-store' })
+      .then((res) => {
+        setPlayers(Array.isArray(res?.players) ? res.players : []);
+        if (Array.isArray(res?.cities)) setCities(res.cities);
+      })
+      .catch(() => setPlayers([]))
       .finally(() => setLoading(false));
-  }, []);
+  }, [period, city, sort]);
 
-  const players = useMemo(() => {
-    const map = new Map<string, PlayerAgg>();
-    const seenInMatch = new Map<string, Set<string>>();
+  const visiblePlayers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return players;
+    return players.filter(
+      (p) => p.name.toLowerCase().includes(q) || p.city.toLowerCase().includes(q)
+    );
+  }, [players, search]);
 
-    const ensure = (name: string, team: string, matchId: string): PlayerAgg => {
-      const key = name.trim().toLowerCase();
-      let row = map.get(key);
-      if (!row) {
-        row = {
-          name: name.trim(),
-          team: team || '',
-          matches: 0,
-          runs: 0,
-          balls: 0,
-          fours: 0,
-          sixes: 0,
-          wickets: 0,
-          runsConceded: 0,
-          legalBalls: 0,
-        };
-        map.set(key, row);
-      }
-      if (!row.team && team) row.team = team;
-      if (!seenInMatch.has(key)) seenInMatch.set(key, new Set());
-      if (!seenInMatch.get(key)!.has(matchId)) {
-        seenInMatch.get(key)!.add(matchId);
-        row.matches += 1;
-      }
-      return row;
-    };
-
-    const ingestInning = (matchId: string, batTeam: string, bowlTeam: string, batCard: any, bowlCard: any) => {
-      for (const b of toRows(batCard)) {
-        if (!b?.name) continue;
-        const p = ensure(b.name, batTeam, matchId);
-        p.runs += Number(b.runs) || 0;
-        p.balls += Number(b.balls) || 0;
-        p.fours += Number(b.fours) || 0;
-        p.sixes += Number(b.sixes) || 0;
-      }
-      for (const bw of toRows(bowlCard)) {
-        if (!bw?.name) continue;
-        const p = ensure(bw.name, bowlTeam, matchId);
-        p.wickets += Number(bw.wickets) || 0;
-        p.runsConceded += Number(bw.runs) || 0;
-        p.legalBalls += Number(bw.legalBalls) || 0;
-      }
-    };
-
-    for (const m of matches) {
-      const s = m?.live_score;
-      if (!s || typeof s !== 'object') continue;
-      if (s.firstInningSummary) {
-        ingestInning(
-          m.id,
-          s.firstInningSummary.battingTeam || '',
-          s.firstInningSummary.bowlingTeam || '',
-          s.firstInningSummary.battingCard,
-          s.firstInningSummary.bowlingCard,
-        );
-      }
-      ingestInning(m.id, s.battingTeam || '', s.bowlingTeam || '', s.battingCard, s.bowlingCard);
+  function openCareerCard(p: PlayerRow) {
+    setCardPlayer(p);
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
+      setCardDataUrl(renderCareerCardDataUrl(p, origin));
+    } catch {
+      setCardDataUrl('');
     }
+  }
 
-    return Array.from(map.values());
-  }, [matches]);
+  function downloadCareerCard() {
+    if (!cardDataUrl || !cardPlayer) return;
+    const a = document.createElement('a');
+    a.href = cardDataUrl;
+    a.download = `gullycast-${cardPlayer.slug}-card.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    quickNote('Career card saved');
+  }
 
-  const ranked = useMemo(() => {
-    if (tab === 'orange') {
-      return [...players].filter((p) => p.runs > 0 || p.balls > 0).sort((a, b) => b.runs - a.runs || a.balls - b.balls);
+  async function claimPlayerHandle(playerName: string) {
+    if (!isAuthenticated() || !token) {
+      router.push('/login');
+      return;
     }
-    if (tab === 'purple') {
-      return [...players].filter((p) => p.wickets > 0).sort((a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded);
+    setClaiming(playerName);
+    try {
+      await apiFetch(
+        '/api/growth/claim-player',
+        { method: 'POST', body: JSON.stringify({ playerName }) },
+        token
+      );
+      setPlayers((prev) =>
+        prev.map((p) => (p.name === playerName ? { ...p, claimed: true } : p))
+      );
+      quickNote(`Claimed player handle: ${playerName}`);
+    } catch (e: any) {
+      quickNote(e?.message || 'Could not claim handle');
+    } finally {
+      setClaiming(null);
     }
-    if (tab === 'sixes') {
-      return [...players].filter((p) => p.sixes > 0 || p.fours > 0).sort((a, b) => b.sixes - a.sixes || b.fours - a.fours);
-    }
-    return [...players]
-      .filter((p) => p.legalBalls >= 6)
-      .sort((a, b) => (a.runsConceded * 6) / a.legalBalls - (b.runsConceded * 6) / b.legalBalls);
-  }, [players, tab]);
-
-  const TABS: { key: BoardTab; label: string }[] = [
-    { key: 'orange', label: 'Orange Cap · Runs' },
-    { key: 'purple', label: 'Purple Cap · Wickets' },
-    { key: 'sixes', label: 'Sixes King' },
-    { key: 'economy', label: 'Best Economy' },
-  ];
+  }
 
   return (
-    <AppShell>
-      <main className="mx-auto w-full max-w-[1040px] px-4 sm:px-6 py-7 flex flex-col gap-6">
-        <div className="flex items-end justify-between gap-4 flex-wrap border-b border-[var(--gc-border)] pb-4">
-          <div>
-            <p className="text-[11px] font-bold uppercase tracking-[.18em] text-[var(--gc-ochre-ink)]">
-              Season Stats
-            </p>
-            <h1 className="gc-h1 mt-1">Player Leaderboards</h1>
-            <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1">
-              Live rankings calculated automatically from recorded match scorecards.
-            </p>
-          </div>
-          <Link href="/matches" className="gc-btn gc-btn--secondary whitespace-nowrap" style={{ minHeight: 38 }}>
-            <Icon name="arrowL" size={14} /> All matches
-          </Link>
-        </div>
-
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
-          {TABS.map((t) => {
-            const active = tab === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={`h-9 px-3.5 rounded-[8px] border text-[12.5px] font-semibold whitespace-nowrap transition-colors ${
-                  active
-                    ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)]'
-                    : 'border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
-                }`}
+    <AppShell onSearch={setSearch}>
+      <div className="relative">
+        <main className="relative mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-7 pb-24 lg:pb-10 flex flex-col gap-6">
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--gc-ochre-ink)]">
+                Verified ground stats
+              </p>
+              <h1 className="font-anton text-[clamp(28px,4vw,40px)] leading-[1.05] mt-1.5">
+                City Leaderboard
+              </h1>
+              <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">
+                Top batters, six-hitters, and strike bowlers across local turf matches. Claim your name to download your Career Card.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/profile"
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold inline-flex items-center justify-center"
               >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+                My Career Card
+              </Link>
+              <Link
+                href="/turfs"
+                className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text-2)] text-[13px] font-semibold inline-flex items-center justify-center"
+              >
+                Explore Turfs
+              </Link>
+            </div>
+          </header>
 
-        {loading ? (
-          <div className="py-12 flex justify-center">
-            <PitchLoader text="Calculating season stats…" sub="Aggregating runs, wickets & strike rates" />
-          </div>
-        ) : ranked.length === 0 ? (
-          <div className="gc-card">
-            <EmptyState
-              art="trophy"
-              title="No player stats yet"
-              text="Once matches are scored ball-by-ball, top batters and bowlers appear here automatically."
-            />
-          </div>
-        ) : (
-          <div className="gc-card overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="text-[11px] uppercase tracking-wider text-[var(--gc-text-3)] border-b border-[var(--gc-border)] bg-[var(--gc-sunken)]">
-                    <th className="py-2.5 px-4 font-semibold w-12">#</th>
-                    <th className="py-2.5 px-4 font-semibold">Player</th>
-                    <th className="py-2.5 px-3 text-right font-semibold">M</th>
-                    {(tab === 'orange' || tab === 'sixes') ? (
-                      <>
-                        <th className="py-2.5 px-3 text-right font-semibold">Runs</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">Balls</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">4s</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">6s</th>
-                        <th className="py-2.5 px-4 text-right font-semibold">SR</th>
-                      </>
-                    ) : (
-                      <>
-                        <th className="py-2.5 px-3 text-right font-semibold">Wkts</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">Overs</th>
-                        <th className="py-2.5 px-3 text-right font-semibold">Runs</th>
-                        <th className="py-2.5 px-4 text-right font-semibold">Econ</th>
-                      </>
-                    )}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--gc-border)]/60 text-[13.5px]">
-                  {ranked.map((p, idx) => {
-                    const sr = p.balls > 0 ? ((p.runs / p.balls) * 100).toFixed(1) : '0.0';
-                    const overs = `${Math.floor(p.legalBalls / 6)}.${p.legalBalls % 6}`;
-                    const econ = p.legalBalls > 0 ? ((p.runsConceded * 6) / p.legalBalls).toFixed(2) : '0.00';
-                    return (
-                      <tr key={p.name} className="hover:bg-[var(--gc-sunken)]/50">
-                        <td className="py-3 px-4 font-bold tabular-nums text-[var(--gc-text-3)]">{idx + 1}</td>
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-[var(--gc-text)]">{p.name}</div>
-                          {p.team && <div className="text-[11.5px] text-[var(--gc-text-3)]">{p.team}</div>}
-                        </td>
-                        <td className="py-3 px-3 text-right tabular-nums text-[var(--gc-text-2)]">{p.matches}</td>
-                        {(tab === 'orange' || tab === 'sixes') ? (
-                          <>
-                            <td className="py-3 px-3 text-right font-bold tabular-nums text-[var(--gc-text)]">{p.runs}</td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[var(--gc-text-2)]">{p.balls}</td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[var(--gc-text-3)]">{p.fours}</td>
-                            <td className="py-3 px-3 text-right font-bold tabular-nums text-[var(--gc-ochre-ink)]">{p.sixes}</td>
-                            <td className="py-3 px-4 text-right tabular-nums text-[var(--gc-text-2)]">{sr}</td>
-                          </>
-                        ) : (
-                          <>
-                            <td className="py-3 px-3 text-right font-bold tabular-nums text-[var(--gc-live-ink)]">{p.wickets}</td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[var(--gc-text-2)]">{overs}</td>
-                            <td className="py-3 px-3 text-right tabular-nums text-[var(--gc-text-2)]">{p.runsConceded}</td>
-                            <td className="py-3 px-4 text-right font-bold tabular-nums text-[var(--gc-green-ink)]">{econ}</td>
-                          </>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+          {/* Filter controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)]">
+            <div className="flex flex-wrap items-center gap-2">
+              <Chip on={period === 'week'} onClick={() => setPeriod('week')}>
+                This Week
+              </Chip>
+              <Chip on={period === 'all'} onClick={() => setPeriod('all')}>
+                All Time
+              </Chip>
+              <span aria-hidden="true" className="text-[var(--gc-text-3)] px-1">·</span>
+              {(['impact', 'runs', 'sixes', 'wickets'] as const).map((s) => (
+                <Chip key={s} on={sort === s} onClick={() => setSort(s)}>
+                  {s === 'impact' ? 'Impact' : s === 'runs' ? 'Most Runs' : s === 'sixes' ? 'Sixes' : 'Wickets'}
+                </Chip>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label htmlFor="city-filter" className="text-xs text-[var(--gc-text-3)] font-medium">
+                City
+              </label>
+              <select
+                id="city-filter"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                className="min-h-[38px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 text-xs font-semibold text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
+              >
+                <option value="all">All Grounds</option>
+                {cities.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
-        )}
-      </main>
+
+          {loading ? (
+            <div className="py-12 flex justify-center">
+              <PitchLoader text="Calculating city rankings…" sub="Aggregating live & completed match scorecards" />
+            </div>
+          ) : visiblePlayers.length === 0 ? (
+            <div className="gc-card">
+              <EmptyState
+                art="ball"
+                title="No player stats recorded yet"
+                text="Score a live match on Gullycast and every batter and bowler will automatically appear in your city rankings."
+                action="View Matches"
+                onAction={() => router.push('/matches')}
+              />
+            </div>
+          ) : (
+            <section className="flex flex-col gap-3">
+              <SectionHead title={`Top ${visiblePlayers.length} players`} />
+              <div className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
+                {visiblePlayers.map((p, idx) => (
+                  <div
+                    key={p.slug}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--gc-raised)]/60 transition-colors"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <span
+                        className={`w-9 h-9 rounded-xl font-anton text-[18px] grid place-items-center shrink-0 border ${
+                          idx === 0
+                            ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/45 text-[var(--gc-ochre-ink)]'
+                            : idx === 1
+                              ? 'bg-[var(--gc-slate-tint)] border-[var(--gc-slate)]/35 text-[var(--gc-text)]'
+                              : idx === 2
+                                ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/35 text-[var(--gc-green-ink)]'
+                                : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h2 className="text-[15.5px] font-bold text-[var(--gc-text)] truncate">
+                            {p.name}
+                          </h2>
+                          {p.claimed && (
+                            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-green-ink)]">
+                              Verified
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[12.5px] text-[var(--gc-text-3)] truncate tabular-nums">
+                          {p.city} · {p.matches} {p.matches === 1 ? 'match' : 'matches'} · Impact {p.impactScore}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-4">
+                      <div className="flex items-center gap-4 text-[13px] tabular-nums">
+                        <div>
+                          <span className="text-[var(--gc-text-3)] text-[11px] block">RUNS</span>
+                          <strong className="font-bold text-[var(--gc-text)]">{p.runs}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[var(--gc-text-3)] text-[11px] block">SR</span>
+                          <strong className="font-semibold text-[var(--gc-text-2)]">{p.strikeRate.toFixed(1)}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[var(--gc-text-3)] text-[11px] block">6s</span>
+                          <strong className="font-bold text-[var(--gc-ochre-ink)]">{p.sixes}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[var(--gc-text-3)] text-[11px] block">WKTS</span>
+                          <strong className="font-bold text-[var(--gc-live-ink)]">{p.wickets}</strong>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openCareerCard(p)}
+                          className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold whitespace-nowrap cursor-pointer"
+                        >
+                          Career Card
+                        </button>
+                        {!p.claimed && (
+                          <button
+                            type="button"
+                            disabled={claiming === p.name}
+                            onClick={() => claimPlayerHandle(p.name)}
+                            className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-xs font-semibold whitespace-nowrap cursor-pointer"
+                          >
+                            {claiming === p.name ? 'Saving…' : 'Claim'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </main>
+      </div>
+
+      {/* Career Card Preview & Download Modal */}
+      {cardPlayer && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setCardPlayer(null)}
+        >
+          <div
+            className="w-full max-w-[440px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] overflow-hidden flex flex-col max-h-[92dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-[var(--gc-border)] flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--gc-ochre-ink)]">
+                  Gullycast Player Card
+                </p>
+                <h3 className="text-[16px] font-bold truncate">{cardPlayer.name}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCardPlayer(null)}
+                className="w-9 h-9 rounded-lg border border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 flex justify-center overflow-y-auto bg-[var(--gc-bg)]/50">
+              {cardDataUrl ? (
+                <img
+                  src={cardDataUrl}
+                  alt={`${cardPlayer.name} career stat card`}
+                  className="w-full max-w-[320px] rounded-xl border border-[var(--gc-border)] shadow-xl"
+                />
+              ) : (
+                <p className="text-sm text-[var(--gc-text-3)] py-10">Could not render card.</p>
+              )}
+            </div>
+            <div className="px-5 py-4 border-t border-[var(--gc-border)] flex items-center justify-between gap-2">
+              {!cardPlayer.claimed ? (
+                <button
+                  type="button"
+                  onClick={() => claimPlayerHandle(cardPlayer.name)}
+                  className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text)] cursor-pointer"
+                >
+                  Claim Handle
+                </button>
+              ) : (
+                <span className="text-xs font-semibold text-[var(--gc-green-ink)]">Verified Player</span>
+              )}
+              <button
+                type="button"
+                onClick={downloadCareerCard}
+                disabled={!cardDataUrl}
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer"
+              >
+                Download PNG
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }

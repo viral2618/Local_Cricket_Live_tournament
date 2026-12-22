@@ -387,6 +387,7 @@ export default function HighlightsPage() {
 
               {showIgStudio && (
                 <IgReelStudio
+                  matchId={id}
                   highlights={highlights}
                   matchTitle={match?.title || 'Match Highlights'}
                   venue={match?.venue}

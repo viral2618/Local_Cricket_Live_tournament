@@ -1,11 +1,13 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { apiFetch } from '@/lib/api';
 
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; }
 
 export default function AdSlider({ ads }: { ads: Ad[] }) {
   const [idx, setIdx] = useState(0);
   const [timer, setTimer] = useState(8);
+  const trackedImpressions = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (ads.length <= 1) return;
@@ -19,8 +21,28 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
     return () => clearInterval(t);
   }, [idx]);
 
+  const activeAd = ads[idx];
+
+  useEffect(() => {
+    if (!activeAd?.id || trackedImpressions.current.has(activeAd.id)) return;
+    trackedImpressions.current.add(activeAd.id);
+    apiFetch(`/api/advertisements/${activeAd.id}/track`, {
+      method: 'POST',
+      body: JSON.stringify({ event: 'impression' }),
+    }).catch(() => {});
+  }, [activeAd?.id]);
+
+  function trackClick(adId: string) {
+    if (!adId) return;
+    apiFetch(`/api/advertisements/${adId}/track`, {
+      method: 'POST',
+      keepalive: true,
+      body: JSON.stringify({ event: 'click' }),
+    }).catch(() => {});
+  }
+
   if (!ads.length) return null;
-  const ad = ads[idx];
+  const ad = activeAd;
 
   return (
     <div className="w-full bg-black rounded-2xl overflow-hidden" style={{ aspectRatio: '16/9' }}>
@@ -72,7 +94,15 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
               <div className="absolute inset-0 bg-black/30 z-[2]" />
               {/* Actual image */}
               {a.link_url ? (
-                <a href={a.link_url} target="_blank" rel="noreferrer" className="relative z-10 w-full h-full flex items-center justify-center">{img}</a>
+                <a
+                  href={a.link_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => trackClick(a.id)}
+                  className="relative z-10 w-full h-full flex items-center justify-center"
+                >
+                  {img}
+                </a>
               ) : img}
             </div>
           );

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
@@ -6,7 +7,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
 import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
-import { emitToMatch } from '../services/socketHub';
+import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -82,6 +83,93 @@ router.get('/mine', authMiddleware, async (req, res) => {
   res.json(enriched);
 });
 
+function verifyCaptainToken(token: unknown) {
+  if (typeof token !== 'string' || !token.trim()) return null;
+  try {
+    const payload = jwt.verify(token.trim(), process.env.JWT_SECRET!, {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live',
+      audience: 'gullycast-captain-invite',
+    }) as { role?: string; matchId?: string; side?: 'home' | 'away'; teamName?: string };
+    if (payload.role !== 'captain' || !payload.matchId || (payload.side !== 'home' && payload.side !== 'away')) {
+      return null;
+    }
+    return payload as { role: 'captain'; matchId: string; side: 'home' | 'away'; teamName?: string };
+  } catch {
+    return null;
+  }
+}
+
+// GET /api/matches/captain-invite/details?token=... — verify scoped captain invite and return match squad metadata
+router.get('/captain-invite/details', async (req, res) => {
+  const payload = verifyCaptainToken(req.query.token);
+  if (!payload) return res.status(401).json({ error: 'Invite link expired or invalid' });
+
+  const { data, error } = await supabase
+    .from('matches')
+    .select('id, title, venue, status, match_date, home_squad, away_squad')
+    .eq('id', payload.matchId)
+    .single();
+  if (error || !data) return res.status(404).json({ error: 'Match not found' });
+
+  const teams = data.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  const teamHome = teams?.[1]?.trim() || 'Home XI';
+  const teamAway = teams?.[2]?.trim() || 'Away XI';
+  const squad = payload.side === 'home' ? (data.home_squad || []) : (data.away_squad || []);
+
+  res.json({
+    matchId: data.id,
+    title: data.title,
+    venue: data.venue || '',
+    status: data.status,
+    match_date: data.match_date,
+    side: payload.side,
+    teamName: payload.teamName || (payload.side === 'home' ? teamHome : teamAway),
+    teamHome,
+    teamAway,
+    squad: Array.isArray(squad) ? squad : [],
+  });
+});
+
+// POST /api/matches/captain-invite/squad — opposing captain submits their Playing XI (up to 15 names)
+router.post('/captain-invite/squad', async (req, res) => {
+  const payload = verifyCaptainToken(req.body?.token);
+  if (!payload) return res.status(401).json({ error: 'Invite link expired or invalid' });
+
+  const rawPlayers = Array.isArray(req.body?.players) ? req.body.players : [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawPlayers) {
+    const name = String(item || '').trim().replace(/\s+/g, ' ').slice(0, 48);
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(name);
+    if (cleaned.length >= 15) break;
+  }
+  if (cleaned.length === 0) return res.status(400).json({ error: 'Add at least 1 player name' });
+
+  const col = payload.side === 'home' ? 'home_squad' : 'away_squad';
+  const { data, error } = await supabase
+    .from('matches')
+    .update({ [col]: cleaned })
+    .eq('id', payload.matchId)
+    .select('id, home_squad, away_squad')
+    .single();
+  if (error || !data) return res.status(400).json({ error: error?.message || 'Failed to save squad' });
+
+  invalidateMatchesCache();
+  emitToMatch(payload.matchId, 'squad:update', {
+    matchId: payload.matchId,
+    side: payload.side,
+    players: cleaned,
+    home_squad: data.home_squad || [],
+    away_squad: data.away_squad || [],
+  });
+  res.json({ success: true, side: payload.side, players: cleaned });
+});
+
 // GET /api/matches/:id
 router.get('/:id', async (req, res) => {
   const { data, error } = await supabase
@@ -116,6 +204,42 @@ router.patch('/:id/squad', authMiddleware, async (req, res) => {
   if (error) return res.status(400).json({ error: error.message });
   invalidateMatchesCache();
   res.json({ success: true });
+});
+
+// POST /api/matches/:id/captain-invite — admin issues 48h scoped JWT link for home/away captain
+router.post('/:id/captain-invite', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const side = req.body?.side === 'home' ? 'home' : 'away';
+  const { data, error } = await supabase
+    .from('matches')
+    .select('id, title, created_by')
+    .eq('id', req.params.id)
+    .eq('created_by', (req as any).user.id)
+    .single();
+  if (error || !data) return res.status(404).json({ error: 'Match not found' });
+
+  const teams = data.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  const teamHome = teams?.[1]?.trim() || 'Home XI';
+  const teamAway = teams?.[2]?.trim() || 'Away XI';
+  const teamName = side === 'home' ? teamHome : teamAway;
+
+  const token = jwt.sign(
+    { role: 'captain', matchId: data.id, side, teamName },
+    process.env.JWT_SECRET!,
+    {
+      algorithm: 'HS256',
+      expiresIn: '48h',
+      issuer: 'cricket-live',
+      audience: 'gullycast-captain-invite',
+    }
+  );
+  res.json({
+    token,
+    side,
+    teamName,
+    matchTitle: data.title,
+    invitePath: `/match/${data.id}/captain?token=${encodeURIComponent(token)}`,
+  });
 });
 
 // POST /api/matches/upload-team-logo — upload to temp, returns temp_public_id + temp_url
@@ -203,6 +327,16 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   } else {
     invalidateMatchesCache();
     if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
+  }
+  emitToMatch(req.params.id, 'match:update', {
+    matchId: req.params.id,
+    status: data.status,
+    streaming_enabled: data.streaming_enabled,
+    title: data.title,
+    venue: data.venue,
+  });
+  if (streaming_enabled !== undefined) {
+    emitStreamsChanged(req.params.id, 'updated');
   }
   res.json(data);
 });

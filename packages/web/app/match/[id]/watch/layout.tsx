@@ -1,28 +1,21 @@
 import type { Metadata } from 'next';
-import { buildPageMetadata, getApiBaseUrl, getSiteUrl, SITE_NAME } from '@/lib/seo';
 
-interface MatchMeta {
-  id: string;
-  title?: string;
-  venue?: string;
-  status?: string;
-  match_date?: string;
-  team_home?: string;
-  team_away?: string;
-}
+const API_BASE = (() => {
+  const raw = (process.env.NEXT_PUBLIC_API_URL || '').trim();
+  if (!raw || /your-api\.up\.railway\.app|yourdomain\.com/i.test(raw)) {
+    return 'http://127.0.0.1:3000';
+  }
+  return raw.replace(/\/+$/, '');
+})();
 
-async function fetchMatchMeta(id: string): Promise<MatchMeta | null> {
+async function fetchMatchSummary(id: string) {
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 1500);
-    const res = await fetch(`${getApiBaseUrl()}/api/matches/${encodeURIComponent(id)}`, {
-      next: { revalidate: 60 },
-      signal: controller.signal,
+    const res = await fetch(`${API_BASE}/api/matches/${encodeURIComponent(id)}`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(1800),
     });
-    clearTimeout(timer);
     if (!res.ok) return null;
-    const data = await res.json();
-    return data && typeof data === 'object' ? data : null;
+    return await res.json();
   } catch {
     return null;
   }
@@ -34,76 +27,46 @@ export async function generateMetadata({
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await params;
-  const match = await fetchMatchMeta(id);
-  const title = match?.title
-    ? `${match.title} – Watch Live Cricket Stream & Score`
-    : 'Watch Live Cricket Match & Real-Time Score';
-  const venuePart = match?.venue ? ` at ${match.venue}` : '';
-  const description = match?.title
-    ? `Watch ${match.title} live${venuePart} on Gullycast. Follow ball-by-ball scores, multi-camera video streams, AI commentary, and fan chat.`
-    : 'Watch live local cricket streaming with real-time ball-by-ball scores, multi-camera angles, AI commentary, and fan chat on Gullycast.';
+  const match = await fetchMatchSummary(id);
 
-  return buildPageMetadata({
-    title,
+  const titleRaw = match?.title ? String(match.title) : 'Live Cricket Match';
+  const venue = match?.venue ? String(match.venue) : 'Local Turf';
+  const score = match?.live_score;
+  const scoreSnippet =
+    score && typeof score.runs === 'number' && (score.runs > 0 || score.battingTeam)
+      ? `${score.battingTeam ? `${score.battingTeam} ` : ''}${score.runs}/${score.wickets ?? 0} (${score.overs ?? 0} ov) · `
+      : '';
+  const statusPrefix =
+    match?.status === 'live'
+      ? 'LIVE: '
+      : match?.status === 'completed'
+        ? 'FINAL: '
+        : '';
+
+  const pageTitle = `${statusPrefix}${titleRaw}`;
+  const description = `${scoreSnippet}${venue} — Watch free live broadcast, ball-by-ball scoreboard, auto highlights & match chat on Gullycast.`;
+
+  return {
+    title: pageTitle,
     description,
-    path: `/match/${id}/watch`,
-  });
+    openGraph: {
+      type: 'website',
+      title: `${pageTitle} | Gullycast`,
+      description,
+      url: `/match/${id}/watch`,
+      siteName: 'Gullycast',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title: `${pageTitle} | Gullycast`,
+      description,
+    },
+    alternates: {
+      canonical: `/match/${id}/watch`,
+    },
+  };
 }
 
-export default async function WatchMatchLayout({
-  children,
-  params,
-}: {
-  children: React.ReactNode;
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
-  const match = await fetchMatchMeta(id);
-  const siteUrl = getSiteUrl();
-
-  const eventJsonLd = match?.title
-    ? {
-        '@context': 'https://schema.org',
-        '@type': 'SportsEvent',
-        name: match.title,
-        sport: 'Cricket',
-        url: `${siteUrl}/match/${id}/watch`,
-        ...(match.match_date ? { startDate: match.match_date } : {}),
-        eventStatus:
-          match.status === 'completed'
-            ? 'https://schema.org/EventCompleted'
-            : 'https://schema.org/EventScheduled',
-        eventAttendanceMode: 'https://schema.org/MixedEventAttendanceMode',
-        location: {
-          '@type': 'Place',
-          name: match.venue || 'Local Cricket Ground',
-        },
-        ...(match.team_home ? { homeTeam: { '@type': 'SportsTeam', name: match.team_home } } : {}),
-        ...(match.team_away ? { awayTeam: { '@type': 'SportsTeam', name: match.team_away } } : {}),
-        organizer: {
-          '@type': 'Organization',
-          name: SITE_NAME,
-          url: siteUrl,
-        },
-        offers: {
-          '@type': 'Offer',
-          price: '0',
-          priceCurrency: 'INR',
-          availability: 'https://schema.org/InStock',
-          url: `${siteUrl}/match/${id}/watch`,
-        },
-      }
-    : null;
-
-  return (
-    <>
-      {eventJsonLd && (
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(eventJsonLd) }}
-        />
-      )}
-      {children}
-    </>
-  );
+export default function WatchLayout({ children }: { children: React.ReactNode }) {
+  return children;
 }

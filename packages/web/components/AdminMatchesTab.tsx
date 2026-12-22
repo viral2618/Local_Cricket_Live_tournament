@@ -5,6 +5,8 @@ import { apiFetch } from '@/lib/api';
 import { AdminCard, inputCls, selectCls, statusBadge } from './AdminShared';
 import { teamColor, teamInitials } from './Photo';
 import { PitchLoader } from './Ui';
+import { quickNote } from './Feedback';
+import TurfPosterModal from './TurfPosterModal';
 
 import AdminSetupWizard from './AdminSetupWizard';
 
@@ -74,8 +76,47 @@ export default function AdminMatchesTab({
   const [mLogoAwayPreview, setMLogoAwayPreview] = useState('');
 
   const [logoUploads, setLogoUploads] = useState<Record<string, { homeTemp?: string; awayTemp?: string; homePreview?: string; awayPreview?: string; uploading: boolean }>>({});
+  const [posterMatch, setPosterMatch] = useState<Match | null>(null);
+  const [srcStats, setSrcStats] = useState<Record<string, { wa: number; qr: number; reel: number; captain: number; direct: number; total: number }>>({});
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+
+  async function copyCaptainInvite(match: Match, side: 'home' | 'away') {
+    setErr('');
+    try {
+      const res = await apiFetch(
+        `/api/matches/${match.id}/captain-invite`,
+        { method: 'POST', body: JSON.stringify({ side }) },
+        token || undefined
+      );
+      const url = typeof window !== 'undefined' ? `${window.location.origin}${res.invitePath}` : res.invitePath;
+      const waMsg = `Hey Skipper! Add your ${res.teamName} Playing XI for "${match.title}" (no login needed):\n${url}`;
+      await navigator.clipboard.writeText(waMsg);
+      setMsg(`Captain invite for ${res.teamName} copied! Paste directly in WhatsApp.`);
+      quickNote(`${res.teamName} captain link copied`);
+    } catch (e: any) {
+      setErr(e?.message || 'Could not create captain link');
+    }
+  }
+
+  async function shareWhatsAppMatchCard(match: Match) {
+    if (typeof window === 'undefined') return;
+    const url = `${window.location.origin}/match/${match.id}/watch?src=wa`;
+    const venuePart = match.venue ? `\nGround: ${match.venue}` : '';
+    const text = `${match.title}${venuePart}\nWatch live score & stream free (no app needed): ${url}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      quickNote('WhatsApp match card copied');
+    } catch {}
+    setMsg(`WhatsApp card copied for "${match.title}"`);
+  }
+
+  async function loadMatchReach(matchId: string) {
+    try {
+      const stats = await apiFetch(`/api/growth/match-stats/${matchId}`, { cache: 'no-store' }, token || undefined);
+      setSrcStats((prev) => ({ ...prev, [matchId]: stats }));
+    } catch {}
+  }
 
   async function uploadTeamLogo(matchId: string, side: 'home' | 'away', file: File) {
     setLogoUploads(prev => ({ ...prev, [matchId]: { ...prev[matchId], uploading: true } }));
@@ -372,12 +413,61 @@ export default function AdminMatchesTab({
                       </button>
                     </div>
                   </div>
+
+                  {/* Viral distribution row: Turf QR Poster, Opponent Captain XI link, WhatsApp card & reach */}
+                  <div className="px-4 py-2.5 border-t border-[var(--gc-border)] flex flex-wrap items-center justify-between gap-2 bg-[var(--gc-bg)]/45">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPosterMatch(m)}
+                        className="min-h-[34px] text-[11.5px] font-semibold px-2.5 rounded-lg border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] hover:brightness-105 whitespace-nowrap cursor-pointer"
+                      >
+                        A4 QR Poster
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => copyCaptainInvite(m, 'away')}
+                        className="min-h-[34px] text-[11.5px] font-semibold px-2.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] whitespace-nowrap cursor-pointer"
+                      >
+                        Captain XI Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => shareWhatsAppMatchCard(m)}
+                        className="min-h-[34px] text-[11.5px] font-semibold px-2.5 rounded-lg border border-[var(--gc-green)]/30 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] hover:brightness-105 whitespace-nowrap cursor-pointer"
+                      >
+                        Copy WhatsApp Card
+                      </button>
+                    </div>
+                    {srcStats[m.id] ? (
+                      <span className="text-[11px] text-[var(--gc-text-3)] tabular-nums">
+                        Reach: {srcStats[m.id].total} (WA {srcStats[m.id].wa} · QR {srcStats[m.id].qr} · Reel {srcStats[m.id].reel})
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => loadMatchReach(m.id)}
+                        className="text-[11px] font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+                      >
+                        Check reach
+                      </button>
+                    )}
+                  </div>
                 </article>
               );
             })}
           </div>
         )}
       </div>
+
+      {posterMatch && (
+        <TurfPosterModal
+          matchId={posterMatch.id}
+          matchTitle={posterMatch.title}
+          venue={posterMatch.venue}
+          onClose={() => setPosterMatch(null)}
+        />
+      )}
     </div>
   );
 }

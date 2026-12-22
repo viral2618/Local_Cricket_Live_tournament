@@ -5,12 +5,9 @@ import { Stream } from '@/components/VideoPlayer';
 import { useLiveScore, acquireMatchSocket, releaseMatchSocket, type MatchScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch, invalidateCache } from '@/lib/api';
-import { useAuthStore } from '@/store/authStore';
-import { trialExpired } from '@/lib/trial';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
-import { TrialGateOverlay } from '@/components/TrialBanner';
 import { PitchLoader } from '@/components/Ui';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; }
@@ -46,7 +43,6 @@ function parseTab(raw: string | null): WatchTab {
 function WatchPageContent() {
   const { id } = useParams<{ id: string }>();
   const searchParams = useSearchParams();
-  const _hasHydrated = useAuthStore((s) => s._hasHydrated);
 
   const [streams, setStreams] = useState<Stream[]>([]);
   const [match, setMatch] = useState<Match | null>(null);
@@ -59,6 +55,24 @@ function WatchPageContent() {
   const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
   const streamReqRef = useRef(0);
   const streamAppliedRef = useRef(0);
+  const trackedRef = useRef<string | null>(null);
+
+  // Track referral attribution (?src=wa|qr|reel|captain) once per session/match
+  useEffect(() => {
+    if (!id || trackedRef.current === id) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(id)) return;
+    trackedRef.current = id;
+    const rawSrc = (searchParams.get('src') || 'direct').toLowerCase();
+    const src = ['wa', 'qr', 'reel', 'captain'].includes(rawSrc) ? rawSrc : 'direct';
+    const ssKey = `gc_tracked_${id}_${src}`;
+    if (typeof window !== 'undefined' && sessionStorage.getItem(ssKey)) return;
+    if (typeof window !== 'undefined') sessionStorage.setItem(ssKey, '1');
+    apiFetch('/api/growth/track', {
+      method: 'POST',
+      body: JSON.stringify({ matchId: id, src }),
+    }).catch(() => {});
+  }, [id, searchParams]);
 
   // Sync URL ?tab= changes (e.g. from Scorecard / Report links)
   useEffect(() => {
@@ -111,9 +125,16 @@ function WatchPageContent() {
 
   const refreshStreams = useCallback(async () => {
     invalidateCache('/api/streams/');
+    invalidateCache('/api/matches/');
     const req = ++streamReqRef.current;
-    const data = await apiFetch(`/api/streams/${id}`, { cache: 'no-store' }).catch(() => null);
+    const [data, matchData] = await Promise.all([
+      apiFetch(`/api/streams/${id}`, { cache: 'no-store' }).catch(() => null),
+      apiFetch(`/api/matches/${id}`, { cache: 'no-store' }).catch(() => null),
+    ]);
     applyLatestStreams(data, req);
+    if (matchData && typeof matchData === 'object' && 'id' in matchData) {
+      setMatch(matchData);
+    }
   }, [id, applyLatestStreams]);
 
   useEffect(() => {
@@ -166,6 +187,24 @@ function WatchPageContent() {
     const onStreamsUpdate = ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
     };
+    const onMatchUpdate = (patch: { matchId?: string; status?: string; streaming_enabled?: boolean; title?: string; venue?: string }) => {
+      if (patch?.matchId && patch.matchId !== id) return;
+      invalidateCache('/api/matches/');
+      setMatch((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...(patch.status !== undefined ? { status: patch.status } : {}),
+              ...(patch.streaming_enabled !== undefined ? { streaming_enabled: patch.streaming_enabled } : {}),
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+              ...(patch.venue !== undefined ? { venue: patch.venue } : {}),
+            }
+          : prev
+      );
+      if (patch?.streaming_enabled) {
+        queueRefresh();
+      }
+    };
     const onStreamReload = () => setStreamReloadKey(k => k + 1);
     const onAdBreak = ({ isActive, ads }: { isActive: boolean; ads: AdItem[] }) => {
       setAdBreak(isActive);
@@ -181,6 +220,7 @@ function WatchPageContent() {
     };
     socket.on('connect', onConnect);
     socket.on('streams:update', onStreamsUpdate);
+    socket.on('match:update', onMatchUpdate);
     socket.on('stream:reload', onStreamReload);
     socket.on('ad:break', onAdBreak);
     if (socket.connected) onConnect();
@@ -188,6 +228,7 @@ function WatchPageContent() {
       if (refreshTimer) clearTimeout(refreshTimer);
       socket.off('connect', onConnect);
       socket.off('streams:update', onStreamsUpdate);
+      socket.off('match:update', onMatchUpdate);
       socket.off('stream:reload', onStreamReload);
       socket.off('ad:break', onAdBreak);
       releaseMatchSocket(id);
@@ -208,12 +249,6 @@ function WatchPageContent() {
       score.runs >= score.target || score.wickets >= 10 || score.overs >= score.totalOvers
     )
   );
-
-  /* soft trial gate: free pass over and not signed in -> wall instead of the player */
-  if (_hasHydrated) {
-    const { isAuthenticated } = useAuthStore.getState();
-    if (!isAuthenticated() && trialExpired()) return <TrialGateOverlay />;
-  }
 
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden overflow-x-hidden" style={{ background: 'var(--gc-bg)' }}>

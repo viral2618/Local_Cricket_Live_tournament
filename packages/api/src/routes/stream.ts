@@ -5,7 +5,8 @@ import dns from 'dns/promises';
 import net from 'net';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-import { emitStreamsChanged } from '../services/socketHub';
+import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
+import { invalidateMatchesCache } from './matches';
 import { getStreamOffsetSec, isMainCameraName } from '../services/streamEpoch';
 import ytdl from '@distube/ytdl-core';
 
@@ -22,6 +23,20 @@ async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
   if (!matchId || !userId) return false;
   const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
   return !!data && (data as any).created_by === userId;
+}
+
+async function ensureMatchStreamingEnabled(matchId: string) {
+  if (!matchId) return;
+  const { data } = await supabase
+    .from('matches')
+    .select('streaming_enabled')
+    .eq('id', matchId)
+    .single();
+  if (data && (data as any).streaming_enabled === false) {
+    await supabase.from('matches').update({ streaming_enabled: true }).eq('id', matchId);
+    invalidateMatchesCache();
+    emitToMatch(matchId, 'match:update', { matchId, streaming_enabled: true });
+  }
 }
 
 async function ownsStream(streamId: string, userId?: string): Promise<boolean> {
@@ -316,6 +331,7 @@ router.post('/', authMiddleware, async (req, res) => {
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
+  await ensureMatchStreamingEnabled(String(match_id));
   invalidateStreamsCache(match_id);
   emitStreamsChanged(match_id, 'created');
   res.status(201).json(data);
@@ -342,6 +358,9 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .single();
   if (error) return res.status(400).json({ error: error.message });
   if (data?.match_id) {
+    if (is_active === true || hls_url !== undefined) {
+      await ensureMatchStreamingEnabled(data.match_id);
+    }
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'updated');
   }

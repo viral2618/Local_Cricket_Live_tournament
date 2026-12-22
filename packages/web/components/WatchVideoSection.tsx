@@ -512,11 +512,29 @@ export default function WatchVideoSection(props: Props) {
     [matchId, teamA, teamB, score, syncToVideo]
   );
 
+  const buildShareUrl = useCallback(() => {
+    if (typeof window === 'undefined') return '';
+    const u = new URL(`/match/${matchId}/watch`, window.location.origin);
+    u.searchParams.set('src', 'wa');
+    return u.toString();
+  }, [matchId]);
+
+  const buildWhatsAppText = useCallback(() => {
+    const shareUrl = buildShareUrl();
+    const scoreLine =
+      score && (score.runs > 0 || score.battingTeam)
+        ? `\n${score.battingTeam || teamA}: ${score.runs}/${score.wickets} (${score.overs} ov)`
+        : '';
+    const venueLine = matchVenue ? `\nGround: ${matchVenue}` : '';
+    return `${matchTitle}${scoreLine}${venueLine}\nWatch live & free (no app needed): ${shareUrl}`;
+  }, [buildShareUrl, matchTitle, matchVenue, score, teamA]);
+
   const shareMatch = useCallback(async () => {
-    const url = typeof window !== 'undefined' ? window.location.href : '';
+    const url = buildShareUrl();
+    const text = buildWhatsAppText();
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
-        await navigator.share({ title: matchTitle, url });
+        await navigator.share({ title: matchTitle, text, url });
         return;
       } catch {
         // Dismissed — fall through to copy
@@ -530,7 +548,19 @@ export default function WatchVideoSection(props: Props) {
     } catch {
       // Clipboard unavailable
     }
-  }, [matchTitle]);
+  }, [buildShareUrl, buildWhatsAppText, matchTitle]);
+
+  const shareWhatsApp = useCallback(async () => {
+    const text = buildWhatsAppText();
+    try {
+      await navigator.clipboard.writeText(text);
+      quickNote('WhatsApp match card copied');
+    } catch {}
+    if (typeof window !== 'undefined') {
+      const waHref = `https://wa.me/?text=${encodeURIComponent(text)}`;
+      window.location.href = waHref;
+    }
+  }, [buildWhatsAppText]);
 
   return (
     <div className="flex flex-col w-full min-w-0">
@@ -611,6 +641,14 @@ export default function WatchVideoSection(props: Props) {
             >
               <Icon name={reminded ? 'check' : 'clock'} size={15} />
               <span className="hidden sm:inline">{reminded ? 'Saved' : 'Remind'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={shareWhatsApp}
+              aria-label="Share on WhatsApp"
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[40px] px-3 rounded-[10px] border border-[var(--gc-green)]/35 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] hover:brightness-110 text-[12.5px] font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>WhatsApp</span>
             </button>
             <button
               type="button"
@@ -751,6 +789,32 @@ export default function WatchVideoSection(props: Props) {
                   <Icon name="play" size={14} />
                   Watch highlights
                 </button>
+              </section>
+
+              <section className="pt-5 border-t border-[var(--gc-border)] flex flex-col gap-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-[var(--gc-text)]">Playing in this match?</h3>
+                  <p className="text-[13px] text-[var(--gc-text-3)] mt-1 leading-relaxed">
+                    Claim your player handle for verified stats, weekly city rankings &amp; shareable career cards.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => router.push('/leaderboard')}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 rounded-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Icon name="trophy" size={14} />
+                    City Leaderboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => router.push('/profile')}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[42px] px-3.5 rounded-[10px] border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-[13px] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Claim Career Card
+                  </button>
+                </div>
               </section>
             </aside>
           </div>

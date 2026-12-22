@@ -6,6 +6,7 @@ import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
 import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
+import { quickNote } from './Feedback';
 import Link from 'next/link';
 
 interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
@@ -278,6 +279,16 @@ export function AdminAdsTab({
       {ads.length === 0 ? <div className="text-center py-10 text-[var(--gc-text-3)] text-sm">No ads yet. Add one above.</div> : ads.map((ad:any) => {
         const st = ad.payment_status || 'unpaid';
         const stCls = st === 'paid' ? 'text-[var(--gc-green-ink)]' : st === 'pending' ? 'text-[var(--gc-ochre-ink)]' : st === 'rejected' ? 'text-[var(--gc-live-ink)]' : 'text-[var(--gc-text-3)]';
+        const views = Number(ad.impressions) || 0;
+        const taps = Number(ad.clicks) || 0;
+        const ctr = Number(ad.ctr) || 0;
+        const copyRoiSummary = async () => {
+          const text = `Sponsor ROI Report — Gullycast\nSponsor: ${ad.sponsor_name || ad.title}\nCampaign: ${ad.title}\nLive Ad Break Views: ${views}\nSponsor Link Taps: ${taps} (${ctr}% CTR)\nPlacement Value: ₹${ad.amount_inr || price}`;
+          try {
+            await navigator.clipboard.writeText(text);
+            quickNote('Sponsor ROI summary copied');
+          } catch {}
+        };
         return (
           <div key={ad.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3.5 flex flex-col gap-3">
             <div className="flex items-center gap-3">
@@ -285,9 +296,13 @@ export function AdminAdsTab({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap"><p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p><span className={`text-[11px] font-semibold uppercase tracking-[0.05em] ${stCls}`}>{st}</span></div>
                 <p className="text-[var(--gc-text-3)] text-xs truncate tabular-nums">{ad.sponsor_name ? `${ad.sponsor_name} · ` : ''}₹{ad.amount_inr || price} · Gullycast ₹{ad.gullycast_share_inr ?? gcShare} · Sponsor ₹{ad.sponsor_share_inr ?? sponsorShare}</p>
+                <p className="text-[11px] text-[var(--gc-text-2)] tabular-nums mt-0.5">
+                  ROI: {views.toLocaleString()} views · {taps.toLocaleString()} taps · {ctr}% CTR
+                </p>
                 {ad.payment_utr && <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums">UTR: {ad.payment_utr}</p>}
               </div>
               <div className="flex items-center gap-2 flex-shrink-0">
+                <button type="button" onClick={copyRoiSummary} className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer">Copy ROI</button>
                 <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Approve payment before going live' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
                 <button onClick={() => onDeleteAd(ad.id)} className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] flex items-center justify-center transition-all"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
               </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import {
   Chip, EmptyState, MatchCard, PitchLoader, SectionHead, SkeletonCard,
@@ -178,6 +179,12 @@ export default function MatchesPage() {
                 Every ground streaming through Gullycast.
               </p>
             </div>
+            <Link
+              href="/leaderboard"
+              className="min-h-[40px] px-3.5 rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              City Leaderboard
+            </Link>
           </header>
 
           {/* the filter strip clears the mobile top edge and the desktop floating notch cleanly */}

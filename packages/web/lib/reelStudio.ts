@@ -170,6 +170,7 @@ export interface ReelOptions {
   hookLine2: string;
   ctaLine: string;
   matchTitle: string;
+  matchUrl?: string;
   venue?: string;
   showCaptions: boolean;
   showScorebug: boolean;
@@ -414,6 +415,9 @@ export function generateIgCaption(
 
   lines.push('');
   lines.push(`${options.ctaLine} · Edited on GullyCast`);
+  if (options.matchUrl) {
+    lines.push(`Watch full match & scoreboard: ${options.matchUrl}`);
+  }
   lines.push('#GullyCast #CricketReels #GullyCricket #CricketHighlights #Sixers #MatchMoments #ReelsIndia #ViralCricket');
   return lines.join('\n');
 }
@@ -969,7 +973,10 @@ export function renderReelFrame(
 
     ctx.font = `800 ${Math.round(26 * s)}px "Barlow Condensed", system-ui, sans-serif`;
     ctx.fillStyle = preset.accent;
-    ctx.fillText('GULLYCAST · WATCH LIVE & HIGHLIGHTS', width / 2, height * 0.835);
+    const footerBrand = options.matchUrl
+      ? options.matchUrl.replace(/^https?:\/\//, '').slice(0, 48)
+      : 'GULLYCAST · WATCH LIVE & HIGHLIGHTS';
+    ctx.fillText(footerBrand, width / 2, height * 0.835, width - 110 * s);
     ctx.restore();
   }
 
@@ -1025,13 +1032,18 @@ export function renderReelFrame(
     ctx.restore();
   }
 
-  // Subtle corner watermark
+  // Subtle corner watermark + watch attribution
   ctx.save();
   ctx.font = `800 ${Math.round(24 * s)}px "Barlow Condensed", system-ui, sans-serif`;
-  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.fillStyle = 'rgba(255,255,255,0.78)';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('GULLYCAST', 56 * s, height - (preset.letterbox ? 148 * s : 92 * s));
+  const wmY = height - (preset.letterbox ? 148 * s : 92 * s);
+  ctx.fillText('GULLYCAST · FREE CRICKET LIVE', 56 * s, wmY - 12 * s);
+  ctx.font = `600 ${Math.round(18 * s)}px "Barlow Condensed", system-ui, sans-serif`;
+  ctx.fillStyle = 'rgba(255,255,255,0.58)';
+  const shortLink = options.matchUrl ? options.matchUrl.replace(/^https?:\/\//, '').split('?')[0].slice(0, 42) : 'gullycast.app';
+  ctx.fillText(shortLink, 56 * s, wmY + 14 * s);
   ctx.restore();
 
   // Top IG-style segmented progress bar

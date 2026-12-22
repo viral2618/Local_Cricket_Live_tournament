@@ -37,6 +37,7 @@ import reportRoutes from './routes/reports';
 import moderationRoutes from './routes/moderation';
 import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
+import growthRoutes from './routes/growth';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
@@ -199,15 +200,19 @@ app.use('/api/streams/proxy', heavyProxyLimiter);
 app.use('/api/reel', heavyProxyLimiter);
 app.use('/api', apiLimiter);
 
-// Cache middleware — never publicly cache authenticated/admin/OAuth routes
+// Cache middleware — never cache authenticated, admin, OAuth, or live match/stream routes in browser/CDN
 app.use((req, res, next) => {
-  const isPrivate =
+  const isDynamicOrPrivate =
     req.path.startsWith('/api/auth') ||
     req.path.startsWith('/api/youtube') ||
     req.path.startsWith('/api/admin') ||
     req.path.startsWith('/api/scorers') ||
-    req.path.startsWith('/api/notifications');
-  if (isPrivate || req.method !== 'GET') {
+    req.path.startsWith('/api/notifications') ||
+    req.path.startsWith('/api/matches') ||
+    req.path.startsWith('/api/streams') ||
+    req.path.startsWith('/api/growth/my-claimed') ||
+    req.path.startsWith('/api/growth/match-stats');
+  if (isDynamicOrPrivate || req.method !== 'GET') {
     res.setHeader('Cache-Control', 'no-store');
   } else {
     res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
@@ -225,6 +230,7 @@ app.use('/api/youtube', youtubeRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/growth', growthRoutes);
 app.use('/api/admin/teams', teamRoutes);
 app.use('/api/scorers', myScorerRoutes);
 app.use('/api/admin/scorers', scorerRoutes);

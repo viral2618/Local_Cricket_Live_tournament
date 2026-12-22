@@ -1,8 +1,9 @@
 import { Router, type Request, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { supabase } from '../services/supabase';
-import { emitStreamsChanged } from '../services/socketHub';
+import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
 import { invalidateStreamsCache } from './stream';
+import { invalidateMatchesCache } from './matches';
 import {
   DEFAULT_YT_SYNC_DELAY_SEC,
   getStreamEpoch,
@@ -608,7 +609,7 @@ router.post('/go-live', async (req, res) => {
     if (matchId && admin?.role === 'admin') {
       const { data: matchRow } = await supabase
         .from('matches')
-        .select('id, created_by')
+        .select('id, created_by, streaming_enabled')
         .eq('id', String(matchId))
         .single();
       if (matchRow && (matchRow as any).created_by === admin.id) {
@@ -628,6 +629,11 @@ router.post('/go-live', async (req, res) => {
         if (createdStream) {
           savedToMatch = true;
           matchStreamId = (createdStream as any).id;
+          if ((matchRow as any).streaming_enabled === false) {
+            await supabase.from('matches').update({ streaming_enabled: true }).eq('id', String(matchId));
+            invalidateMatchesCache();
+            emitToMatch(String(matchId), 'match:update', { matchId: String(matchId), streaming_enabled: true });
+          }
           invalidateStreamsCache(String(matchId));
           emitStreamsChanged(String(matchId), 'created');
         }
@@ -749,10 +755,15 @@ router.post('/transition', async (req, res) => {
       if (admin?.role === 'admin') {
         const { data: matchRow } = await supabase
           .from('matches')
-          .select('id, created_by')
+          .select('id, created_by, streaming_enabled')
           .eq('id', mid)
           .single();
         if (matchRow && (matchRow as any).created_by === admin.id) {
+          if ((matchRow as any).streaming_enabled === false) {
+            await supabase.from('matches').update({ streaming_enabled: true }).eq('id', mid);
+            invalidateMatchesCache();
+            emitToMatch(mid, 'match:update', { matchId: mid, streaming_enabled: true });
+          }
           if (existingSelf) {
             if (!existingSelf.is_active) {
               await supabase.from('streams').update({ is_active: true }).eq('id', existingSelf.id);
@@ -779,6 +790,9 @@ router.post('/transition', async (req, res) => {
               invalidateStreamsCache(mid);
               emitStreamsChanged(mid, 'created');
             }
+          }
+          if (attached) {
+            emitToMatch(mid, 'stream:reload', { matchId: mid });
           }
         }
       }

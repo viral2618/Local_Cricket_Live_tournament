@@ -6,6 +6,15 @@ import { emitStreamsChanged } from './socketHub';
 const CHECK_INTERVAL_MS = 60_000;
 const MAX_FAILS_BEFORE_OFFLINE = 3;
 
+function isYouTubeStreamUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Probe a stream URL the same way GET /api/streams/health does —
  * cheap HEAD-style GET that accepts any non-5xx response as "alive".
@@ -14,6 +23,9 @@ export async function probeStreamUrl(url: string): Promise<{ ok: boolean; reason
   try {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) return { ok: false, reason: 'invalid protocol' };
+    // YouTube frequently rate-limits / challenges datacenter GETs or temporarily 404s before edge warmup;
+    // avoid auto-disabling YouTube embeds via HTML scraping.
+    if (isYouTubeStreamUrl(url)) return { ok: true };
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
       const r = lib.get(url, { timeout: 4000 }, (resp) => {
@@ -54,6 +66,7 @@ export async function checkLiveMatchStreams() {
 
   for (const s of streams) {
     if (!s.hls_url) continue;
+    if (isYouTubeStreamUrl(s.hls_url)) continue;
     const { ok } = await probeStreamUrl(s.hls_url);
     const fails = ok ? 0 : (s.health_fails || 0) + 1;
     const state = ok ? 'ok' : fails >= MAX_FAILS_BEFORE_OFFLINE ? 'offline' : 'down';

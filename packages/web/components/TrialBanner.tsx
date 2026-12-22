@@ -58,14 +58,14 @@ export default function TrialBanner() {
     );
   }
 
-  /* pass over — persistent but dismissible to a slim row */
+  /* pass over — gentle, dismissible career card sign-in prompt (watching stays open) */
   if (minimized) {
     return (
       <div className="sticky top-14 z-20 flex h-9 items-center justify-center gap-2 border-b border-[var(--gc-border)] bg-[var(--gc-surface)] px-4 text-[12.5px] text-[var(--gc-text-2)]">
-        <Icon name="clock" size={13} />
-        <span>Free pass over</span>
+        <Icon name="trophy" size={13} />
+        <span>Claim your Career Card & follow local teams</span>
         <Link href="/login" className="font-bold text-[var(--gc-brand)] hover:text-[var(--gc-brand-press)]">
-          Sign in
+          Sign in free
         </Link>
       </div>
     );
@@ -74,12 +74,12 @@ export default function TrialBanner() {
   return (
     <div className="sticky top-14 z-20 border-b border-[var(--gc-border)] bg-[var(--gc-surface)] px-4 py-3 animate-slide-down">
       <div className="mx-auto flex max-w-[1180px] items-center gap-3">
-        <span className="w-9 h-9 grid place-items-center rounded-[10px] bg-[var(--gc-live-tint)] border border-[var(--gc-live)] text-[var(--gc-live-ink)] shrink-0">
-          <Icon name="clock" size={17} />
+        <span className="w-9 h-9 grid place-items-center rounded-[10px] bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)] shrink-0">
+          <Icon name="trophy" size={17} />
         </span>
         <div className="flex-1 min-w-0">
-          <p className="text-[13.5px] font-bold">Your 24-hour free pass is over</p>
-          <p className="text-[12px] text-[var(--gc-text-2)]">Sign in to keep watching — everything you follow stays put.</p>
+          <p className="text-[13.5px] font-bold">Watching is always free — claim your player profile</p>
+          <p className="text-[12px] text-[var(--gc-text-2)]">Sign in free to save career stats, download HD 9:16 reels &amp; climb city leaderboards.</p>
         </div>
         <Link href="/login" className="shrink-0"><Button size="sm">Sign in</Button></Link>
         <button
@@ -94,36 +94,7 @@ export default function TrialBanner() {
   );
 }
 
-/* Full-screen wall for the watch page once the pass is over. */
+/* Kept as a no-op export for backwards compatibility — Watch links never block live viewers. */
 export function TrialGateOverlay() {
-  const hasHydrated = useAuthStore((s) => s._hasHydrated);
-  const isAuthed = useAuthStore((s) => s.isAuthenticated);
-  const router = useRouter();
-  const [expired, setExpired] = useState(false);
-
-  useEffect(() => {
-    if (hasHydrated && !isAuthed()) setExpired(trialExpired());
-  }, [hasHydrated, isAuthed]);
-
-  if (!expired) return null;
-
-  return (
-    <div className="min-h-screen bg-[var(--gc-bg)] grid place-items-center px-5">
-      <div className="gc-card p-7 sm:p-9 max-w-[420px] w-full text-center flex flex-col items-center gap-4 animate-float-up">
-        <span className="w-12 h-12 grid place-items-center rounded-full bg-[var(--gc-live-tint)] border border-[var(--gc-live)] text-[var(--gc-live-ink)]">
-          <Icon name="clock" size={22} />
-        </span>
-        <div>
-          <h1 className="gc-h2">Your free pass is over</h1>
-          <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">
-            You watched free for 24 hours. Sign in to keep the stream running — it takes a minute.
-          </p>
-        </div>
-        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
-          <Button size="lg" icon="arrowR" onClick={() => router.push('/login')}>Sign in</Button>
-          <Button size="lg" variant="ghost" onClick={() => router.push('/home')}>Back to home</Button>
-        </div>
-      </div>
-    </div>
-  );
+  return null;
 }

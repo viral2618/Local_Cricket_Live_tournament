@@ -11,6 +11,8 @@ import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import { CAST, CAST_IDS, COMMENTATOR_KEY, readCommentatorId, CommentatorBust, type CastId } from '@/components/CommentatorCast';
 import { applyFrost, readFrost } from '@/lib/frost';
+import { renderCareerCardDataUrl, type CareerCardPlayer } from '@/lib/careerCard';
+import { quickNote } from '@/components/Feedback';
 import pkg from '../../package.json';
 
 const VOICES = [
@@ -69,7 +71,7 @@ function nameFromEmail(email: string): string {
 
 
 export default function ProfilePage() {
-  const { user, isAdmin, logout } = useAuthStore();
+  const { user, token, isAdmin, logout } = useAuthStore();
   const router = useRouter();
   const [theme, setTheme] = useState<'dark' | 'daylight'>('dark');
   const [frostOn, setFrostOn] = useState(true);
@@ -77,6 +79,10 @@ export default function ProfilePage() {
   const [matches, setMatches] = useState<{ status: string }[]>([]);
   const [turfs, setTurfs] = useState<unknown[]>([]);
   const [installEvt, setInstallEvt] = useState<Event | null>(null);
+  const [claimInput, setClaimInput] = useState('');
+  const [claimedName, setClaimedName] = useState<string | null>(null);
+  const [claimedStats, setClaimedStats] = useState<CareerCardPlayer | null>(null);
+  const [claimLoading, setClaimLoading] = useState(false);
 
   /* the store rehydrates from localStorage after mount — server HTML must
      render the logged-out view first, or hydration tears the page down */
@@ -131,6 +137,71 @@ export default function ProfilePage() {
     apiFetch('/api/matches').then((r) => setMatches(Array.isArray(r) ? r : [])).catch(() => setMatches([]));
     apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
   }, []);
+
+  useEffect(() => {
+    if (!ready || !token) return;
+    apiFetch('/api/growth/my-claimed', { cache: 'no-store' }, token)
+      .then((res) => {
+        if (res?.claimedName) {
+          setClaimedName(res.claimedName);
+          setClaimInput(res.claimedName);
+        }
+        if (res?.player) setClaimedStats(res.player);
+      })
+      .catch(() => {});
+  }, [ready, token]);
+
+  async function handleClaimPlayer(e: React.FormEvent) {
+    e.preventDefault();
+    if (!token) {
+      router.push('/login');
+      return;
+    }
+    const clean = claimInput.trim();
+    if (clean.length < 2) return;
+    setClaimLoading(true);
+    try {
+      const res = await apiFetch(
+        '/api/growth/claim-player',
+        { method: 'POST', body: JSON.stringify({ playerName: clean }) },
+        token
+      );
+      setClaimedName(res?.claimedName || clean);
+      setClaimedStats(res?.player || null);
+      quickNote(`Claimed handle: ${res?.claimedName || clean}`);
+    } catch (err: any) {
+      quickNote(err?.message || 'Could not claim player handle');
+    } finally {
+      setClaimLoading(false);
+    }
+  }
+
+  function downloadMyCareerCard() {
+    const player: CareerCardPlayer = claimedStats || {
+      name: claimedName || name,
+      city: 'Local Ground',
+      matches: 0,
+      runs: 0,
+      balls: 0,
+      fours: 0,
+      sixes: 0,
+      wickets: 0,
+      strikeRate: 0,
+      economy: 0,
+      bestScore: 0,
+      impactScore: 0,
+      claimed: Boolean(claimedName),
+    };
+    const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
+    const dataUrl = renderCareerCardDataUrl(player, origin);
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `gullycast-${player.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-card.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    quickNote('Career Card downloaded');
+  }
 
   /* the theme switch actually drives the app's data-theme — but never on the
      first pass, or the mount would overwrite the saved choice with 'dark'
@@ -219,6 +290,79 @@ export default function ProfilePage() {
                 <div className="text-[10.5px] uppercase tracking-[0.1em] text-[var(--gc-text-3)] mt-1.5">{s.label}</div>
               </div>
             ))}
+          </section>
+
+          {/* Player Career Card & Leaderboard Handle Claim */}
+          <section>
+            <SectionHead title="Player Career Card" />
+            <div className="gc-card p-4 sm:p-5 flex flex-col gap-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[15px] font-bold text-[var(--gc-text)]">
+                    {claimedName ? `Verified handle: ${claimedName}` : 'Claim your match scorecard name'}
+                  </h2>
+                  <p className="text-[12.5px] text-[var(--gc-text-3)] mt-1">
+                    Enter the exact name used by your match scorer to unlock your verified city rank and downloadable Instagram Career Card.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href="/leaderboard"
+                    className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] grid place-items-center"
+                  >
+                    City Leaderboard
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={downloadMyCareerCard}
+                    className="min-h-[38px] px-3.5 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/35 text-[var(--gc-ochre-ink)] text-xs font-bold cursor-pointer"
+                  >
+                    Download Card PNG
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleClaimPlayer} className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={claimInput}
+                  onChange={(e) => setClaimInput(e.target.value)}
+                  placeholder="Exact scorecard player name (e.g. Rohit Sharma)"
+                  className="flex-1 min-h-[42px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] px-3.5 text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
+                />
+                <button
+                  type="submit"
+                  disabled={claimLoading || claimInput.trim().length < 2}
+                  className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold disabled:opacity-45 cursor-pointer"
+                >
+                  {claimLoading ? 'Linking…' : claimedName ? 'Update Handle' : 'Claim Stats'}
+                </button>
+              </form>
+
+              {claimedStats && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 pt-2 border-t border-[var(--gc-border)] tabular-nums">
+                  <div>
+                    <span className="text-[10.5px] text-[var(--gc-text-3)] block uppercase">Runs</span>
+                    <strong className="text-[16px] font-bold">{claimedStats.runs}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] text-[var(--gc-text-3)] block uppercase">SR</span>
+                    <strong className="text-[16px] font-bold">{claimedStats.strikeRate.toFixed(1)}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] text-[var(--gc-text-3)] block uppercase">Sixes</span>
+                    <strong className="text-[16px] font-bold text-[var(--gc-ochre-ink)]">{claimedStats.sixes}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] text-[var(--gc-text-3)] block uppercase">Wickets</span>
+                    <strong className="text-[16px] font-bold text-[var(--gc-live-ink)]">{claimedStats.wickets}</strong>
+                  </div>
+                  <div>
+                    <span className="text-[10.5px] text-[var(--gc-text-3)] block uppercase">Impact</span>
+                    <strong className="text-[16px] font-bold text-[var(--gc-green-ink)]">{claimedStats.impactScore}</strong>
+                  </div>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* AI commentator picker — the character aapke overlay me dikhega aur

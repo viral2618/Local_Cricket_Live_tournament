@@ -236,6 +236,10 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
 
   useEffect(() => {
   if (reloadKey === undefined || reloadKey === 0) return;
+  if (isYT) {
+    setYtReloadNonce((n) => n + 1);
+    return;
+  }
   // Force reload: destroy HLS and restart
   if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
   if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
@@ -243,7 +247,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   setStatus('loading');
   setStreamEnded(false);
   setTimeout(load, 800);
-  }, [reloadKey]); // eslint-disable-line
+  }, [reloadKey, isYT]); // eslint-disable-line
 
   useEffect(() => {
   if (videoRef.current) { videoRef.current.volume = volume; videoRef.current.muted = muted; }
@@ -330,6 +334,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
   const lastAutoSeekAtRef = useRef(0);
   const lastInfoAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
+  const [ytReloadNonce, setYtReloadNonce] = useState(0);
 
   const postYtCommand = useCallback((func: string, args: unknown[] = []) => {
     const win = iframeRef.current?.contentWindow;
@@ -788,7 +793,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId }: Props) 
         {ytEmbedUrl && (
           <iframe
             ref={iframeRef}
-            key={activeCam}
+            key={`${activeCam}-${ytReloadNonce}`}
             src={ytEmbedUrl}
             onLoad={sendYtHandshake}
             className="absolute inset-0 w-full h-full"

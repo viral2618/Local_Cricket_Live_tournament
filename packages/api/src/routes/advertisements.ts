@@ -4,6 +4,7 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { getRedis } from '../notifications/redis';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -128,6 +129,24 @@ router.get('/', async (_req, res) => {
   res.json(rows);
 });
 
+router.post('/:id/track', async (req, res) => {
+  const adId = String(req.params.id || '').trim();
+  const event = req.body?.event === 'click' ? 'click' : req.body?.event === 'impression' ? 'impression' : null;
+  if (!adId || !event) return res.status(400).json({ error: 'Invalid tracking event' });
+  const key = `gc:ad:metrics:${adId}`;
+  try {
+    const client = getRedis();
+    const raw = await client.get(key);
+    const cur = raw ? JSON.parse(raw) : { impressions: 0, clicks: 0 };
+    if (event === 'impression') cur.impressions = (Number(cur.impressions) || 0) + 1;
+    else cur.clicks = (Number(cur.clicks) || 0) + 1;
+    await client.set(key, JSON.stringify(cur), 'EX', 60 * 60 * 24 * 180);
+    return res.json({ ok: true, ...cur });
+  } catch {
+    return res.json({ ok: true });
+  }
+});
+
 router.get('/all', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
   const { data, error } = await supabase
@@ -136,7 +155,24 @@ router.get('/all', authMiddleware, async (req, res) => {
     .eq('created_by', (req as any).user.id)
     .order('display_order', { ascending: true });
   if (error) return res.status(500).json({ error: error.message });
-  res.json((data || []).map(normalizeAd));
+  const client = getRedis();
+  const rows = await Promise.all(
+    (data || []).map(async (row: any) => {
+      let impressions = 0;
+      let clicks = 0;
+      try {
+        const raw = await client.get(`gc:ad:metrics:${row.id}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          impressions = Number(parsed.impressions) || 0;
+          clicks = Number(parsed.clicks) || 0;
+        }
+      } catch {}
+      const ctr = impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(1)) : 0;
+      return { ...normalizeAd(row), impressions, clicks, ctr };
+    })
+  );
+  res.json(rows);
 });
 
 router.post('/:id/payment-submitted', authMiddleware, async (req, res) => {

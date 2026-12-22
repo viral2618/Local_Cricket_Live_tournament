@@ -19,6 +19,7 @@ import {
 } from '@/lib/reelStudio';
 
 interface Props {
+  matchId?: string;
   highlights: Highlight[];
   matchTitle: string;
   venue?: string;
@@ -29,6 +30,7 @@ interface Props {
 type EditorTab = 'style' | 'clips' | 'export';
 
 export default function IgReelStudio({
+  matchId,
   highlights,
   matchTitle,
   venue,
@@ -75,6 +77,14 @@ export default function IgReelStudio({
 
   const preset = useMemo(() => getReelPreset(presetId), [presetId]);
 
+  const matchUrl = useMemo(() => {
+    if (!matchId) return undefined;
+    if (typeof window !== 'undefined') {
+      return `${window.location.origin}/match/${matchId}/watch?src=reel`;
+    }
+    return `https://gullycast.app/match/${matchId}/watch?src=reel`;
+  }, [matchId]);
+
   const options = useMemo<ReelOptions>(
     () => ({
       presetId,
@@ -82,6 +92,7 @@ export default function IgReelStudio({
       hookLine2,
       ctaLine,
       matchTitle,
+      matchUrl,
       venue,
       showCaptions,
       showScorebug,
@@ -96,6 +107,7 @@ export default function IgReelStudio({
       hookLine2,
       ctaLine,
       matchTitle,
+      matchUrl,
       venue,
       showCaptions,
       showScorebug,
