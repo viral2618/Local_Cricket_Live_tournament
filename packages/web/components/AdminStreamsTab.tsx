@@ -32,13 +32,25 @@ interface Props {
 
 function StreamCard({ stream: s, matchTitle, index, onToggle, onDelete, onUpdateUrl, onForceReload }: {
   stream: Stream; matchTitle: string; index: number;
-  onToggle: () => void; onDelete: () => void;
+  onToggle: () => void; onDelete: () => Promise<void> | void;
   onUpdateUrl: (url: string) => void; onForceReload: () => void;
 }) {
   const [editUrl, setEditUrl] = useState(s.hls_url);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   useEffect(() => { setEditUrl(s.hls_url); }, [s.hls_url]);
   const dirty = editUrl.trim() !== s.hls_url;
   const isYT = editUrl.includes('youtube.com') || editUrl.includes('youtu.be');
+
+  const handleConfirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await onDelete();
+    } finally {
+      setDeleting(false);
+      setConfirmingDelete(false);
+    }
+  };
 
   return (
     <div className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-4" style={{ animationDelay: `${index * 45}ms`, animationFillMode: 'forwards' }}>
@@ -73,22 +85,47 @@ function StreamCard({ stream: s, matchTitle, index, onToggle, onDelete, onUpdate
           <p className="text-[var(--gc-text-3)] text-xs truncate">{matchTitle}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <button type="button" onClick={onToggle} className={`min-h-[38px] text-xs font-medium px-3 rounded-lg border whitespace-nowrap transition-colors ${s.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)] hover:bg-[var(--gc-live-tint)] hover:border-[var(--gc-live)]/25 hover:text-[var(--gc-maroon-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:bg-[var(--gc-green-tint)] hover:border-[var(--gc-green)]/30 hover:text-[var(--gc-green-ink)]'}`}>
+          <button type="button" onClick={onToggle} className={`min-h-[38px] text-xs font-medium px-3 rounded-lg border whitespace-nowrap transition-colors cursor-pointer ${s.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)] hover:bg-[var(--gc-live-tint)] hover:border-[var(--gc-live)]/25 hover:text-[var(--gc-maroon-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:bg-[var(--gc-green-tint)] hover:border-[var(--gc-green)]/30 hover:text-[var(--gc-green-ink)]'}`}>
             {s.is_active ? 'Deactivate' : 'Activate'}
           </button>
-          <button type="button" onClick={onForceReload} className="min-h-[38px] text-xs font-medium px-3 rounded-lg border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] hover:bg-[var(--gc-ochre-tint)] whitespace-nowrap transition-colors">
+          <button type="button" onClick={onForceReload} className="min-h-[38px] text-xs font-medium px-3 rounded-lg border border-[var(--gc-ochre)]/30 text-[var(--gc-ochre-ink)] hover:bg-[var(--gc-ochre-tint)] whitespace-nowrap transition-colors cursor-pointer">
             Reload
           </button>
-          <button type="button" onClick={onDelete} className="min-h-[38px] text-xs font-medium px-3 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] transition-colors">
-            Delete
-          </button>
+          {confirmingDelete ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[38px] text-xs font-semibold px-3 rounded-lg bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/45 text-[var(--gc-live-ink)] hover:brightness-110 transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {deleting ? 'Deleting…' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+                className="min-h-[38px] text-xs font-medium px-2.5 rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className="min-h-[38px] text-xs font-medium px-3 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] transition-colors cursor-pointer"
+            >
+              Delete
+            </button>
+          )}
         </div>
       </div>
       <div className="flex flex-col gap-1.5 pt-3 border-t border-[var(--gc-border)]">
         <label className="text-[var(--gc-text-3)] text-[11px] font-medium uppercase tracking-[0.05em]">Stream URL</label>
         <div className="flex flex-col sm:flex-row gap-2">
           <input value={editUrl} onChange={e => setEditUrl(e.target.value)} placeholder="https://youtube.com/watch?v=... or HLS URL" className="flex-1 min-h-[40px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-xs text-[var(--gc-text)] font-mono outline-none focus:border-[var(--gc-ochre)] placeholder-[var(--gc-text-3)] min-w-0 transition-colors" />
-          <button type="button" onClick={() => onUpdateUrl(editUrl)} disabled={!dirty || !editUrl.trim()} className="w-full sm:w-auto min-h-[40px] text-xs bg-[var(--gc-ochre)] hover:opacity-85 disabled:opacity-30 disabled:cursor-not-allowed text-[var(--gc-bg)] font-semibold px-4 rounded-xl whitespace-nowrap transition-opacity">
+          <button type="button" onClick={() => onUpdateUrl(editUrl)} disabled={!dirty || !editUrl.trim()} className="w-full sm:w-auto min-h-[40px] text-xs bg-[var(--gc-ochre)] hover:opacity-85 disabled:opacity-30 disabled:cursor-not-allowed text-[var(--gc-bg)] font-semibold px-4 rounded-xl whitespace-nowrap transition-opacity cursor-pointer">
             Save
           </button>
         </div>

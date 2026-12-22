@@ -80,6 +80,8 @@ function toCard(m: Match, score: MatchScore | null): MatchCardData {
     id: m.id,
     home,
     away,
+    homeLogo: m.team_logo_home || null,
+    awayLogo: m.team_logo_away || null,
     status,
     venue: m.venue,
     batting,

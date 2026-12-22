@@ -225,9 +225,16 @@ export default function AdminPage() {
     catch (e: any) { setErr(e.message); }
   }
   async function deleteStream(id: string) {
-    if (!confirm('Delete this stream?')) return;
-    try { await apiFetch(`/api/streams/${id}`, { method: 'DELETE' }, token || undefined); setMsg('Stream deleted'); loadAll(); }
-    catch (e: any) { setErr(e.message); }
+    setErr('');
+    setMsg('');
+    try {
+      await apiFetch(`/api/streams/${id}`, { method: 'DELETE' }, token || undefined);
+      setStreams(prev => prev.filter(s => s.id !== id));
+      setMsg('Stream deleted');
+      loadAll();
+    } catch (e: any) {
+      setErr(e?.message || 'Failed to delete stream');
+    }
   }
   function forceReloadStream(matchId: string) {
     if (!socketRef.current) return;

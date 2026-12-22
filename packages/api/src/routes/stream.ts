@@ -373,9 +373,10 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .delete()
     .eq('id', req.params.id)
     .select('match_id')
-    .single();
+    .maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
-  if (data?.match_id) {
+  if (!data) return res.status(404).json({ error: 'Stream not found' });
+  if (data.match_id) {
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'deleted');
   }

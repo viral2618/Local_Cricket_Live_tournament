@@ -6,7 +6,7 @@
 
 'use client';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
 import { teamColor, teamInitials } from './Photo';
 import { CricketArt, TeamDisc } from './CricketCover';
@@ -318,6 +318,8 @@ export type MatchCardData = {
   id: string;
   home: string;
   away: string;
+  homeLogo?: string | null;
+  awayLogo?: string | null;
   status: Status;
   venue?: string | null;
   /* scores, split per side so each row carries its own innings */
@@ -351,18 +353,30 @@ function mcBallTone(code: string): string {
   return MC_TONES[code.startsWith('FH-') ? code.slice(3) : code] || '';
 }
 
-function McTeam({ name, score, overs, note, dim, wide }: {
-  name: string; score?: string; overs?: string;
+function McTeam({ name, logo, score, overs, note, dim, wide }: {
+  name: string; logo?: string | null; score?: string; overs?: string;
   note?: string; dim?: boolean; wide?: boolean;
 }) {
+  const [logoFailed, setLogoFailed] = useState(false);
+  const showLogo = Boolean(logo && !logoFailed);
   return (
     <div className={`gc-mc__team ${dim ? 'is-dim' : ''}`}>
       <span
-        className="gc-mc__crest"
-        style={{ background: dim ? 'var(--gc-text-3)' : teamColor(name) }}
+        className={`gc-mc__crest ${showLogo ? 'gc-mc__crest--img' : ''}`}
+        style={showLogo ? undefined : { background: dim ? 'var(--gc-text-3)' : teamColor(name) }}
         aria-hidden="true"
       >
-        {teamInitials(name)}
+        {showLogo ? (
+          <img
+            src={logo!}
+            alt=""
+            className="w-full h-full object-cover"
+            loading="lazy"
+            onError={() => setLogoFailed(true)}
+          />
+        ) : (
+          teamInitials(name)
+        )}
       </span>
       <span className="gc-mc__name">{name}</span>
       <span className="gc-mc__scorecol">
@@ -460,6 +474,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
       <div className="min-w-0">
         <McTeam
           name={match.home}
+          logo={match.homeLogo}
           score={match.homeScore}
           overs={match.homeOvers}
           note={idleNote === 'home' ? 'Yet to bat' : undefined}
@@ -468,6 +483,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
         />
         <McTeam
           name={match.away}
+          logo={match.awayLogo}
           score={match.awayScore}
           overs={match.awayOvers}
           note={idleNote === 'away' ? 'Yet to bat' : undefined}
@@ -504,7 +520,7 @@ export function MatchCard({ match, href = '#', wide = false, action, secondary, 
               {secondary && (
                 <Link className="gc-mc__act" href={secondary.href}>{secondary.label}</Link>
               )}
-              <span className="gc-mc__act gc-mc__act--primary">{act}</span>
+              <Link className="gc-mc__act gc-mc__act--primary" href={href}>{act}</Link>
             </span>
           </>
         ) : (
