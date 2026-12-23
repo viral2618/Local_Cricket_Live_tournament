@@ -2780,22 +2780,25 @@ io.on('connection', (socket) => {
     try {
       if (!matchId || !VIEWER_UUID_RE.test(matchId)) return;
       const now = Date.now();
-      lastHealthyLiveEdgeByMatch.set(matchId, now);
       const clock = await getMatchClockState(matchId);
-      if (!clock?.paused) return;
+      if (!clock?.paused) {
+        lastHealthyLiveEdgeByMatch.set(matchId, now);
+        return;
+      }
 
       const role = socket.data?.user?.role;
       const trusted = role === 'co-streamer' || (await canScoreMatch(matchId));
-      // Debounce immediate stale-frame bounce within 3s of pause unless triggered by admin/scorer
-      if (!trusted && now - clock.updatedAtMs < 3000) return;
+      // Never let a guest browser opening a finished YouTube VOD resurrect a paused/ended stream for the whole room
+      if (!trusted) return;
 
-      // Never auto-resume if admin explicitly switched streaming off on the match
+      // Never auto-resume if admin explicitly switched streaming off or the match is completed
       const { data: matchRow } = await supabase
         .from('matches')
-        .select('streaming_enabled')
+        .select('streaming_enabled, status')
         .eq('id', matchId)
         .maybeSingle();
-      if (matchRow && (matchRow as any).streaming_enabled === false) return;
+      if (matchRow && ((matchRow as any).streaming_enabled === false || (matchRow as any).status === 'completed')) return;
+      lastHealthyLiveEdgeByMatch.set(matchId, now);
 
       const activeUrl = (await getActiveStreamUrl(matchId)) || (typeof clientUrl === 'string' ? clientUrl.slice(0, 300) : '') || clock.activeUrl;
       // If YouTube restarted the same live broadcast from 0 while match clock was at frozenSec, preserve seamless continuity

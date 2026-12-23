@@ -475,8 +475,24 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [startWarn, setStartWarn] = useState(false);
   const [syncDelaySec, setSyncDelaySec] = useState(10);
   const [spoilerDelaySec, setSpoilerDelaySec] = useState(0);
+  const [spoilerHydrated, setSpoilerHydrated] = useState(false);
+  const [spoilerAutoMode, setSpoilerAutoMode] = useState(false);
+  const [spoilerMeasureNote, setSpoilerMeasureNote] = useState('');
   const [spoilerSaving, setSpoilerSaving] = useState(false);
   const [spoilerNowMs, setSpoilerNowMs] = useState(() => Date.now());
+  const spoilerAutoKey = `gc:spoiler-auto:${matchId}`;
+  const getAutoSpoilerSec = (raw: number) =>
+    Math.max(5, Math.min(45, Math.round(Number.isFinite(raw) && raw >= 5 ? raw : 15)));
+
+  useEffect(() => {
+    try {
+      setSpoilerAutoMode(localStorage.getItem(spoilerAutoKey) === '1');
+    } catch {
+      setSpoilerAutoMode(false);
+    }
+    setSpoilerMeasureNote('');
+  }, [spoilerAutoKey]);
+
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -484,6 +500,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (payload?.matchId && payload.matchId !== matchId) return;
       if (typeof payload?.delaySec === 'number' && Number.isFinite(payload.delaySec)) {
         setSpoilerDelaySec(payload.delaySec);
+        setSpoilerHydrated(true);
+        if (payload.delaySec === 0) {
+          setSpoilerAutoMode(false);
+          try {
+            localStorage.removeItem(spoilerAutoKey);
+          } catch {}
+        }
       }
     };
     const onSpoilerConnect = () => socket.emit('spoiler:get', { matchId });
@@ -494,29 +517,65 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       socket.off('spoiler:state', onSpoilerState);
       socket.off('connect', onSpoilerConnect);
     };
-  }, [socketRef.current, matchId]);
+  }, [socketRef.current, matchId, spoilerAutoKey]);
 
   useEffect(() => {
-    if (spoilerDelaySec <= 0 || lastBallScoredAtMs === null) return;
-    if (Date.now() >= lastBallScoredAtMs + spoilerDelaySec * 1000) return;
+    if (lastBallScoredAtMs === null) return;
+    const maxWindowMs = Math.max(60, spoilerDelaySec) * 1000;
+    if (Date.now() >= lastBallScoredAtMs + maxWindowMs) return;
+    setSpoilerNowMs(Date.now());
     const id = setInterval(() => {
-      setSpoilerNowMs(Date.now());
+      const now = Date.now();
+      setSpoilerNowMs(now);
+      if (now >= lastBallScoredAtMs + maxWindowMs) clearInterval(id);
     }, 500);
     return () => clearInterval(id);
   }, [spoilerDelaySec, lastBallScoredAtMs]);
 
-  const applySpoilerDelay = (nextSec: number) => {
+  const applySpoilerDelay = (
+    nextSec: number,
+    opts?: { auto?: boolean; measured?: boolean },
+  ) => {
     const socket = socketRef.current;
     if (!socket) return;
+    const isAuto = Boolean(opts?.auto && nextSec > 0);
     setSpoilerSaving(true);
     socket.emit('spoiler:set', { matchId, delaySec: nextSec }, (res: { ok?: boolean; delaySec?: number }) => {
       setSpoilerSaving(false);
       if (res?.ok && typeof res.delaySec === 'number') {
         setSpoilerDelaySec(res.delaySec);
-        setLastActionNote(res.delaySec > 0 ? `No-Spoiler ON (${res.delaySec}s hold for viewers)` : 'No-Spoiler OFF (instant live score)');
+        setSpoilerHydrated(true);
+        setSpoilerAutoMode(isAuto);
+        try {
+          if (isAuto) localStorage.setItem(spoilerAutoKey, '1');
+          else localStorage.removeItem(spoilerAutoKey);
+        } catch {}
+        if (opts?.measured) {
+          setSpoilerMeasureNote(`Measured real delay: +${res.delaySec}s — No-Spoiler updated.`);
+          setLastActionNote(`Measured real delay: +${res.delaySec}s — No-Spoiler set!`);
+        } else if (isAuto) {
+          setSpoilerMeasureNote('');
+          setLastActionNote(`Auto No-Spoiler ON (+${res.delaySec}s from live stream lag)`);
+        } else {
+          setSpoilerMeasureNote('');
+          setLastActionNote(
+            res.delaySec > 0
+              ? `No-Spoiler ON (${res.delaySec}s hold for viewers)`
+              : 'No-Spoiler OFF (instant live score)',
+          );
+        }
       }
     });
   };
+
+  useEffect(() => {
+    if (!spoilerAutoMode || !epochHydrated || !spoilerHydrated || spoilerSaving) return;
+    if (spoilerDelaySec <= 0 || !Number.isFinite(syncDelaySec) || syncDelaySec < 5) return;
+    const nextAuto = getAutoSpoilerSec(syncDelaySec);
+    if (Math.abs(nextAuto - spoilerDelaySec) < 2) return;
+    applySpoilerDelay(nextAuto, { auto: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spoilerAutoMode, epochHydrated, spoilerHydrated, syncDelaySec]);
 
   useEffect(() => {
     const socket = socketRef.current;
@@ -2231,13 +2290,29 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   spoilerDelaySec > 0 ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-green-ink)]'
                 }`}
               >
-                {spoilerDelaySec > 0 ? `ON · +${spoilerDelaySec}s` : 'OFF · Instant'}
+                {spoilerDelaySec > 0
+                  ? spoilerAutoMode
+                    ? `AUTO · +${spoilerDelaySec}s`
+                    : `ON · +${spoilerDelaySec}s`
+                  : 'OFF · Instant'}
               </span>
             </div>
 
             <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                disabled={spoilerSaving}
+                onClick={() => applySpoilerDelay(getAutoSpoilerSec(syncDelaySec), { auto: true })}
+                className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                  spoilerAutoMode && spoilerDelaySec > 0
+                    ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
+                    : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                Auto ({getAutoSpoilerSec(syncDelaySec)}s)
+              </button>
               {[0, 10, 15, 18, 20, 25, 30].map((sec) => {
-                const active = spoilerDelaySec === sec;
+                const active = !spoilerAutoMode && spoilerDelaySec === sec;
                 return (
                   <button
                     key={sec}
@@ -2258,10 +2333,34 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               })}
             </div>
 
+            {lastBallScoredAtMs !== null && (() => {
+              const elapsedSec = Math.round((spoilerNowMs - lastBallScoredAtMs) / 1000);
+              if (elapsedSec < 3 || elapsedSec > 60) return null;
+              const clamped = Math.max(5, Math.min(45, elapsedSec));
+              return (
+                <button
+                  type="button"
+                  disabled={spoilerSaving}
+                  onClick={() => applySpoilerDelay(clamped, { measured: true })}
+                  className="min-h-[34px] w-full px-3 rounded-lg text-[12px] font-semibold border border-[var(--gc-ochre)]/60 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] hover:brightness-110 transition-all cursor-pointer disabled:opacity-50 tabular-nums"
+                >
+                  Seen {lastBallLabel ? `"${lastBallLabel}"` : 'last ball'} on YT? Set exact +{clamped}s
+                </button>
+              );
+            })()}
+
+            {spoilerMeasureNote && (
+              <p className="text-[11.5px] font-semibold text-[var(--gc-green-ink)] leading-snug">
+                {spoilerMeasureNote}
+              </p>
+            )}
+
             <p className="text-[11.5px] text-[var(--gc-text-3)] leading-snug">
-              {spoilerDelaySec > 0
-                ? `Viewers' score, ball chips & commentary wait ${spoilerDelaySec}s to match YouTube video. Your scorer screen stays instant.`
-                : 'Default Cricbuzz mode: viewers see score instantly. Turn on a delay (e.g. 15s–18s) to test No-Spoiler.'}
+              {spoilerAutoMode && spoilerDelaySec > 0
+                ? `Auto-using estimated live stream lag (${spoilerDelaySec}s). For exact match, score a ball & tap "Seen on YT" when it appears.`
+                : spoilerDelaySec > 0
+                  ? `Viewers' score, ball chips & commentary wait ${spoilerDelaySec}s to match YouTube video. Your scorer screen stays instant.`
+                  : 'Default Cricbuzz mode: instant score. Tap Auto or score a ball and tap "Seen on YT" to match your real stream delay.'}
             </p>
 
             {spoilerDelaySec > 0 && lastBallScoredAtMs !== null && (() => {
