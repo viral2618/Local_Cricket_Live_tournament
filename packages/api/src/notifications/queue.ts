@@ -69,9 +69,15 @@ const GLOBAL_TYPES = new Set<NotificationEventType>([
   'upcoming_reminder',
 ]);
 
-// Throttle window prevents spam bursts on special moments
+// Throttle windows prevent notification spam bursts per match:
+// - Ordinary 4s/6s are no longer pushed from score:update, and direct callers are strictly capped.
+// - Wickets allow at most 1 ordinary alert every 90s (hat-trick / 5-for still fire as special_moment).
+// - Special moments (50/100, milestones, hat-tricks, boundary bursts) allow at most 1 every 2 min.
 const THROTTLE_SECONDS: Partial<Record<NotificationEventType, number>> = {
-  special_moment: 60,
+  wicket: 90,
+  six: 180,
+  four: 300,
+  special_moment: 120,
 };
 
 // Idempotency TTLs prevent duplicate delivery from retries, PATCH+score race, or double-taps

@@ -588,8 +588,66 @@ async function hydrateScoreFromDb(matchId: string): Promise<MatchScore> {
   return getScore(matchId);
 }
 
-// Per-match delayed public score timers so /home and /matches cards match /watch video timing
+// Per-match delayed public score timers (Admin-only No-Spoiler mode)
+// Keeps scorer screen instant while viewers, /home cards, ball chips & commentary wait X sec.
 const pendingPublicScoreTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+const matchSpoilerDelaySec = new Map<string, number>();
+const matchPublicScores = new Map<string, MatchScore>();
+const matchPendingBallCount = new Map<string, number>();
+const SPOILER_DELAY_PREFIX = 'spoiler:delay:';
+const SPOILER_DELAY_TTL_SECONDS = 60 * 60 * 24;
+
+function clampSpoilerDelaySec(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(5, Math.min(60, Math.round(n)));
+}
+
+async function getSpoilerDelaySec(matchId: string): Promise<number> {
+  if (matchSpoilerDelaySec.has(matchId)) {
+    return matchSpoilerDelaySec.get(matchId)!;
+  }
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const raw = await redis.get(`${SPOILER_DELAY_PREFIX}${matchId}`);
+      if (raw !== null) {
+        const val = clampSpoilerDelaySec(raw);
+        matchSpoilerDelaySec.set(matchId, val);
+        return val;
+      }
+    } catch {}
+  }
+  matchSpoilerDelaySec.set(matchId, 0);
+  return 0;
+}
+
+async function setSpoilerDelaySec(matchId: string, rawDelay: unknown): Promise<number> {
+  const val = clampSpoilerDelaySec(rawDelay);
+  matchSpoilerDelaySec.set(matchId, val);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      if (val > 0) {
+        await redis.set(`${SPOILER_DELAY_PREFIX}${matchId}`, String(val), 'EX', SPOILER_DELAY_TTL_SECONDS);
+      } else {
+        await redis.del(`${SPOILER_DELAY_PREFIX}${matchId}`);
+      }
+    } catch {}
+  }
+  return val;
+}
+
+function getPublicScore(matchId: string): MatchScore | null {
+  const delaySec = matchSpoilerDelaySec.get(matchId) ?? 0;
+  const raw = matchScores.get(matchId);
+  if (delaySec > 0) {
+    const pub = matchPublicScores.get(matchId);
+    if (pub) return pub;
+    return raw ? zeroBaselineScore(raw) : null;
+  }
+  return raw && isMeaningfulScore(raw) ? raw : null;
+}
 
 function clearPendingPublicScoreTimers(matchId: string) {
   const timers = pendingPublicScoreTimers.get(matchId);
@@ -597,6 +655,25 @@ function clearPendingPublicScoreTimers(matchId: string) {
     for (const t of timers) clearTimeout(t);
     pendingPublicScoreTimers.delete(matchId);
   }
+  matchPendingBallCount.delete(matchId);
+}
+
+function trackPendingTimer(matchId: string, timer: ReturnType<typeof setTimeout>) {
+  const list = pendingPublicScoreTimers.get(matchId) || [];
+  list.push(timer);
+  if (list.length > 40) {
+    const oldest = list.shift();
+    if (oldest) clearTimeout(oldest);
+  }
+  pendingPublicScoreTimers.set(matchId, list);
+}
+
+function untrackPendingTimer(matchId: string, timer: ReturnType<typeof setTimeout>) {
+  const arr = pendingPublicScoreTimers.get(matchId);
+  if (!arr) return;
+  const idx = arr.indexOf(timer);
+  if (idx >= 0) arr.splice(idx, 1);
+  if (arr.length === 0) pendingPublicScoreTimers.delete(matchId);
 }
 
 function resolveScoreAtTime(
@@ -668,6 +745,7 @@ async function getPublicSyncSnapshot(matchId: string): Promise<{
   const [sInfo, clock] = await Promise.all([
     getCanonicalStreamInfo(matchId),
     getMatchClockState(matchId),
+    getSpoilerDelaySec(matchId),
   ]);
   const sUrl = sInfo.url;
   const isPaused = Boolean(clock?.paused);
@@ -763,8 +841,7 @@ function scheduleDelayedPublicScoreEmit(matchId: string, ytSeconds: number, scor
 }
 
 setLiveScoreProvider((matchId: string) => {
-  const s = matchScores.get(matchId);
-  return s && isMeaningfulScore(s) ? s : null;
+  return getPublicScore(matchId);
 });
 
 setSyncInfoProvider(async (matchId: string) => {
@@ -849,6 +926,8 @@ setMatchDeletedHandler((matchId: string) => {
   matchCommentaryTimeline.delete(matchId);
   ballHistoryCache.delete(matchId);
   clearPendingPublicScoreTimers(matchId);
+  matchPublicScores.delete(matchId);
+  matchSpoilerDelaySec.delete(matchId);
   activeStreamUrlCache.delete(matchId);
   clearMatchViewers(matchId);
   commentaryClipCache.delete(matchId);
@@ -1013,6 +1092,11 @@ function removeAttachedViewer(pubKey: string, socketId: string) {
 // â”€â”€ Special moment detection â”€â”€
 // Returns a notification payload only when something genuinely special happens.
 // Returns null for ordinary balls â€” no notification sent.
+function isWicketBallCode(ball: string): boolean {
+  const up = (ball || '').toUpperCase().trim();
+  return up === 'W' || up === 'RO' || up.includes('+W') || up.includes('W+') || /^W\d/.test(up) || (up.includes('W') && !up.startsWith('WD') && !up.endsWith('WD'));
+}
+
 function detectSpecialMoment(
   score: MatchScore,
   prev: MatchScore,
@@ -1021,7 +1105,7 @@ function detectSpecialMoment(
   const batter = score.batter1Name || score.batter2Name || 'Batter';
   const last3 = score.lastBalls.slice(-3);
 
-  // SIXES — hat-trick of sixes
+  // SIXES — hat-trick of sixes (3 in a row)
   if (ball === '6' && last3.length === 3 && last3.every((b) => b === '6')) {
     return {
       title: 'Hat-trick of Sixes!',
@@ -1029,41 +1113,63 @@ function detectSpecialMoment(
     };
   }
 
-  // FOURS — boundary burst: 3+ fours in last 5 balls
-  if (ball === '4') {
-    const foursInLast5 = score.lastBalls.slice(-5).filter((b) => b === '4').length;
-    if (foursInLast5 >= 3) {
+  // BOUNDARY BURST — 3+ boundaries (4s/6s) in last 5 balls
+  if (ball === '4' || ball === '6') {
+    const boundariesInLast5 = score.lastBalls.slice(-5).filter((b) => b === '4' || b === '6').length;
+    if (boundariesInLast5 >= 3) {
       return {
-        title: 'Boundary Burst!',
-        body: `${foursInLast5} fours in 5 balls by ${batter} — ${score.runs}/${score.wickets} (${score.overs} ov).`,
+        title: 'Boundary Blitz!',
+        body: `${boundariesInLast5} boundaries in 5 balls — ${score.battingTeam} ${score.runs}/${score.wickets} (${score.overs} ov).`,
       };
     }
   }
 
-  // WICKETS
-  if (ball === 'W') {
+  // WICKETS — only rare moments (hat-trick, 5-for, collapse / last wicket)
+  if (isWicketBallCode(ball)) {
     const w = score.wickets;
-    if (last3.length === 3 && last3.every((b) => b === 'W')) {
+    if (last3.length === 3 && last3.every((b) => isWicketBallCode(b))) {
       return {
         title: 'Hat-trick!',
         body: `${score.bowlerName || 'Bowler'} takes 3 wickets in 3 balls! ${score.battingTeam} ${score.runs}/${w}.`,
       };
     }
-    if (score.bowlerWickets === 5) {
+    if (score.bowlerWickets === 5 && (prev.bowlerWickets ?? 0) < 5) {
       return {
         title: '5-Wicket Haul!',
         body: `${score.bowlerName || 'Bowler'} claims 5 wickets — ${score.battingTeam} ${score.runs}/${w}.`,
       };
     }
-    if (w >= 8) {
+    const maxW = score.maxWickets ?? 10;
+    if (w >= maxW - 1 && prev.wickets < w) {
       return {
-        title: `Wicket #${w}!`,
-        body: `${score.battingTeam} in trouble at ${score.runs}/${w} after ${score.overs} overs.`,
+        title: w >= maxW ? 'All Out!' : `Last Wicket Stand (${w} down)`,
+        body: `${score.battingTeam} ${score.runs}/${w} after ${score.overs} overs.`,
       };
     }
   }
 
-  // RUN MILESTONES
+  // BATTER MILESTONES (50 & 100 — guarded by matching name so batter swaps never misfire)
+  const batterPairs: [number, number, string, string][] = [
+    [prev.batter1Runs ?? 0, score.batter1Runs ?? 0, score.batter1Name || '', prev.batter1Name || ''],
+    [prev.batter2Runs ?? 0, score.batter2Runs ?? 0, score.batter2Name || '', prev.batter2Name || ''],
+  ];
+  for (const [prevR, currR, name, prevName] of batterPairs) {
+    if (!name || name !== prevName) continue;
+    if (prevR < 100 && currR >= 100) {
+      return {
+        title: `Century! ${name} ${currR}*`,
+        body: `${name} brings up a 100! ${score.battingTeam} ${score.runs}/${score.wickets} (${score.overs} ov).`,
+      };
+    }
+    if (prevR < 50 && currR >= 50) {
+      return {
+        title: `Fifty! ${name} ${currR}*`,
+        body: `${name} reaches a half-century! ${score.battingTeam} ${score.runs}/${score.wickets} (${score.overs} ov).`,
+      };
+    }
+  }
+
+  // TEAM RUN MILESTONES (50, 100, 150, 200, 250)
   const prevRuns = prev.runs;
   const currRuns = score.runs;
   for (const milestone of [50, 100, 150, 200, 250]) {
@@ -1075,11 +1181,11 @@ function detectSpecialMoment(
     }
   }
 
-  // Halfway point in T20 (10 overs)
-  if (score.matchType === 'T20' && prev.overs < 10 && score.overs >= 10) {
+  // Innings break (1st innings finished, not yet match over)
+  if (!prev.isInningOver && score.isInningOver && !score.matchOver) {
     return {
-      title: 'Halfway Mark!',
-      body: `${score.battingTeam} at ${score.runs}/${score.wickets} after 10 overs.`,
+      title: `Innings Break — ${score.battingTeam} ${score.runs}/${score.wickets}`,
+      body: `Target set for ${score.bowlingTeam || 'chase'}: ${score.runs + 1} in ${score.totalOvers} overs.`,
     };
   }
 
@@ -1227,9 +1333,15 @@ io.on('connection', (socket) => {
         socket.join(`scores:${rawId}`);
         viewersBatch[rawId] = getViewerCount(rawId);
         try {
-          batch[rawId] = await hydrateScoreFromDb(rawId);
+          const delaySec = await getSpoilerDelaySec(rawId);
+          if (delaySec > 0) {
+            const pub = getPublicScore(rawId);
+            batch[rawId] = pub || defaultScore();
+          } else {
+            batch[rawId] = await hydrateScoreFromDb(rawId);
+          }
         } catch {
-          batch[rawId] = getScore(rawId);
+          batch[rawId] = getPublicScore(rawId) || getScore(rawId);
         }
       })
     );
@@ -1313,8 +1425,13 @@ io.on('connection', (socket) => {
         socket.emit('stream:feed:offline', { matchId, url: sUrl || clock.activeUrl, frozenSec: clock.frozenSec, reason: 'clock_paused' });
       }
     } catch {}
-    // Hydrate from DB if RAM is cold or empty, then send current score.
-    const currentScore = await hydrateScoreFromDb(matchId);
+    // Hydrate from DB if RAM is cold or empty, then send current public score (respects Admin No-Spoiler mode).
+    const spoilerDelaySec = await getSpoilerDelaySec(matchId);
+    const hydratedScore = await hydrateScoreFromDb(matchId);
+    const currentScore = spoilerDelaySec > 0
+      ? (matchPublicScores.get(matchId) || zeroBaselineScore(hydratedScore))
+      : hydratedScore;
+    socket.emit('spoiler:state', { matchId, delaySec: spoilerDelaySec });
     socket.emit('score', currentScore);
     const currentAdBreak = await getAdBreakState(matchId);
     socket.emit('ad:break', { matchId, ...currentAdBreak });
@@ -1328,10 +1445,15 @@ io.on('connection', (socket) => {
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
     }
     // Send full ball history from RAM cache (15s TTL + live append on score:update)
-    // so sudden viewer spikes never hammer Supabase on every join.
+    // Trim balls still inside the Admin No-Spoiler hold window so refreshes never spoil.
+    const pendingBalls = spoilerDelaySec > 0 ? (matchPendingBallCount.get(matchId) ?? 0) : 0;
+    const emitTrimmedHistory = (rows: BallHistoryItem[]) => {
+      const visible = pendingBalls > 0 ? rows.slice(0, Math.max(0, rows.length - pendingBalls)) : rows;
+      if (visible.length > 0) socket.emit('score:history', visible);
+    };
     const cachedHist = ballHistoryCache.get(matchId);
     if (cachedHist && Date.now() - cachedHist.ts < BALL_HISTORY_TTL_MS) {
-      if (cachedHist.rows.length > 0) socket.emit('score:history', cachedHist.rows);
+      emitTrimmedHistory(cachedHist.rows);
     } else {
       const { data: ballRows } = await supabase
         .from('ball_history')
@@ -1351,7 +1473,7 @@ io.on('connection', (socket) => {
           }))
         : [];
       ballHistoryCache.set(matchId, { rows: mapped, ts: Date.now() });
-      if (mapped.length > 0) socket.emit('score:history', mapped);
+      emitTrimmedHistory(mapped);
     }
   });
 
@@ -1642,17 +1764,44 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
-    // Real-time broadcast: emit latest score IMMEDIATELY to match room AND /home /matches cards.
-    // Ball ytSeconds timeline stays active purely for one-tap ball replay jumps.
-    io.to(`match:${matchId}`).emit('score', updated);
-    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
-    if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
-    if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
+    // Admin-only No-Spoiler mode: if delaySec > 0, hold public score & ball chips for X seconds
+    // so viewers watching YouTube Live aren't spoiled. Default (0s) emits instantly like Cricbuzz.
+    const ballChanged = Boolean(score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls));
+    const spoilerDelaySec = await getSpoilerDelaySec(matchId);
+    const scoreScoredAtMs = Date.now();
+    if (spoilerDelaySec > 0) {
+      if (!matchPublicScores.has(matchId)) {
+        matchPublicScores.set(matchId, { ...current });
+      }
+      if (ballChanged) {
+        matchPendingBallCount.set(matchId, (matchPendingBallCount.get(matchId) ?? 0) + 1);
+      }
+      const snapshotScore = { ...updated };
+      const snapshotBaseline = baselineEvent ? { ...baselineEvent } : null;
+      const snapshotEvent = scoreEvent ? { ...scoreEvent } : null;
+      const holdTimer = setTimeout(() => {
+        untrackPendingTimer(matchId, holdTimer);
+        if (ballChanged) {
+          matchPendingBallCount.set(matchId, Math.max(0, (matchPendingBallCount.get(matchId) ?? 1) - 1));
+        }
+        matchPublicScores.set(matchId, snapshotScore);
+        io.to(`match:${matchId}`).emit('score', snapshotScore);
+        io.to(`scores:${matchId}`).emit('score:match', { matchId, score: snapshotScore });
+        if (snapshotBaseline) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotBaseline });
+        if (snapshotEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotEvent });
+      }, spoilerDelaySec * 1000);
+      trackPendingTimer(matchId, holdTimer);
+    } else {
+      matchPublicScores.set(matchId, updated);
+      io.to(`match:${matchId}`).emit('score', updated);
+      io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
+      if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
+      if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
+    }
     // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
 
     // Lifecycle: auto-complete match once finished, otherwise move upcoming → live on first ball
-    const ballChanged = Boolean(score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls));
     if (updated.matchOver) {
       const meta = preMeta || (await getMatchMeta(matchId));
       const matchTitle = meta?.title || 'Match';
@@ -1827,18 +1976,32 @@ io.on('connection', (socket) => {
                     matchCommentaryTimeline.set(matchId, ctl);
                     void saveCommentaryTimeline(matchId, ctl);
                   }
-                  io.to(`match:${matchId}`).emit('commentary:audio', {
-                    id: clipId,
-                    seq: currentJob.snap.seq,
-                    text: displayText,
-                    audioUrl,
-                    apiAudioUrl,
-                    matchId,
-                    ytSeconds: cYtSeconds,
-                    scoredAt,
-                    serverNowMs: Date.now(),
-                  });
-                  console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
+                  const emitCommentary = () => {
+                    io.to(`match:${matchId}`).emit('commentary:audio', {
+                      id: clipId,
+                      seq: currentJob.snap.seq,
+                      text: displayText,
+                      audioUrl,
+                      apiAudioUrl,
+                      matchId,
+                      ytSeconds: cYtSeconds,
+                      scoredAt,
+                      serverNowMs: Date.now(),
+                    });
+                    console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
+                  };
+                  const remainMs = spoilerDelaySec > 0
+                    ? Math.max(0, spoilerDelaySec * 1000 - (Date.now() - scoreScoredAtMs))
+                    : 0;
+                  if (remainMs > 200) {
+                    const cmtTimer = setTimeout(() => {
+                      untrackPendingTimer(matchId, cmtTimer);
+                      emitCommentary();
+                    }, remainMs);
+                    trackPendingTimer(matchId, cmtTimer);
+                  } else {
+                    emitCommentary();
+                  }
                 }
               } catch (e: any) {
                 console.error('[CMT] error:', e.message);
@@ -1859,15 +2022,34 @@ io.on('connection', (socket) => {
       }
     }
 
-    // Notify on wicket with score, overs, bowler & deterministic eventId
+    // Smart anti-spam push notification rules:
+    // - Ordinary 4s & 6s NEVER send push notifications.
+    // - Wickets send at most 1 push every 90s per match (enforced in queue.ts).
+    // - Special moments (hat-trick, boundary blitz, batter 50/100, team 50/100/150/200,
+    //   5-wicket haul, all-out, innings break) send with a 2-min per-match cooldown.
+    // - Under Admin No-Spoiler mode, push alerts wait the same delay so lock screens never spoil.
+    const scheduleMatchNotification = (job: Parameters<typeof enqueueNotification>[0]) => {
+      if (spoilerDelaySec > 0) {
+        const nTimer = setTimeout(() => {
+          untrackPendingTimer(matchId, nTimer);
+          void enqueueNotification(job);
+        }, spoilerDelaySec * 1000);
+        trackPendingTimer(matchId, nTimer);
+      } else {
+        void enqueueNotification(job);
+      }
+    };
+
     const ballEventSeq = clientEventId || updated.seq;
-    if (score.wickets !== undefined && score.wickets > (current.wickets ?? 0)) {
-      const meta = await getMatchMeta(matchId);
-      const title = meta?.title || 'Match';
-      const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
-      const moment = detectSpecialMoment(updated, current, 'W');
+    const isWicketFall = score.wickets !== undefined && score.wickets > (current.wickets ?? 0);
+    const lastBallCode = ballChanged ? updated.lastBalls[updated.lastBalls.length - 1] || '' : '';
+
+    if (isWicketFall || ballChanged || (!current.isInningOver && updated.isInningOver)) {
+      const moment = detectSpecialMoment(updated, current, isWicketFall ? 'W' : lastBallCode);
       if (moment) {
-        enqueueNotification({
+        const meta = await getMatchMeta(matchId);
+        const title = meta?.title || 'Match';
+        scheduleMatchNotification({
           type: 'special_moment',
           matchId,
           matchTitle: title,
@@ -1876,8 +2058,11 @@ io.on('connection', (socket) => {
           seq: updated.seq,
           eventId: `gc-moment-${matchId}-${ballEventSeq}`,
         });
-      } else {
-        enqueueNotification({
+      } else if (isWicketFall) {
+        const meta = await getMatchMeta(matchId);
+        const title = meta?.title || 'Match';
+        const lastBatter = updated.batter1Name || updated.batter2Name || 'Batter';
+        scheduleMatchNotification({
           type: 'wicket',
           matchId,
           matchTitle: title,
@@ -1888,39 +2073,6 @@ io.on('connection', (socket) => {
           seq: updated.seq,
           eventId: `gc-wicket-${matchId}-${ballEventSeq}`,
         });
-      }
-    }
-
-    // Notify parity: six/four + special moments on boundaries with score, overs & deterministic eventId
-    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
-      const newBall = updated.lastBalls[updated.lastBalls.length - 1];
-      if (newBall === '6' || newBall === '4') {
-        const meta = await getMatchMeta(matchId);
-        const title = meta?.title || 'Match';
-        const batter = updated.batter1Name || updated.batter2Name || 'Batter';
-        const moment = detectSpecialMoment(updated, current, newBall);
-        if (moment) {
-          enqueueNotification({
-            type: 'special_moment',
-            matchId,
-            matchTitle: title,
-            title: moment.title,
-            body: moment.body,
-            seq: updated.seq,
-            eventId: `gc-moment-${matchId}-${ballEventSeq}`,
-          });
-        } else {
-          enqueueNotification({
-            type: newBall === '6' ? 'six' : 'four',
-            matchId,
-            matchTitle: title,
-            batter,
-            score: `${updated.runs}/${updated.wickets}`,
-            overs: updated.overs,
-            seq: updated.seq,
-            eventId: `gc-${newBall === '6' ? 'six' : 'four'}-${matchId}-${ballEventSeq}`,
-          });
-        }
       }
     }
   });
@@ -2920,6 +3072,7 @@ io.on('connection', (socket) => {
     matchCommentaryTimeline.delete(matchId);
     ballHistoryCache.delete(matchId);
     clearPendingPublicScoreTimers(matchId);
+    matchPublicScores.delete(matchId);
     void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
@@ -3011,6 +3164,41 @@ io.on('connection', (socket) => {
     await setAdBreakState(matchId, nextActive, adList);
     io.to(`match:${matchId}`).emit('ad:break', { matchId, isActive: nextActive, ads: adList });
     if (typeof ack === 'function') ack({ ok: true, isActive: nextActive, count: adList.length });
+  });
+
+  // ── Admin-only No-Spoiler Delay Toggle ──
+  socket.on('spoiler:get', async ({ matchId }: { matchId?: string }) => {
+    if (!matchId || typeof matchId !== 'string') return;
+    const delaySec = await getSpoilerDelaySec(matchId);
+    socket.emit('spoiler:state', { matchId, delaySec });
+  });
+
+  socket.on('spoiler:set', async (payload: { matchId?: string; delaySec?: number }, ack?: (res: any) => void) => {
+    const matchId = payload?.matchId;
+    if (!matchId || typeof matchId !== 'string' || !(await canScoreMatch(matchId))) {
+      if (typeof ack === 'function') ack({ ok: false, error: 'Not authorised' });
+      return;
+    }
+    const prevDelay = await getSpoilerDelaySec(matchId);
+    const nextDelay = await setSpoilerDelaySec(matchId, payload?.delaySec);
+    if (nextDelay === 0) {
+      // Turning OFF: flush any held score immediately so viewers catch up to real time
+      clearPendingPublicScoreTimers(matchId);
+      const latest = matchScores.get(matchId);
+      if (latest) {
+        matchPublicScores.set(matchId, latest);
+        io.to(`match:${matchId}`).emit('score', latest);
+        io.to(`scores:${matchId}`).emit('score:match', { matchId, score: latest });
+      } else {
+        matchPublicScores.delete(matchId);
+      }
+    } else if (prevDelay === 0) {
+      // Turning ON: lock the current already-visible score as the public baseline
+      const current = matchScores.get(matchId);
+      if (current) matchPublicScores.set(matchId, { ...current });
+    }
+    io.to(`match:${matchId}`).emit('spoiler:state', { matchId, delaySec: nextDelay });
+    if (typeof ack === 'function') ack({ ok: true, delaySec: nextDelay });
   });
 
   // ── Third Umpire / DRS Review System ──

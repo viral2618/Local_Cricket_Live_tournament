@@ -474,6 +474,50 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
   const [startWarn, setStartWarn] = useState(false);
   const [syncDelaySec, setSyncDelaySec] = useState(10);
+  const [spoilerDelaySec, setSpoilerDelaySec] = useState(0);
+  const [spoilerSaving, setSpoilerSaving] = useState(false);
+  const [spoilerNowMs, setSpoilerNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const socket = socketRef.current;
+    if (!socket) return;
+    const onSpoilerState = (payload: { matchId?: string; delaySec?: number }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      if (typeof payload?.delaySec === 'number' && Number.isFinite(payload.delaySec)) {
+        setSpoilerDelaySec(payload.delaySec);
+      }
+    };
+    const onSpoilerConnect = () => socket.emit('spoiler:get', { matchId });
+    socket.on('spoiler:state', onSpoilerState);
+    socket.on('connect', onSpoilerConnect);
+    if (socket.connected) socket.emit('spoiler:get', { matchId });
+    return () => {
+      socket.off('spoiler:state', onSpoilerState);
+      socket.off('connect', onSpoilerConnect);
+    };
+  }, [socketRef.current, matchId]);
+
+  useEffect(() => {
+    if (spoilerDelaySec <= 0 || lastBallScoredAtMs === null) return;
+    if (Date.now() >= lastBallScoredAtMs + spoilerDelaySec * 1000) return;
+    const id = setInterval(() => {
+      setSpoilerNowMs(Date.now());
+    }, 500);
+    return () => clearInterval(id);
+  }, [spoilerDelaySec, lastBallScoredAtMs]);
+
+  const applySpoilerDelay = (nextSec: number) => {
+    const socket = socketRef.current;
+    if (!socket) return;
+    setSpoilerSaving(true);
+    socket.emit('spoiler:set', { matchId, delaySec: nextSec }, (res: { ok?: boolean; delaySec?: number }) => {
+      setSpoilerSaving(false);
+      if (res?.ok && typeof res.delaySec === 'number') {
+        setSpoilerDelaySec(res.delaySec);
+        setLastActionNote(res.delaySec > 0 ? `No-Spoiler ON (${res.delaySec}s hold for viewers)` : 'No-Spoiler OFF (instant live score)');
+      }
+    });
+  };
+
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -2168,6 +2212,68 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         {/* RIGHT COLUMN: Live Scorecard + YT Highlights Sync */}
         <div className="flex flex-col gap-4 min-w-0">
           <MiniScorecard score={score} />
+
+          {/* Admin-only No-Spoiler Trial Mode */}
+          <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    spoilerDelaySec > 0 ? 'bg-[var(--gc-ochre)] animate-pulse' : 'bg-[var(--gc-green)]'
+                  }`}
+                />
+                <h2 className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">
+                  No Spoiler (Admin)
+                </h2>
+              </div>
+              <span
+                className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                  spoilerDelaySec > 0 ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-green-ink)]'
+                }`}
+              >
+                {spoilerDelaySec > 0 ? `ON · +${spoilerDelaySec}s` : 'OFF · Instant'}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[0, 10, 15, 18, 20, 25, 30].map((sec) => {
+                const active = spoilerDelaySec === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={spoilerSaving}
+                    onClick={() => applySpoilerDelay(sec)}
+                    className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                      active
+                        ? sec > 0
+                          ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
+                          : 'bg-[var(--gc-green)] text-[#06150f] border-[var(--gc-green)]'
+                        : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    {sec === 0 ? 'Off' : `${sec}s`}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11.5px] text-[var(--gc-text-3)] leading-snug">
+              {spoilerDelaySec > 0
+                ? `Viewers' score, ball chips & commentary wait ${spoilerDelaySec}s to match YouTube video. Your scorer screen stays instant.`
+                : 'Default Cricbuzz mode: viewers see score instantly. Turn on a delay (e.g. 15s–18s) to test No-Spoiler.'}
+            </p>
+
+            {spoilerDelaySec > 0 && lastBallScoredAtMs !== null && (() => {
+              const remSec = Math.ceil((lastBallScoredAtMs + spoilerDelaySec * 1000 - spoilerNowMs) / 1000);
+              if (remSec <= 0 || remSec > spoilerDelaySec + 2) return null;
+              return (
+                <p className="text-[11.5px] font-semibold text-[var(--gc-ochre-ink)] tabular-nums">
+                  Revealing last ball to viewers in {remSec}s…
+                </p>
+              );
+            })()}
+          </section>
 
           {/* Automatic Live Video Sync (zero manual setup needed) */}
           <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
