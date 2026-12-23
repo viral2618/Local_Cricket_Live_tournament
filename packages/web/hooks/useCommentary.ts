@@ -2,14 +2,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from './useLiveScore';
 import {
-  getYtCurrentTime,
+  getEffectivePlayhead,
   hasCommentaryTimeline,
-  isYtPlayheadFresh,
   pushCommentaryEvent,
   resolveSyncedCommentaryAt,
   setCommentaryTimeline,
+  setServerSyncAnchor,
   setYtSyncActive,
   subscribeYtSync,
+  type ServerSyncAnchor,
   type YtCommentaryEvent,
 } from '@/lib/ytSync';
 
@@ -45,6 +46,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
     socketRef.current = socket;
     let ytMode = false;
     let lastShownKey = '';
+    let lastPlayheadSec = -1;
     let latestLiveCommentary: CommentaryEvent | null = null;
 
     const showCommentary = (ev: CommentaryEvent) => {
@@ -56,17 +58,21 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
 
     const applySynced = () => {
       if (!syncToVideo || !ytMode) return;
-      const t = getYtCurrentTime(matchId);
-      const hasFreshPlayhead = t !== null && isYtPlayheadFresh(matchId, 4500);
-      if (hasFreshPlayhead) {
+      const t = getEffectivePlayhead(matchId);
+      if (t !== null) {
+        // Reset dedupe when user rewinds/seeks backwards so matching ball commentary replays cleanly
+        if (lastPlayheadSec >= 0 && t < lastPlayheadSec - 3) {
+          lastShownKey = '';
+        }
+        lastPlayheadSec = t;
         if (!hasCommentaryTimeline(matchId)) return;
         const ev = resolveSyncedCommentaryAt(matchId, t);
         if (!ev) {
           // Video hasn't reached this ball's ytSeconds yet — wait silently (zero spoiler).
           return;
         }
-        // Drop commentary older than 18s behind current playhead (never play 10-ball-old commentary).
-        if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 18) {
+        // Only play commentary near the current playhead (skip very stale >22s old balls)
+        if (typeof ev.ytSeconds === 'number' && t - ev.ytSeconds > 22) {
           return;
         }
         showCommentary({
@@ -81,8 +87,8 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
         });
         return;
       }
-      // Fallback only when playhead ticks are paused/unavailable AND clip is recent (<= 25s old).
-      if (latestLiveCommentary) {
+      // Fallback only when no playhead or server anchor exists at all
+      if (!hasCommentaryTimeline(matchId) && latestLiveCommentary) {
         const ageMs = typeof latestLiveCommentary.scoredAt === 'number'
           ? Date.now() - latestLiveCommentary.scoredAt
           : 0;
@@ -141,19 +147,35 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       if (vs) setVoices(vs);
     };
 
+    const onSyncState = (payload: ServerSyncAnchor) => {
+      if (!syncToVideo || !payload || (payload.matchId && payload.matchId !== matchId)) return;
+      setServerSyncAnchor(matchId, payload);
+      if (payload.mode === 'yt' || payload.mode === 'hls') ytMode = true;
+      applySynced();
+    };
+
     socket.on('connect', onConnect);
     socket.on('score:sync-mode', onSyncMode);
+    socket.on('sync:state', onSyncState);
     socket.on('commentary:timeline', onTimeline);
     socket.on('commentary:audio', onAudio);
     socket.on('commentary:state', onState);
     if (socket.connected) onConnect();
 
     const unsub = subscribeYtSync(matchId, applySynced);
+    const syncTick = syncToVideo
+      ? setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
+          if (ytMode) applySynced();
+        }, 1000)
+      : null;
 
     return () => {
+      if (syncTick) clearInterval(syncTick);
       unsub();
       socket.off('connect', onConnect);
       socket.off('score:sync-mode', onSyncMode);
+      socket.off('sync:state', onSyncState);
       socket.off('commentary:timeline', onTimeline);
       socket.off('commentary:audio', onAudio);
       socket.off('commentary:state', onState);

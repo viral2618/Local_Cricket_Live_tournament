@@ -20,8 +20,9 @@ import { closeRedis, getRedis, isRedisConfigured, isRedisConnected } from './not
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setMatchDeletedHandler } from './routes/matches';
-import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage } from './routes/highlights';
+import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage, finalizeMatchHighlights } from './routes/highlights';
 import { enrichHighlight, deoverlapHighlightWindows } from './utils/highlightClip';
+import { enqueueMatchHighlightJob } from './services/highlightJobQueue';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import youtubeRoutes from './routes/youtube';
@@ -1040,6 +1041,8 @@ io.on('connection', (socket) => {
             matchCommentaryTimeline.set(matchId, ctl);
           }
         }
+        const serverNowMs = Date.now();
+        const targetVideoSec = Math.max(0, Math.floor((serverNowMs - ep) / 1000 - delaySec));
         socket.emit('score:sync-mode', {
           matchId,
           mode: 'yt',
@@ -1047,8 +1050,16 @@ io.on('connection', (socket) => {
           isFallbackCamera: sInfo.isFallbackCamera,
           delaySec,
         });
-        socket.emit('score:timeline', { matchId, events: tl.slice(-250), epochMs: ep || null, delaySec });
-        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-120) });
+        socket.emit('sync:state', {
+          matchId,
+          mode: 'yt',
+          serverNowMs,
+          epochMs: ep,
+          delaySec,
+          targetVideoSec,
+        });
+        socket.emit('score:timeline', { matchId, events: tl.slice(-250), epochMs: ep || null, delaySec, serverNowMs });
+        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-120), serverNowMs });
       }
     } catch {}
     // Hydrate from DB if RAM is cold or empty, then send current score.
@@ -1164,6 +1175,15 @@ io.on('connection', (socket) => {
       return;
     }
     if (!score || typeof score !== 'object' || Array.isArray(score)) return;
+    // Lock completed matches server-side — users must create a new match to play again
+    const preMeta = await getMatchMeta(matchId);
+    if (preMeta?.status === 'completed') {
+      socket.emit('score:locked', {
+        matchId,
+        message: 'Match is completed. Create a new match to play again.',
+      });
+      return;
+    }
     const current = await hydrateScoreFromDb(matchId);
     const allowed: (keyof MatchScore)[] = [
       'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
@@ -1224,7 +1244,15 @@ io.on('connection', (socket) => {
       ? Math.floor(num(updated.legalBalls, toBalls(updated.overs), 0, 600))
       : toBalls(updated.overs);
     updated.freeHit = Boolean(updated.freeHit);
-    updated.matchOver = Boolean(updated.matchOver);
+    const wicketCapForEnd = Math.max(1, Math.min(10, updated.maxWickets ?? 10));
+    const autoCompletedByScore =
+      updated.inning === 2 &&
+      updated.target !== null &&
+      updated.target !== undefined &&
+      (updated.runs >= updated.target ||
+        updated.wickets >= wicketCapForEnd ||
+        (updated.totalOvers > 0 && updated.overs >= updated.totalOvers));
+    updated.matchOver = Boolean(updated.matchOver || autoCompletedByScore);
     updated.isInningOver = Boolean(updated.isInningOver);
     if (updated.resultText !== undefined) updated.resultText = str(updated.resultText, '', 160);
     if (updated.result !== undefined) updated.result = str(updated.result, '', 160);
@@ -1308,9 +1336,20 @@ io.on('connection', (socket) => {
         }
         scoreEvent = { ytSeconds, scoredAt: Date.now(), score: { ...updated } };
         arr.push(scoreEvent);
+        arr.sort((a, b) => a.ytSeconds - b.ytSeconds || (a.score?.seq ?? 0) - (b.score?.seq ?? 0));
         if (arr.length > 400) arr.splice(0, arr.length - 400);
         matchScoreTimeline.set(matchId, arr);
         void saveScoreTimeline(matchId, arr);
+        const serverNowMs = Date.now();
+        const targetVideoSec = Math.max(0, Math.floor((serverNowMs - epoch) / 1000 - delaySec));
+        io.to(`match:${matchId}`).emit('sync:state', {
+          matchId,
+          mode: 'yt',
+          serverNowMs,
+          epochMs: epoch,
+          delaySec,
+          targetVideoSec,
+        });
       }
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
@@ -1324,16 +1363,60 @@ io.on('connection', (socket) => {
     // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
 
-    // Lifecycle: first scoring activity after create/end auto re-lives the match (cached 30s)
-    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
-      const meta = await getMatchMeta(matchId);
+    // Lifecycle: auto-complete match once finished, otherwise move upcoming → live on first ball
+    const ballChanged = Boolean(score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls));
+    if (updated.matchOver) {
+      const meta = preMeta || (await getMatchMeta(matchId));
       const matchTitle = meta?.title || 'Match';
-      if (meta && meta.status !== 'live') {
+      if (!meta || meta.status !== 'completed') {
+        await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
+        matchMetaCache.set(matchId, { title: matchTitle, status: 'completed', ts: Date.now() });
+        invalidateMatchesCache();
+        io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
+        // Archive summary snapshot + finalize tight 5–10s highlights + enqueue background job queue
+        const createdAt = new Date().toISOString();
+        const finalized = await finalizeMatchHighlights(matchId);
+        const summary: MatchSummary = {
+          matchId,
+          matchTitle,
+          score: { ...updated },
+          highlights: finalized,
+          createdAt,
+        };
+        try {
+          await supabase.from('match_summaries').insert({
+            match_id: matchId,
+            match_title: summary.matchTitle,
+            score: summary.score,
+            highlights: summary.highlights,
+            created_at: createdAt,
+          });
+        } catch (err) {
+          console.error('[Lifecycle] match_summaries insert error:', err);
+        }
+        const sumList = matchSummaries.get(matchId) || [];
+        sumList.push(summary);
+        matchSummaries.set(matchId, sumList);
+        io.to(`match:${matchId}`).emit('highlight:summary', summary);
+        io.to(`match:${matchId}`).emit('highlight:summary:list', sumList);
+        const readyPkg = await buildHighlightPackage(matchId);
+        io.to(`match:${matchId}`).emit('highlight:package', readyPkg);
+        io.to(`match:${matchId}`).emit('highlight:list', readyPkg.highlights);
+        io.to(`match:${matchId}`).emit('highlights:ready', { matchId, total: readyPkg.highlights.length });
+        void enqueueMatchHighlightJob(matchId, io);
+        enqueueNotification({ type: 'match_ended', matchId, matchTitle });
+        console.log(`[Lifecycle] match ${slog(matchId)} auto-completed & locked`);
+      }
+    } else if (ballChanged) {
+      const meta = preMeta || (await getMatchMeta(matchId));
+      const matchTitle = meta?.title || 'Match';
+      if (meta && meta.status === 'upcoming') {
         await supabase.from('matches').update({ status: 'live' }).eq('id', matchId);
         matchMetaCache.set(matchId, { title: matchTitle, status: 'live', ts: Date.now() });
         invalidateMatchesCache();
+        io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'live' });
         enqueueNotification({ type: 'match_started', matchId, matchTitle });
-        console.log(`[Lifecycle] match ${slog(matchId)} auto re-lived`);
+        console.log(`[Lifecycle] match ${slog(matchId)} transitioned upcoming → live`);
       }
     }
 
@@ -1437,6 +1520,7 @@ io.on('connection', (socket) => {
                       if (persistedCmt.length > 0) ctl = persistedCmt;
                     }
                     ctl.push({ id: clipId, seq: currentJob.snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl });
+                    ctl.sort((a, b) => a.ytSeconds - b.ytSeconds || a.seq - b.seq);
                     if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
                     matchCommentaryTimeline.set(matchId, ctl);
                     void saveCommentaryTimeline(matchId, ctl);
@@ -1450,6 +1534,7 @@ io.on('connection', (socket) => {
                     matchId,
                     ytSeconds: cYtSeconds,
                     scoredAt,
+                    serverNowMs: Date.now(),
                   });
                   console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
                 }
@@ -1872,8 +1957,11 @@ io.on('connection', (socket) => {
       if (force || !existing || (effectiveYt >= 5 && reasonableForwardPull)) {
         epochSamples.set(url, [implied]);
         await setStreamEpoch(url, implied, { manual: false });
-        const epochSeconds = Math.floor((Date.now() - implied) / 1000);
-        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: implied, url, epochSeconds, delaySec, auto: true, manual: false });
+        const serverNowMs = Date.now();
+        const epochSeconds = Math.floor((serverNowMs - implied) / 1000);
+        const targetVideoSec = Math.max(0, Math.floor(epochSeconds - delaySec));
+        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: implied, serverNowMs, url, epochSeconds, delaySec, auto: true, manual: false });
+        io.to(`match:${matchId}`).emit('sync:state', { matchId, mode: 'yt', serverNowMs, epochMs: implied, delaySec, targetVideoSec });
         return;
       }
 
@@ -1889,8 +1977,51 @@ io.on('connection', (socket) => {
       const median = sorted[Math.floor(sorted.length / 2)];
       if (Math.abs(existing - median) > 3000) {
         await setStreamEpoch(url, median, { manual: false });
-        const epochSeconds = Math.floor((Date.now() - median) / 1000);
-        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, url, epochSeconds, delaySec, auto: true, manual: false });
+        const serverNowMs = Date.now();
+        const epochSeconds = Math.floor((serverNowMs - median) / 1000);
+        const targetVideoSec = Math.max(0, Math.floor(epochSeconds - delaySec));
+        io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: median, serverNowMs, url, epochSeconds, delaySec, auto: true, manual: false });
+        io.to(`match:${matchId}`).emit('sync:state', { matchId, mode: 'yt', serverNowMs, epochMs: median, delaySec, targetVideoSec });
+      }
+    } catch {}
+  });
+
+  socket.on('sync:state:get', async ({ matchId, includeTimelines }: { matchId: string; includeTimelines?: boolean }) => {
+    try {
+      if (!matchId) return;
+      const serverNowMs = Date.now();
+      const sInfo = await getCanonicalStreamInfo(matchId);
+      const url = sInfo.url;
+      if (!url || !isYouTubeUrl(url)) {
+        socket.emit('sync:state', { matchId, mode: url ? 'hls' : 'live', serverNowMs, epochMs: null, delaySec: 0, targetVideoSec: null });
+        return;
+      }
+      const [ep, delaySec] = await Promise.all([getStreamEpoch(url), getStreamSyncDelay(url)]);
+      const targetVideoSec = ep ? Math.max(0, Math.floor((serverNowMs - ep) / 1000 - delaySec)) : null;
+      socket.emit('sync:state', { matchId, mode: 'yt', serverNowMs, epochMs: ep || null, delaySec, targetVideoSec });
+      if (includeTimelines !== false && ep) {
+        let tl = matchScoreTimeline.get(matchId) || [];
+        if (tl.length === 0) {
+          const persisted = await loadScoreTimeline(matchId);
+          if (persisted.length > 0) {
+            tl = persisted;
+            matchScoreTimeline.set(matchId, tl);
+          }
+        }
+        let ctl = matchCommentaryTimeline.get(matchId) || [];
+        if (ctl.length === 0) {
+          const persistedCmt = await loadCommentaryTimeline(matchId);
+          if (persistedCmt.length > 0) {
+            ctl = persistedCmt;
+            matchCommentaryTimeline.set(matchId, ctl);
+          }
+        }
+        if (tl.length > 0) {
+          socket.emit('score:timeline', { matchId, events: tl.slice(-250), epochMs: ep, delaySec, serverNowMs });
+        }
+        if (ctl.length > 0) {
+          socket.emit('commentary:timeline', { matchId, events: ctl.slice(-120), serverNowMs });
+        }
       }
     } catch {}
   });
@@ -2066,11 +2197,15 @@ io.on('connection', (socket) => {
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
     matchMetaCache.set(matchId, { title: resetTitle, status: 'completed', ts: Date.now() });
     invalidateMatchesCache();
+    io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
     // Publish finalized clipped highlights now that the match is completed
     const readyPkg = await buildHighlightPackage(matchId);
     io.to(`match:${matchId}`).emit('highlight:package', readyPkg);
     io.to(`match:${matchId}`).emit('highlight:list', readyPkg.highlights);
     io.to(`match:${matchId}`).emit('highlights:ready', { matchId, total: readyPkg.highlights.length });
+    if (enrichedClips.length > 0) {
+      void enqueueMatchHighlightJob(matchId, io);
+    }
     enqueueNotification({ type: 'match_ended', matchId, matchTitle: resetTitle });
     console.log(`[Lifecycle] match ${slog(matchId)} completed on score:reset`);
   });
@@ -2146,6 +2281,7 @@ io.on('connection', (socket) => {
     reviewingTeamSlot?: string;
     reviewingTeamName?: string;
     note?: string;
+    ytVideoId?: string | null;
     incidentYtSeconds?: number | null;
     incidentLabel?: string;
   }, ack?: (res: any) => void) => {
@@ -2155,9 +2291,17 @@ io.on('connection', (socket) => {
       return;
     }
     let ytSeconds: number | null = null;
+    let ytVideoId: string | null =
+      typeof payload?.ytVideoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.ytVideoId.trim())
+        ? payload.ytVideoId.trim()
+        : null;
     let incidentLabel = typeof payload?.incidentLabel === 'string' ? payload.incidentLabel.trim().slice(0, 80) : '';
     try {
       const sInfo = await getCanonicalStreamInfo(matchId);
+      if (!ytVideoId && sInfo.url) {
+        const m = sInfo.url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+        if (m) ytVideoId = m[1];
+      }
       // 1) Explicit scorer-selected incident timestamp wins (e.g. "Last Wicket", "Last Ball", or manually nudged time)
       if (typeof payload?.incidentYtSeconds === 'number' && Number.isFinite(payload.incidentYtSeconds) && payload.incidentYtSeconds >= 0) {
         ytSeconds = Math.max(0, Math.round(payload.incidentYtSeconds - sInfo.offsetSec));
@@ -2203,7 +2347,7 @@ io.on('connection', (socket) => {
         }
       }
     } catch {}
-    const clipStartSec = ytSeconds !== null ? Math.max(0, ytSeconds - 6) : null;
+    const clipStartSec = ytSeconds !== null ? Math.max(0, ytSeconds - 5) : null;
     const clipEndSec = clipStartSec !== null ? clipStartSec + 10 : null;
     const res = startDrsReview(matchId, {
       id: uuidv4(),
@@ -2213,6 +2357,7 @@ io.on('connection', (socket) => {
       reviewingTeamName: payload.reviewingTeamName,
       note: payload.note,
       ytSeconds,
+      ytVideoId,
       clipStartSec,
       clipEndSec,
       incidentLabel: incidentLabel || undefined,

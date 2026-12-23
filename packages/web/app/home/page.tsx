@@ -246,19 +246,6 @@ function Hero({ match, score, viewerCount, reminded, onRemind, onWatch, onSummar
                 : <i className="gch-dot" aria-hidden="true" />}
               {live ? `Live now${score ? `, over ${score.overs}` : ''}` : 'Next up'}
             </span>
-            {live && viewerCount !== null && (
-              <>
-                <span aria-hidden="true" className="text-[var(--gc-text-3)]/70 select-none">·</span>
-                <span
-                  className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--gc-text-2)] tabular-nums leading-none"
-                  aria-label={`${viewerCount.toLocaleString()} watching live`}
-                >
-                  <Icon name="eye" size={14} className="opacity-80 shrink-0" />
-                  <span className="font-semibold text-[var(--gc-text)]">{viewerCount.toLocaleString()}</span>
-                  <span className="text-[var(--gc-text-3)]">watching</span>
-                </span>
-              </>
-            )}
           </div>
 
           <h1 className="gch-title gch-line" style={anim(90)}>

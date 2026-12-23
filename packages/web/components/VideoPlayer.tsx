@@ -1,6 +1,13 @@
 'use client';
 import { memo, useEffect, useRef, useState, useCallback, useMemo } from 'react';
-import { setYtCurrentTime, getYtCurrentTime } from '@/lib/ytSync';
+import {
+  setYtCurrentTime,
+  getYtCurrentTime,
+  setYtPlaybackState,
+  setServerSyncAnchor,
+  getRoomLiveVideoSec,
+  type ServerSyncAnchor,
+} from '@/lib/ytSync';
 import { acquireMatchSocket, releaseMatchSocket } from '@/hooks/useLiveScore';
 import Hls from 'hls.js';
 import { Wordmark } from '@/components/Icon';
@@ -299,7 +306,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     if (!matchId) return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) return;
     const s = acquireMatchSocket(matchId);
-    const onEpoch = (payload: { epochMs?: number | null; serverNowMs?: number }) => {
+    const onEpoch = (payload: { epochMs?: number | null; serverNowMs?: number; delaySec?: number }) => {
       if (typeof payload?.epochMs === 'number' && Number.isFinite(payload.epochMs)) {
         const offsetMs =
           typeof payload.serverNowMs === 'number' && Number.isFinite(payload.serverNowMs)
@@ -307,13 +314,33 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
             : 0;
         epochRef.current = { epochMs: payload.epochMs, offsetMs };
         setSyncTimerSec(Math.max(0, Math.floor((Date.now() + offsetMs - payload.epochMs) / 1000)));
+        setServerSyncAnchor(matchId, {
+          matchId,
+          mode: isYT ? 'yt' : 'hls',
+          epochMs: payload.epochMs,
+          serverNowMs: payload.serverNowMs,
+          delaySec: payload.delaySec,
+        });
       } else {
         epochRef.current = null;
         setSyncTimerSec(null);
       }
     };
+    const onSyncState = (payload: ServerSyncAnchor) => {
+      if (!payload || (payload.matchId && payload.matchId !== matchId)) return;
+      setServerSyncAnchor(matchId, payload);
+      if (typeof payload.epochMs === 'number' && Number.isFinite(payload.epochMs)) {
+        const offsetMs =
+          typeof payload.serverNowMs === 'number' && Number.isFinite(payload.serverNowMs)
+            ? payload.serverNowMs - Date.now()
+            : 0;
+        epochRef.current = { epochMs: payload.epochMs, offsetMs };
+      }
+    };
     s.on('stream:epoch', onEpoch);
+    s.on('sync:state', onSyncState);
     s.emit('stream:epoch:get', { matchId });
+    s.emit('sync:state:get', { matchId });
     const tick = setInterval(() => {
       const ep = epochRef.current;
       if (!ep) return;
@@ -321,10 +348,11 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     }, 1000);
     return () => {
       s.off('stream:epoch', onEpoch);
+      s.off('sync:state', onSyncState);
       clearInterval(tick);
       releaseMatchSocket(matchId);
     };
-  }, [matchId]);
+  }, [matchId, isYT]);
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytDurationRef = useRef<number | null>(null);
@@ -385,15 +413,24 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     const win = iframeRef.current?.contentWindow;
     if (dur !== null && Number.isFinite(dur) && dur > 60 && win) {
       // Leave a safe buffer behind YouTube's DVR edge so seekTo never lands past
-      // the latest playable segment and causes an infinite rebuffer loop.
+      // the latest playable segment. Prefer the canonical room live second when it
+      // falls cleanly inside YouTube's playable window so all viewers watch the same clip!
       const margin = reason === 'manual' ? 4 : 6;
-      const target = Math.max(0, dur - margin);
+      const maxPlayable = Math.max(0, dur - margin);
+      const roomLiveUnified = matchId ? getRoomLiveVideoSec(matchId) : null;
+      const roomLiveRaw =
+        roomLiveUnified !== null ? Math.max(0, roomLiveUnified - activeOffsetRef.current) : null;
+      const target =
+        roomLiveRaw !== null && roomLiveRaw >= 0 && roomLiveRaw <= maxPlayable && maxPlayable - roomLiveRaw <= 45
+          ? roomLiveRaw
+          : maxPlayable;
       postYtCommand('seekTo', [target, true]);
       postYtCommand('playVideo', []);
       lastAutoSeekAtRef.current = Date.now();
       userPausedYtRef.current = false;
       ytPausedRef.current = false;
       setYtPaused(false);
+      if (matchId) setYtPlaybackState(matchId, { paused: false, buffering: false, rate: 1, source: 'yt' });
       // Do NOT artificially jump ytCurrentTime here — wait for YouTube's real
       // infoDelivery.currentTime so score & commentary stay locked to actual video.
       return true;
@@ -454,6 +491,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
             ytPausedRef.current = false;
             setYtPaused(false);
           }
+          setYtPlaybackState(matchId, { paused: false, buffering: false, source: 'yt' });
           // Re-apply user's unmute preference cleanly after switching cameras!
           if (!ytMutedRef.current) {
             postYtCommand('unMute', []);
@@ -476,6 +514,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         } else if (pState === 2) {
           ytPausedRef.current = true;
           setYtPaused(true);
+          setYtPlaybackState(matchId, { paused: true, buffering: false, source: 'yt' });
+        } else if (pState === 3) {
+          setYtPlaybackState(matchId, { buffering: true, source: 'yt' });
         }
       }
 
@@ -483,7 +524,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       if (typeof rawTime === 'number' && isFinite(rawTime) && rawTime >= 0) {
         ytTimeRef.current = rawTime;
         // Convert per-camera raw seconds to unified match timeline seconds
-        setYtCurrentTime(matchId, rawTime + activeOffsetRef.current);
+        setYtCurrentTime(matchId, rawTime + activeOffsetRef.current, 'yt');
         gotInfo = true;
       }
       if (gotInfo) lastInfoAtRef.current = Date.now();
@@ -761,6 +802,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
           };
           drsLoopSeekAtRef.current = Date.now();
           userPausedYtRef.current = true;
+          setYtPlaybackState(matchId, { seconds: rawStart + activeOffsetRef.current, paused: false, buffering: false, rate: targetRate, source: 'yt' });
           postYtCommand('seekTo', [rawStart, true]);
           seqTimer = setTimeout(() => {
             postYtCommand('setPlaybackRate', [targetRate]);
@@ -772,6 +814,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
           const rawSec = Math.max(0, detail.seconds - offsetToSub);
           drsReplayRef.current = { ...drsReplayRef.current, active: true };
           userPausedYtRef.current = true;
+          setYtPlaybackState(matchId, { seconds: rawSec + activeOffsetRef.current, source: 'yt' });
           postYtCommand('seekTo', [rawSec, true]);
         } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
           const base = ytTimeRef.current ?? ytDurationRef.current ?? 0;
@@ -780,16 +823,21 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
           const keepLoop = endSec !== null && target < endSec - 0.5 ? drsReplayRef.current.loop : false;
           drsReplayRef.current = { ...drsReplayRef.current, active: true, loop: keepLoop };
           userPausedYtRef.current = true;
+          setYtPlaybackState(matchId, { seconds: target + activeOffsetRef.current, source: 'yt' });
           postYtCommand('seekTo', [target, true]);
         } else if (action === 'rate' && typeof detail.rate === 'number') {
+          setYtPlaybackState(matchId, { rate: detail.rate, source: 'yt' });
           postYtCommand('setPlaybackRate', [detail.rate]);
         } else if (action === 'pause') {
           userPausedYtRef.current = true;
+          setYtPlaybackState(matchId, { paused: true, source: 'yt' });
           postYtCommand('pauseVideo', []);
         } else if (action === 'play') {
+          setYtPlaybackState(matchId, { paused: false, buffering: false, source: 'yt' });
           postYtCommand('playVideo', []);
         } else if (action === 'live') {
           drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
+          setYtPlaybackState(matchId, { paused: false, buffering: false, rate: 1, source: 'yt' });
           postYtCommand('setPlaybackRate', [1]);
           userPausedYtRef.current = false;
           pinYtToLive('manual');
@@ -804,31 +852,43 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         drsReplayRef.current = { active: true, startSec: rawStart, endSec: rawEnd, loop: detail.loop !== false };
         try { video.currentTime = rawStart; } catch {}
         if (typeof detail.rate === 'number') video.playbackRate = detail.rate;
+        setYtPlaybackState(matchId, { seconds: rawStart, paused: false, rate: video.playbackRate || 1, source: 'hls' });
         video.play().catch(() => {});
       } else if (action === 'loop' && typeof detail.loop === 'boolean') {
         drsReplayRef.current = { ...drsReplayRef.current, loop: detail.loop };
       } else if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
         drsReplayRef.current = { ...drsReplayRef.current, active: true };
         try { video.currentTime = Math.max(0, detail.seconds); } catch {}
+        setYtPlaybackState(matchId, { seconds: Math.max(0, detail.seconds), source: 'hls' });
       } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
         drsReplayRef.current = { ...drsReplayRef.current, active: true };
-        try { video.currentTime = Math.max(0, video.currentTime + detail.deltaSec); } catch {}
+        const nextSec = Math.max(0, video.currentTime + detail.deltaSec);
+        try { video.currentTime = nextSec; } catch {}
+        setYtPlaybackState(matchId, { seconds: nextSec, source: 'hls' });
       } else if (action === 'rate' && typeof detail.rate === 'number') {
         video.playbackRate = detail.rate;
+        setYtPlaybackState(matchId, { rate: detail.rate, source: 'hls' });
       } else if (action === 'pause') {
         video.pause();
+        setYtPlaybackState(matchId, { paused: true, source: 'hls' });
       } else if (action === 'play') {
+        setYtPlaybackState(matchId, { paused: false, buffering: false, source: 'hls' });
         video.play().catch(() => {});
       } else if (action === 'live') {
         drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
         video.playbackRate = 1;
+        setYtPlaybackState(matchId, { paused: false, buffering: false, rate: 1, source: 'hls' });
         snapHlsToLive();
       }
     };
     window.addEventListener('gc:player-replay', onReplay);
     const videoEl = !isYT ? videoRef.current : null;
     const onHlsTimeUpdate = () => {
-      if (!videoEl || !drsReplayRef.current.active) return;
+      if (!videoEl) return;
+      if (Number.isFinite(videoEl.currentTime) && videoEl.currentTime >= 0) {
+        setYtCurrentTime(matchId, videoEl.currentTime, 'hls');
+      }
+      if (!drsReplayRef.current.active) return;
       const { startSec, endSec, loop } = drsReplayRef.current;
       const nowMs = Date.now();
       if (loop && startSec !== null && endSec !== null && videoEl.currentTime >= endSec - 0.15 && nowMs - drsLoopSeekAtRef.current > 1200) {
@@ -836,11 +896,30 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         try { videoEl.currentTime = Math.max(0, startSec); } catch {}
       }
     };
-    if (videoEl) videoEl.addEventListener('timeupdate', onHlsTimeUpdate);
+    const onHlsPause = () => {
+      if (videoEl) setYtPlaybackState(matchId, { seconds: videoEl.currentTime, paused: true, buffering: false, source: 'hls' });
+    };
+    const onHlsPlay = () => {
+      if (videoEl) setYtPlaybackState(matchId, { seconds: videoEl.currentTime, paused: false, buffering: false, rate: videoEl.playbackRate || 1, source: 'hls' });
+    };
+    const onHlsWaiting = () => {
+      if (videoEl) setYtPlaybackState(matchId, { seconds: videoEl.currentTime, buffering: true, source: 'hls' });
+    };
+    if (videoEl) {
+      videoEl.addEventListener('timeupdate', onHlsTimeUpdate);
+      videoEl.addEventListener('pause', onHlsPause);
+      videoEl.addEventListener('playing', onHlsPlay);
+      videoEl.addEventListener('waiting', onHlsWaiting);
+    }
     return () => {
       if (seqTimer) clearTimeout(seqTimer);
       window.removeEventListener('gc:player-replay', onReplay);
-      if (videoEl) videoEl.removeEventListener('timeupdate', onHlsTimeUpdate);
+      if (videoEl) {
+        videoEl.removeEventListener('timeupdate', onHlsTimeUpdate);
+        videoEl.removeEventListener('pause', onHlsPause);
+        videoEl.removeEventListener('playing', onHlsPlay);
+        videoEl.removeEventListener('waiting', onHlsWaiting);
+      }
     };
   }, [matchId, isYT, postYtCommand, pinYtToLive, snapHlsToLive]);
 

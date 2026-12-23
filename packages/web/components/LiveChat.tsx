@@ -66,21 +66,43 @@ interface Props {
   onSend: (message: string, username: string) => void;
   /** set false when the parent already draws the header */
   showHeader?: boolean;
+  /** Optional break/phase status label (e.g. 'Ad Break', 'Innings Break', 'Match Final') */
+  breakLabel?: string | null;
+  teamA?: string;
+  teamB?: string;
 }
 
-function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props) {
+const LIVE_CHANTS = ['SIX!', 'OUT!', 'What a ball!', 'Need boundary', 'DRS?'];
+const BREAK_CHANTS = ['Who wins?', 'Super over!', 'Great game', 'Next innings hype', 'MVP pick?'];
+
+function LiveChatInner({
+  messages,
+  connected,
+  onSend,
+  showHeader = true,
+  breakLabel = null,
+  teamA = 'Team A',
+  teamB = 'Team B',
+}: Props) {
   const user = useAuthStore((s) => s.user);
   const [input, setInput] = useState('');
+  const [burstLabel, setBurstLabel] = useState<string | null>(null);
+  const [votePick, setVotePick] = useState<'A' | 'B' | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const prevCountRef = useRef(0);
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const me = useMemo(() => user?.email?.split('@')[0] || 'Guest', [user?.email]);
   const visibleMessages = useMemo(
     () => (messages.length > MAX_VISIBLE_MSGS ? messages.slice(-MAX_VISIBLE_MSGS) : messages),
     [messages]
   );
+
+  useEffect(() => () => {
+    if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+  }, []);
 
   /* Only auto-scroll if a new message arrived AND the viewer is already near the bottom */
   useEffect(() => {
@@ -92,6 +114,14 @@ function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props
     prevCountRef.current = messages.length;
   }, [messages.length]);
 
+  function sendQuick(text: string) {
+    if (!text.trim()) return;
+    onSend(text, me);
+    setBurstLabel(text);
+    if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+    burstTimerRef.current = setTimeout(() => setBurstLabel(null), 1300);
+  }
+
   function sendMessage(e: React.FormEvent) {
     e.preventDefault();
     const text = input.trim();
@@ -102,6 +132,7 @@ function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props
   }
 
   const nearLimit = input.length > MAX_LEN * 0.9;
+  const chants = breakLabel ? BREAK_CHANTS : LIVE_CHANTS;
 
   return (
     <div className="flex flex-col h-full min-h-[280px] bg-[var(--gc-surface)] overflow-hidden">
@@ -118,18 +149,68 @@ function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props
         </div>
       )}
 
+      {/* Break-time / Fan Hype banner */}
+      {breakLabel && (
+        <div className="px-3 py-2.5 border-b border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] flex flex-col gap-2 shrink-0">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--gc-ochre-ink)]">
+              {breakLabel} · Fan Pulse
+            </span>
+            <span className="text-[10.5px] text-[var(--gc-text-2)]">Drop your call</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setVotePick('A');
+                sendQuick(`Backing ${teamA} to take this!`);
+              }}
+              className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-bold truncate cursor-pointer transition-colors ${
+                votePick === 'A'
+                  ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                  : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text)] hover:bg-[var(--gc-raised)]'
+              }`}
+            >
+              {teamA}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setVotePick('B');
+                sendQuick(`Backing ${teamB} to take this!`);
+              }}
+              className={`min-h-[32px] px-2 rounded-lg border text-[11px] font-bold truncate cursor-pointer transition-colors ${
+                votePick === 'B'
+                  ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                  : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text)] hover:bg-[var(--gc-raised)]'
+              }`}
+            >
+              {teamB}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Messages */}
       <div
         ref={listRef}
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 flex flex-col gap-1.5"
+        className="relative flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 flex flex-col gap-1.5"
       >
+        {burstLabel && (
+          <div className="pointer-events-none sticky top-0 z-10 self-center rounded-full bg-[var(--gc-brand)] text-[var(--gc-brand-on)] px-3 py-1 text-[11px] font-bold shadow-md animate-bounce">
+            Sent: {burstLabel}
+          </div>
+        )}
+
         {visibleMessages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full gap-2.5 text-center px-4">
             <span className="w-11 h-11 rounded-[12px] grid place-items-center bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-[var(--gc-text-3)]">
               <Icon name="users" size={20} />
             </span>
             <p className="text-[13px] text-[var(--gc-text-3)] leading-relaxed">
-              No messages yet. Say hello to fans watching live.
+              {breakLabel
+                ? 'Break time! Tap a quick chant below to hype the room.'
+                : 'No messages yet. Say hello to fans watching live.'}
             </p>
           </div>
         )}
@@ -142,17 +223,31 @@ function LiveChatInner({ messages, connected, onSend, showHeader = true }: Props
         <div ref={bottomRef} />
       </div>
 
+      {/* 1-tap quick chants strip */}
+      <div className="px-3 pt-2 pb-1 border-t border-[var(--gc-border)] bg-[var(--gc-bg)]/35 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+        {chants.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => sendQuick(c)}
+            className="shrink-0 h-7 px-2.5 rounded-full border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-ochre-tint)] hover:border-[var(--gc-ochre)]/50 text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-ochre-ink)] whitespace-nowrap cursor-pointer transition-colors"
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+
       {/* Composer */}
       <form
         onSubmit={sendMessage}
-        className="px-3 py-2.5 border-t border-[var(--gc-border)] bg-[var(--gc-bg)]/50 flex flex-col gap-1.5 shrink-0"
+        className="px-3 pt-1.5 pb-2.5 bg-[var(--gc-bg)]/50 flex flex-col gap-1.5 shrink-0"
       >
         <div className="flex gap-2 items-center">
           <input
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Write a message"
+            placeholder={breakLabel ? 'Chat during the break…' : 'Write a message'}
             maxLength={MAX_LEN}
             aria-label="Write a message"
             className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-[10px] bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] text-[14px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"

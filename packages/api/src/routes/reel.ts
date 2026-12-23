@@ -77,10 +77,10 @@ let activeYtDlp = 0;
 let activeFfmpeg = 0;
 
 function getClipperMode(): 'off' | 'copy' | 'transcode' {
-  const raw = String(process.env.REEL_SERVER_CLIPPER || 'transcode').toLowerCase().trim();
-  if (raw === 'off' || raw === 'false' || raw === '0' || raw === 'disabled') return 'off';
+  const raw = String(process.env.REEL_SERVER_CLIPPER || 'off').toLowerCase().trim();
   if (raw === 'copy' || raw === 'streamcopy') return 'copy';
-  return 'transcode';
+  if (raw === 'transcode' || raw === 'mp4' || raw === '1' || raw === 'true') return 'transcode';
+  return 'off';
 }
 
 function hasEnoughRamForFfmpeg(): boolean {

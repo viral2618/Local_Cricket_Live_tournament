@@ -688,7 +688,7 @@ export default function WatchVideoSection(props: Props) {
                 viewerCount={viewerCount}
               />
               {!adBreak && (
-                <DrsOverlay matchId={matchId} />
+                <DrsOverlay matchId={matchId} hasRightRail />
               )}
               {adBreak && (adList.length > 0 || overlayAds.length > 0) && (
                 <div className="absolute inset-0 z-30">
@@ -884,6 +884,17 @@ export default function WatchVideoSection(props: Props) {
                 connected={chatConnected}
                 onSend={onChatSend}
                 showHeader={false}
+                breakLabel={
+                  adBreak
+                    ? 'Ad Break'
+                    : matchEnded
+                      ? 'Match Final'
+                      : score?.isInningOver
+                        ? 'Innings Break'
+                        : null
+                }
+                teamA={teamA}
+                teamB={teamB}
               />
             </div>
           </div>

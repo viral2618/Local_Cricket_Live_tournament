@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from '@/hooks/useLiveScore';
 import type { DrsDecision, DrsReviewType, DrsStatePublic } from '@/components/DrsOverlay';
+import DrsFloatingPreview from '@/components/DrsFloatingPreview';
 
 interface Props {
   matchId: string;
@@ -16,6 +17,7 @@ interface Props {
   lastBallYtSeconds?: number | null;
   lastWicketYtSeconds?: number | null;
   currentStreamYtSeconds?: number | null;
+  ytVideoId?: string;
   lastBallLabel?: string;
   onRevertWicketForDrs?: (reason?: string) => void;
   onCloseWicketPrompts?: () => void;
@@ -51,6 +53,7 @@ export default function DrsScorerPanel({
   lastBallYtSeconds = null,
   lastWicketYtSeconds = null,
   currentStreamYtSeconds = null,
+  ytVideoId = '',
   lastBallLabel = '',
   onRevertWicketForDrs,
   onCloseWicketPrompts,
@@ -147,12 +150,16 @@ export default function DrsScorerPanel({
         reviewingTeamSlot: selectedSlot,
         reviewingTeamName: selectedTeamName,
         note: note.trim(),
+        ytVideoId: ytVideoId || undefined,
         incidentYtSeconds: selectedIncidentSec,
         incidentLabel,
       },
       (res: any) => {
         if (res && !res.ok) setError(res.error || 'Could not start DRS review');
-        else setNote('');
+        else {
+          setNote('');
+          setOpen(false); // Reveal the floating DRS review preview immediately
+        }
       }
     );
     releaseMatchSocket(matchId);
@@ -230,17 +237,17 @@ export default function DrsScorerPanel({
             className="w-full sm:max-w-md max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-border-strong)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col gap-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-2">
-              <div>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
                 <h3 className="text-[17px] font-bold text-[var(--gc-text)]">Third Umpire / DRS</h3>
-                <p className="text-xs text-[var(--gc-text-3)] tabular-nums">
+                <p className="text-xs text-[var(--gc-text-3)] tabular-nums break-words">
                   {homeName}: {reviewsLeft.home} left · {awayName}: {reviewsLeft.away} left
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="w-9 h-9 rounded-xl bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 shrink-0 rounded-xl bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] flex items-center justify-center cursor-pointer"
                 aria-label="Close DRS panel"
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
@@ -279,7 +286,7 @@ export default function DrsScorerPanel({
               <div className="flex flex-col gap-3">
                 {active?.phase === 'decided' && (
                   <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] px-3 py-2.5 flex items-center justify-between gap-2">
-                    <div className="text-xs">
+                    <div className="text-xs min-w-0 break-words">
                       <span className="font-bold text-[var(--gc-text)] uppercase">{active.decision?.replace('_', ' ')}</span>
                       <span className="text-[var(--gc-text-3)]">
                         {' · '}{active.outcome === 'retained' ? 'Retained' : 'Lost'}
@@ -293,7 +300,7 @@ export default function DrsScorerPanel({
                     <button
                       type="button"
                       onClick={closeReview}
-                      className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+                      className="shrink-0 text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] px-2 py-1 rounded-md cursor-pointer"
                     >
                       Clear
                     </button>
@@ -306,7 +313,7 @@ export default function DrsScorerPanel({
                     <button
                       type="button"
                       onClick={() => setSide('bowling')}
-                      className={`min-h-[42px] rounded-xl border text-xs font-bold px-2 cursor-pointer transition-colors ${
+                      className={`min-h-[44px] rounded-xl border text-xs font-bold px-2.5 py-2 leading-tight break-words [overflow-wrap:anywhere] cursor-pointer transition-colors ${
                         side === 'bowling'
                           ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
                           : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-2)]'
@@ -317,7 +324,7 @@ export default function DrsScorerPanel({
                     <button
                       type="button"
                       onClick={() => setSide('batting')}
-                      className={`min-h-[42px] rounded-xl border text-xs font-bold px-2 cursor-pointer transition-colors ${
+                      className={`min-h-[44px] rounded-xl border text-xs font-bold px-2.5 py-2 leading-tight break-words [overflow-wrap:anywhere] cursor-pointer transition-colors ${
                         side === 'batting'
                           ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
                           : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-2)]'
@@ -350,11 +357,11 @@ export default function DrsScorerPanel({
 
                 {/* Exact Replay Clip Anchor */}
                 <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] p-3 flex flex-col gap-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1">
                     <span className="text-[11px] font-semibold text-[var(--gc-text-2)]">Replay clip moment</span>
-                    <span className="text-[11px] font-mono font-bold text-[var(--gc-ochre-ink)] tabular-nums">
+                    <span className="text-[11px] font-mono font-bold text-[var(--gc-ochre-ink)] tabular-nums whitespace-nowrap">
                       {selectedIncidentSec !== null
-                        ? `${fmtSec(Math.max(0, selectedIncidentSec - 6))} → ${fmtSec(Math.max(0, selectedIncidentSec - 6) + 10)}`
+                        ? `${fmtSec(Math.max(0, selectedIncidentSec - 5))} → ${fmtSec(Math.max(0, selectedIncidentSec - 5) + 10)}`
                         : 'Stream clock unsynced'}
                     </span>
                   </div>
@@ -363,10 +370,10 @@ export default function DrsScorerPanel({
                       <button
                         type="button"
                         onClick={() => { setClipSource('wicket'); setClipOffsetSec(0); }}
-                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer ${
                           clipSource === 'wicket'
                             ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)] text-[var(--gc-live-ink)]'
-                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)]'
                         }`}
                       >
                         Last Wicket ({fmtSec(lastWicketYtSeconds)})
@@ -376,10 +383,10 @@ export default function DrsScorerPanel({
                       <button
                         type="button"
                         onClick={() => { setClipSource('ball'); setClipOffsetSec(0); }}
-                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer ${
                           clipSource === 'ball'
                             ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
-                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)]'
                         }`}
                       >
                         Last Ball ({fmtSec(lastBallYtSeconds)})
@@ -388,27 +395,27 @@ export default function DrsScorerPanel({
                     <button
                       type="button"
                       onClick={() => { setClipSource('now'); setClipOffsetSec(-10); }}
-                      className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                      className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-semibold border whitespace-nowrap cursor-pointer ${
                         clipSource === 'now'
                           ? 'bg-[var(--gc-text)] text-[var(--gc-bg)] border-[var(--gc-text)]'
-                          : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                          : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)]'
                       }`}
                     >
                       Appeal (-10s)
                     </button>
                     {selectedIncidentSec !== null && (
-                      <div className="flex items-center gap-1 ml-auto">
+                      <div className="flex items-center gap-1 ml-auto shrink-0">
                         <button
                           type="button"
                           onClick={() => setClipOffsetSec((v) => v - 5)}
-                          className="h-7 px-2 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
                         >
                           -5s
                         </button>
                         <button
                           type="button"
                           onClick={() => setClipOffsetSec((v) => v + 5)}
-                          className="h-7 px-2 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
                         >
                           +5s
                         </button>
@@ -440,9 +447,9 @@ export default function DrsScorerPanel({
             {isReviewing && active && (
               <div className="flex flex-col gap-3">
                 <div className="rounded-xl border border-[var(--gc-ochre)]/40 bg-[var(--gc-ochre-tint)] p-3 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs font-bold text-[var(--gc-ochre-ink)]">
+                  <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-0.5 text-xs font-bold text-[var(--gc-ochre-ink)]">
                     <span className="uppercase">{active.type.replace('_', ' ')}</span>
-                    <span>{active.reviewingTeamName}</span>
+                    <span className="break-words min-w-0">{active.reviewingTeamName}</span>
                   </div>
                   {typeof active.clipStartSec === 'number' && typeof active.clipEndSec === 'number' && (
                     <p className="text-[11px] font-mono text-[var(--gc-text-2)] tabular-nums">
@@ -458,21 +465,21 @@ export default function DrsScorerPanel({
                   <button
                     type="button"
                     onClick={() => sendDecision('out')}
-                    className="min-h-[48px] rounded-xl bg-[#d93829] hover:brightness-110 text-white font-bold text-sm cursor-pointer"
+                    className="min-h-[48px] px-1.5 py-1.5 rounded-xl bg-[#d93829] hover:brightness-110 text-white font-bold text-xs sm:text-sm cursor-pointer"
                   >
                     OUT
                   </button>
                   <button
                     type="button"
                     onClick={() => sendDecision('not_out')}
-                    className="min-h-[48px] rounded-xl bg-[#1a8a56] hover:brightness-110 text-white font-bold text-sm cursor-pointer"
+                    className="min-h-[48px] px-1.5 py-1.5 rounded-xl bg-[#1a8a56] hover:brightness-110 text-white font-bold text-xs sm:text-sm cursor-pointer"
                   >
                     NOT OUT
                   </button>
                   <button
                     type="button"
                     onClick={() => sendDecision('umpires_call')}
-                    className="min-h-[48px] rounded-xl bg-[#c9951e] hover:brightness-110 text-[#121626] font-bold text-xs px-1 cursor-pointer leading-tight"
+                    className="min-h-[48px] px-1.5 py-1.5 rounded-xl bg-[#e8b62c] hover:brightness-110 text-[#111524] font-bold text-[11px] sm:text-xs cursor-pointer leading-tight"
                   >
                     Umpire&apos;s Call
                   </button>
@@ -489,6 +496,19 @@ export default function DrsScorerPanel({
             )}
           </div>
         </div>
+      )}
+
+      {/* Floating DRS clip preview monitor for Admin/Scorer during active review */}
+      {isReviewing && active && (
+        <DrsFloatingPreview
+          review={active}
+          reviewsLeft={reviewsLeft}
+          mode="scorer"
+          hasRightRail={false}
+          fallbackYtVideoId={ytVideoId}
+          onDecision={sendDecision}
+          onCancel={closeReview}
+        />
       )}
     </>
   );

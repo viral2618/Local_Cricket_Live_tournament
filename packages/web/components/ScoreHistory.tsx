@@ -1,8 +1,14 @@
 'use client';
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveScore, useScoreSocket, type MatchScore } from '@/hooks/useLiveScore';
-import { hasTimeline, isYtSyncActive } from '@/lib/ytSync';
+import {
+  getTimelineEvents,
+  hasTimeline,
+  isYtSyncActive,
+  subscribeYtSync,
+  type YtSyncEvent,
+} from '@/lib/ytSync';
 import { Icon } from '@/components/Icon';
 import { BallChip } from '@/components/Ui';
 
@@ -15,6 +21,8 @@ interface BallEntry {
   batter2Runs: number;
   overLabel: number;
   inning: number;
+  oversSnap?: number;
+  ytSeconds?: number | null;
 }
 
 interface OverGroup {
@@ -24,6 +32,21 @@ interface OverGroup {
   balls: BallEntry[];
   runs: number;
   wickets: number;
+  firstYtSec: number | null;
+}
+
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function isKeyBall(code: string): boolean {
+  const u = (code || '').trim().toUpperCase();
+  return u === '6' || u === '4' || u === 'W' || u === 'OUT';
 }
 
 function ballRuns(b: string): number {
@@ -36,6 +59,27 @@ function ballRuns(b: string): number {
   if (byeMatch) return parseInt(byeMatch[1], 10);
   const n = parseInt(u, 10);
   return Number.isNaN(n) ? 0 : n;
+}
+
+function dispatchJump(matchId: string, seconds: number) {
+  if (typeof window === 'undefined') return;
+  const target = Math.max(0, Math.floor(seconds) - 4);
+  window.dispatchEvent(
+    new CustomEvent('gc:player-replay', {
+      detail: { matchId, action: 'seek', seconds: target, unified: true },
+    }),
+  );
+  // Bring the player smoothly into view on compact mobile viewports
+  if (window.innerWidth < 1024) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+}
+
+function dispatchBackToLive(matchId: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('gc:player-replay', { detail: { matchId, action: 'live' } }),
+  );
 }
 
 interface Props {
@@ -80,9 +124,26 @@ function ScoreHistoryContent({
   const currentOverLabel = useRef(1);
   const seededRef = useRef(false);
   const [history, setHistory] = useState<BallEntry[]>([]);
+  const [timelineEvents, setTimelineEvents] = useState<YtSyncEvent[]>(() =>
+    getTimelineEvents(matchId),
+  );
+  const [replayingSec, setReplayingSec] = useState<number | null>(null);
+
+  // Stay subscribed to the shared ytSync timeline so every ball gets an exact replay timestamp
+  useEffect(() => {
+    setTimelineEvents(getTimelineEvents(matchId));
+    return subscribeYtSync(matchId, () => {
+      const latest = getTimelineEvents(matchId);
+      setTimelineEvents((prev) =>
+        prev.length === latest.length &&
+        prev[prev.length - 1]?.ytSeconds === latest[latest.length - 1]?.ytSeconds
+          ? prev
+          : [...latest],
+      );
+    });
+  }, [matchId]);
 
   useEffect(() => {
-    if (seededRef.current) return;
     const socket = socketRef.current;
     if (!socket) return;
 
@@ -116,6 +177,7 @@ function ScoreHistoryContent({
         prevInning.current = 1;
         prevOvers.current = 0;
         currentOverLabel.current = 1;
+        setReplayingSec(null);
       }
       return;
     }
@@ -144,6 +206,10 @@ function ScoreHistoryContent({
     }
 
     if (newBall !== null) {
+      const tls = getTimelineEvents(matchId);
+      const matchedEv = [...tls]
+        .reverse()
+        .find((ev) => ev?.score?.inning === score.inning && ev?.score?.overs === score.overs);
       const entry: BallEntry = {
         ball: newBall,
         bowler: score.bowlerName,
@@ -153,6 +219,8 @@ function ScoreHistoryContent({
         batter2Runs: score.batter2Runs,
         overLabel: currentOverLabel.current,
         inning: score.inning,
+        oversSnap: score.overs,
+        ytSeconds: matchedEv?.ytSeconds ?? null,
       };
       setHistory((h) => [...h, entry]);
     }
@@ -166,15 +234,40 @@ function ScoreHistoryContent({
     prevOvers.current = score.overs;
     prevBallsRef.current = curr;
     prevBallsKeyRef.current = currKey;
-  }, [score]);
+  }, [score, matchId]);
 
-  const { inning1Groups, inning2Groups } = useMemo(() => {
+  // Build lookup of inning + over -> timestamped events from ytSync timeline
+  const timelineByInningOver = useMemo(() => {
+    const map = new Map<string, YtSyncEvent[]>();
+    for (const ev of timelineEvents) {
+      const inn = ev?.score?.inning ?? 1;
+      const ovRaw = Number(ev?.score?.overs ?? 0);
+      const overLabel = Number.isFinite(ovRaw)
+        ? (ovRaw > 0 && ovRaw % 1 === 0 ? Math.max(1, Math.floor(ovRaw)) : Math.floor(ovRaw) + 1)
+        : 1;
+      const key = `${inn}-${overLabel}`;
+      const bucket = map.get(key);
+      if (bucket) bucket.push(ev);
+      else map.set(key, [ev]);
+    }
+    return map;
+  }, [timelineEvents]);
+
+  const { inning1Groups, inning2Groups, hasAnyTimestamps } = useMemo(() => {
     const groupMap = new Map<string, OverGroup>();
     for (const e of history) {
       const key = `${e.inning}-${e.overLabel}`;
       let g = groupMap.get(key);
       if (!g) {
-        g = { overLabel: e.overLabel, inning: e.inning, bowler: e.bowler, balls: [], runs: 0, wickets: 0 };
+        g = {
+          overLabel: e.overLabel,
+          inning: e.inning,
+          bowler: e.bowler,
+          balls: [],
+          runs: 0,
+          wickets: 0,
+          firstYtSec: null,
+        };
         groupMap.set(key, g);
       }
       g.balls.push(e);
@@ -183,13 +276,50 @@ function ScoreHistoryContent({
       if (upper === 'W' || upper === 'OUT') g.wickets++;
       g.bowler = e.bowler;
     }
-    // Newest overs at the top so live viewers immediately see the current over
+
+    let foundTs = false;
+    for (const [key, g] of groupMap.entries()) {
+      const evs = timelineByInningOver.get(key) || [];
+      g.balls = g.balls.map((b, idx) => {
+        if (typeof b.ytSeconds === 'number' && Number.isFinite(b.ytSeconds)) {
+          foundTs = true;
+          if (g.firstYtSec === null) g.firstYtSec = b.ytSeconds;
+          return b;
+        }
+        // Best-effort match against timeline events inside the same over
+        const bySeq = evs[idx];
+        const ts =
+          bySeq && typeof bySeq.ytSeconds === 'number' && Number.isFinite(bySeq.ytSeconds)
+            ? bySeq.ytSeconds
+            : null;
+        if (ts !== null) {
+          foundTs = true;
+          if (g.firstYtSec === null) g.firstYtSec = ts;
+        }
+        return ts !== null ? { ...b, ytSeconds: ts } : b;
+      });
+    }
+
     const groups = [...groupMap.values()].reverse();
     return {
       inning1Groups: groups.filter((g) => g.inning === 1),
       inning2Groups: groups.filter((g) => g.inning === 2),
+      hasAnyTimestamps: foundTs,
     };
-  }, [history]);
+  }, [history, timelineByInningOver]);
+
+  const handleJump = useCallback(
+    (sec: number) => {
+      setReplayingSec(sec);
+      dispatchJump(matchId, sec);
+    },
+    [matchId],
+  );
+
+  const handleBackToLive = useCallback(() => {
+    setReplayingSec(null);
+    dispatchBackToLive(matchId);
+  }, [matchId]);
 
   if (history.length === 0) {
     return (
@@ -205,9 +335,12 @@ function ScoreHistoryContent({
       <div className="divide-y divide-[var(--gc-border)]">
         {list.map((og) => {
           const last = og.balls[og.balls.length - 1];
+          const keyMoments = og.balls.filter(
+            (b) => isKeyBall(b.ball) && typeof b.ytSeconds === 'number' && Number.isFinite(b.ytSeconds),
+          );
           return (
             <div key={`${og.inning}-${og.overLabel}`} className="py-3.5 first:pt-2 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-[12px] font-bold text-[var(--gc-text)] tabular-nums shrink-0">
                     Over {og.overLabel}
@@ -218,6 +351,17 @@ function ScoreHistoryContent({
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 text-[12.5px] tabular-nums">
+                  {og.firstYtSec !== null && (
+                    <button
+                      type="button"
+                      onClick={() => handleJump(og.firstYtSec!)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[11px] font-semibold text-[var(--gc-ochre-ink)] cursor-pointer transition-colors"
+                      title={`Jump video to start of Over ${og.overLabel}`}
+                    >
+                      <Icon name="play" size={10} />
+                      <span>{fmtSec(og.firstYtSec)}</span>
+                    </button>
+                  )}
                   {og.wickets > 0 && (
                     <span className="font-bold text-[var(--gc-live-ink)]">{og.wickets}W</span>
                   )}
@@ -226,10 +370,57 @@ function ScoreHistoryContent({
               </div>
 
               <div className="flex items-center gap-1.5 flex-wrap">
-                {og.balls.map((b, i) => (
-                  <BallChip key={`${i}-${b.ball}`} code={b.ball} size="sm" />
-                ))}
+                {og.balls.map((b, i) => {
+                  const canJump = typeof b.ytSeconds === 'number' && Number.isFinite(b.ytSeconds);
+                  const isActive = canJump && replayingSec !== null && Math.abs(replayingSec - b.ytSeconds!) <= 1;
+                  if (canJump) {
+                    return (
+                      <button
+                        key={`${i}-${b.ball}`}
+                        type="button"
+                        onClick={() => handleJump(b.ytSeconds!)}
+                        title={`Replay ${b.ball} at ${fmtSec(b.ytSeconds!)}`}
+                        aria-label={`Replay ball ${b.ball} at ${fmtSec(b.ytSeconds!)}`}
+                        className={`rounded-full cursor-pointer transition-transform active:scale-95 hover:scale-105 ${
+                          isActive ? 'ring-2 ring-[var(--gc-ochre)] ring-offset-1 ring-offset-[var(--gc-bg)]' : ''
+                        }`}
+                      >
+                        <BallChip code={b.ball} size="sm" />
+                      </button>
+                    );
+                  }
+                  return <BallChip key={`${i}-${b.ball}`} code={b.ball} size="sm" />;
+                })}
               </div>
+
+              {keyMoments.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {keyMoments.map((m, idx) => (
+                    <button
+                      key={`km-${idx}-${m.ytSeconds}`}
+                      type="button"
+                      onClick={() => handleJump(m.ytSeconds!)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        m.ball.toUpperCase() === 'W' || m.ball.toUpperCase() === 'OUT'
+                          ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)]/35 text-[var(--gc-live-ink)] hover:brightness-110'
+                          : m.ball === '6'
+                            ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/40 text-[var(--gc-ochre-ink)] hover:brightness-110'
+                            : 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/35 text-[var(--gc-green-ink)] hover:brightness-110'
+                      }`}
+                    >
+                      <Icon name="play" size={10} />
+                      <span>
+                        {m.ball.toUpperCase() === 'W' || m.ball.toUpperCase() === 'OUT'
+                          ? 'Wicket'
+                          : m.ball === '6'
+                            ? 'Six'
+                            : 'Four'}{' '}
+                        · {fmtSec(m.ytSeconds!)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
 
               {(last.batter1 || last.batter2) && (
                 <div className="flex items-center gap-2.5 text-[12px] text-[var(--gc-text-3)] flex-wrap">
@@ -258,6 +449,28 @@ function ScoreHistoryContent({
   return (
     <div className="w-full flex flex-col gap-4">
       <span className="sr-only">Ball by ball, {history.length} balls</span>
+
+      {replayingSec !== null && (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] px-3 py-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--gc-ochre-ink)] tabular-nums">
+            <Icon name="play" size={12} />
+            Jumping to replay · {fmtSec(replayingSec)}
+          </span>
+          <button
+            type="button"
+            onClick={handleBackToLive}
+            className="min-h-[30px] px-3 rounded-lg bg-[var(--gc-live)] text-white text-[11.5px] font-bold cursor-pointer hover:brightness-110 transition-all"
+          >
+            Back to live
+          </button>
+        </div>
+      )}
+
+      {hasAnyTimestamps && replayingSec === null && (
+        <p className="text-[11.5px] text-[var(--gc-text-3)]">
+          Tap any ball or moment chip to jump straight to that replay.
+        </p>
+      )}
 
       {inning2Groups.length > 0 && (
         <div>

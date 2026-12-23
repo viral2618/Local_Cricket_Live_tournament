@@ -32,11 +32,11 @@ export interface HighlightPackage {
 export type ClipPaddingMode = 'tight' | 'standard' | 'extended';
 
 const BASE_WINDOWS: Record<string, { pre: number; post: number }> = {
-  '6': { pre: 7, post: 7 },  // 14s
-  '4': { pre: 6, post: 6 },  // 12s
-  'W': { pre: 7, post: 9 },  // 16s
-  'NB': { pre: 5, post: 5 }, // 10s
-  'WD': { pre: 5, post: 5 }, // 10s
+  '6': { pre: 5, post: 5 },  // 10s
+  '4': { pre: 4, post: 4 },  // 8s
+  'W': { pre: 5, post: 5 },  // 10s
+  'NB': { pre: 3, post: 3 }, // 6s
+  'WD': { pre: 3, post: 3 }, // 6s
 };
 
 export function getHighlightWindow(
@@ -57,10 +57,10 @@ export function getHighlightWindow(
   }
 
   const safeYt = Math.max(0, Math.floor(Number(h.ytSeconds) || 0));
-  const base = BASE_WINDOWS[h.type] || { pre: 6, post: 6 };
-  const delta = mode === 'tight' ? -2 : mode === 'extended' ? 4 : 0;
-  const pre = Math.max(3, base.pre + delta);
-  const post = Math.max(4, base.post + delta);
+  const base = BASE_WINDOWS[h.type] || { pre: 4, post: 4 };
+  const delta = mode === 'tight' ? -1 : mode === 'extended' ? 3 : 0;
+  const pre = Math.max(2, base.pre + delta);
+  const post = Math.max(3, base.post + delta);
   const startSec = Math.max(0, safeYt - pre);
   const durationSec = Math.min(60, pre + post);
   return { startSec, endSec: startSec + durationSec, durationSec };

@@ -190,6 +190,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [batterPromptReason, setBatterPromptReason] = useState<'wicket' | 'retired_hurt'>('wicket');
   const [newBatterName, setNewBatterName] = useState('');
   const [matchOver, setMatchOver] = useState(false);
+  const [matchLocked, setMatchLocked] = useState(false);
   const [lastActionNote, setLastActionNote] = useState('');
 
   // Complete dismissal & extras modals
@@ -330,6 +331,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     ])
       .then(([m, streamsData]) => {
         if (m) {
+          if (m.status === 'completed') {
+            setMatchLocked(true);
+            setMatchOver(true);
+          }
           if (m.home_squad?.length) {
             setHomeSquad(m.home_squad);
             setP11Home(m.home_squad.slice(0, MAX_TEAM_PLAYERS));
@@ -411,11 +416,29 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     const socket = socketRef.current;
     if (!socket) return;
     const handler = () => setSummaryReady(true);
+    const onMatchUpdate = (patch: { matchId?: string; status?: string }) => {
+      if (patch?.matchId && patch.matchId !== matchId) return;
+      if (patch?.status === 'completed') {
+        setMatchLocked(true);
+        setMatchOver(true);
+        setLastActionNote('Match completed and locked');
+      }
+    };
+    const onScoreLocked = (payload: { matchId?: string; message?: string }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      setMatchLocked(true);
+      setMatchOver(true);
+      setLastActionNote(payload?.message || 'Match is completed. Create a new match to play again.');
+    };
     socket.on('highlight:summary', handler);
+    socket.on('match:update', onMatchUpdate);
+    socket.on('score:locked', onScoreLocked);
     return () => {
       socket.off('highlight:summary', handler);
+      socket.off('match:update', onMatchUpdate);
+      socket.off('score:locked', onScoreLocked);
     };
-  }, [socketRef.current]);
+  }, [socketRef.current, matchId]);
 
   // ── Stream epoch sync — persisted per-URL server-side (Redis) ──
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
@@ -566,8 +589,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const streamClock =
     streamStartRef.current !== null ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000)) : null;
 
-  // Sync matchOver from score using maxWickets + chase won check
+  // Sync matchOver from score using maxWickets + chase won check (never unlock a completed match)
   useEffect(() => {
+    if (matchLocked) {
+      setMatchOver(true);
+      return;
+    }
     if (!score) return;
     if (score.inning === 1 && score.runs === 0 && score.wickets === 0 && score.overs === 0) {
       setMatchOver(false);
@@ -580,7 +607,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     } else {
       setMatchOver(false);
     }
-  }, [score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target, score?.maxWickets, score?.matchOver]);
+  }, [matchLocked, score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target, score?.maxWickets, score?.matchOver]);
 
   function emitHighlight(type: '4' | '6' | 'W' | 'NB' | 'WD', batter: string, customLabel?: string) {
     if (streamStartRef.current === null) setStartWarn(true);
@@ -615,6 +642,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [undoCount, setUndoCount] = useState(0);
 
   function push(updated: MatchScore, snapshot?: MatchScore) {
+    if (matchLocked) {
+      setLastActionNote('Match is completed. Create a new match to play again.');
+      return;
+    }
     if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
       console.error('ScoreControl push - invalid matchId:', matchId);
       return;
@@ -639,6 +670,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function undoLastBall(customNote?: string) {
+    if (matchLocked) {
+      setLastActionNote('Match is completed — cannot undo after lock.');
+      return;
+    }
     const entry = undoStack.current.pop();
     if (!entry) return;
     setUndoCount(undoStack.current.length);
@@ -1483,10 +1518,33 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         </div>
       )}
 
-      {matchOver && (
-        <div className="bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)] rounded-2xl px-4 py-3 flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[var(--gc-ochre-ink)] font-bold text-sm">Match Over!</span>
-          <span className="text-[var(--gc-text)] text-sm font-medium">{resultLabel}</span>
+      {(matchOver || matchLocked) && (
+        <div className="bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)] rounded-2xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+              <span className="text-[var(--gc-ochre-ink)] font-bold text-sm">Match Completed · Locked</span>
+              {resultLabel && (
+                <span className="text-[var(--gc-text)] text-sm font-medium break-words">{resultLabel}</span>
+              )}
+            </div>
+            <p className="text-[12.5px] text-[var(--gc-text-2)] mt-0.5 leading-snug">
+              Scoring is locked for finished matches. Create a new match to play again.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+            <a
+              href={`/match/${matchId}/highlights`}
+              className="flex-1 sm:flex-none min-h-[38px] px-3.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] text-[var(--gc-text)] text-[12.5px] font-semibold inline-flex items-center justify-center whitespace-nowrap hover:border-[var(--gc-green)] transition-colors"
+            >
+              Highlights
+            </a>
+            <a
+              href="/admin"
+              className="flex-1 sm:flex-none min-h-[38px] px-3.5 rounded-xl bg-[var(--gc-brand)] text-[var(--gc-brand-on)] text-[12.5px] font-semibold inline-flex items-center justify-center whitespace-nowrap hover:bg-[var(--gc-brand-press)] transition-colors"
+            >
+              New Match
+            </a>
+          </div>
         </div>
       )}
 
@@ -1959,6 +2017,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 lastBallYtSeconds={lastBallYtSeconds}
                 lastWicketYtSeconds={lastWicketYtSeconds}
                 currentStreamYtSeconds={streamClock}
+                ytVideoId={parseYtVideoId(activeStreamUrl || ytVideoId) || ''}
                 lastBallLabel={lastBallLabel}
                 onRevertWicketForDrs={(reason) => {
                   undoLastBall(reason || 'DRS NOT OUT — Wicket reverted');
@@ -1977,7 +2036,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 isBoxCricket={isBoxCricket}
                 freeHit={freeHit}
                 freeHitEnabled={freeHitEnabled}
-                matchOver={matchOver}
+                matchOver={matchOver || matchLocked}
                 batterPrompt={batterPrompt}
                 bowlerPrompt={bowlerPrompt}
                 eligibleBatters={eligibleReplacementBatters}

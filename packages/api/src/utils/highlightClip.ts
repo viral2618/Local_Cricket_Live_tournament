@@ -34,16 +34,16 @@ function normalizeHighlightType(raw: string): HighlightEventType {
 export function getClipWindowConfig(type: string): { pre: number; post: number } {
   switch (String(type || '').toUpperCase()) {
     case '6':
-      return { pre: 7, post: 7 }; // 14s total
+      return { pre: 5, post: 5 }; // 10s total
     case '4':
-      return { pre: 6, post: 6 }; // 12s total
+      return { pre: 4, post: 4 }; // 8s total
     case 'W':
-      return { pre: 7, post: 9 }; // 16s total
+      return { pre: 5, post: 5 }; // 10s total
     case 'NB':
     case 'WD':
-      return { pre: 5, post: 5 }; // 10s total
+      return { pre: 3, post: 3 }; // 6s total
     default:
-      return { pre: 6, post: 6 }; // 12s total
+      return { pre: 4, post: 4 }; // 8s total
   }
 }
 

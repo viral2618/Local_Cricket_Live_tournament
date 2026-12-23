@@ -19,6 +19,7 @@ export interface DrsReviewPublic {
   reviewingTeamName: string;
   note: string;
   ytSeconds: number | null;
+  ytVideoId?: string | null;
   clipStartSec: number | null;
   clipEndSec: number | null;
   incidentLabel?: string;
@@ -97,6 +98,7 @@ export function startDrsReview(
     reviewingTeamName?: unknown;
     note?: unknown;
     ytSeconds?: number | null;
+    ytVideoId?: string | null;
     clipStartSec?: number | null;
     clipEndSec?: number | null;
     incidentLabel?: unknown;
@@ -135,9 +137,12 @@ export function startDrsReview(
       ? Math.round(input.clipEndSec)
       : null;
 
+  const rawYtId = typeof input.ytVideoId === 'string' ? input.ytVideoId.trim() : '';
+  const ytVideoId = /^[A-Za-z0-9_-]{11}$/.test(rawYtId) ? rawYtId : null;
+
   if (ytSeconds !== null && (clipStartSec === null || clipEndSec === null || clipEndSec <= clipStartSec)) {
-    // Tight delivery window around the actual incident timestamp (6s before run-up/impact -> 4s after reaction)
-    clipStartSec = Math.max(0, ytSeconds - 6);
+    // Tight 10s delivery window centered around the exact incident moment (-5s, +5s)
+    clipStartSec = Math.max(0, ytSeconds - 5);
     clipEndSec = clipStartSec + 10;
   }
 
@@ -150,6 +155,7 @@ export function startDrsReview(
     reviewingTeamName,
     note,
     ytSeconds,
+    ytVideoId,
     clipStartSec,
     clipEndSec,
     incidentLabel,

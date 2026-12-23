@@ -5,8 +5,9 @@ import { appSocket } from '@/lib/appSocket';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
-  subscribeYtSync, getYtCurrentTime, hasTimeline, isYtPlayheadFresh,
-  getLatestTimelineYtSeconds, getEarliestTimelineScore,
+  subscribeYtSync, hasTimeline, getEarliestTimelineEntry,
+  getEffectivePlayhead, setServerSyncAnchor, clearTimelineOnly,
+  type ServerSyncAnchor,
 } from '@/lib/ytSync';
 
 export type { MatchScore };
@@ -104,8 +105,6 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
     let active = true;
 
-    const currentPlayhead = () => getYtCurrentTime(matchId);
-
     const commitScore = (s: MatchScore, opts?: { allowBlank?: boolean }) => {
       if (!active) return;
       if (!opts?.allowBlank && !isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
@@ -136,7 +135,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
           prev.isInningOver === s.isInningOver &&
           prev.lastWicket === s.lastWicket &&
           (prev.lastBalls?.length ?? 0) === (s.lastBalls?.length ?? 0) &&
-          prev.lastBalls?.[prev.lastBalls.length - 1] === s.lastBalls?.[s.lastBalls.length - 1]
+          (prev.lastBalls || []).every((b, idx) => b === s.lastBalls?.[idx])
         ) {
           return prev;
         }
@@ -151,11 +150,9 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
 
     const canUsePlayheadSync = (): number | null => {
       if (!syncToVideo || !syncMode || !hasTimeline(matchId)) return null;
-      const t = currentPlayhead();
-      if (t === null || !isYtPlayheadFresh(matchId, 4500)) return null;
-      const latestYt = getLatestTimelineYtSeconds(matchId);
-      if (latestYt !== null && latestYt - t > 90) return null;
-      return t;
+      // Unified broadcast playhead: smoothly extrapolates while playing, freezes while paused/buffering,
+      // and NEVER drops late/rewound viewers (>90s behind) into future spoiler scores!
+      return getEffectivePlayhead(matchId);
     };
 
     const apply = () => {
@@ -166,16 +163,53 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
           commitScore(synced);
           return;
         }
-        // Playhead IS fresh and timeline IS populated, so video simply hasn't reached
-        // the next scored event yet: hold the pre-ball baseline (never spoil latestLive early).
-        const baseline = getEarliestTimelineScore(matchId);
-        if (baseline) {
-          commitScore(baseline, { allowBlank: !isMeaningfulScore(baseline) });
+        // Playhead IS valid and timeline IS populated, so video simply hasn't reached
+        // the first scored event yet: hold a clean 0/0 pre-ball state (zero spoiler).
+        const earliest = getEarliestTimelineEntry(matchId);
+        if (earliest?.score) {
+          const eScore = earliest.score as MatchScore;
+          const isFuture = t < earliest.ytSeconds - 1.5;
+          const hasAction = (eScore.runs ?? 0) > 0 || (eScore.wickets ?? 0) > 0 || (eScore.overs ?? 0) > 0;
+          if (isFuture && hasAction) {
+            commitScore(
+              {
+                ...eScore,
+                runs: 0,
+                wickets: 0,
+                overs: 0,
+                inning: 1,
+                target: null,
+                batter1Runs: 0,
+                batter1Balls: 0,
+                batter1Fours: 0,
+                batter1Sixes: 0,
+                batter2Runs: 0,
+                batter2Balls: 0,
+                batter2Fours: 0,
+                batter2Sixes: 0,
+                bowlerOvers: 0,
+                bowlerRuns: 0,
+                bowlerWickets: 0,
+                lastBalls: [],
+                crr: 0,
+                rrr: 0,
+                partnership: 0,
+                partnershipBalls: 0,
+                last5OversRuns: 0,
+                lastWicket: '',
+                matchOver: false,
+                isInningOver: false,
+                seq: 0,
+              },
+              { allowBlank: true },
+            );
+          } else {
+            commitScore(eScore, { allowBlank: !isMeaningfulScore(eScore) });
+          }
         }
         return;
       }
-      // Fallback when playhead is unavailable/stale or timeline is empty: always render
-      // latest authoritative score (including a valid fresh 0/0 match) so pages never hang.
+      // Fallback ONLY when timeline is empty or non-synced view
       if (latestLive) {
         commitScore(latestLive, { allowBlank: !isMeaningfulScore(latestLive) });
       }
@@ -211,6 +245,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     const onResetDone = (payload: { matchId?: string }) => {
       if (payload?.matchId && payload.matchId !== matchId) return;
       clearCachedScore(matchId);
+      clearTimelineOnly(matchId);
       latestLive = null;
       if (!syncToVideo) {
         setScore((prev) => prev ? {
@@ -236,9 +271,25 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       setScore(detail.score);
     };
 
-    const onTimeline = (payload: { events?: any[]; epochMs?: number | null; matchId?: string }) => {
+    const onSyncState = (payload: ServerSyncAnchor) => {
+      if (!syncToVideo || !payload || (payload.matchId && payload.matchId !== matchId)) return;
+      setServerSyncAnchor(matchId, payload);
+      if (payload.mode === 'yt' || payload.mode === 'hls') syncMode = true;
+      apply();
+    };
+
+    const onTimeline = (payload: { events?: any[]; epochMs?: number | null; delaySec?: number; serverNowMs?: number; matchId?: string }) => {
       if (!syncToVideo) return;
       syncMode = true;
+      if (payload?.epochMs || payload?.serverNowMs) {
+        setServerSyncAnchor(matchId, {
+          matchId,
+          mode: 'yt',
+          epochMs: payload.epochMs,
+          delaySec: payload.delaySec,
+          serverNowMs: payload.serverNowMs,
+        });
+      }
       setTimeline(matchId, payload?.events || []);
       apply();
     };
@@ -254,7 +305,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     };
 
     const onSyncMode = (p?: { mode?: string }) => {
-      if (syncToVideo && (!p?.mode || p.mode === 'yt')) {
+      if (syncToVideo && (!p?.mode || p.mode === 'yt' || p.mode === 'hls')) {
         syncMode = true;
         apply();
       }
@@ -262,6 +313,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
 
     const onConnect = () => {
       hydrateHttp();
+      if (syncToVideo) socket.emit('sync:state:get', { matchId, includeTimelines: true });
     };
 
     // Always hydrate live_score immediately over HTTP (never leave watch page stuck at 0/0)
@@ -273,20 +325,23 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     socket.on('score:timeline', onTimeline);
     socket.on('score:event', onEvent);
     socket.on('score:sync-mode', onSyncMode);
+    socket.on('sync:state', onSyncState);
     window.addEventListener(LOCAL_SCORE_EVENT, onLocalScore);
-    if (socket.connected) socket.emit('join:match', matchId);
+    if (socket.connected) {
+      socket.emit('join:match', matchId);
+      if (syncToVideo) socket.emit('sync:state:get', { matchId });
+    }
 
     const unsub = subscribeYtSync(matchId, () => {
       if (syncMode) apply();
     });
 
-    // Freshness guard: if YouTube iframe pauses or stops sending currentTime ticks,
-    // smoothly fall back to latestLive instead of freezing score for minutes.
+    // Smooth 1s heartbeat advances extrapolated playhead ticks seamlessly even if iframe infoDelivery skips
     const freshnessTimer = syncToVideo
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           if (syncMode) apply();
-        }, 2000)
+        }, 1000)
       : null;
 
     return () => {
@@ -298,6 +353,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       socket.off('score:timeline', onTimeline);
       socket.off('score:event', onEvent);
       socket.off('score:sync-mode', onSyncMode);
+      socket.off('sync:state', onSyncState);
       window.removeEventListener(LOCAL_SCORE_EVENT, onLocalScore);
       unsub();
       releaseMatchSocket(matchId);

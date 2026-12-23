@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enrichHighlight, deoverlapHighlightWindows, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
+import { getMatchHighlightJob } from '../services/highlightJobQueue';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
@@ -147,6 +148,51 @@ export async function buildHighlightPackage(matchId: string) {
     highlights: ready ? allRows : [],
   };
 }
+
+// GET /api/highlights/:matchId/jobs — post-match 5–10s clip background job status
+router.get('/:matchId/jobs', async (req, res) => {
+  try {
+    const { matchId } = req.params;
+    const job = await getMatchHighlightJob(matchId);
+    if (job) {
+      return res.json(job);
+    }
+    const pkg = await buildHighlightPackage(matchId);
+    const clips = pkg.ready
+      ? pkg.highlights.map((h) => ({
+          id: h.id,
+          type: h.type,
+          label: h.label,
+          batter: h.batter,
+          ytVideoId: h.ytVideoId,
+          ytSeconds: h.ytSeconds,
+          startSec: h.startSec,
+          endSec: h.endSec,
+          durationSec: h.durationSec,
+          created_at: h.created_at,
+          status: 'window_ready' as const,
+          clipUrl: h.ytVideoId
+            ? `https://www.youtube.com/embed/${h.ytVideoId}?start=${h.startSec}&end=${h.endSec}&autoplay=1&rel=0&modestbranding=1`
+            : '',
+          watchUrl: h.ytVideoId
+            ? `https://www.youtube.com/watch?v=${h.ytVideoId}&t=${h.startSec}s`
+            : '',
+        }))
+      : [];
+    return res.json({
+      matchId,
+      status: pkg.ready ? 'ready_windowed' : 'queued',
+      mode: 'window',
+      total: pkg.ready ? clips.length : pkg.totalCaptured,
+      processed: pkg.ready ? clips.length : 0,
+      clips,
+      updatedAt: new Date().toISOString(),
+      reason: pkg.ready ? 'hydrated_from_match' : 'match_in_progress',
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load highlight job status' });
+  }
+});
 
 // GET /api/highlights/:matchId/package — gated post-match metadata + clipped moments
 router.get('/:matchId/package', async (req, res) => {

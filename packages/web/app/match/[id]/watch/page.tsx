@@ -9,9 +9,10 @@ import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
 import { PitchLoader } from '@/components/Ui';
+import UpcomingMatchScreen from '@/components/UpcomingMatchScreen';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; match_id?: string | null; }
-interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; }
+interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; match_date?: string; }
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
@@ -237,7 +238,7 @@ function WatchPageContent() {
     const onStreamsUpdate = ({ matchId }: { matchId?: string }) => {
       if (!matchId || matchId === id) queueRefresh();
     };
-    const onMatchUpdate = (patch: { matchId?: string; status?: string; streaming_enabled?: boolean; title?: string; venue?: string }) => {
+    const onMatchUpdate = (patch: { matchId?: string; status?: string; streaming_enabled?: boolean; title?: string; venue?: string; match_date?: string }) => {
       if (patch?.matchId && patch.matchId !== id) return;
       invalidateCache('/api/matches/');
       setMatch((prev) =>
@@ -248,6 +249,7 @@ function WatchPageContent() {
               ...(patch.streaming_enabled !== undefined ? { streaming_enabled: patch.streaming_enabled } : {}),
               ...(patch.title !== undefined ? { title: patch.title } : {}),
               ...(patch.venue !== undefined ? { venue: patch.venue } : {}),
+              ...(patch.match_date !== undefined ? { match_date: patch.match_date } : {}),
             }
           : {
               id,
@@ -255,9 +257,10 @@ function WatchPageContent() {
               venue: patch.venue || '',
               status: patch.status || 'live',
               streaming_enabled: patch.streaming_enabled ?? true,
+              match_date: patch.match_date,
             }
       );
-      if (patch?.streaming_enabled !== undefined) {
+      if (patch?.streaming_enabled !== undefined || patch?.status === 'live') {
         queueRefresh();
       }
     };
@@ -303,6 +306,19 @@ function WatchPageContent() {
     )
   );
 
+  // Upcoming matches show a dedicated animated waiting screen until status flips to live
+  if (!loading && match?.status === 'upcoming') {
+    return (
+      <UpcomingMatchScreen
+        matchId={id}
+        title={match.title || 'Upcoming Match'}
+        venue={match.venue}
+        matchDate={match.match_date}
+        onRefresh={refreshStreams}
+      />
+    );
+  }
+
   return (
     <div className="min-h-[100dvh] lg:h-[100dvh] flex flex-col lg:overflow-hidden overflow-x-hidden" style={{ background: 'var(--gc-bg)' }}>
       <div className="flex-1 flex flex-col lg:flex-row lg:min-h-0 min-w-0">
@@ -347,6 +363,17 @@ function WatchPageContent() {
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
             score={!adBreak ? score : null}
+            breakLabel={
+              adBreak
+                ? 'Ad Break'
+                : matchEnded
+                  ? 'Match Final'
+                  : score?.isInningOver
+                    ? 'Innings Break'
+                    : null
+            }
+            teamA={teamA}
+            teamB={teamB}
           />
         </div>
       </div>

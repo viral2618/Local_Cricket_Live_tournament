@@ -12,6 +12,9 @@ interface Props {
   chatConnected: boolean;
   onChatSend: (message: string, username: string) => void;
   score?: MatchScore | null;
+  breakLabel?: string | null;
+  teamA?: string;
+  teamB?: string;
 }
 
 const DISPLAY_FONT = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
@@ -21,6 +24,9 @@ function WatchChatSectionInner({
   chatConnected,
   onChatSend,
   score,
+  breakLabel = null,
+  teamA,
+  teamB,
 }: Props) {
   return (
     <aside
@@ -75,6 +81,9 @@ function WatchChatSectionInner({
           connected={chatConnected}
           onSend={onChatSend}
           showHeader={false}
+          breakLabel={breakLabel}
+          teamA={teamA}
+          teamB={teamB}
         />
       </div>
     </aside>

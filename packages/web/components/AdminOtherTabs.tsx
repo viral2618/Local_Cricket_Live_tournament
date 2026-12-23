@@ -90,12 +90,20 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   </div>
   </div>
   <span className="text-[var(--gc-text)] font-semibold text-sm truncate flex-1">{selectedMatch.title}</span>
+  <div className="flex items-center gap-1.5 flex-shrink-0">
+  <Link
+  href="/simulator"
+  className="text-[11px] font-semibold text-[var(--gc-text-2)] border border-[var(--gc-border)] px-2.5 py-1 rounded-lg hover:bg-[var(--gc-raised)] hover:text-[var(--gc-text)] transition-colors whitespace-nowrap"
+  >
+  Simulator
+  </Link>
   <button
   onClick={() => setShowMatchList(true)}
   className="text-[11px] text-[var(--gc-ochre-ink)] border border-[var(--gc-ochre)]/30 px-2.5 py-1 rounded-lg hover:bg-[var(--gc-ochre-tint)] transition-colors flex-shrink-0"
   >
   Change
   </button>
+  </div>
   </div>
   )}
 

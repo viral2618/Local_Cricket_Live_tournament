@@ -1,12 +1,50 @@
 export type YtSyncEvent = { ytSeconds: number; score: any; scoredAt: number };
-export type YtCommentaryEvent = { id?: string; seq?: number; ytSeconds: number | null; text: string; audioUrl: string; apiAudioUrl?: string; scoredAt?: number; matchId?: string };
+export type YtCommentaryEvent = {
+  id?: string;
+  seq?: number;
+  ytSeconds: number | null;
+  text: string;
+  audioUrl: string;
+  apiAudioUrl?: string;
+  scoredAt?: number;
+  matchId?: string;
+};
+
+export interface ServerSyncAnchor {
+  matchId?: string;
+  mode?: 'yt' | 'hls' | 'live';
+  serverNowMs?: number;
+  epochMs?: number | null;
+  delaySec?: number;
+  targetVideoSec?: number | null;
+}
+
+interface StoredSyncAnchor {
+  mode: 'yt' | 'hls' | 'live';
+  epochMs: number | null;
+  delaySec: number;
+  serverOffsetMs: number;
+  updatedAtMs: number;
+}
+
+interface PlayheadState {
+  seconds: number;
+  updatedAtMs: number;
+  paused: boolean;
+  buffering: boolean;
+  rate: number;
+  source: 'yt' | 'hls';
+}
 
 const timelines = new Map<string, YtSyncEvent[]>();
 const commentaryTimelines = new Map<string, YtCommentaryEvent[]>();
 const ytSyncActive = new Map<string, boolean>();
-const currentTime = new Map<string, number>();
-const lastTickAt = new Map<string, number>();
+const syncAnchors = new Map<string, StoredSyncAnchor>();
+const playheads = new Map<string, PlayheadState>();
 const listeners = new Map<string, Set<() => void>>();
+
+// Cap extrapolation window when iframe stops emitting infoDelivery temporarily while playing
+const MAX_PLAYING_EXTRAPOLATION_SEC = 18;
 
 export function setYtSyncActive(matchId: string, active: boolean) {
   ytSyncActive.set(matchId, active);
@@ -17,29 +55,193 @@ export function isYtSyncActive(matchId: string): boolean {
   return ytSyncActive.get(matchId) === true;
 }
 
-export function setYtCurrentTime(matchId: string, seconds: number) {
-  const prev = currentTime.get(matchId);
-  currentTime.set(matchId, seconds);
-  lastTickAt.set(matchId, Date.now());
-  // Server ytSeconds uses integer seconds: only wake sync listeners when the integer second changes
-  // (or on the first tick / large seek jump), cutting sub-second listener churn by ~3-4x.
-  if (prev === undefined || Math.floor(prev) !== Math.floor(seconds) || Math.abs(seconds - prev) > 1) {
+export function setServerSyncAnchor(matchId: string, anchor: ServerSyncAnchor) {
+  if (!matchId || !anchor) return;
+  const now = Date.now();
+  const prev = syncAnchors.get(matchId);
+  const serverOffsetMs =
+    typeof anchor.serverNowMs === 'number' && Number.isFinite(anchor.serverNowMs)
+      ? anchor.serverNowMs - now
+      : prev?.serverOffsetMs ?? 0;
+  const epochMs =
+    anchor.epochMs === null
+      ? null
+      : typeof anchor.epochMs === 'number' && Number.isFinite(anchor.epochMs)
+        ? anchor.epochMs
+        : prev?.epochMs ?? null;
+  const delaySec =
+    typeof anchor.delaySec === 'number' && Number.isFinite(anchor.delaySec) && anchor.delaySec >= 0
+      ? anchor.delaySec
+      : prev?.delaySec ?? 0;
+  const mode = anchor.mode ?? prev?.mode ?? 'yt';
+  syncAnchors.set(matchId, { mode, epochMs, delaySec, serverOffsetMs, updatedAtMs: now });
+  if (mode === 'yt' && epochMs !== null) {
+    ytSyncActive.set(matchId, true);
+  }
+  notify(matchId);
+}
+
+export function getServerSyncAnchor(matchId: string): StoredSyncAnchor | null {
+  return syncAnchors.get(matchId) ?? null;
+}
+
+/**
+ * Canonical room live video second (server-clock-adjusted so every device agrees
+ * on the exact same moment regardless of phone clock skew).
+ */
+export function getRoomLiveVideoSec(matchId: string): number | null {
+  const anchor = syncAnchors.get(matchId);
+  if (!anchor || anchor.epochMs === null) return null;
+  const serverNow = Date.now() + anchor.serverOffsetMs;
+  return Math.max(0, (serverNow - anchor.epochMs) / 1000 - anchor.delaySec);
+}
+
+const PLAYHEAD_SS_PREFIX = 'gc_playhead_';
+const VIEWER_ID_SS_KEY = 'gc_viewer_id';
+const lastSavedSec = new Map<string, number>();
+
+export function getViewerId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    let id = sessionStorage.getItem(VIEWER_ID_SS_KEY) || '';
+    if (!id) {
+      id = `v_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+      sessionStorage.setItem(VIEWER_ID_SS_KEY, id);
+    }
+    return id;
+  } catch {
+    return '';
+  }
+}
+
+export function getSavedPlayhead(matchId: string): { videoSec: number; updatedAt: number } | null {
+  if (!matchId || typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(`${PLAYHEAD_SS_PREFIX}${matchId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.videoSec === 'number' &&
+      Number.isFinite(parsed.videoSec) &&
+      typeof parsed.updatedAt === 'number' &&
+      Date.now() - parsed.updatedAt <= 90_000
+    ) {
+      return parsed;
+    }
+  } catch {}
+  return null;
+}
+
+function savePlayheadToSession(matchId: string, seconds: number) {
+  if (typeof window === 'undefined' || !matchId) return;
+  const rounded = Math.floor(seconds);
+  if (lastSavedSec.get(matchId) === rounded) return;
+  lastSavedSec.set(matchId, rounded);
+  try {
+    sessionStorage.setItem(
+      `${PLAYHEAD_SS_PREFIX}${matchId}`,
+      JSON.stringify({ videoSec: Math.round(seconds * 10) / 10, updatedAt: Date.now() }),
+    );
+  } catch {}
+}
+
+export function setYtCurrentTime(matchId: string, seconds: number, source: 'yt' | 'hls' = 'yt') {
+  if (!Number.isFinite(seconds) || seconds < 0) return;
+  const now = Date.now();
+  const prev = playheads.get(matchId);
+  playheads.set(matchId, {
+    seconds,
+    updatedAtMs: now,
+    paused: prev?.paused ?? false,
+    buffering: prev?.buffering ?? false,
+    rate: prev?.rate ?? 1,
+    source,
+  });
+  savePlayheadToSession(matchId, seconds);
+  // Notify sync listeners when integer second changes, on first tick, or on seek jumps (>1s)
+  if (!prev || Math.floor(prev.seconds) !== Math.floor(seconds) || Math.abs(seconds - prev.seconds) > 1) {
     notify(matchId);
   }
 }
 
+export function setYtPlaybackState(
+  matchId: string,
+  state: { paused?: boolean; buffering?: boolean; rate?: number; seconds?: number; source?: 'yt' | 'hls' },
+) {
+  const now = Date.now();
+  const prev = playheads.get(matchId);
+  // If we were previously playing and are now pausing/buffering, snapshot the extrapolated position first
+  const currentEst = getEffectivePlayheadFromState(prev, now);
+  const nextSeconds =
+    typeof state.seconds === 'number' && Number.isFinite(state.seconds) && state.seconds >= 0
+      ? state.seconds
+      : currentEst ?? prev?.seconds;
+  if (nextSeconds === undefined) return;
+  const next: PlayheadState = {
+    seconds: nextSeconds,
+    updatedAtMs: now,
+    paused: state.paused ?? prev?.paused ?? false,
+    buffering: state.buffering ?? prev?.buffering ?? false,
+    rate: typeof state.rate === 'number' && Number.isFinite(state.rate) && state.rate > 0 ? state.rate : prev?.rate ?? 1,
+    source: state.source ?? prev?.source ?? 'yt',
+  };
+  playheads.set(matchId, next);
+  notify(matchId);
+}
+
+function getEffectivePlayheadFromState(state: PlayheadState | undefined, nowMs: number): number | null {
+  if (!state) return null;
+  if (state.paused || state.buffering) {
+    // Freeze score & commentary on exact frame while paused or buffering
+    return state.seconds;
+  }
+  const elapsedSec = Math.max(0, (nowMs - state.updatedAtMs) / 1000);
+  const clampedElapsed = Math.min(MAX_PLAYING_EXTRAPOLATION_SEC, elapsedSec);
+  return Math.max(0, state.seconds + clampedElapsed * state.rate);
+}
+
+/**
+ * Single source of truth playhead shared by Scoreboard AND Commentary:
+ * 1) Real video playhead (frozen on pause/buffer, smoothly extrapolated between iframe ticks)
+ * 2) If iframe hasn't ticked yet on boot, falls back to server-canonical room live video second
+ */
+export function getEffectivePlayhead(matchId: string): number | null {
+  const now = Date.now();
+  const ph = playheads.get(matchId);
+  if (ph) {
+    const est = getEffectivePlayheadFromState(ph, now);
+    if (est !== null) return est;
+  }
+  // Restore viewer's own last position from device RAM/sessionStorage (zero Redis cost)
+  const saved = getSavedPlayhead(matchId);
+  if (saved) return saved.videoSec;
+  return getRoomLiveVideoSec(matchId);
+}
+
 export function getYtCurrentTime(matchId: string): number | null {
-  return currentTime.has(matchId) ? (currentTime.get(matchId) as number) : null;
+  const ph = playheads.get(matchId);
+  return ph ? ph.seconds : null;
 }
 
 export function getYtPlayheadAgeMs(matchId: string): number {
-  const ts = lastTickAt.get(matchId);
-  if (typeof ts !== 'number') return Infinity;
-  return Math.max(0, Date.now() - ts);
+  const ph = playheads.get(matchId);
+  if (!ph) return Infinity;
+  return Math.max(0, Date.now() - ph.updatedAtMs);
 }
 
-export function isYtPlayheadFresh(matchId: string, maxAgeMs = 4500): boolean {
-  return getYtPlayheadAgeMs(matchId) <= maxAgeMs;
+export function isYtPlayheadFresh(matchId: string, maxAgeMs = 15000): boolean {
+  const ph = playheads.get(matchId);
+  if (!ph) return false;
+  if (ph.paused || ph.buffering) return true; // Intentionally held at exact frame
+  return Math.max(0, Date.now() - ph.updatedAtMs) <= maxAgeMs;
+}
+
+export function getSyncLagSec(matchId: string): number | null {
+  const roomLive = getRoomLiveVideoSec(matchId);
+  const cur = getEffectivePlayhead(matchId);
+  if (roomLive === null || cur === null) return null;
+  return Math.max(0, roomLive - cur);
 }
 
 export function setTimeline(matchId: string, events: YtSyncEvent[]) {
@@ -47,7 +249,7 @@ export function setTimeline(matchId: string, events: YtSyncEvent[]) {
     matchId,
     (events || [])
       .filter((e) => typeof e?.ytSeconds === 'number')
-      .sort((a, b) => a.ytSeconds - b.ytSeconds),
+      .sort((a, b) => a.ytSeconds - b.ytSeconds || (a.score?.seq ?? 0) - (b.score?.seq ?? 0)),
   );
   notify(matchId);
 }
@@ -78,6 +280,16 @@ export function getLatestTimelineYtSeconds(matchId: string): number | null {
   return typeof last?.ytSeconds === 'number' ? last.ytSeconds : null;
 }
 
+export function getTimelineEvents(matchId: string): YtSyncEvent[] {
+  return timelines.get(matchId) || [];
+}
+
+export function getEarliestTimelineEntry(matchId: string): YtSyncEvent | null {
+  const arr = timelines.get(matchId);
+  if (!arr || arr.length === 0) return null;
+  return arr[0] ?? null;
+}
+
 export function getEarliestTimelineScore(matchId: string): any | null {
   const arr = timelines.get(matchId);
   if (!arr || arr.length === 0) return null;
@@ -88,8 +300,9 @@ export function clearTimeline(matchId: string) {
   timelines.delete(matchId);
   commentaryTimelines.delete(matchId);
   ytSyncActive.delete(matchId);
-  currentTime.delete(matchId);
-  lastTickAt.delete(matchId);
+  syncAnchors.delete(matchId);
+  playheads.delete(matchId);
+  notify(matchId);
 }
 
 export function clearTimelineOnly(matchId: string) {
@@ -100,7 +313,7 @@ export function resolveSyncedScoreAt(matchId: string, t: number): any | null {
   const arr = timelines.get(matchId);
   if (!arr || arr.length === 0) return null;
   let lo = 0, hi = arr.length - 1, ans = -1;
-  // Strict comparison (no +0.5s early-reveal window) so delayed viewers never see a ball early
+  // Strict comparison so delayed viewers never see a ball/wicket early
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
     if (arr[mid].ytSeconds <= t) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
@@ -110,8 +323,8 @@ export function resolveSyncedScoreAt(matchId: string, t: number): any | null {
 }
 
 export function resolveSyncedScore(matchId: string): any | null {
-  const t = currentTime.get(matchId);
-  if (t === undefined) return null;
+  const t = getEffectivePlayhead(matchId);
+  if (t === null) return null;
   return resolveSyncedScoreAt(matchId, t);
 }
 
@@ -120,7 +333,7 @@ export function setCommentaryTimeline(matchId: string, events: YtCommentaryEvent
     matchId,
     (events || [])
       .filter((e) => typeof e?.ytSeconds === 'number')
-      .sort((a, b) => (a.ytSeconds as number) - (b.ytSeconds as number)),
+      .sort((a, b) => (a.ytSeconds as number) - (b.ytSeconds as number) || (a.seq ?? 0) - (b.seq ?? 0)),
   );
   notify(matchId);
 }
