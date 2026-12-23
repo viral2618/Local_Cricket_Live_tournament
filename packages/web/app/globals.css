@@ -6292,7 +6292,7 @@ html[data-gc-splash-boot="daylight"]::before {
   align-items: center;
   justify-content: center;
   background: #000000;
-  cursor: pointer;
+  cursor: default;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
   opacity: 1;

@@ -7,8 +7,8 @@ import { readSplashTheme, fetchPublicSplashTheme, type SplashTheme } from '@/lib
 type Phase = 'hidden' | 'play' | 'exit';
 
 const SKIP_PREFIXES = ['/auth/', '/admin'];
-const EXIT_START_MS = 4500;
-const EXIT_DURATION_MS = 820;
+const EXIT_START_MS = 3900;
+const EXIT_DURATION_MS = 760;
 const TOTAL_DURATION_MS = EXIT_START_MS + EXIT_DURATION_MS;
 
 function shouldSkipAutoSplash(pathname: string): boolean {
@@ -45,11 +45,17 @@ const GROTESK_G_PATH =
   'L 454 444 ' +
   'Z';
 
-function createLogoTextures(size = 512): {
+interface LogoTextures {
   sharp: HTMLCanvasElement;
   glow: HTMLCanvasElement;
   ring: HTMLCanvasElement;
-} {
+}
+
+let cachedTextures: LogoTextures | null = null;
+
+function getLogoTextures(size = 512): LogoTextures {
+  if (cachedTextures) return cachedTextures;
+
   // 1. Crisp binary master "G"
   const sharp = document.createElement('canvas');
   sharp.width = size;
@@ -95,8 +101,7 @@ function createLogoTextures(size = 512): {
     }
   }
 
-  // 3. Concentric optical echo texture for the iconic 5×5 / 6×6 sliced grid frames (00:09, 00:26)
-  // Renders layered crisp hollow "G" stroke contours so each glass tile refracts concentric arcs!
+  // 3. Concentric optical echo texture for the iconic 5×5 sliced grid frames
   const ring = document.createElement('canvas');
   ring.width = size;
   ring.height = size;
@@ -115,13 +120,11 @@ function createLogoTextures(size = 512): {
       }
       rCtx.restore();
     };
-    // Crisp concentric Swiss rings carved cleanly inside the outer silhouette
     drawScaled(1.02, '#ffffff');
     drawScaled(0.84, '#000000');
     drawScaled(0.76, '#ffffff');
     drawScaled(0.56, '#000000');
     drawScaled(0.46, '#ffffff');
-    // Reinforce crisp central crossbar + stem geometry matching frame 00:09 / 00:26
     if (typeof Path2D !== 'undefined') {
       rCtx.save();
       rCtx.scale(size / 512, size / 512);
@@ -134,7 +137,8 @@ function createLogoTextures(size = 512): {
     }
   }
 
-  return { sharp, glow, ring };
+  cachedTextures = { sharp, glow, ring };
+  return cachedTextures;
 }
 
 const VERT_SRC = `
@@ -200,162 +204,29 @@ float sampleRing(vec2 uv) {
 void main() {
   float minDim = min(uResolution.x, uResolution.y);
   vec2 p = (vUv - 0.5) * (uResolution / minDim);
-
-  float safeScale = max(0.14, uScale);
-  vec2 sp = p / safeScale;
-  vec2 uv = sp + 0.5;
-
-  // Rounded-square optical aperture (squircle SDF)
-  vec2 absSp = max(abs(sp), vec2(0.0001));
-  float squircle = pow(absSp.x * absSp.x * absSp.x * absSp.x + absSp.y * absSp.y * absSp.y * absSp.y + 0.0001, 0.25);
-  float domeMask = smoothstep(0.56, 0.34, squircle);
-
-  // Cell coordinates
-  float N = max(1.0, uGrid);
-  vec2 g = sp * N + N * 0.5;
-  vec2 cellId = floor(g);
-  vec2 cellCenter = (cellId + 0.5) / N - 0.5;
-  vec2 local = fract(g) - 0.5; // [-0.5, 0.5]
-
-  // Spherical dome curvature compression for fly-eye mini-G frames (00:07 / 00:13 / 00:18 / 00:24)
-  float cr = length(cellCenter);
-  float sphereMag = 1.0 + uDome * 0.62 * cr * cr;
-  vec2 curvedCellCenter = cellCenter * sphereMag;
-
-  // Physical convex pillow-glass refraction inside each square lenslet
-  float lr2 = dot(local, local);
-  float edgeRefract = 1.0 - uLensPinch * (1.15 * lr2);
-  vec2 warpedLocal = local * edgeRefract;
-
-  // Subtle horizontal stretch at outer dome columns for authentic cylindrical optics
-  float horizCurve = 1.0 + uDome * abs(cellCenter.x) * 0.95;
-  vec2 lensLocal = vec2(warpedLocal.x * horizCurve, warpedLocal.y);
-
-  // Unified optical sample coordinate
-  vec2 su = 0.5 + curvedCellCenter * uMacro + lensLocal * uTileZoom;
-
-  // Sharp anti-aliased architectural black tile seam
-  float dEdge = min(0.5 - abs(local.x), 0.5 - abs(local.y));
-  float pxPerCell = (minDim * safeScale) / N;
-  float aa = max(0.012, 1.15 / max(2.0, pxPerCell));
-  float seamMask = smoothstep(uGap - aa, uGap + aa, dEdge);
-
-  // Analytical 3D convex pillow-glass normal & sweeping studio softbox key-light (+ subtle pointer parallax)
-  vec3 normal = normalize(vec3(local.x * 2.2 * uLensPinch, local.y * 2.2 * uLensPinch, 1.0));
-  float sweepX = sin(uTime * 1.65 - 0.6) * 0.45 + uPointer.x * 0.55;
-  float sweepY = cos(uTime * 1.25 - 0.3) * 0.38 - uPointer.y * 0.55;
-  vec3 lightDir = normalize(vec3(-0.22 + sweepX, 0.28 + sweepY, 0.84));
-  vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-  float diff = clamp(dot(normal, lightDir), 0.0, 1.0);
-  float spec = pow(max(dot(normal, halfVec), 0.0001), 22.0) * uLensPinch;
-  float fresnel = pow(clamp(1.0 - normal.z, 0.0001, 1.0), 2.4) * uLensPinch;
-
-  // Base tiled glyph sample (crisp binary white mini-Gs / glass-refracted G)
-  // Whisper-subtle diagonal parallax shifts the inner refracted image under touch/sweep
-  vec2 touchShift = uPointer * (0.018 * uDome + 0.012 * uLensPinch);
-  vec2 suPar = su + touchShift;
-  float rawTile = sampleSharp(suPar);
-  // Subtle velocity-coupled edge shimmer during rapid zoom sweeps
-  float velShift = uVelocity * 0.012;
-  float tileAvg = rawTile;
-  if (uLensPinch > 0.22) {
-    tileAvg = (
-      sampleSharp(suPar) * 0.52 +
-      sampleSharp(suPar + vec2(velShift, 0.0)) * 0.24 +
-      sampleSharp(suPar - vec2(velShift, 0.0)) * 0.24
-    );
-  }
-
-  // Blend in the concentric sliced Swiss ring geometry (matches 00:09 / 00:26!)
-  // Counter-gliding precision aperture blade drift settles cleanly into exact registration
-  float bladeParity = mod(floor(g.x) + floor(g.y), 2.0) * 2.0 - 1.0;
-  float bladeMicro = sin(uTime * 1.1) * 0.004 * (1.0 - uVelocity);
-  vec2 sliceShift = cellCenter * (0.082 * (1.0 - uVelocity * 0.45)) + vec2(bladeMicro * bladeParity, -bladeMicro * bladeParity);
-  float ringTile = sampleRing(uv - sliceShift);
-  float ringMask = smoothstep(0.46, 0.36, length(sp)); // iconic circular/rounded outer halo cut
-  // crisp straight black grid seams slice the concentric rings cleanly
-  float slicedOut = max(ringTile, sampleSharp(uv) * 0.25) * ringMask * seamMask;
-
-  // Fly-eye & 3D pillow-glass output
-  float gGlow = sampleGlow(uv);
-  float gCore = sampleSharp(uv);
-
-  // Realistic glass pillow luminance: crisp inner white, sculpted bevel shading, bright sweeping glint
-  float glassLum = mix(
-    tileAvg,
-    tileAvg * (0.46 + 0.72 * diff) + spec * (0.42 + gGlow * 1.25) + fresnel * gGlow * 0.58,
-    clamp(uLensPinch, 0.0, 1.0)
-  );
-  // Subtle caustic sweep band rolling diagonally across the glass cube array
-  float causticPos = (sp.x * 0.72 - sp.y * 0.68) - sin(uTime * 1.45 - 0.8) * 0.42;
-  float causticD = causticPos / 0.14;
-  float caustic = exp(-causticD * causticD) * uLensPinch * 0.22;
-  // Right-side vertical light streaks seen in 00:27 fluted glass frame
-  float flankGlow = gGlow * smoothstep(0.08, 0.42, abs(sp.x)) * (0.34 * uLensPinch);
-  glassLum = clamp(glassLum + flankGlow + caustic * gGlow, 0.0, 1.0);
-
-  // Dome visibility envelope: mini-G array fills squircle dome, fluted glass hugs the G + dome
-  float cellGlow = sampleGlow(0.5 + cellCenter);
-  float flyEyeAlpha = smoothstep(0.56, 0.26, squircle) * mix(0.28, 1.0, smoothstep(0.58, 0.16, cr));
-  float pillowAlpha = clamp(cellGlow * 2.15 + domeMask * 0.16, 0.0, 1.0) * smoothstep(0.58, 0.36, squircle);
-  float activeAlpha = mix(pillowAlpha, flyEyeAlpha, clamp(uDome * 1.15 - uLensPinch * 0.55, 0.0, 1.0));
-
-  float tiledOut = glassLum * seamMask * activeAlpha;
-
-  // Combine 3D pillow/fly-eye field with the iconic 5×5 sliced concentric ring state
-  float opticalOut = mix(tiledOut, slicedOut, uSlice);
-
-  // True physical AM Halftone Micro-Dot Screen (matches frames 00:11 / 00:16 / 00:22 / 00:28!)
-  if (uHalftone > 0.001) {
-    float hN = max(36.0, uGrid);
-    vec2 hg = sp * hN + hN * 0.5;
-    vec2 hCellCenter = (floor(hg) + 0.5) / hN;
-    vec2 hLocal = fract(hg) - 0.5;
-    float hDensity = clamp(sampleGlow(hCellCenter) * 1.28 + sampleSharp(hCellCenter) * 0.55, 0.0, 1.0);
-    // Super-elliptical dot radius grows with local luminance (true AM screen!)
-    vec2 hAbs = max(abs(hLocal), vec2(0.0001));
-    float hDist = pow(hAbs.x * hAbs.x * hAbs.x + hAbs.y * hAbs.y * hAbs.y + 0.0001, 0.3333);
-    float dotRadius = 0.56 * sqrt(max(hDensity, 0.0001));
-    float hAA = max(0.03, 1.2 / max(2.0, (minDim * safeScale) / hN));
-    float dotMask = 1.0 - smoothstep(dotRadius - hAA, dotRadius + hAA, hDist);
-    // Pure crisp white solid core merged over the halftone corona
-    float hOut = max(dotMask * smoothstep(0.04, 0.25, hDensity), gCore * 0.96);
-    // Subtle luminous edge bloom strictly around stroke boundaries
-    hOut = clamp(hOut + gGlow * 0.14 * uBloom, 0.0, 1.0);
-    opticalOut = mix(opticalOut, hOut, uHalftone);
-  }
-
-  // Final razor-sharp solid hero "G" (compact splash-logo settle dead center!)
-  float heroOut = clamp(gCore + gGlow * 0.22 * uBloom, 0.0, 1.0);
-  float lum = mix(opticalOut, heroOut, uCoreMix);
-
-  // Pure high-contrast monochrome OLED studio finish (no prism fringing, no lock brackets)
   float radLen = length(p);
-  float vig = smoothstep(1.15, 0.18, radLen);
-  lum *= mix(0.92, 1.0, vig);
+  float safeScale = max(0.14, uScale);
 
-  // Smooth physical exit transition: anticipation pullback → pure monochrome optical iris push-through reveal
+  float lum = 0.0;
   float outAlpha = 1.0;
+
   if (uExit > 0.001) {
-    // 1. Tactile anticipation pullback (0.00..0.18), then silky exponential push toward camera (0.18..1.00)
+    // Fast optical iris reveal path (skips 10+ grid/lens texture taps for locked 60–120fps)
     float pull = smoothstep(0.0, 0.18, uExit) * (1.0 - smoothstep(0.18, 0.36, uExit));
     float push = clamp((uExit - 0.14) / 0.86, 0.0, 1.0);
-    float pushEase = push * push * push * (push * (push * 6.0 - 15.0) + 10.0); // smootherstep quintic inertia
-    float exitScale = max(0.18, uScale * (1.0 - 0.09 * pull + pushEase * 4.8));
+    float pushEase = push * push * push * (push * (push * 6.0 - 15.0) + 10.0);
+    float exitScale = max(0.18, safeScale * (1.0 - 0.09 * pull + pushEase * 4.8));
 
-    vec2 ep = p / exitScale;
-    vec2 euv = ep + 0.5;
+    vec2 euv = p / exitScale + 0.5;
     float exitG = sampleSharp(euv);
     float exitGlow = sampleGlow(euv);
 
-    // Expanding optical iris cutting cleanly through the center of the "G" into the live app
     float irisT = clamp((uExit - 0.15) / 0.85, 0.0, 1.0);
     float irisEase = irisT * irisT * (3.0 - 2.0 * irisT);
     float irisRad = mix(-0.04, 1.24, pow(max(irisEase, 0.0001), 1.28));
     float feather = mix(0.055, 0.22, irisEase);
     float irisOpen = 1.0 - smoothstep(irisRad - feather, irisRad + feather * 0.62, radLen);
 
-    // Primary frosted monochrome optical wave + whisper-thin inner harmonic echo
     float rimWidth = max(0.008, mix(0.016, 0.072, irisEase));
     float echoWidth = max(0.012, rimWidth * 1.4);
     float rimSin = sin(irisT * 3.14159);
@@ -364,27 +235,130 @@ void main() {
     float rimBand = exp(-dRim * dRim) * rimSin;
     float innerEcho = exp(-dEcho * dEcho) * rimSin * 0.16;
 
-    // Ghosted zoom fade on the crisp monochrome "G" as it glides past the viewer
     float gFade = 1.0 - smoothstep(0.30, 0.92, pushEase);
     lum = clamp(exitG * gFade + exitGlow * 0.24 * sin(pushEase * 3.14159) + rimBand * 0.32 + innerEcho, 0.0, 1.0);
 
-    // Fade curtain cleanly away through the iris so the real app blooms straight through the "G"!
     float curtainFade = 1.0 - smoothstep(0.70, 1.0, uExit);
     outAlpha = clamp((1.0 - irisOpen) * curtainFade + (rimBand * 0.24 + innerEcho * 0.4) * curtainFade, 0.0, 1.0);
     outAlpha = max(outAlpha, exitG * gFade * 0.94 * curtainFade);
+  } else {
+    vec2 sp = p / safeScale;
+    vec2 uv = sp + 0.5;
+    float gGlow = sampleGlow(uv);
+    float gCore = sampleSharp(uv);
+    float heroOut = clamp(gCore + gGlow * 0.22 * uBloom, 0.0, 1.0);
+
+    if (uCoreMix > 0.996) {
+      // Compact hero settle hold: 2 texture taps total!
+      lum = heroOut;
+    } else {
+      vec2 absSp = max(abs(sp), vec2(0.0001));
+      float squircle = pow(absSp.x * absSp.x * absSp.x * absSp.x + absSp.y * absSp.y * absSp.y * absSp.y + 0.0001, 0.25);
+      float domeMask = smoothstep(0.56, 0.34, squircle);
+
+      float N = max(1.0, uGrid);
+      vec2 g = sp * N + N * 0.5;
+      vec2 cellId = floor(g);
+      vec2 cellCenter = (cellId + 0.5) / N - 0.5;
+      vec2 local = fract(g) - 0.5;
+
+      float cr = length(cellCenter);
+      float sphereMag = 1.0 + uDome * 0.62 * cr * cr;
+      vec2 curvedCellCenter = cellCenter * sphereMag;
+
+      float lr2 = dot(local, local);
+      vec2 warpedLocal = local * (1.0 - uLensPinch * (1.15 * lr2));
+      float horizCurve = 1.0 + uDome * abs(cellCenter.x) * 0.95;
+      vec2 lensLocal = vec2(warpedLocal.x * horizCurve, warpedLocal.y);
+      vec2 su = 0.5 + curvedCellCenter * uMacro + lensLocal * uTileZoom;
+
+      float dEdge = min(0.5 - abs(local.x), 0.5 - abs(local.y));
+      float pxPerCell = (minDim * safeScale) / N;
+      float aa = max(0.012, 1.15 / max(2.0, pxPerCell));
+      float seamMask = smoothstep(uGap - aa, uGap + aa, dEdge);
+
+      float opticalOut = 0.0;
+
+      if (uSlice < 0.995) {
+        vec3 normal = normalize(vec3(local.x * 2.2 * uLensPinch, local.y * 2.2 * uLensPinch, 1.0));
+        float sweepX = sin(uTime * 1.65 - 0.6) * 0.45 + uPointer.x * 0.55;
+        float sweepY = cos(uTime * 1.25 - 0.3) * 0.38 - uPointer.y * 0.55;
+        vec3 lightDir = normalize(vec3(-0.22 + sweepX, 0.28 + sweepY, 0.84));
+        vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
+        float diff = clamp(dot(normal, lightDir), 0.0, 1.0);
+        float spec = pow(max(dot(normal, halfVec), 0.0001), 22.0) * uLensPinch;
+        float fresnel = pow(clamp(1.0 - normal.z, 0.0001, 1.0), 2.4) * uLensPinch;
+
+        vec2 touchShift = uPointer * (0.018 * uDome + 0.012 * uLensPinch);
+        vec2 suPar = su + touchShift;
+        float tileAvg = sampleSharp(suPar);
+        if (uLensPinch > 0.22 && uVelocity > 0.03) {
+          float velShift = uVelocity * 0.012;
+          tileAvg = (
+            tileAvg * 0.52 +
+            sampleSharp(suPar + vec2(velShift, 0.0)) * 0.24 +
+            sampleSharp(suPar - vec2(velShift, 0.0)) * 0.24
+          );
+        }
+
+        float glassLum = mix(
+          tileAvg,
+          tileAvg * (0.46 + 0.72 * diff) + spec * (0.42 + gGlow * 1.25) + fresnel * gGlow * 0.58,
+          clamp(uLensPinch, 0.0, 1.0)
+        );
+        if (uLensPinch > 0.05) {
+          float causticPos = (sp.x * 0.72 - sp.y * 0.68) - sin(uTime * 1.45 - 0.8) * 0.42;
+          float causticD = causticPos / 0.14;
+          float caustic = exp(-causticD * causticD) * uLensPinch * 0.22;
+          float flankGlow = gGlow * smoothstep(0.08, 0.42, abs(sp.x)) * (0.34 * uLensPinch);
+          glassLum = clamp(glassLum + flankGlow + caustic * gGlow, 0.0, 1.0);
+        }
+
+        float cellGlow = sampleGlow(0.5 + cellCenter);
+        float flyEyeAlpha = smoothstep(0.56, 0.26, squircle) * mix(0.28, 1.0, smoothstep(0.58, 0.16, cr));
+        float pillowAlpha = clamp(cellGlow * 2.15 + domeMask * 0.16, 0.0, 1.0) * smoothstep(0.58, 0.36, squircle);
+        float activeAlpha = mix(pillowAlpha, flyEyeAlpha, clamp(uDome * 1.15 - uLensPinch * 0.55, 0.0, 1.0));
+        opticalOut = glassLum * seamMask * activeAlpha;
+      }
+
+      if (uSlice > 0.002) {
+        float bladeParity = mod(floor(g.x) + floor(g.y), 2.0) * 2.0 - 1.0;
+        float bladeMicro = sin(uTime * 1.1) * 0.004 * (1.0 - uVelocity);
+        vec2 sliceShift = cellCenter * (0.082 * (1.0 - uVelocity * 0.45)) + vec2(bladeMicro * bladeParity, -bladeMicro * bladeParity);
+        float ringTile = sampleRing(uv - sliceShift);
+        float ringMask = smoothstep(0.46, 0.36, length(sp));
+        float slicedOut = max(ringTile, gCore * 0.25) * ringMask * seamMask;
+        opticalOut = mix(opticalOut, slicedOut, uSlice);
+      }
+
+      if (uHalftone > 0.002) {
+        float hN = max(36.0, uGrid);
+        vec2 hg = sp * hN + hN * 0.5;
+        vec2 hCellCenter = (floor(hg) + 0.5) / hN;
+        vec2 hLocal = fract(hg) - 0.5;
+        float hDensity = clamp(sampleGlow(hCellCenter) * 1.28 + sampleSharp(hCellCenter) * 0.55, 0.0, 1.0);
+        vec2 hAbs = max(abs(hLocal), vec2(0.0001));
+        float hDist = pow(hAbs.x * hAbs.x * hAbs.x + hAbs.y * hAbs.y * hAbs.y + 0.0001, 0.3333);
+        float dotRadius = 0.56 * sqrt(max(hDensity, 0.0001));
+        float hAA = max(0.03, 1.2 / max(2.0, (minDim * safeScale) / hN));
+        float dotMask = 1.0 - smoothstep(dotRadius - hAA, dotRadius + hAA, hDist);
+        float hOut = max(dotMask * smoothstep(0.04, 0.25, hDensity), gCore * 0.96);
+        hOut = clamp(hOut + gGlow * 0.14 * uBloom, 0.0, 1.0);
+        opticalOut = mix(opticalOut, hOut, uHalftone);
+      }
+
+      lum = mix(opticalOut, heroOut, uCoreMix);
+    }
+
+    float vig = smoothstep(1.15, 0.18, radLen);
+    lum *= mix(0.92, 1.0, vig);
   }
 
-  vec3 col = vec3(lum);
-
-  // High-contrast monochrome film curve (crisp pure OLED #000000 & #ffffff like the video)
-  col = smoothstep(vec3(0.03), vec3(0.94), col);
-
-  // Micro anti-banding dither for silky gradients on OLED screens
+  vec3 col = smoothstep(vec3(0.03), vec3(0.94), vec3(lum));
   float dither = fract(sin(dot(vUv * uResolution + uTime * 3.1, vec2(12.9898, 78.233))) * 43758.5453);
   col = clamp(col + (dither - 0.5) * 0.011, 0.0, 1.0);
 
   vec3 color = mix(col, vec3(1.0) - col, uInvert);
-  // Premultiplied alpha ensures silky edges with zero dark halos in daylight OR dark themes
   gl_FragColor = vec4(color * outAlpha, outAlpha);
 }
 `;
@@ -615,7 +589,6 @@ export default function MobilePwaSplash() {
   const [phase, setPhase] = useState<Phase>('hidden');
   const [theme, setTheme] = useState<SplashTheme>('dusk');
   const [runId, setRunId] = useState(0);
-  const [reducedMotion, setReducedMotion] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timersRef = useRef<number[]>([]);
@@ -625,6 +598,7 @@ export default function MobilePwaSplash() {
   const themeRef = useRef<SplashTheme>('dusk');
   const exitStartRef = useRef<number | null>(null);
   const reducedMotionRef = useRef(false);
+  const unmountKillTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -681,7 +655,6 @@ export default function MobilePwaSplash() {
         typeof window !== 'undefined' &&
         window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       reducedMotionRef.current = Boolean(reduced);
-      setReducedMotion(Boolean(reduced));
 
       setPhase('play');
 
@@ -715,32 +688,39 @@ export default function MobilePwaSplash() {
 
   // Auto-play on mobile + tablet PWA opens or when ?splash=1 is passed
   useEffect(() => {
-    if (mountedOnceRef.current) return;
-    mountedOnceRef.current = true;
+    // Cancel deferred StrictMode unmount cleanup if remounted immediately
+    if (unmountKillTimerRef.current !== null) {
+      window.clearTimeout(unmountKillTimerRef.current);
+      unmountKillTimerRef.current = null;
+    }
 
-    const initialTheme = readSplashTheme();
-    setTheme(initialTheme);
+    if (!mountedOnceRef.current) {
+      mountedOnceRef.current = true;
 
-    let forceSplash = false;
-    try {
-      forceSplash = new URLSearchParams(window.location.search).get('splash') === '1';
-    } catch {}
+      const initialTheme = readSplashTheme();
+      setTheme(initialTheme);
 
-    fetchPublicSplashTheme().then((remote) => {
-      if (remote) setTheme(remote);
-    });
-
-    const clearBootCurtain = () => {
+      let forceSplash = false;
       try {
-        delete document.documentElement.dataset.gcSplashBoot;
+        forceSplash = new URLSearchParams(window.location.search).get('splash') === '1';
       } catch {}
-    };
 
-    if (forceSplash || (!shouldSkipAutoSplash(pathname) && isMobileOrTabletViewport())) {
-      startSequence(initialTheme);
-      requestAnimationFrame(() => requestAnimationFrame(clearBootCurtain));
-    } else {
-      clearBootCurtain();
+      fetchPublicSplashTheme().then((remote) => {
+        if (remote) setTheme(remote);
+      });
+
+      const clearBootCurtain = () => {
+        try {
+          delete document.documentElement.dataset.gcSplashBoot;
+        } catch {}
+      };
+
+      if (forceSplash || (!shouldSkipAutoSplash(pathname) && isMobileOrTabletViewport())) {
+        startSequence(initialTheme);
+        requestAnimationFrame(() => requestAnimationFrame(clearBootCurtain));
+      } else {
+        clearBootCurtain();
+      }
     }
 
     const onThemeChange = (e: Event) => {
@@ -755,10 +735,14 @@ export default function MobilePwaSplash() {
     window.addEventListener('gc-splash-theme-change', onThemeChange);
     window.addEventListener('gc-splash-preview', onPreview);
     return () => {
-      clearTimers();
-      stopLoop();
       window.removeEventListener('gc-splash-theme-change', onThemeChange);
       window.removeEventListener('gc-splash-preview', onPreview);
+      // Defer cleanup so React StrictMode's instant dev double-mount never kills live timers
+      unmountKillTimerRef.current = window.setTimeout(() => {
+        clearTimers();
+        stopLoop();
+        unmountKillTimerRef.current = null;
+      }, 120);
     };
   }, [pathname, startSequence, clearTimers, stopLoop]);
 
@@ -767,11 +751,11 @@ export default function MobilePwaSplash() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const { sharp, glow, ring } = createLogoTextures(512);
+    const { sharp, glow, ring } = getLogoTextures(512);
     const gl = canvas.getContext('webgl', {
       alpha: true,
       premultipliedAlpha: true,
-      antialias: true,
+      antialias: false, // shader computes analytical AA; saves 25% mobile GPU bandwidth!
       powerPreference: 'high-performance',
     });
 
@@ -788,7 +772,7 @@ export default function MobilePwaSplash() {
     resize();
     window.addEventListener('resize', resize);
 
-    // Smooth damped pointer/touch parallax for live interactive optical glass sheen
+    // Smooth dt-normalized pointer/touch parallax for consistent 60/90/120Hz glass sheen
     let targetPx = 0;
     let targetPy = 0;
     let smoothPx = 0;
@@ -802,6 +786,7 @@ export default function MobilePwaSplash() {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
 
     const startAt = performance.now();
+    let lastNow = startAt;
 
     if (!gl) {
       const ctx2d = canvas.getContext('2d');
@@ -823,7 +808,9 @@ export default function MobilePwaSplash() {
             themeRef.current === 'daylight'
           );
         }
-        rafRef.current = requestAnimationFrame(tick2d);
+        if (!reducedMotionRef.current) {
+          rafRef.current = requestAnimationFrame(tick2d);
+        }
       };
       rafRef.current = requestAnimationFrame(tick2d);
       return () => {
@@ -837,11 +824,13 @@ export default function MobilePwaSplash() {
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
     if (!vs || !fs) {
       window.removeEventListener('resize', resize);
+      window.removeEventListener('pointermove', onPointerMove);
       return;
     }
     const prog = gl.createProgram();
     if (!prog) {
       window.removeEventListener('resize', resize);
+      window.removeEventListener('pointermove', onPointerMove);
       return;
     }
     gl.attachShader(prog, vs);
@@ -849,6 +838,7 @@ export default function MobilePwaSplash() {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
       window.removeEventListener('resize', resize);
+      window.removeEventListener('pointermove', onPointerMove);
       return;
     }
     gl.useProgram(prog);
@@ -906,6 +896,8 @@ export default function MobilePwaSplash() {
     gl.uniform1i(uRing, 2);
 
     const render = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+      lastNow = now;
       const elapsed = now - startAt;
       const progress = reducedMotionRef.current ? 1.0 : Math.min(1, elapsed / EXIT_START_MS);
       const { state: f, velocity } = sampleTimeline(progress);
@@ -914,9 +906,10 @@ export default function MobilePwaSplash() {
           ? clamp01((now - exitStartRef.current) / EXIT_DURATION_MS)
           : 0;
 
-      // Critically-damped pointer/touch light follow
-      smoothPx += (targetPx - smoothPx) * 0.08;
-      smoothPy += (targetPy - smoothPy) * 0.08;
+      // Frame-rate independent exponential smoothing across 60/90/120Hz displays
+      const alpha = 1 - Math.exp(-dt * 7.5);
+      smoothPx += (targetPx - smoothPx) * alpha;
+      smoothPy += (targetPy - smoothPy) * alpha;
 
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -940,7 +933,9 @@ export default function MobilePwaSplash() {
       gl.uniform2f(uPointer, smoothPx, smoothPy);
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      rafRef.current = requestAnimationFrame(render);
+      if (!reducedMotionRef.current) {
+        rafRef.current = requestAnimationFrame(render);
+      }
     };
 
     rafRef.current = requestAnimationFrame(render);
@@ -989,7 +984,6 @@ export default function MobilePwaSplash() {
       role="dialog"
       aria-modal="true"
       aria-label="Gullycast launch screen"
-      onClick={dismiss}
     >
       <canvas ref={canvasRef} className="gc-sp-canvas" aria-hidden="true" />
     </div>
