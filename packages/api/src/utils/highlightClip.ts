@@ -87,6 +87,33 @@ export function enrichHighlight(h: RawHighlight): EnrichedHighlight {
   };
 }
 
+export function deoverlapHighlightWindows(list: EnrichedHighlight[]): EnrichedHighlight[] {
+  if (list.length <= 1) return list;
+  const sorted = list
+    .map((h, origIdx) => ({ h: { ...h }, origIdx }))
+    .sort((a, b) => a.h.startSec - b.h.startSec || a.h.ytSeconds - b.h.ytSeconds || a.origIdx - b.origIdx);
+
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const cur = sorted[i].h;
+    const nxt = sorted[i + 1].h;
+    if (!cur.ytVideoId || !nxt.ytVideoId || cur.ytVideoId !== nxt.ytVideoId) continue;
+    if (cur.endSec > nxt.startSec) {
+      // Split at the midpoint between the two moment timestamps so neither clip bleeds into the other
+      const mid = Math.round((cur.ytSeconds + nxt.ytSeconds) / 2);
+      const minEnd = cur.startSec + 4;
+      const clampedMid = Math.max(minEnd, Math.min(nxt.endSec - 4, mid));
+      if (clampedMid >= minEnd && nxt.endSec - clampedMid >= 4) {
+        cur.endSec = clampedMid;
+        cur.durationSec = Math.max(1, cur.endSec - cur.startSec);
+        nxt.startSec = clampedMid;
+        nxt.durationSec = Math.max(1, nxt.endSec - nxt.startSec);
+      }
+    }
+  }
+
+  return sorted.sort((a, b) => a.origIdx - b.origIdx).map((x) => x.h);
+}
+
 export function summarizeHighlights(list: EnrichedHighlight[]) {
   let sixes = 0;
   let fours = 0;

@@ -15,6 +15,9 @@ export interface DrsReviewPublic {
   reviewingTeamName: string;
   note: string;
   ytSeconds: number | null;
+  clipStartSec?: number | null;
+  clipEndSec?: number | null;
+  incidentLabel?: string;
   startedAt: number;
   phase: 'reviewing' | 'decided';
   votes: { out: number; notOut: number };
@@ -40,6 +43,15 @@ const TYPE_LABEL: Record<DrsReviewType, string> = {
   boundary: 'BOUNDARY CHECK',
 };
 
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
 function getVoterId(): string {
   if (typeof window === 'undefined') return 'guest';
   const key = 'gc_drs_voter_id';
@@ -51,17 +63,41 @@ function getVoterId(): string {
   return id;
 }
 
-function dispatchReplay(matchId: string, action: string, extra?: Record<string, number>) {
+function dispatchReplay(matchId: string, action: string, extra?: Record<string, number | boolean>) {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent('gc:player-replay', { detail: { matchId, action, ...(extra || {}) } }));
+}
+
+function resolveReviewWindow(review: DrsReviewPublic | null): { startSec: number; endSec: number } | null {
+  if (!review) return null;
+  if (
+    typeof review.clipStartSec === 'number' &&
+    typeof review.clipEndSec === 'number' &&
+    Number.isFinite(review.clipStartSec) &&
+    Number.isFinite(review.clipEndSec) &&
+    review.clipEndSec > review.clipStartSec
+  ) {
+    return {
+      startSec: Math.max(0, Math.floor(review.clipStartSec)),
+      endSec: Math.ceil(review.clipEndSec),
+    };
+  }
+  if (typeof review.ytSeconds === 'number' && Number.isFinite(review.ytSeconds) && review.ytSeconds >= 0) {
+    const startSec = Math.max(0, Math.floor(review.ytSeconds) - 6);
+    return { startSec, endSec: startSec + 10 };
+  }
+  return null;
 }
 
 export default function DrsOverlay({ matchId }: { matchId: string }) {
   const [state, setState] = useState<DrsStatePublic | null>(null);
   const [myVotes, setMyVotes] = useState<Record<string, 'out' | 'not_out'>>({});
   const [dismissedId, setDismissedId] = useState<string | null>(null);
-  const [speed, setSpeed] = useState<number>(1);
+  const [speed, setSpeed] = useState<number>(0.5);
+  const [loopClip, setLoopClip] = useState<boolean>(true);
   const dismissTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoReplayedIdRef = useRef<string | null>(null);
+  const hadActiveRef = useRef(false);
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,16 +108,42 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
       if (!next || next.matchId !== matchId) return;
       setState(next);
       if (next.active?.phase === 'reviewing') {
+        hadActiveRef.current = true;
         setDismissedId(null);
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
+        // Auto-seek viewers straight to the exact incident clip window when review starts
+        if (autoReplayedIdRef.current !== next.active.id) {
+          autoReplayedIdRef.current = next.active.id;
+          const win = resolveReviewWindow(next.active);
+          if (win) {
+            setSpeed(0.5);
+            setLoopClip(true);
+            dispatchReplay(matchId, 'clip', {
+              startSec: win.startSec,
+              endSec: win.endSec,
+              rate: 0.5,
+              loop: true,
+              unified: false,
+            });
+          }
+        }
       } else if (next.active?.phase === 'decided') {
+        hadActiveRef.current = true;
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
         const decidedId = next.active.id;
         dismissTimerRef.current = setTimeout(() => {
           setDismissedId(decidedId);
+          hadActiveRef.current = false;
           dispatchReplay(matchId, 'live');
           setSpeed(1);
         }, 7000);
+      } else {
+        autoReplayedIdRef.current = null;
+        if (hadActiveRef.current) {
+          hadActiveRef.current = false;
+          dispatchReplay(matchId, 'live');
+          setSpeed(1);
+        }
       }
     };
 
@@ -102,6 +164,7 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
   }, [matchId]);
 
   const active = state?.active ?? null;
+  const clipWin = useMemo(() => resolveReviewWindow(active), [active]);
   const totalVotes = active ? active.votes.out + active.votes.notOut : 0;
   const outPct = useMemo(() => {
     if (!active || totalVotes === 0) return 50;
@@ -131,15 +194,28 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
     dispatchReplay(matchId, 'rate', { rate: nextRate });
   }
 
+  function toggleLoop() {
+    const next = !loopClip;
+    setLoopClip(next);
+    dispatchReplay(matchId, 'loop', { loop: next });
+  }
+
   function replayIncident() {
-    setSpeed(0.5);
-    if (typeof active?.ytSeconds === 'number' && active.ytSeconds > 0) {
-      dispatchReplay(matchId, 'seek', { seconds: Math.max(0, active.ytSeconds - 8) });
+    const targetRate = speed || 0.5;
+    if (clipWin) {
+      dispatchReplay(matchId, 'clip', {
+        startSec: clipWin.startSec,
+        endSec: clipWin.endSec,
+        rate: targetRate,
+        loop: loopClip,
+        unified: false,
+      });
     } else {
-      dispatchReplay(matchId, 'nudge', { deltaSec: -10 });
+      setSpeed(0.5);
+      dispatchReplay(matchId, 'nudge', { deltaSec: -8 });
+      dispatchReplay(matchId, 'rate', { rate: 0.5 });
+      dispatchReplay(matchId, 'play');
     }
-    dispatchReplay(matchId, 'rate', { rate: 0.5 });
-    dispatchReplay(matchId, 'play');
   }
 
   function backToLive() {
@@ -219,7 +295,7 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
     );
   }
 
-  // Phase 1: Third Umpire Review in Progress + Slow-Mo Replay + Fan Poll
+  // Phase 1: Third Umpire Review in Progress + Exact Incident Clip Slow-Mo Replay + Fan Poll
   return (
     <div className="absolute inset-x-0 bottom-12 sm:bottom-14 z-20 px-2.5 sm:px-4 pointer-events-none flex justify-center">
       <div className="pointer-events-auto w-full max-w-[560px] rounded-2xl border border-[#f3c53a]/50 bg-[#090d1a]/94 backdrop-blur-md shadow-[0_18px_48px_rgba(0,0,0,0.75)] overflow-hidden">
@@ -234,8 +310,10 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
               Third Umpire · {TYPE_LABEL[active.type]}
             </span>
           </div>
-          <span className="text-[10.5px] font-semibold text-[#f3c53a] shrink-0 whitespace-nowrap">
-            {active.reviewingTeamName} DRS
+          <span className="text-[10.5px] font-semibold text-[#f3c53a] shrink-0 whitespace-nowrap tabular-nums">
+            {clipWin
+              ? `${active.incidentLabel ? `${active.incidentLabel} · ` : ''}${fmtSec(clipWin.startSec)}–${fmtSec(clipWin.endSec)}`
+              : `${active.reviewingTeamName} DRS`}
           </span>
         </div>
 
@@ -245,14 +323,14 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
             <p className="text-[11px] text-white/75 leading-snug truncate">{active.note}</p>
           )}
 
-          {/* Slow-Mo Replay bar */}
+          {/* Exact Clip Slow-Mo Replay bar */}
           <div className="flex items-center gap-1.5 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
             <button
               type="button"
               onClick={replayIncident}
               className="h-8 px-2.5 rounded-lg bg-[#f3c53a] text-[#14192d] text-[11px] font-bold shrink-0 cursor-pointer hover:brightness-110 transition-all"
             >
-              Replay -8s
+              {clipWin ? 'Replay Clip' : 'Replay Ball'}
             </button>
             {[0.25, 0.5, 1].map((r) => (
               <button
@@ -268,6 +346,19 @@ export default function DrsOverlay({ matchId }: { matchId: string }) {
                 {r}x
               </button>
             ))}
+            {clipWin && (
+              <button
+                type="button"
+                onClick={toggleLoop}
+                className={`h-8 px-2 rounded-lg text-[11px] font-bold border shrink-0 cursor-pointer transition-colors ${
+                  loopClip
+                    ? 'bg-[#f3c53a]/25 text-[#f3c53a] border-[#f3c53a]/60'
+                    : 'bg-white/10 text-white/70 border-white/15 hover:bg-white/20'
+                }`}
+              >
+                Loop
+              </button>
+            )}
             <button
               type="button"
               onClick={() => dispatchReplay(matchId, 'nudge', { deltaSec: -1 })}

@@ -44,6 +44,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const [showBug, setShowBug] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [ytReady, setYtReady] = useState(false);
+  const [clipNotice, setClipNotice] = useState('');
 
   const clipsRef = useRef(clips);
   const currentIdxRef = useRef(0);
@@ -321,7 +322,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
       const data = await res.json();
       const url = buildClipDownloadUrl(API, data.streamUrl || data.url, data.watchUrl || fallbackWatch);
       if (data.fallback) {
-        window.open(data.watchUrl || url, '_blank', 'noopener,noreferrer');
+        try {
+          await navigator.clipboard.writeText(data.watchUrl || fallbackWatch);
+        } catch {}
+        setClipNotice(`Server MP4 slicer off — exact clip link copied (${formatClipRange(win.startSec, win.endSec)})`);
+        window.setTimeout(() => setClipNotice(''), 3800);
         return;
       }
       const a = document.createElement('a');
@@ -332,7 +337,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
       a.click();
       document.body.removeChild(a);
     } catch {
-      window.open(fallbackWatch, '_blank', 'noopener,noreferrer');
+      try {
+        await navigator.clipboard.writeText(fallbackWatch);
+      } catch {}
+      setClipNotice(`Clip link copied (${formatClipRange(win.startSec, win.endSec)})`);
+      window.setTimeout(() => setClipNotice(''), 3500);
     } finally {
       setDownloading(false);
     }
@@ -483,6 +492,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
 
       {/* Bottom Reel Controls + Thumbnail Strip */}
       <div className="relative z-20 px-4 sm:px-6 pt-3 pb-5 bg-gradient-to-t from-black via-black/95 to-transparent flex flex-col gap-3 flex-shrink-0 max-w-5xl w-full mx-auto">
+        {clipNotice && (
+          <div className="px-3 py-2 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-xs font-semibold text-center">
+            {clipNotice}
+          </div>
+        )}
         {/* Segmented Progress Bar */}
         <div className="flex gap-1">
           {clips.map((c, i) => {

@@ -212,6 +212,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const ytProbeIframeRef = useRef<HTMLIFrameElement>(null);
   const [clockInput, setClockInput] = useState('');
   const [, setClockTick] = useState(0);
+  const [lastBallYtSeconds, setLastBallYtSeconds] = useState<number | null>(null);
+  const [lastWicketYtSeconds, setLastWicketYtSeconds] = useState<number | null>(null);
+  const [lastBallLabel, setLastBallLabel] = useState('');
+  const [lastBallWasWicket, setLastBallWasWicket] = useState(false);
   const [endMatchPrompt, setEndMatchPrompt] = useState(false);
   const [endMatchTitle, setEndMatchTitle] = useState('');
   const [freeHit, setFreeHit] = useState(false);
@@ -494,9 +498,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     const finishProbe = () => {
       if (done) return;
       const eff =
-        latestDur !== null && latestDur > (latestCur ?? 0) && latestDur <= 86400
-          ? latestDur
-          : latestCur;
+        latestCur !== null && latestDur !== null && latestDur <= 86400
+          ? (latestDur >= latestCur && latestDur - latestCur <= 120 ? latestDur : latestCur)
+          : latestCur !== null
+            ? latestCur
+            : latestDur !== null && latestDur <= 86400
+              ? latestDur
+              : null;
       if (typeof eff === 'number' && Number.isFinite(eff) && eff >= 2) {
         done = true;
         socketRef.current?.emit('stream:time:report', {
@@ -630,7 +638,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     socketRef.current?.emit('score:update', { matchId, score: { ...stamped, clientEventId } });
   }
 
-  function undoLastBall() {
+  function undoLastBall(customNote?: string) {
     const entry = undoStack.current.pop();
     if (!entry) return;
     setUndoCount(undoStack.current.length);
@@ -640,9 +648,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setBatterPrompt(false);
     setBowlerPrompt(false);
     setPendingBowlerPrompt(false);
+    setWicketModalOpen(false);
     setDismissedBatterLabel('');
+    setLastBallWasWicket(false);
     setMatchOver(false);
-    setLastActionNote('Undid last ball');
+    setLastActionNote(customNote || 'Undid last ball');
     writeCachedScore(matchId, entry.score);
     socketRef.current?.emit('score:update', { matchId, score: entry.score });
   }
@@ -735,6 +745,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setWicketModalOpen(false);
     setExtrasModalKind(null);
     setLastActionNote(outcome.summary);
+
+    // Stamp exact delivery/wicket moment so DRS replays jump straight to the ball
+    const deliveryYtSec =
+      streamStartRef.current !== null
+        ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
+        : null;
+    if (deliveryYtSec !== null) {
+      setLastBallYtSeconds(deliveryYtSec);
+      if (outcome.wicketFell) setLastWicketYtSeconds(deliveryYtSec);
+    }
+    setLastBallLabel(`${outcome.ballCode || outcome.summary} · ${outcome.updated.overs} ov`);
+    setLastBallWasWicket(Boolean(outcome.wicketFell));
 
     if (outcome.updated.dismissedBatters) setDismissedBatters(outcome.updated.dismissedBatters);
     if (outcome.updated.retiredHurtBatters) setRetiredHurtBatters(outcome.updated.retiredHurtBatters);
@@ -1894,7 +1916,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             <div className="pt-2 border-t border-[var(--gc-border)] flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={undoLastBall}
+                onClick={() => undoLastBall()}
                 disabled={undoCount === 0}
                 className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] disabled:opacity-30 disabled:cursor-not-allowed whitespace-nowrap"
               >
@@ -1930,6 +1952,25 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 teamHome={teamHome || score.teamHome || 'Home'}
                 teamAway={teamAway || score.teamAway || 'Away'}
                 battingTeam={score.battingTeam}
+                hasBatterPrompt={batterPrompt}
+                hasWicketModal={wicketModalOpen}
+                lastBallWasWicket={lastBallWasWicket}
+                canUndo={undoCount > 0}
+                lastBallYtSeconds={lastBallYtSeconds}
+                lastWicketYtSeconds={lastWicketYtSeconds}
+                currentStreamYtSeconds={streamClock}
+                lastBallLabel={lastBallLabel}
+                onRevertWicketForDrs={(reason) => {
+                  undoLastBall(reason || 'DRS NOT OUT — Wicket reverted');
+                  socketRef.current?.emit('highlight:revert-last', { matchId, type: 'W' });
+                }}
+                onCloseWicketPrompts={() => {
+                  setWicketModalOpen(false);
+                  setBatterPrompt(false);
+                  setPendingBowlerPrompt(false);
+                  setDismissedBatterLabel('');
+                }}
+                onRecordDrsWicket={(kind) => openWicketModal(kind === 'stumping' ? 'stumped' : kind, 'legal')}
               />
               <VoiceScorerPanel
                 score={score}

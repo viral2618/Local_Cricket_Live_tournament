@@ -19,6 +19,9 @@ export interface DrsReviewPublic {
   reviewingTeamName: string;
   note: string;
   ytSeconds: number | null;
+  clipStartSec: number | null;
+  clipEndSec: number | null;
+  incidentLabel?: string;
   startedAt: number;
   phase: 'reviewing' | 'decided';
   votes: DrsVotes;
@@ -94,6 +97,9 @@ export function startDrsReview(
     reviewingTeamName?: unknown;
     note?: unknown;
     ytSeconds?: number | null;
+    clipStartSec?: number | null;
+    clipEndSec?: number | null;
+    incidentLabel?: unknown;
     nowMs?: number;
   }
 ): { ok: true; state: DrsStatePublic } | { ok: false; error: string } {
@@ -105,6 +111,7 @@ export function startDrsReview(
   const reviewingTeamSlot: DrsTeamSlot = input.reviewingTeamSlot === 'away' ? 'away' : 'home';
   const reviewingTeamName = String(input.reviewingTeamName || (reviewingTeamSlot === 'away' ? 'Away Team' : 'Home Team')).slice(0, 60);
   const note = String(input.note || '').trim().slice(0, 120);
+  const incidentLabel = input.incidentLabel ? String(input.incidentLabel).trim().slice(0, 80) : undefined;
 
   const store = getOrCreate(matchId);
   if (store.active && store.active.phase === 'reviewing') {
@@ -119,6 +126,21 @@ export function startDrsReview(
       ? Math.round(input.ytSeconds)
       : null;
 
+  let clipStartSec: number | null =
+    typeof input.clipStartSec === 'number' && Number.isFinite(input.clipStartSec) && input.clipStartSec >= 0
+      ? Math.round(input.clipStartSec)
+      : null;
+  let clipEndSec: number | null =
+    typeof input.clipEndSec === 'number' && Number.isFinite(input.clipEndSec) && input.clipEndSec > 0
+      ? Math.round(input.clipEndSec)
+      : null;
+
+  if (ytSeconds !== null && (clipStartSec === null || clipEndSec === null || clipEndSec <= clipStartSec)) {
+    // Tight delivery window around the actual incident timestamp (6s before run-up/impact -> 4s after reaction)
+    clipStartSec = Math.max(0, ytSeconds - 6);
+    clipEndSec = clipStartSec + 10;
+  }
+
   store.active = {
     id: input.id,
     matchId,
@@ -128,6 +150,9 @@ export function startDrsReview(
     reviewingTeamName,
     note,
     ytSeconds,
+    clipStartSec,
+    clipEndSec,
+    incidentLabel,
     startedAt: input.nowMs ?? Date.now(),
     phase: 'reviewing',
     votes: { out: 0, notOut: 0 },

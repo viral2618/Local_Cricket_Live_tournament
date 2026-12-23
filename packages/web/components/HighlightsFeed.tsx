@@ -79,6 +79,7 @@ function ClipPlayerModal({
   const [useIframeFallback, setUseIframeFallback] = useState(false);
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [playerError, setPlayerError] = useState<string | null>(null);
+  const [clipNotice, setClipNotice] = useState('');
 
   const playerRef = useRef<any>(null);
   const awaitingSeekRef = useRef(true);
@@ -323,7 +324,11 @@ function ClipPlayerModal({
       const data = await res.json();
       const targetUrl = buildClipDownloadUrl(API, data.streamUrl || data.url, data.watchUrl || fallbackWatch);
       if (data.fallback) {
-        window.open(data.watchUrl || targetUrl, '_blank', 'noopener,noreferrer');
+        try {
+          await navigator.clipboard.writeText(data.watchUrl || fallbackWatch);
+        } catch {}
+        setClipNotice(`Exact clip link copied (${formatClipRange(win.startSec, win.endSec)})`);
+        window.setTimeout(() => setClipNotice(''), 3500);
         return;
       }
       const a = document.createElement('a');
@@ -334,7 +339,11 @@ function ClipPlayerModal({
       a.click();
       document.body.removeChild(a);
     } catch {
-      window.open(fallbackWatch, '_blank', 'noopener,noreferrer');
+      try {
+        await navigator.clipboard.writeText(fallbackWatch);
+      } catch {}
+      setClipNotice(`Clip link copied (${formatClipRange(win.startSec, win.endSec)})`);
+      window.setTimeout(() => setClipNotice(''), 3500);
     } finally {
       setDownloading(false);
     }
@@ -433,6 +442,12 @@ function ClipPlayerModal({
               CLIP · {formatTime(win.durationSec)}
             </span>
           </div>
+
+          {clipNotice && (
+            <div className="absolute bottom-3 inset-x-3 z-20 px-3 py-2 rounded-lg bg-emerald-600/95 text-white text-xs font-semibold text-center shadow-lg">
+              {clipNotice}
+            </div>
+          )}
 
           {/* Hard-Stop End Overlay (prevents running into rest of YouTube video) */}
           {ended && (

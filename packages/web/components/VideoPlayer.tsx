@@ -213,7 +213,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   useEffect(() => {
     if (isYT || isMjpeg) return;
     const checkLiveEdge = (threshold: number) => {
-      if (pausedRef.current || document.visibilityState !== 'visible') return;
+      if (pausedRef.current || drsReplayRef.current.active || document.visibilityState !== 'visible') return;
       const hls = hlsRef.current;
       const video = videoRef.current;
       if (!hls || !video) return;
@@ -334,6 +334,13 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const lastAutoSeekAtRef = useRef(0);
   const lastInfoAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
+  const drsReplayRef = useRef<{ active: boolean; startSec: number | null; endSec: number | null; loop: boolean }>({
+    active: false,
+    startSec: null,
+    endSec: null,
+    loop: false,
+  });
+  const drsLoopSeekAtRef = useRef(0);
   const [ytReloadNonce, setYtReloadNonce] = useState(0);
 
   const postYtCommand = useCallback((func: string, args: unknown[] = []) => {
@@ -480,6 +487,25 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         gotInfo = true;
       }
       if (gotInfo) lastInfoAtRef.current = Date.now();
+
+      // Loop exact DRS incident clip window cleanly during Third Umpire review (cooldown avoids seekTo spam)
+      if (drsReplayRef.current.active) {
+        const curT = ytTimeRef.current;
+        const { startSec, endSec, loop } = drsReplayRef.current;
+        const nowMs = Date.now();
+        if (
+          loop &&
+          startSec !== null &&
+          endSec !== null &&
+          curT !== null &&
+          curT >= endSec - 0.15 &&
+          nowMs - drsLoopSeekAtRef.current > 1200
+        ) {
+          drsLoopSeekAtRef.current = nowMs;
+          postYtCommand('seekTo', [Math.max(0, startSec), true]);
+        }
+        return;
+      }
 
       // Normal YouTube Live DVR buffer hovers ~10–18s behind info.duration.
       // Only auto-seek on genuine large drift so viewers never hit a rebuffer loop.
@@ -696,21 +722,65 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     setTimeout(load, 300);
   }
 
-  // DRS Third Umpire replay control bridge (seek / nudge / slow-mo rate / back to live)
+  // DRS Third Umpire replay control bridge (exact clip window / loop / slow-mo rate / nudge / back to live)
   useEffect(() => {
     if (!matchId) return;
+    let seqTimer: ReturnType<typeof setTimeout> | null = null;
     const onReplay = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ matchId?: string; action?: string; seconds?: number; deltaSec?: number; rate?: number }>).detail;
+      const detail = (ev as CustomEvent<{
+        matchId?: string;
+        action?: string;
+        seconds?: number;
+        startSec?: number;
+        endSec?: number;
+        deltaSec?: number;
+        rate?: number;
+        loop?: boolean;
+        unified?: boolean;
+      }>).detail;
       if (!detail || detail.matchId !== matchId) return;
       const action = detail.action;
+      if (seqTimer) {
+        clearTimeout(seqTimer);
+        seqTimer = null;
+      }
       if (isYT) {
-        if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+        const offsetToSub = detail.unified === true ? activeOffsetRef.current : 0;
+        if (action === 'clip' && typeof detail.startSec === 'number' && Number.isFinite(detail.startSec)) {
+          const rawStart = Math.max(0, detail.startSec - offsetToSub);
+          const rawEnd =
+            typeof detail.endSec === 'number' && Number.isFinite(detail.endSec)
+              ? Math.max(rawStart + 2, detail.endSec - offsetToSub)
+              : rawStart + 10;
+          const targetRate = typeof detail.rate === 'number' ? detail.rate : 0.5;
+          drsReplayRef.current = {
+            active: true,
+            startSec: rawStart,
+            endSec: rawEnd,
+            loop: detail.loop !== false,
+          };
+          drsLoopSeekAtRef.current = Date.now();
           userPausedYtRef.current = true;
-          postYtCommand('seekTo', [Math.max(0, detail.seconds), true]);
+          postYtCommand('seekTo', [rawStart, true]);
+          seqTimer = setTimeout(() => {
+            postYtCommand('setPlaybackRate', [targetRate]);
+            postYtCommand('playVideo', []);
+          }, 140);
+        } else if (action === 'loop' && typeof detail.loop === 'boolean') {
+          drsReplayRef.current = { ...drsReplayRef.current, loop: detail.loop };
+        } else if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+          const rawSec = Math.max(0, detail.seconds - offsetToSub);
+          drsReplayRef.current = { ...drsReplayRef.current, active: true };
+          userPausedYtRef.current = true;
+          postYtCommand('seekTo', [rawSec, true]);
         } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
           const base = ytTimeRef.current ?? ytDurationRef.current ?? 0;
+          const target = Math.max(0, base + detail.deltaSec);
+          const { endSec } = drsReplayRef.current;
+          const keepLoop = endSec !== null && target < endSec - 0.5 ? drsReplayRef.current.loop : false;
+          drsReplayRef.current = { ...drsReplayRef.current, active: true, loop: keepLoop };
           userPausedYtRef.current = true;
-          postYtCommand('seekTo', [Math.max(0, base + detail.deltaSec), true]);
+          postYtCommand('seekTo', [target, true]);
         } else if (action === 'rate' && typeof detail.rate === 'number') {
           postYtCommand('setPlaybackRate', [detail.rate]);
         } else if (action === 'pause') {
@@ -719,6 +789,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         } else if (action === 'play') {
           postYtCommand('playVideo', []);
         } else if (action === 'live') {
+          drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
           postYtCommand('setPlaybackRate', [1]);
           userPausedYtRef.current = false;
           pinYtToLive('manual');
@@ -727,9 +798,20 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       }
       const video = videoRef.current;
       if (!video) return;
-      if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+      if (action === 'clip' && typeof detail.startSec === 'number' && Number.isFinite(detail.startSec)) {
+        const rawStart = Math.max(0, detail.startSec);
+        const rawEnd = typeof detail.endSec === 'number' && Number.isFinite(detail.endSec) ? detail.endSec : rawStart + 10;
+        drsReplayRef.current = { active: true, startSec: rawStart, endSec: rawEnd, loop: detail.loop !== false };
+        try { video.currentTime = rawStart; } catch {}
+        if (typeof detail.rate === 'number') video.playbackRate = detail.rate;
+        video.play().catch(() => {});
+      } else if (action === 'loop' && typeof detail.loop === 'boolean') {
+        drsReplayRef.current = { ...drsReplayRef.current, loop: detail.loop };
+      } else if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
+        drsReplayRef.current = { ...drsReplayRef.current, active: true };
         try { video.currentTime = Math.max(0, detail.seconds); } catch {}
       } else if (action === 'nudge' && typeof detail.deltaSec === 'number') {
+        drsReplayRef.current = { ...drsReplayRef.current, active: true };
         try { video.currentTime = Math.max(0, video.currentTime + detail.deltaSec); } catch {}
       } else if (action === 'rate' && typeof detail.rate === 'number') {
         video.playbackRate = detail.rate;
@@ -738,12 +820,28 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       } else if (action === 'play') {
         video.play().catch(() => {});
       } else if (action === 'live') {
+        drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
         video.playbackRate = 1;
         snapHlsToLive();
       }
     };
     window.addEventListener('gc:player-replay', onReplay);
-    return () => window.removeEventListener('gc:player-replay', onReplay);
+    const videoEl = !isYT ? videoRef.current : null;
+    const onHlsTimeUpdate = () => {
+      if (!videoEl || !drsReplayRef.current.active) return;
+      const { startSec, endSec, loop } = drsReplayRef.current;
+      const nowMs = Date.now();
+      if (loop && startSec !== null && endSec !== null && videoEl.currentTime >= endSec - 0.15 && nowMs - drsLoopSeekAtRef.current > 1200) {
+        drsLoopSeekAtRef.current = nowMs;
+        try { videoEl.currentTime = Math.max(0, startSec); } catch {}
+      }
+    };
+    if (videoEl) videoEl.addEventListener('timeupdate', onHlsTimeUpdate);
+    return () => {
+      if (seqTimer) clearTimeout(seqTimer);
+      window.removeEventListener('gc:player-replay', onReplay);
+      if (videoEl) videoEl.removeEventListener('timeupdate', onHlsTimeUpdate);
+    };
   }, [matchId, isYT, postYtCommand, pinYtToLive, snapHlsToLive]);
 
   async function toggleFullscreen() {

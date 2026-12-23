@@ -21,7 +21,7 @@ import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setMatchDeletedHandler } from './routes/matches';
 import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage } from './routes/highlights';
-import { enrichHighlight } from './utils/highlightClip';
+import { enrichHighlight, deoverlapHighlightWindows } from './utils/highlightClip';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import youtubeRoutes from './routes/youtube';
@@ -1617,7 +1617,7 @@ io.on('connection', (socket) => {
       id: data.id, type: data.type, label: data.label,
       ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
       batter: data.batter, created_at: data.created_at,
-    } : { ...highlight };
+    } : { ...highlight, ytVideoId, ytSeconds };
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId);
     list.push(saved);
@@ -1677,6 +1677,31 @@ io.on('connection', (socket) => {
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId).filter((h) => h.id !== id);
     matchHighlights.set(matchId, list);
+    const pkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', pkg);
+    io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
+  });
+
+  // Scorer — revert the most recent phantom wicket highlight within 3 minutes when DRS gives NOT OUT / Undo
+  socket.on('highlight:revert-last', async ({ matchId, type = 'W' }: { matchId: string; type?: string }) => {
+    if (!(await canScoreMatch(matchId))) return;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) return;
+    const safeType = String(type || 'W').toUpperCase().slice(0, 4);
+    const cutoffIso = new Date(Date.now() - 180_000).toISOString();
+    const { data: recent } = await supabase
+      .from('highlights')
+      .select('id, created_at')
+      .eq('match_id', matchId)
+      .eq('type', safeType)
+      .gte('created_at', cutoffIso)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    const targetId = recent?.[0]?.id;
+    if (!targetId) return;
+    await supabase.from('highlights').delete().eq('id', targetId).eq('match_id', matchId);
+    invalidateHighlightsCache(matchId);
+    matchHighlights.set(matchId, getHighlights(matchId).filter((h) => h.id !== targetId));
     const pkg = await buildHighlightPackage(matchId);
     io.to(`match:${matchId}`).emit('highlight:package', pkg);
     io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
@@ -1825,15 +1850,26 @@ io.on('connection', (socket) => {
       if ((await isManualStreamEpoch(url)) && !force) return; // never clobber an explicit manual time lock unless forced
 
       const validDuration = typeof duration === 'number' && isFinite(duration) && duration >= 0 && duration <= 86400;
-      const effectiveYt = validDuration && duration > ytSeconds ? duration : ytSeconds;
+      const validCurrent = typeof ytSeconds === 'number' && isFinite(ytSeconds) && ytSeconds >= 0 && ytSeconds <= 86400;
+      // On YouTube Live / PRISM Live Studio streams, info.duration can expose a huge DVR window or waiting-room length.
+      // Prefer real player currentTime whenever available; only trust duration when currentTime is near live edge (<=120s behind).
+      const effectiveYt =
+        validCurrent && validDuration
+          ? (duration >= ytSeconds && duration - ytSeconds <= 120 ? duration : ytSeconds)
+          : validCurrent
+            ? ytSeconds
+            : validDuration
+              ? duration
+              : 0;
       const delaySec = await getStreamSyncDelay(url);
       const implied = Date.now() - Math.floor((effectiveYt + delaySec) * 1000);
       const existing = await getStreamEpoch(url);
 
-      // Immediate calibration when missing, explicitly forced, or real stream time jumped forward (e.g. 1hr+ live feed).
-      // Never let an unforced auto-report from a lagging/buffering tab drag an established epoch backwards by >10s.
-      const pullsElapsedForward = existing !== null && implied < existing - 10000;
-      if (force || !existing || (effectiveYt >= 5 && pullsElapsedForward)) {
+      // Immediate calibration when missing or explicitly forced.
+      // For unforced auto-reports, only nudge epoch forward by up to 30 min so a bogus DVR duration can't jump highlights to 5+ hours!
+      const deltaFromExistingMs = existing !== null ? existing - implied : 0;
+      const reasonableForwardPull = existing !== null && deltaFromExistingMs > 10000 && deltaFromExistingMs <= 30 * 60 * 1000;
+      if (force || !existing || (effectiveYt >= 5 && reasonableForwardPull)) {
         epochSamples.set(url, [implied]);
         await setStreamEpoch(url, implied, { manual: false });
         const epochSeconds = Math.floor((Date.now() - implied) / 1000);
@@ -1841,8 +1877,8 @@ io.on('connection', (socket) => {
         return;
       }
 
-      // Ignore noisy samples that disagree backwards by >60s against an already-established epoch
-      if (implied - existing > 60000) return;
+      // Ignore noisy samples that disagree backwards by >60s or forward by >30m against an established epoch
+      if (implied - existing > 60000 || existing - implied > 30 * 60 * 1000) return;
 
       const arr = epochSamples.get(url) || [];
       arr.push(implied);
@@ -1943,13 +1979,30 @@ io.on('connection', (socket) => {
         }));
       }
     }
-    if (currentHighlights.length > 0 || currentScore.runs > 0) {
+
+    // Backfill missing ytVideoId from canonical match stream so no highlight is dropped from reel_clips
+    let canonicalYtId = '';
+    try {
+      const sInfo = await getCanonicalStreamInfo(matchId);
+      const m = (sInfo.url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      if (m) canonicalYtId = m[1];
+    } catch {}
+    if (canonicalYtId) {
+      currentHighlights = currentHighlights.map((h) => ({
+        ...h,
+        ytVideoId: (h.ytVideoId || '').trim() || canonicalYtId,
+      }));
+    }
+
+    const enrichedClips = deoverlapHighlightWindows(currentHighlights.map((h) => enrichHighlight(h)));
+
+    if (enrichedClips.length > 0 || currentScore.runs > 0) {
       const createdAt = new Date().toISOString();
       const summary: MatchSummary = {
         matchId,
         matchTitle: matchTitle || 'Match',
         score: { ...currentScore },
-        highlights: currentHighlights,
+        highlights: enrichedClips,
         createdAt,
       };
       // Persist to DB so summaries survive server restarts
@@ -1969,8 +2022,7 @@ io.on('connection', (socket) => {
     // Delete highlights + ball history from DB so next requests don't return old data
     await supabase.from('highlights').delete().eq('match_id', matchId);
     await supabase.from('ball_history').delete().eq('match_id', matchId);
-    // Save enriched reel clip windows to match for home page & post-match highlights
-    const enrichedClips = currentHighlights.map((h) => enrichHighlight(h));
+    // Save enriched de-overlapped reel clip windows to match for home page & post-match highlights
     if (enrichedClips.length > 0) {
       const reelClips = enrichedClips
         .filter((h) => h.ytVideoId)
@@ -2094,6 +2146,8 @@ io.on('connection', (socket) => {
     reviewingTeamSlot?: string;
     reviewingTeamName?: string;
     note?: string;
+    incidentYtSeconds?: number | null;
+    incidentLabel?: string;
   }, ack?: (res: any) => void) => {
     const matchId = payload?.matchId;
     if (!matchId || !(await canScoreMatch(matchId))) {
@@ -2101,15 +2155,56 @@ io.on('connection', (socket) => {
       return;
     }
     let ytSeconds: number | null = null;
+    let incidentLabel = typeof payload?.incidentLabel === 'string' ? payload.incidentLabel.trim().slice(0, 80) : '';
     try {
       const sInfo = await getCanonicalStreamInfo(matchId);
-      if (sInfo.url) {
+      // 1) Explicit scorer-selected incident timestamp wins (e.g. "Last Wicket", "Last Ball", or manually nudged time)
+      if (typeof payload?.incidentYtSeconds === 'number' && Number.isFinite(payload.incidentYtSeconds) && payload.incidentYtSeconds >= 0) {
+        ytSeconds = Math.max(0, Math.round(payload.incidentYtSeconds - sInfo.offsetSec));
+      }
+      // 2) Otherwise look up the actual last wicket / last ball event from the match timeline (never "now"!)
+      if (ytSeconds === null) {
+        const timeline = matchScoreTimeline.get(matchId) || [];
+        if (timeline.length > 0) {
+          const isDismissalCheck = payload.type !== 'boundary';
+          const lastWkt = isDismissalCheck
+            ? [...timeline].reverse().find((ev) => {
+                const last = ev?.score?.lastBalls?.[ev.score.lastBalls.length - 1];
+                if (typeof last !== 'string') return false;
+                const up = last.toUpperCase().trim();
+                return (
+                  up === 'W' ||
+                  up === 'RO' ||
+                  up.includes('+W') ||
+                  up.includes('W+') ||
+                  /^W\d/.test(up) ||
+                  (up.includes('W') && !up.startsWith('WD') && !up.endsWith('WD'))
+                );
+              })
+            : null;
+          const targetEv = lastWkt || timeline[timeline.length - 1];
+          if (targetEv && typeof targetEv.ytSeconds === 'number' && Number.isFinite(targetEv.ytSeconds)) {
+            ytSeconds = Math.max(0, Math.round(targetEv.ytSeconds - sInfo.offsetSec));
+            if (!incidentLabel && targetEv.score?.overs !== undefined) {
+              incidentLabel = lastWkt
+                ? `Wicket · ${targetEv.score.overs} ov`
+                : `Ball · ${targetEv.score.overs} ov`;
+            }
+          }
+        }
+      }
+      // 3) Final fallback: server epoch minus a realistic appeal delay (10s) so viewers see the ball, not post-appeal chatter
+      if (ytSeconds === null && sInfo.url) {
         const epoch = await getStreamEpoch(sInfo.url);
         if (epoch) {
-          ytSeconds = Math.max(0, Math.floor((Date.now() - epoch) / 1000) - sInfo.offsetSec);
+          const elapsed = Math.max(0, Math.floor((Date.now() - epoch) / 1000) - sInfo.offsetSec);
+          ytSeconds = Math.max(0, elapsed - 10);
+          if (!incidentLabel) incidentLabel = 'Appeal moment';
         }
       }
     } catch {}
+    const clipStartSec = ytSeconds !== null ? Math.max(0, ytSeconds - 6) : null;
+    const clipEndSec = clipStartSec !== null ? clipStartSec + 10 : null;
     const res = startDrsReview(matchId, {
       id: uuidv4(),
       type: payload.type,
@@ -2118,6 +2213,9 @@ io.on('connection', (socket) => {
       reviewingTeamName: payload.reviewingTeamName,
       note: payload.note,
       ytSeconds,
+      clipStartSec,
+      clipEndSec,
+      incidentLabel: incidentLabel || undefined,
     });
     if (res.ok) {
       io.to(`match:${matchId}`).emit('drs:state', res.state);

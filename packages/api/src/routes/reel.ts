@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { execFile, spawn } from 'child_process';
 import crypto from 'crypto';
+import os from 'os';
 import { computeClipWindow } from '../utils/highlightClip';
 
 const router = Router();
@@ -61,16 +62,42 @@ async function getTools() {
   return toolAvailability;
 }
 
-// In-memory dedupe + TTL cache — one yt-dlp spawn per videoId under load.
+// In-memory dedupe + TTL cache — one yt-dlp spawn per videoId under load (bounded for t3.micro 1GB RAM).
 const directUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const directUrlInFlight = new Map<string, Promise<string>>();
 const DIRECT_URL_TTL = 10 * 60 * 1000;
+const DIRECT_URL_MAX_ENTRIES = 100;
 
-// Concurrency caps keep live Socket.IO scoring & chat responsive during clip jobs
-const MAX_CONCURRENT_YTDLP = 2;
+// t3.micro safety guards: 1 job at a time, RAM floor, and optional env kill-switch (`off` | `copy` | `transcode`)
+const MAX_CONCURRENT_YTDLP = 1;
 const MAX_CONCURRENT_FFMPEG = 1;
+const MIN_FREE_RAM_BYTES = 140 * 1024 * 1024;
+const MAX_CLIP_BYTES = '12M';
 let activeYtDlp = 0;
 let activeFfmpeg = 0;
+
+function getClipperMode(): 'off' | 'copy' | 'transcode' {
+  const raw = String(process.env.REEL_SERVER_CLIPPER || 'transcode').toLowerCase().trim();
+  if (raw === 'off' || raw === 'false' || raw === '0' || raw === 'disabled') return 'off';
+  if (raw === 'copy' || raw === 'streamcopy') return 'copy';
+  return 'transcode';
+}
+
+function hasEnoughRamForFfmpeg(): boolean {
+  try {
+    return os.freemem() >= MIN_FREE_RAM_BYTES;
+  } catch {
+    return true;
+  }
+}
+
+function setDirectUrlCache(ytVideoId: string, url: string) {
+  if (directUrlCache.size >= DIRECT_URL_MAX_ENTRIES) {
+    const oldestKey = directUrlCache.keys().next().value;
+    if (oldestKey) directUrlCache.delete(oldestKey);
+  }
+  directUrlCache.set(ytVideoId, { url, expiresAt: Date.now() + DIRECT_URL_TTL });
+}
 
 function getDirectUrlCached(ytVideoId: string): Promise<string> {
   if (!YT_ID_RE.test(ytVideoId)) {
@@ -88,7 +115,7 @@ function getDirectUrlCached(ytVideoId: string): Promise<string> {
     activeYtDlp++;
     pending = getDirectUrl(ytVideoId)
       .then((url) => {
-        directUrlCache.set(ytVideoId, { url, expiresAt: Date.now() + DIRECT_URL_TTL });
+        setDirectUrlCache(ytVideoId, url);
         return url;
       })
       .finally(() => {
@@ -175,12 +202,13 @@ router.post('/compile', async (req: Request, res: Response) => {
   const { startSec, endSec, durationSec } = computeClipWindow(ytSeconds, type, explicitStart, explicitEnd);
   const cacheKey = makeClipCacheKey(id, startSec, endSec);
 
+  const mode = getClipperMode();
   const tools = await getTools();
-  if (!tools.ytDlp || !tools.ffmpeg) {
-    // Graceful exact-window YouTube fallback — plays strictly startSec → endSec
+  if (mode === 'off' || !tools.ytDlp || !tools.ffmpeg || !hasEnoughRamForFfmpeg()) {
+    // Graceful exact-window YouTube fallback — zero server CPU/RAM impact
     return res.json({
       ...buildEmbedFallback(id, startSec, endSec),
-      reason: 'server_clipper_unavailable',
+      reason: mode === 'off' ? 'disabled_by_config' : !hasEnoughRamForFfmpeg() ? 'low_memory_guard' : 'server_clipper_unavailable',
       cacheKey,
     });
   }
@@ -241,12 +269,13 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
   const filename = `${safeSlug}_${win.startSec}-${win.endSec}s.mp4`;
   const embedFallbackUrl = `https://www.youtube.com/embed/${ytVideoId}?start=${win.startSec}&end=${win.endSec}&autoplay=1&rel=0`;
 
+  const mode = getClipperMode();
   const tools = await getTools();
-  if (!tools.ytDlp || !tools.ffmpeg) {
+  if (mode === 'off' || !tools.ytDlp || !tools.ffmpeg) {
     return res.redirect(embedFallbackUrl);
   }
 
-  if (activeFfmpeg >= MAX_CONCURRENT_FFMPEG) {
+  if (activeFfmpeg >= MAX_CONCURRENT_FFMPEG || !hasEnoughRamForFfmpeg()) {
     return res.redirect(embedFallbackUrl);
   }
 
@@ -267,53 +296,110 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('Content-Type', 'video/mp4');
     res.setHeader('X-Clip-Range', `${win.startSec}-${win.endSec}`);
+    res.setHeader('X-Clip-Mode', mode);
 
-    // Input seeking (-ss before -i) jumps directly to the moment without downloading the whole video
-    const ffmpegArgs = [
+    // t3.micro-safe FFmpeg args:
+    // - Copy mode: near-zero CPU/RAM (keyframe seek)
+    // - Transcode mode: single-thread ultrafast + bounded lookahead + 854px max width (~45-60MB RAM instead of ~300MB)
+    const coarseSeek = Math.max(0, win.startSec - 4);
+    const fineSeek = Math.max(0, win.startSec - coarseSeek);
+    const commonIn = [
+      '-nostdin',
       '-loglevel', 'error',
-      '-ss', String(win.startSec),
-      '-i', directUrl,
-      '-t', String(win.durationSec),
-      '-c:v', 'copy',
-      '-c:a', 'copy',
-      '-avoid_negative_ts', 'make_zero',
-      '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
-      '-f', 'mp4',
-      'pipe:1',
+      '-probesize', '1M',
+      '-analyzeduration', '1M',
+      '-reconnect', '1',
+      '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '2',
     ];
+    const ffmpegArgs =
+      mode === 'copy'
+        ? [
+            ...commonIn,
+            '-ss', String(win.startSec),
+            '-i', directUrl,
+            '-t', String(win.durationSec),
+            '-c', 'copy',
+            '-avoid_negative_ts', 'make_zero',
+            '-fs', MAX_CLIP_BYTES,
+            '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+            '-f', 'mp4',
+            'pipe:1',
+          ]
+        : [
+            ...commonIn,
+            '-threads', '1',
+            '-ss', String(coarseSeek),
+            '-i', directUrl,
+            '-ss', String(fineSeek),
+            '-t', String(win.durationSec),
+            '-vf', "scale='min(854,iw)':-2",
+            '-c:v', 'libx264',
+            '-preset', 'ultrafast',
+            '-crf', '25',
+            '-x264-params', 'rc-lookahead=10:ref=1:bframes=0:threads=1',
+            '-c:a', 'aac',
+            '-b:a', '96k',
+            '-max_muxing_queue_size', '512',
+            '-avoid_negative_ts', 'make_zero',
+            '-fs', MAX_CLIP_BYTES,
+            '-movflags', 'frag_keyframe+empty_moov+default_base_moof',
+            '-f', 'mp4',
+            'pipe:1',
+          ];
 
     const ff = spawn('ffmpeg', ffmpegArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
     let wroteBytes = false;
+    let hardKillTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const killTimer = setTimeout(() => {
-      ff.kill('SIGKILL');
-    }, 45000);
+    const killFf = () => {
+      if (ff.killed || ff.exitCode !== null) return;
+      try { ff.kill('SIGTERM'); } catch {}
+      if (!hardKillTimer) {
+        hardKillTimer = setTimeout(() => {
+          if (ff.exitCode === null) {
+            try { ff.kill('SIGKILL'); } catch {}
+          }
+        }, 2000);
+      }
+    };
 
-    req.on('close', () => {
+    const killTimer = setTimeout(killFf, 40000);
+
+    // Properly handle premature client disconnect (avoid Express req 'close' quirks on Node 18+)
+    res.on('close', () => {
       clearTimeout(killTimer);
-      if (!ff.killed) ff.kill('SIGTERM');
+      if (hardKillTimer) clearTimeout(hardKillTimer);
+      if (!res.writableEnded) killFf();
       releaseFfmpeg();
     });
 
-    ff.stdout.on('data', (chunk) => {
+    ff.stdout.on('data', () => {
       wroteBytes = true;
-      res.write(chunk);
+    });
+    // Backpressure-safe pipe so slow mobile clients NEVER buffer video in Node.js heap RAM
+    ff.stdout.pipe(res);
+
+    ff.stderr.on('data', () => {
+      // Drain stderr silently so FFmpeg never blocks on a full pipe buffer
     });
 
     ff.on('error', () => {
       clearTimeout(killTimer);
+      if (hardKillTimer) clearTimeout(hardKillTimer);
       releaseFfmpeg();
       if (!res.headersSent) res.redirect(embedFallbackUrl);
-      else res.end();
+      else if (!res.writableEnded) res.end();
     });
 
     ff.on('close', (code) => {
       clearTimeout(killTimer);
+      if (hardKillTimer) clearTimeout(hardKillTimer);
       releaseFfmpeg();
       if (code !== 0 && !wroteBytes && !res.headersSent) {
         return res.redirect(embedFallbackUrl);
       }
-      res.end();
+      if (!res.writableEnded) res.end();
     });
   } catch {
     if (!res.headersSent) res.redirect(embedFallbackUrl);
@@ -322,11 +408,15 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
 
 // GET /api/reel/status — reports whether server-side MP4 clipping (yt-dlp + ffmpeg) is available
 router.get('/status', async (_req: Request, res: Response) => {
+  const mode = getClipperMode();
   const tools = await getTools();
+  const ramOk = hasEnoughRamForFfmpeg();
   res.json({
-    serverClipperAvailable: tools.ytDlp && tools.ffmpeg,
+    serverClipperAvailable: mode !== 'off' && tools.ytDlp && tools.ffmpeg && ramOk,
+    mode,
     ytDlp: tools.ytDlp,
     ffmpeg: tools.ffmpeg,
+    ramGuardOk: ramOk,
   });
 });
 
@@ -369,11 +459,12 @@ router.post('/montage', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'No valid YouTube clips provided.' });
   }
 
+  const mode = getClipperMode();
   const tools = await getTools();
-  if (!tools.ytDlp || !tools.ffmpeg) {
+  if (mode === 'off' || !tools.ytDlp || !tools.ffmpeg || !hasEnoughRamForFfmpeg()) {
     return res.json({
       fallback: true,
-      reason: 'server_clipper_unavailable',
+      reason: mode === 'off' ? 'disabled_by_config' : !hasEnoughRamForFfmpeg() ? 'low_memory_guard' : 'server_clipper_unavailable',
       preset,
       targetDurationSec,
       clips: sanitized,

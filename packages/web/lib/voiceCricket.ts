@@ -482,19 +482,36 @@ export function playVoiceTone(kind: 'ok' | 'boundary' | 'wicket' | 'undo' | 'war
 
 /** Short spoken earbud confirmation via browser speechSynthesis (₹0, offline). */
 export function speakVoiceFeedback(text: string, lang: 'en-IN' | 'hi-IN', onSpeakEnd?: () => void) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onSpeakEnd?.();
+    return;
+  }
+  let finished = false;
+  let safetyTimer: ReturnType<typeof setTimeout> | null = null;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    if (safetyTimer) {
+      clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    onSpeakEnd?.();
+  };
+
   try {
-    window.speechSynthesis.cancel();
+    // Hard safety cap so mobile browsers that drop onend never lock the echo guard
+    safetyTimer = setTimeout(finish, 1600);
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+      window.speechSynthesis.cancel();
+    }
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang;
-    u.rate = 1.2;
+    u.rate = 1.25;
     u.volume = 1;
-    if (onSpeakEnd) {
-      u.onend = onSpeakEnd;
-      u.onerror = onSpeakEnd;
-    }
+    u.onend = finish;
+    u.onerror = finish;
     window.speechSynthesis.speak(u);
   } catch {
-    onSpeakEnd?.();
+    finish();
   }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from '@/hooks/useLiveScore';
 import type { DrsDecision, DrsReviewType, DrsStatePublic } from '@/components/DrsOverlay';
 
@@ -9,6 +9,17 @@ interface Props {
   teamHome: string;
   teamAway: string;
   battingTeam?: string;
+  hasBatterPrompt?: boolean;
+  hasWicketModal?: boolean;
+  lastBallWasWicket?: boolean;
+  canUndo?: boolean;
+  lastBallYtSeconds?: number | null;
+  lastWicketYtSeconds?: number | null;
+  currentStreamYtSeconds?: number | null;
+  lastBallLabel?: string;
+  onRevertWicketForDrs?: (reason?: string) => void;
+  onCloseWicketPrompts?: () => void;
+  onRecordDrsWicket?: (kind: 'run_out' | 'stumping' | 'caught' | 'lbw') => void;
 }
 
 const REVIEW_TYPES: { id: DrsReviewType; label: string }[] = [
@@ -19,13 +30,41 @@ const REVIEW_TYPES: { id: DrsReviewType; label: string }[] = [
   { id: 'boundary', label: 'Boundary' },
 ];
 
-export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTeam }: Props) {
+function fmtSec(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+export default function DrsScorerPanel({
+  matchId,
+  teamHome,
+  teamAway,
+  battingTeam,
+  hasBatterPrompt = false,
+  hasWicketModal = false,
+  lastBallWasWicket = false,
+  canUndo = false,
+  lastBallYtSeconds = null,
+  lastWicketYtSeconds = null,
+  currentStreamYtSeconds = null,
+  lastBallLabel = '',
+  onRevertWicketForDrs,
+  onCloseWicketPrompts,
+  onRecordDrsWicket,
+}: Props) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<DrsStatePublic | null>(null);
   const [reviewType, setReviewType] = useState<DrsReviewType>('run_out');
   const [side, setSide] = useState<'batting' | 'bowling'>('bowling');
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [decisionNote, setDecisionNote] = useState('');
+  const [clipOffsetSec, setClipOffsetSec] = useState(0);
+  const [clipSource, setClipSource] = useState<'wicket' | 'ball' | 'now'>('wicket');
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -49,6 +88,21 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
     };
   }, [matchId]);
 
+  const prevOpenRef = useRef(false);
+  useEffect(() => {
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!justOpened) return;
+    setClipOffsetSec(0);
+    if (lastWicketYtSeconds !== null && lastBallWasWicket) {
+      setClipSource('wicket');
+    } else if (lastBallYtSeconds !== null) {
+      setClipSource('ball');
+    } else {
+      setClipSource('now');
+    }
+  }, [open, lastWicketYtSeconds, lastBallYtSeconds, lastBallWasWicket]);
+
   const homeName = teamHome || 'Home';
   const awayName = teamAway || 'Away';
   const battingSlot: 'home' | 'away' =
@@ -63,8 +117,26 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
   const totalVotes = active ? active.votes.out + active.votes.notOut : 0;
   const outPct = active && totalVotes > 0 ? Math.round((active.votes.out / totalVotes) * 100) : 50;
 
+  const baseIncidentSec =
+    clipSource === 'wicket' && lastWicketYtSeconds !== null
+      ? lastWicketYtSeconds
+      : clipSource === 'ball' && lastBallYtSeconds !== null
+        ? lastBallYtSeconds
+        : currentStreamYtSeconds;
+  const selectedIncidentSec =
+    typeof baseIncidentSec === 'number' && Number.isFinite(baseIncidentSec)
+      ? Math.max(0, Math.round(baseIncidentSec + clipOffsetSec))
+      : null;
+
   function triggerDrs() {
     setError('');
+    setDecisionNote('');
+    const incidentLabel =
+      clipSource === 'wicket' && lastWicketYtSeconds !== null
+        ? `Wicket clip`
+        : clipSource === 'ball' && lastBallYtSeconds !== null
+          ? (lastBallLabel ? `Ball: ${lastBallLabel}` : 'Last ball clip')
+          : 'Appeal clip';
     const s = acquireMatchSocket(matchId);
     s.emit(
       'drs:start',
@@ -75,6 +147,8 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
         reviewingTeamSlot: selectedSlot,
         reviewingTeamName: selectedTeamName,
         note: note.trim(),
+        incidentYtSeconds: selectedIncidentSec,
+        incidentLabel,
       },
       (res: any) => {
         if (res && !res.ok) setError(res.error || 'Could not start DRS review');
@@ -86,14 +160,44 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
 
   function sendDecision(decision: DrsDecision) {
     setError('');
+    setDecisionNote('');
+    const activeType = active?.type ?? reviewType;
+    const isDismissalReview = activeType !== 'boundary';
     const s = acquireMatchSocket(matchId);
     s.emit('drs:decision', { matchId, decision }, (res: any) => {
-      if (res && !res.ok) setError(res.error || 'Could not lock decision');
+      if (res && !res.ok) {
+        setError(res.error || 'Could not lock decision');
+        return;
+      }
+      // Automatically clean up pending wicket modal / "who got out / new batter" prompt when DRS gives NOT OUT!
+      if (decision === 'not_out' && isDismissalReview) {
+        if (hasBatterPrompt && lastBallWasWicket && canUndo && onRevertWicketForDrs) {
+          onRevertWicketForDrs('DRS NOT OUT — Pending wicket reverted automatically');
+          setDecisionNote('NOT OUT: Pending wicket removed & batter prompt closed. Score the ball normally.');
+        } else if (hasWicketModal || hasBatterPrompt) {
+          onCloseWicketPrompts?.();
+          setDecisionNote('NOT OUT: Wicket prompt closed — batter stays at the crease.');
+        } else if (lastBallWasWicket && canUndo && onRevertWicketForDrs) {
+          onRevertWicketForDrs('DRS NOT OUT — Last wicket reverted');
+          setDecisionNote('NOT OUT: Last wicket reverted — batter stays at the crease.');
+        } else {
+          setDecisionNote('NOT OUT: No wicket — batter stays at the crease.');
+        }
+      } else if (decision === 'out' && isDismissalReview) {
+        if (lastBallWasWicket || hasBatterPrompt) {
+          setDecisionNote('OUT confirmed: Wicket stands on scorecard.');
+        } else {
+          setDecisionNote('OUT confirmed: Tap "Record Wicket" below to update scorecard.');
+        }
+      } else if (decision === 'umpires_call') {
+        setDecisionNote("Umpire's Call: On-field call stands.");
+      }
     });
     releaseMatchSocket(matchId);
   }
 
   function closeReview() {
+    setDecisionNote('');
     const s = acquireMatchSocket(matchId);
     s.emit('drs:close', { matchId });
     releaseMatchSocket(matchId);
@@ -152,13 +256,39 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
               </p>
             )}
 
+            {decisionNote && (
+              <div className="rounded-xl border border-[var(--gc-green)]/40 bg-[var(--gc-green-tint)] px-3 py-2.5 flex flex-col gap-2">
+                <p className="text-xs font-semibold text-[var(--gc-green-ink)]">{decisionNote}</p>
+                {active?.phase === 'decided' && active.decision === 'out' && active.type !== 'boundary' && !lastBallWasWicket && !hasBatterPrompt && onRecordDrsWicket && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const kind = active.type as 'run_out' | 'stumping' | 'caught' | 'lbw';
+                      onRecordDrsWicket(kind);
+                      setOpen(false);
+                    }}
+                    className="min-h-[38px] rounded-lg bg-[#d93829] hover:brightness-110 text-white text-xs font-bold cursor-pointer"
+                  >
+                    Record {active.type.replace('_', ' ').toUpperCase()} Now
+                  </button>
+                )}
+              </div>
+            )}
+
             {!isReviewing && (!active || active.phase === 'decided') && (
               <div className="flex flex-col gap-3">
                 {active?.phase === 'decided' && (
                   <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] px-3 py-2.5 flex items-center justify-between gap-2">
                     <div className="text-xs">
                       <span className="font-bold text-[var(--gc-text)] uppercase">{active.decision?.replace('_', ' ')}</span>
-                      <span className="text-[var(--gc-text-3)]"> · {active.outcome === 'retained' ? 'Retained' : 'Lost'} · Record ball in pad</span>
+                      <span className="text-[var(--gc-text-3)]">
+                        {' · '}{active.outcome === 'retained' ? 'Retained' : 'Lost'}
+                        {active.decision === 'not_out'
+                          ? ' · Batter NOT OUT'
+                          : active.decision === 'out'
+                            ? ' · Batter OUT'
+                            : ' · On-field call stands'}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -218,6 +348,75 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
                   </div>
                 </div>
 
+                {/* Exact Replay Clip Anchor */}
+                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[var(--gc-text-2)]">Replay clip moment</span>
+                    <span className="text-[11px] font-mono font-bold text-[var(--gc-ochre-ink)] tabular-nums">
+                      {selectedIncidentSec !== null
+                        ? `${fmtSec(Math.max(0, selectedIncidentSec - 6))} → ${fmtSec(Math.max(0, selectedIncidentSec - 6) + 10)}`
+                        : 'Stream clock unsynced'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {lastWicketYtSeconds !== null && (
+                      <button
+                        type="button"
+                        onClick={() => { setClipSource('wicket'); setClipOffsetSec(0); }}
+                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          clipSource === 'wicket'
+                            ? 'bg-[var(--gc-live-tint)] border-[var(--gc-live)] text-[var(--gc-live-ink)]'
+                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                        }`}
+                      >
+                        Last Wicket ({fmtSec(lastWicketYtSeconds)})
+                      </button>
+                    )}
+                    {lastBallYtSeconds !== null && (
+                      <button
+                        type="button"
+                        onClick={() => { setClipSource('ball'); setClipOffsetSec(0); }}
+                        className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                          clipSource === 'ball'
+                            ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
+                            : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                        }`}
+                      >
+                        Last Ball ({fmtSec(lastBallYtSeconds)})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setClipSource('now'); setClipOffsetSec(-10); }}
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                        clipSource === 'now'
+                          ? 'bg-[var(--gc-text)] text-[var(--gc-bg)] border-[var(--gc-text)]'
+                          : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
+                      }`}
+                    >
+                      Appeal (-10s)
+                    </button>
+                    {selectedIncidentSec !== null && (
+                      <div className="flex items-center gap-1 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => setClipOffsetSec((v) => v - 5)}
+                          className="h-7 px-2 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
+                        >
+                          -5s
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClipOffsetSec((v) => v + 5)}
+                          className="h-7 px-2 rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[11px] font-bold text-[var(--gc-text)] cursor-pointer"
+                        >
+                          +5s
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 <input
                   type="text"
                   value={note}
@@ -245,6 +444,11 @@ export default function DrsScorerPanel({ matchId, teamHome, teamAway, battingTea
                     <span className="uppercase">{active.type.replace('_', ' ')}</span>
                     <span>{active.reviewingTeamName}</span>
                   </div>
+                  {typeof active.clipStartSec === 'number' && typeof active.clipEndSec === 'number' && (
+                    <p className="text-[11px] font-mono text-[var(--gc-text-2)] tabular-nums">
+                      Clip playing: {fmtSec(active.clipStartSec)} → {fmtSec(active.clipEndSec)}
+                    </p>
+                  )}
                   <p className="text-xs text-[var(--gc-text-2)] tabular-nums">
                     Live fan poll: {outPct}% Out · {100 - outPct}% Not Out ({totalVotes} votes)
                   </p>

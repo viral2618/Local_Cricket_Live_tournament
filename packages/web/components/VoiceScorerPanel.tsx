@@ -114,6 +114,9 @@ export default function VoiceScorerPanel(props: Props) {
   const noiseFloorRef = useRef(0.008);
   const recentCloseSpeechAtRef = useRef(0);
   const recentPeakRmsRef = useRef(0);
+  const lastAudioSampleAtRef = useRef(0);
+  const lastNonFlatAudioAtRef = useRef(0);
+  const lastResumeAttemptAtRef = useRef(0);
   const micMeterRef = useRef(0);
   const voiceHotRef = useRef(false);
   const isOpenRef = useRef(false);
@@ -152,6 +155,8 @@ export default function VoiceScorerPanel(props: Props) {
     } catch {}
     focusAudioCtxRef.current = null;
     focusEngineActiveRef.current = false;
+    lastAudioSampleAtRef.current = 0;
+    lastNonFlatAudioAtRef.current = 0;
     setFocusEngineActive(false);
     micMeterRef.current = 0;
     voiceHotRef.current = false;
@@ -205,11 +210,25 @@ export default function VoiceScorerPanel(props: Props) {
       bandpass.connect(analyser);
 
       const samples = new Uint8Array(analyser.fftSize);
+      const nowInit = Date.now();
       focusStreamRef.current = stream;
       focusAudioCtxRef.current = ctx;
       focusEngineActiveRef.current = true;
+      lastAudioSampleAtRef.current = nowInit;
+      lastNonFlatAudioAtRef.current = nowInit;
       setFocusEngineActive(true);
       noiseFloorRef.current = 0.008;
+
+      // If OS/browser revokes the getUserMedia track while STT takes over, drop the gate cleanly
+      const audioTracks = stream.getAudioTracks();
+      audioTracks.forEach((track) => {
+        track.addEventListener('ended', () => {
+          if (focusStreamRef.current === stream) {
+            focusDisabledRef.current = true;
+            stopAudioFocus();
+          }
+        });
+      });
 
       const lowEnd =
         (typeof navigator !== 'undefined' &&
@@ -220,6 +239,23 @@ export default function VoiceScorerPanel(props: Props) {
 
       focusTimerRef.current = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        const activeCtx = focusAudioCtxRef.current;
+        if (!activeCtx || activeCtx.state === 'closed') return;
+        const now = Date.now();
+        if (activeCtx.state === 'suspended') {
+          if (now - lastResumeAttemptAtRef.current > 1500) {
+            lastResumeAttemptAtRef.current = now;
+            void activeCtx.resume().catch(() => {});
+          }
+          return;
+        }
+
+        const liveTrack = focusStreamRef.current?.getAudioTracks?.()[0];
+        if (liveTrack && liveTrack.readyState === 'ended') {
+          focusDisabledRef.current = true;
+          stopAudioFocus();
+          return;
+        }
 
         analyser.getByteTimeDomainData(samples);
         let sumSq = 0;
@@ -229,7 +265,10 @@ export default function VoiceScorerPanel(props: Props) {
           sumSq += norm * norm;
         }
         const rms = Math.sqrt(sumSq / (samples.length >> 1));
-        const now = Date.now();
+        lastAudioSampleAtRef.current = now;
+        if (rms > 0.0005) {
+          lastNonFlatAudioAtRef.current = now;
+        }
 
         // Adaptive background floor: tracks quiet room / crowd murmur slowly
         if (rms < noiseFloorRef.current * 1.75) {
@@ -244,7 +283,7 @@ export default function VoiceScorerPanel(props: Props) {
         if (isHot) {
           recentCloseSpeechAtRef.current = now;
           recentPeakRmsRef.current = Math.max(rms, recentPeakRmsRef.current * 0.92);
-        } else if (now - recentCloseSpeechAtRef.current > 2400) {
+        } else if (now - recentCloseSpeechAtRef.current > 2600) {
           recentPeakRmsRef.current = 0;
         }
 
@@ -294,14 +333,21 @@ export default function VoiceScorerPanel(props: Props) {
     listeningRef.current = false;
     setListening(false);
     setInterimText('');
+    setPttHeld(false);
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
     }
-    try {
-      recRef.current?.stop();
-    } catch {}
+    const active = recRef.current;
     recRef.current = null;
+    if (active) {
+      active.onstart = null;
+      active.onresult = null;
+      active.onerror = null;
+      active.onend = null;
+      try { active.stop(); } catch {}
+      try { active.abort(); } catch {}
+    }
     stopAudioFocus();
     void releaseWakeLock();
   }, [releaseWakeLock, stopAudioFocus]);
@@ -322,8 +368,21 @@ export default function VoiceScorerPanel(props: Props) {
     const confidence = parsed.confidence ?? alternatives[0]?.confidence;
     const cmd = parsed.cmd;
 
-    // 1) Close-Voice Gate check (isolates user near mic/earbud from distant crowd noise)
-    const gateActive = focusEngineActiveRef.current && prefs.listenMode === 'focus' && prefs.focusRange !== 'wide';
+    // 1) Close-Voice Gate check (isolates user near mic/earbud from distant crowd noise).
+    // If mobile Chrome suspended the AudioContext or muted the parallel mic track while STT is running,
+    // gracefully bypass the energy gate instead of silently locking out every command after ball #1.
+    const audioCtx = focusAudioCtxRef.current;
+    if (audioCtx && audioCtx.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
+    const focusTrack = focusStreamRef.current?.getAudioTracks?.()[0];
+    const focusHealthy =
+      focusEngineActiveRef.current &&
+      audioCtx?.state === 'running' &&
+      (!focusTrack || focusTrack.readyState === 'live') &&
+      now - lastAudioSampleAtRef.current < 1500 &&
+      now - lastNonFlatAudioAtRef.current < 4500;
+    const gateActive = focusHealthy && prefs.listenMode === 'focus' && prefs.focusRange !== 'wide';
     const currentThreshold = getGateThreshold(prefs.focusRange, noiseFloorRef.current);
     const passedCloseVoice =
       !gateActive ||
@@ -345,9 +404,9 @@ export default function VoiceScorerPanel(props: Props) {
     const feedback = (tone: 'ok' | 'boundary' | 'wicket' | 'undo' | 'warn', spoken?: string) => {
       if (prefs.beeps) playVoiceTone(tone);
       if (prefs.speakBack && spoken) {
-        selfSpeakUntilRef.current = Date.now() + 1300;
+        selfSpeakUntilRef.current = Date.now() + 900;
         speakVoiceFeedback(spoken, prefs.lang, () => {
-          selfSpeakUntilRef.current = Date.now() + 350;
+          selfSpeakUntilRef.current = Math.min(selfSpeakUntilRef.current, Date.now() + 200);
         });
       }
     };
@@ -421,7 +480,7 @@ export default function VoiceScorerPanel(props: Props) {
 
     // Cooldown against duplicate final emissions & rapid echo (undo always bypasses!)
     const sig = cmd.type === 'unknown' ? `u:${text.toLowerCase()}` : `${cmd.type}:${cmd.label}`;
-    if (lastCmdRef.current.sig === sig && now - lastCmdRef.current.at < 1100) {
+    if (lastCmdRef.current.sig === sig && now - lastCmdRef.current.at < 950) {
       return;
     }
     const isScoringEvent =
@@ -431,9 +490,9 @@ export default function VoiceScorerPanel(props: Props) {
       cmd.type === 'bye' ||
       cmd.type === 'legbye' ||
       cmd.type === 'wicket';
-    if (isScoringEvent && prefs.listenMode !== 'ptt' && now - lastDeliveryAtRef.current < 1400) {
+    if (isScoringEvent && prefs.listenMode !== 'ptt' && now - lastDeliveryAtRef.current < 1000) {
       setLastAction(`Cooldown: "${text}"`);
-      pushLog(text, 'Cooldown (1.4s)', false);
+      pushLog(text, 'Cooldown (1s)', false);
       return;
     }
     if (cmd.type !== 'unknown') {
@@ -585,6 +644,17 @@ export default function VoiceScorerPanel(props: Props) {
       void startAudioFocus();
     }
 
+    // Detach and abort any stale SpeechRecognition instance before spawning a fresh one
+    const prevRec = recRef.current;
+    recRef.current = null;
+    if (prevRec) {
+      prevRec.onstart = null;
+      prevRec.onresult = null;
+      prevRec.onerror = null;
+      prevRec.onend = null;
+      try { prevRec.abort(); } catch {}
+    }
+
     try {
       const rec: SpeechRecognitionLike = new SR();
       rec.lang = prefsRef.current.lang;
@@ -593,12 +663,14 @@ export default function VoiceScorerPanel(props: Props) {
       rec.maxAlternatives = 5;
 
       rec.onstart = () => {
+        if (recRef.current !== rec) return;
         restartFailStreakRef.current = 0;
         setError('');
         setListening(true);
       };
 
       rec.onresult = (event: any) => {
+        if (recRef.current !== rec) return;
         let interim = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const res = event.results[i];
@@ -626,6 +698,7 @@ export default function VoiceScorerPanel(props: Props) {
       };
 
       rec.onerror = (event: any) => {
+        if (recRef.current !== rec) return;
         const code = String(event?.error || '');
         if (code === 'no-speech' || code === 'aborted') return;
         // Exclusive-mic fallback on some Android OEMs: free getUserMedia stream and retry STT cleanly
@@ -653,6 +726,8 @@ export default function VoiceScorerPanel(props: Props) {
       };
 
       rec.onend = () => {
+        if (recRef.current !== rec) return;
+        recRef.current = null;
         if (!listeningRef.current || prefsRef.current.listenMode === 'ptt') {
           listeningRef.current = false;
           setListening(false);
@@ -660,7 +735,7 @@ export default function VoiceScorerPanel(props: Props) {
           stopAudioFocus();
           return;
         }
-        const delayMs = Math.min(1800, 220 * Math.pow(2, Math.min(3, restartFailStreakRef.current)));
+        const delayMs = Math.min(1800, 240 * Math.pow(2, Math.min(3, restartFailStreakRef.current)));
         if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
         restartTimerRef.current = setTimeout(() => {
           if (listeningRef.current) startSession();
@@ -670,7 +745,16 @@ export default function VoiceScorerPanel(props: Props) {
       recRef.current = rec;
       rec.start();
     } catch (e: any) {
-      setError(e?.message || 'Could not start microphone.');
+      const msg = String(e?.message || '');
+      const name = String(e?.name || '');
+      if (listeningRef.current && (name === 'InvalidStateError' || /already started/i.test(msg))) {
+        if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = setTimeout(() => {
+          if (listeningRef.current) startSession();
+        }, 350);
+        return;
+      }
+      setError(msg || 'Could not start microphone.');
       stopListening();
     }
   }, [handleFinalTranscript, startAudioFocus, stopAudioFocus, stopListening]);
@@ -740,7 +824,16 @@ export default function VoiceScorerPanel(props: Props) {
     return () => {
       listeningRef.current = false;
       if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
-      try { recRef.current?.stop(); } catch {}
+      if (pttTimerRef.current) clearTimeout(pttTimerRef.current);
+      const active = recRef.current;
+      recRef.current = null;
+      if (active) {
+        active.onstart = null;
+        active.onresult = null;
+        active.onerror = null;
+        active.onend = null;
+        try { active.abort(); } catch {}
+      }
       stopAudioFocus();
       void releaseWakeLock();
     };

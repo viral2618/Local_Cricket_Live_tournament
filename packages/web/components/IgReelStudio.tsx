@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
-import { Highlight, ClipPaddingMode, formatClipRange, getHighlightWindow } from '@/lib/highlightClip';
+import { Highlight, ClipPaddingMode, formatClipRange, formatTime, getHighlightWindow, ensureYouTubeIframeApi } from '@/lib/highlightClip';
 import {
   REEL_PRESETS,
   ReelPresetId,
@@ -54,6 +54,22 @@ export default function IgReelStudio({
   );
   const [thumbs, setThumbs] = useState<Map<string, HTMLImageElement | null>>(() => new Map());
   const [thumbsLoaded, setThumbsLoaded] = useState(false);
+
+  const hasPlayableVideo = useMemo(
+    () => highlights.some((h) => Boolean(h.ytVideoId)),
+    [highlights]
+  );
+  const [previewMode, setPreviewMode] = useState<'video' | 'graphic'>(() =>
+    highlights.some((h) => Boolean(h.ytVideoId)) ? 'video' : 'graphic'
+  );
+  const [videoClipIdx, setVideoClipIdx] = useState(0);
+  const [videoElapsed, setVideoElapsed] = useState(0);
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const ytPlayerRef = useRef<any>(null);
+  const ytContainerIdRef = useRef(`gc-ig-yt-${Math.random().toString(36).slice(2, 8)}`);
+  const ytAdvancingRef = useRef(false);
+  const ytAwaitingSeekRef = useRef(true);
+  const ytLoadStartRef = useRef(0);
 
   // Playback state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -202,9 +218,128 @@ export default function IgReelStudio({
     [timeline, options, thumbs]
   );
 
-  // Live preview animation loop
+  const playableClips = useMemo(
+    () => timeline.activeClips.filter((c) => Boolean(c.highlight.ytVideoId)),
+    [timeline.activeClips]
+  );
+  const activeVideoClip = playableClips[Math.min(videoClipIdx, Math.max(0, playableClips.length - 1))] || null;
+  const activeVideoWin = activeVideoClip
+    ? getHighlightWindow(activeVideoClip.highlight, activeVideoClip.trimMode)
+    : null;
+
   useEffect(() => {
-    if (exporting) {
+    if (videoClipIdx >= playableClips.length && playableClips.length > 0) {
+      setVideoClipIdx(0);
+    }
+  }, [videoClipIdx, playableClips.length]);
+
+  // Real clipped YouTube video playback inside 9:16 vertical IG Reel stage
+  useEffect(() => {
+    if (previewMode !== 'video' || !activeVideoClip || !activeVideoWin) {
+      try { ytPlayerRef.current?.destroy?.(); } catch {}
+      ytPlayerRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    let pollId: number | null = null;
+    ytAdvancingRef.current = false;
+    ytAwaitingSeekRef.current = true;
+    ytLoadStartRef.current = Date.now();
+    setVideoElapsed(0);
+    setVideoPlaying(true);
+
+    const startPoll = (player: any) => {
+      if (pollId) window.clearInterval(pollId);
+      pollId = window.setInterval(() => {
+        if (!player?.getCurrentTime) return;
+        const state = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
+        if (state === 2) return; // Never drift or advance while paused
+        const t = Number(player.getCurrentTime()) || 0;
+        if (ytAwaitingSeekRef.current) {
+          const near = t >= activeVideoWin.startSec - 1 && t < activeVideoWin.endSec - 0.5;
+          if (near) {
+            ytAwaitingSeekRef.current = false;
+          } else if (Date.now() - ytLoadStartRef.current > 2600) {
+            ytAwaitingSeekRef.current = false;
+            try { player.seekTo(activeVideoWin.startSec, true); } catch {}
+            return;
+          } else {
+            return;
+          }
+        }
+        const rel = Math.max(0, Math.min(activeVideoWin.durationSec, t - activeVideoWin.startSec));
+        if (t >= activeVideoWin.startSec - 0.5) setVideoElapsed(rel);
+        if (t >= activeVideoWin.endSec - 0.25 && !ytAdvancingRef.current) {
+          ytAdvancingRef.current = true;
+          setVideoClipIdx((prev) => (prev + 1) % Math.max(1, playableClips.length));
+        }
+      }, 150);
+    };
+
+    ensureYouTubeIframeApi().then((ok) => {
+      if (cancelled || !ok) return;
+      const YT = (window as any).YT;
+      if (!YT?.Player) return;
+      if (ytPlayerRef.current?.loadVideoById) {
+        try {
+          ytPlayerRef.current.loadVideoById({
+            videoId: activeVideoClip.highlight.ytVideoId,
+            startSeconds: activeVideoWin.startSec,
+            endSeconds: activeVideoWin.endSec,
+          });
+          startPoll(ytPlayerRef.current);
+          return;
+        } catch {}
+      }
+      ytPlayerRef.current = new YT.Player(ytContainerIdRef.current, {
+        videoId: activeVideoClip.highlight.ytVideoId,
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          start: activeVideoWin.startSec,
+          end: activeVideoWin.endSec,
+        },
+        events: {
+          onReady: (ev: any) => {
+            if (cancelled) return;
+            try {
+              ev.target.seekTo(activeVideoWin.startSec, true);
+              ev.target.playVideo();
+            } catch {}
+            startPoll(ev.target);
+          },
+          onStateChange: (ev: any) => {
+            if (cancelled) return;
+            if (ev.data === 1) setVideoPlaying(true);
+            else if (ev.data === 2) setVideoPlaying(false);
+            else if (ev.data === 0 && !ytAdvancingRef.current) {
+              ytAdvancingRef.current = true;
+              setVideoClipIdx((prev) => (prev + 1) % Math.max(1, playableClips.length));
+            }
+          },
+        },
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (pollId) window.clearInterval(pollId);
+    };
+  }, [previewMode, videoClipIdx, activeVideoClip?.highlight.id, activeVideoWin?.startSec, activeVideoWin?.endSec, playableClips.length]);
+
+  useEffect(() => {
+    return () => {
+      try { ytPlayerRef.current?.destroy?.(); } catch {}
+      ytPlayerRef.current = null;
+    };
+  }, []);
+
+  // Live preview animation loop (Graphic Export mode)
+  useEffect(() => {
+    if (previewMode !== 'graphic' || exporting) {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       stopLiveAudio();
       return;
@@ -236,7 +371,7 @@ export default function IgReelStudio({
     return () => {
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, [playing, exporting, timeline, options, thumbs, paintFrame, stopLiveAudio, startLiveAudio, audioEnabled]);
+  }, [previewMode, playing, exporting, timeline, options, thumbs, paintFrame, stopLiveAudio, startLiveAudio, audioEnabled]);
 
   useEffect(() => {
     return () => {
@@ -468,21 +603,128 @@ export default function IgReelStudio({
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* LEFT: Live 9:16 Vertical Preview Stage */}
         <section className="flex-shrink-0 lg:flex-1 flex flex-col items-center justify-center gap-3 p-4 sm:p-6 bg-[var(--gc-sunken)]/60 border-b lg:border-b-0 lg:border-r border-[var(--gc-border)]">
+          {/* Mode Toggle: Real Clipped Video vs Graphic Export */}
+          {hasPlayableVideo && (
+            <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--gc-surface)] border border-[var(--gc-border)]">
+              <button
+                type="button"
+                onClick={() => {
+                  stopLiveAudio();
+                  setPlaying(false);
+                  setPreviewMode('video');
+                }}
+                className={`h-8 px-3 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  previewMode === 'video'
+                    ? 'bg-[var(--gc-ochre)] text-[#090C12]'
+                    : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                Real Video Clips
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('graphic')}
+                className={`h-8 px-3 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                  previewMode === 'graphic'
+                    ? 'bg-[var(--gc-ochre)] text-[#090C12]'
+                    : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                Graphic Reel Export
+              </button>
+            </div>
+          )}
+
           <div className="relative w-full max-w-[270px] sm:max-w-[300px] lg:max-w-[330px] aspect-[9/16] rounded-[24px] overflow-hidden border-2 border-[var(--gc-border-strong)] shadow-2xl bg-black">
-            <canvas
-              ref={canvasRef}
-              width={540}
-              height={960}
-              onClick={togglePlay}
-              className="w-full h-full block cursor-pointer"
-            />
-            {!thumbsLoaded && (
-              <div className="pointer-events-none absolute top-3 right-3 text-[10px] font-semibold text-white/80 bg-black/70 px-2 py-0.5 rounded">
-                Loading frames…
+            {previewMode === 'video' && activeVideoClip && activeVideoWin ? (
+              <div className="relative w-full h-full bg-black overflow-hidden">
+                {/* Ambient blurred backdrop so 16:9 stream fills 9:16 cleanly without ugly black bars */}
+                <div
+                  className="absolute inset-0 scale-110 opacity-40"
+                  style={{
+                    background: `radial-gradient(circle at 50% 45%, ${preset.accent}33, #05070c 72%)`,
+                  }}
+                />
+                {/* Top Hook Overlay */}
+                <div className="pointer-events-none absolute top-0 inset-x-0 z-10 p-4 pt-5 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="px-2 py-0.5 rounded text-[9px] font-black tracking-[0.12em] text-[#090C12]"
+                      style={{ background: preset.accent }}
+                    >
+                      {activeVideoClip.highlight.type === '6'
+                        ? 'SIX'
+                        : activeVideoClip.highlight.type === 'W'
+                          ? 'WICKET'
+                          : activeVideoClip.highlight.type === '4'
+                            ? 'FOUR'
+                            : activeVideoClip.highlight.type}
+                    </span>
+                    <span className="text-[10px] font-mono text-white/80 tabular-nums">
+                      {formatClipRange(activeVideoWin.startSec, activeVideoWin.endSec)}
+                    </span>
+                  </div>
+                  <p className="text-white font-black text-base leading-tight tracking-tight drop-shadow">
+                    {hookLine1} {hookLine2}
+                  </p>
+                </div>
+
+                {/* Actual Clipped YouTube Video Window */}
+                <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 w-full aspect-video bg-black z-0">
+                  <div id={ytContainerIdRef.current} className="w-full h-full" />
+                </div>
+
+                {/* Bottom Kinetic Caption + Scorebug Overlay */}
+                <div className="pointer-events-none absolute bottom-0 inset-x-0 z-10 p-4 pb-5 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex flex-col gap-2">
+                  <div className="flex gap-1">
+                    {playableClips.map((c, i) => (
+                      <div key={c.highlight.id} className="flex-1 h-1 rounded-full bg-white/25 overflow-hidden">
+                        <div
+                          className="h-full transition-all duration-150"
+                          style={{
+                            width:
+                              i < videoClipIdx
+                                ? '100%'
+                                : i === videoClipIdx
+                                  ? `${Math.min(100, (videoElapsed / Math.max(1, activeVideoWin.durationSec)) * 100)}%`
+                                  : '0%',
+                            background: preset.accent,
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-white font-extrabold text-sm leading-snug drop-shadow">
+                    {activeVideoClip.caption || activeVideoClip.highlight.label}
+                  </p>
+                  {showScorebug && (
+                    <div className="flex items-center justify-between text-[10px] text-white/75 font-semibold">
+                      <span className="truncate">{matchTitle}</span>
+                      <span className="tabular-nums shrink-0 ml-2">
+                        {videoClipIdx + 1}/{playableClips.length}
+                      </span>
+                    </div>
+                  )}
+                </div>
               </div>
+            ) : (
+              <>
+                <canvas
+                  ref={canvasRef}
+                  width={540}
+                  height={960}
+                  onClick={togglePlay}
+                  className="w-full h-full block cursor-pointer"
+                />
+                {!thumbsLoaded && (
+                  <div className="pointer-events-none absolute top-3 right-3 text-[10px] font-semibold text-white/80 bg-black/70 px-2 py-0.5 rounded">
+                    Loading frames…
+                  </div>
+                )}
+              </>
             )}
             {exporting && (
-              <div className="absolute inset-0 bg-black/75 flex flex-col items-center justify-center gap-3 p-5 text-center">
+              <div className="absolute inset-0 z-20 bg-black/75 flex flex-col items-center justify-center gap-3 p-5 text-center">
                 <div className="w-12 h-12 rounded-full border-2 border-white/20 border-t-[var(--gc-ochre)] animate-spin" />
                 <p className="text-white font-bold text-sm">Rendering 9:16 Reel…</p>
                 <span className="text-2xl font-black tabular-nums" style={{ color: preset.accent }}>
@@ -500,69 +742,112 @@ export default function IgReelStudio({
           </div>
 
           {/* Transport Bar */}
-          <div className="w-full max-w-[330px] flex flex-col gap-2">
-            <input
-              type="range"
-              min={0}
-              max={Math.max(0.5, timeline.totalDurationSec)}
-              step={0.05}
-              value={Math.min(currentTime, timeline.totalDurationSec)}
-              onChange={handleScrub}
-              aria-label="Reel timeline scrubber"
-              className="w-full accent-[var(--gc-ochre)] cursor-pointer"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+          {previewMode === 'video' && activeVideoClip && activeVideoWin ? (
+            <div className="w-full max-w-[330px] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={togglePlay}
-                  aria-label={playing ? 'Pause preview' : 'Play preview'}
-                  className="h-10 px-4 rounded-xl text-xs font-bold text-[#090C12] flex items-center gap-1.5 active:scale-95 transition-transform"
-                  style={{ background: preset.accent }}
+                  onClick={() =>
+                    setVideoClipIdx((prev) => (prev - 1 + playableClips.length) % Math.max(1, playableClips.length))
+                  }
+                  disabled={playableClips.length <= 1}
+                  className="h-10 w-10 rounded-xl bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[var(--gc-text)] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                  aria-label="Previous clip"
                 >
-                  {playing ? (
-                    <>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                        <rect x="6" y="4" width="4" height="16" rx="1" />
-                        <rect x="14" y="4" width="4" height="16" rx="1" />
-                      </svg>
-                      Pause
-                    </>
-                  ) : (
-                    <>
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                      Play
-                    </>
-                  )}
+                  ‹
                 </button>
                 <button
                   type="button"
-                  onClick={toggleAudio}
-                  aria-label={audioEnabled ? 'Mute beat audio' : 'Unmute beat audio'}
-                  className="h-10 w-10 rounded-xl bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[var(--gc-text)] flex items-center justify-center"
+                  onClick={() => {
+                    try {
+                      if (videoPlaying) ytPlayerRef.current?.pauseVideo?.();
+                      else ytPlayerRef.current?.playVideo?.();
+                    } catch {}
+                  }}
+                  className="h-10 px-4 rounded-xl text-xs font-bold text-[#090C12] flex items-center gap-1.5 active:scale-95 transition-transform cursor-pointer"
+                  style={{ background: preset.accent }}
                 >
-                  {audioEnabled ? (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                    </svg>
-                  ) : (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                      <line x1="23" y1="9" x2="17" y2="15" />
-                      <line x1="17" y1="9" x2="23" y2="15" />
-                    </svg>
-                  )}
+                  {videoPlaying ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVideoClipIdx((prev) => (prev + 1) % Math.max(1, playableClips.length))}
+                  disabled={playableClips.length <= 1}
+                  className="h-10 w-10 rounded-xl bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[var(--gc-text)] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+                  aria-label="Next clip"
+                >
+                  ›
                 </button>
               </div>
               <span className="text-xs font-semibold text-[var(--gc-text-2)] tabular-nums">
-                {formatSec(currentTime)} / {formatSec(timeline.totalDurationSec)}
+                {formatTime(videoElapsed)} / {formatTime(activeVideoWin.durationSec)}
               </span>
             </div>
-          </div>
+          ) : (
+            <div className="w-full max-w-[330px] flex flex-col gap-2">
+              <input
+                type="range"
+                min={0}
+                max={Math.max(0.5, timeline.totalDurationSec)}
+                step={0.05}
+                value={Math.min(currentTime, timeline.totalDurationSec)}
+                onChange={handleScrub}
+                aria-label="Reel timeline scrubber"
+                className="w-full accent-[var(--gc-ochre)] cursor-pointer"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={togglePlay}
+                    aria-label={playing ? 'Pause preview' : 'Play preview'}
+                    className="h-10 px-4 rounded-xl text-xs font-bold text-[#090C12] flex items-center gap-1.5 active:scale-95 transition-transform"
+                    style={{ background: preset.accent }}
+                  >
+                    {playing ? (
+                      <>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                          <rect x="6" y="4" width="4" height="16" rx="1" />
+                          <rect x="14" y="4" width="4" height="16" rx="1" />
+                        </svg>
+                        Pause
+                      </>
+                    ) : (
+                      <>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                        Play
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleAudio}
+                    aria-label={audioEnabled ? 'Mute beat audio' : 'Unmute beat audio'}
+                    className="h-10 w-10 rounded-xl bg-[var(--gc-surface)] border border-[var(--gc-border)] text-[var(--gc-text)] flex items-center justify-center"
+                  >
+                    {audioEnabled ? (
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                      </svg>
+                    ) : (
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                        <line x1="23" y1="9" x2="17" y2="15" />
+                        <line x1="17" y1="9" x2="23" y2="15" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+                <span className="text-xs font-semibold text-[var(--gc-text-2)] tabular-nums">
+                  {formatSec(currentTime)} / {formatSec(timeline.totalDurationSec)}
+                </span>
+              </div>
+            </div>
+          )}
         </section>
 
         {/* RIGHT: Editor Controls Panel */}

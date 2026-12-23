@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-import { enrichHighlight, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
+import { enrichHighlight, deoverlapHighlightWindows, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
@@ -32,6 +32,15 @@ function mapRawHighlight(h: any, idx: number): EnrichedHighlight {
   });
 }
 
+function latestTs(list: EnrichedHighlight[]): number {
+  let max = 0;
+  for (const h of list) {
+    const t = Date.parse(h.created_at || '');
+    if (Number.isFinite(t) && t > max) max = t;
+  }
+  return max;
+}
+
 export async function loadMatchHighlightsWithFallback(matchId: string): Promise<EnrichedHighlight[]> {
   const { data } = await supabase
     .from('highlights')
@@ -40,46 +49,55 @@ export async function loadMatchHighlightsWithFallback(matchId: string): Promise<
     .order('created_at', { ascending: true });
 
   if (data && data.length > 0) {
-    return data.map((h: any, i: number) => mapRawHighlight(h, i));
+    return deoverlapHighlightWindows(data.map((h: any, i: number) => mapRawHighlight(h, i)));
   }
 
-  // Fallback 1: archived summary snapshot (survives score:reset cleanup)
-  const { data: summaries } = await supabase
-    .from('match_summaries')
-    .select('highlights, created_at')
-    .eq('match_id', matchId)
-    .order('created_at', { ascending: false })
-    .limit(5);
+  // Load both archived sources so we always return the FRESHEST match recording (never stale old streams!)
+  const [{ data: summaries }, { data: matchRow }] = await Promise.all([
+    supabase
+      .from('match_summaries')
+      .select('highlights, created_at')
+      .eq('match_id', matchId)
+      .order('created_at', { ascending: false })
+      .limit(5),
+    supabase
+      .from('matches')
+      .select('reel_clips, match_date, created_at')
+      .eq('id', matchId)
+      .single(),
+  ]);
 
+  let summaryList: EnrichedHighlight[] = [];
   if (summaries && summaries.length > 0) {
     const best = summaries.find((s: any) => Array.isArray(s.highlights) && s.highlights.length > 0);
     if (best && Array.isArray(best.highlights)) {
-      return best.highlights.map((h: any, i: number) =>
+      summaryList = best.highlights.map((h: any, i: number) =>
         mapRawHighlight({ ...h, created_at: h.created_at || best.created_at }, i)
       );
     }
   }
 
-  // Fallback 2: matches.reel_clips
-  const { data: matchRow } = await supabase
-    .from('matches')
-    .select('reel_clips, match_date, created_at')
-    .eq('id', matchId)
-    .single();
-
+  let reelList: EnrichedHighlight[] = [];
   if (matchRow && Array.isArray((matchRow as any).reel_clips) && (matchRow as any).reel_clips.length > 0) {
     const fallbackTs = (matchRow as any).match_date || (matchRow as any).created_at || new Date().toISOString();
-    return (matchRow as any).reel_clips.map((c: any, i: number) =>
+    reelList = (matchRow as any).reel_clips.map((c: any, i: number) =>
       mapRawHighlight({ ...c, created_at: c.created_at || fallbackTs }, i)
     );
   }
+
+  if (reelList.length > 0 && summaryList.length > 0) {
+    const picked = latestTs(reelList) >= latestTs(summaryList) ? reelList : summaryList;
+    return deoverlapHighlightWindows(picked);
+  }
+  if (reelList.length > 0) return deoverlapHighlightWindows(reelList);
+  if (summaryList.length > 0) return deoverlapHighlightWindows(summaryList);
 
   return [];
 }
 
 export async function finalizeMatchHighlights(matchId: string): Promise<EnrichedHighlight[]> {
   try {
-    const enriched = await loadMatchHighlightsWithFallback(matchId);
+    const enriched = deoverlapHighlightWindows(await loadMatchHighlightsWithFallback(matchId));
     const reelClips = enriched
       .filter((h) => h.ytVideoId)
       .map((h) => ({
@@ -109,18 +127,20 @@ export async function finalizeMatchHighlights(matchId: string): Promise<Enriched
 export async function buildHighlightPackage(matchId: string) {
   const { data: matchRow } = await supabase
     .from('matches')
-    .select('status')
+    .select('status, live_score')
     .eq('id', matchId)
     .single();
 
   const matchStatus: string = (matchRow as any)?.status || 'upcoming';
-  const ready = matchStatus === 'completed';
+  const liveScore = (matchRow as any)?.live_score || null;
+  const scoreEnded = Boolean(liveScore?.matchOver === true);
+  const ready = matchStatus === 'completed' || scoreEnded;
   const allRows = await loadMatchHighlightsWithFallback(matchId);
   const counts = summarizeHighlights(allRows);
 
   return {
     matchId,
-    matchStatus,
+    matchStatus: scoreEnded && matchStatus === 'live' ? 'completed' : matchStatus,
     ready,
     totalCaptured: allRows.length,
     counts,
@@ -153,6 +173,10 @@ router.get('/:matchId', async (req, res) => {
       const pkg = await buildHighlightPackage(matchId);
       if (!pkg.ready) {
         return res.json([]);
+      }
+      if (highlightsCache.size >= 200) {
+        const oldestKey = highlightsCache.keys().next().value;
+        if (oldestKey) highlightsCache.delete(oldestKey);
       }
       highlightsCache.set(matchId, { data: pkg.highlights, ts: Date.now() });
       return res.json(pkg.highlights);
