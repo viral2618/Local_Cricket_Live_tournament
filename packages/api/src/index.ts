@@ -48,11 +48,13 @@ import { startStreamHealthChecker } from './services/streamHealth';
 import {
   setStreamEpoch, getStreamEpoch, clearStreamEpoch, isYouTubeUrl,
   isManualStreamEpoch, setStreamSyncDelay, getStreamSyncDelay, isManualSyncDelay,
-  isStreamEpochCalibrated, getStreamOffsetSec, setStreamOffsetSec, pickCanonicalStream,
+  isStreamEpochCalibrated, isStreamEpochCalibratedAsync,
+  getStreamOffsetSec, setStreamOffsetSec, pickCanonicalStream,
   getMatchClockState, markMatchClockRunning, freezeMatchStreamClock, resumeMatchStreamClock,
   saveScoreTimeline, loadScoreTimeline,
   saveCommentaryTimeline, loadCommentaryTimeline, clearMatchTimelines,
-  DEFAULT_YT_SYNC_DELAY_SEC,
+  DEFAULT_YT_SYNC_DELAY_SEC, LATENCY_DEFAULT_DELAY_SEC,
+  computeAutoYtSyncDelaySec, getStreamLatencyProfile,
 } from './services/streamEpoch';
 import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
 import {
@@ -1345,11 +1347,19 @@ io.on('connection', (socket) => {
         isYtMatch = true;
         const delaySec = await getStreamSyncDelay(streamUrl);
         const serverNowMs = Date.now();
+        // Prefer relative pressedAgoMs (immune to admin device vs server clock skew); clamp raw fallback conservatively
+        const pressedAgoMs =
+          typeof (score as any)?.pressedAgoMs === 'number' && Number.isFinite((score as any).pressedAgoMs)
+            ? Math.max(0, Math.min(2500, Number((score as any).pressedAgoMs)))
+            : null;
         const rawPressedMs =
           typeof (score as any)?.clientPressedAtMs === 'number' && Number.isFinite((score as any).clientPressedAtMs)
             ? Number((score as any).clientPressedAtMs)
             : serverNowMs;
-        const clampedPressedMs = Math.max(serverNowMs - 2500, Math.min(serverNowMs, rawPressedMs));
+        const clampedPressedMs =
+          pressedAgoMs !== null
+            ? serverNowMs - pressedAgoMs - 80
+            : Math.max(serverNowMs - 600, Math.min(serverNowMs, rawPressedMs));
         let epoch = await getStreamEpoch(streamUrl);
         if (!epoch && !clock?.paused) {
           epoch = serverNowMs;
@@ -1924,7 +1934,7 @@ io.on('connection', (socket) => {
     }
     const existing = await getStreamEpoch(url);
     const manual = await isManualStreamEpoch(url);
-    const calibrated = isStreamEpochCalibrated(url);
+    const calibrated = await isStreamEpochCalibratedAsync(url);
     if (existing) {
       socket.emit('stream:epoch', {
         epochMs: existing,
@@ -2011,8 +2021,10 @@ io.on('connection', (socket) => {
     if (!(await canScoreMatch(matchId))) return;
     const url = await getActiveStreamUrl(matchId);
     if (!url) return;
+    const profile = auto ? await getStreamLatencyProfile(url) : null;
+    const autoDefault = profile ? LATENCY_DEFAULT_DELAY_SEC[profile] : DEFAULT_YT_SYNC_DELAY_SEC;
     const nextDelay = auto
-      ? await setStreamSyncDelay(url, DEFAULT_YT_SYNC_DELAY_SEC, { manual: false })
+      ? await setStreamSyncDelay(url, autoDefault, { manual: false })
       : await setStreamSyncDelay(url, Number(delaySec ?? DEFAULT_YT_SYNC_DELAY_SEC), { manual: true });
     const [epoch, manual, clock] = await Promise.all([
       getStreamEpoch(url),
@@ -2033,7 +2045,7 @@ io.on('connection', (socket) => {
       delaySec: nextDelay,
       manualDelay: !auto,
       manual,
-      calibrated: isStreamEpochCalibrated(url),
+      calibrated: await isStreamEpochCalibratedAsync(url),
       paused: isPaused,
       frozenSec: isPaused ? clock!.frozenSec : null,
       epochSeconds: isPaused ? Math.floor(clock!.frozenSec) : (epoch ? Math.floor((serverNowMs - epoch) / 1000) : 0),
@@ -2100,11 +2112,16 @@ io.on('connection', (socket) => {
           : null;
     if (effectiveYt === null) return;
 
-    // Auto-infer pure camera-to-player latency from YouTube's internal DVR buffer gap when not manually locked
-    let delaySec = await getStreamSyncDelay(url);
+    // Auto-infer total camera -> PRISM/RTMP -> YouTube ingest -> Watch player latency when not manually locked
+    const prevDelaySec = await getStreamSyncDelay(url);
+    let delaySec = prevDelaySec;
     const manualDelay = await isManualSyncDelay(url);
     const offsetSec = await getStreamOffsetSec(url);
     const rawApproxYt = Math.max(0, effectiveYt - offsetSec);
+    // Reject rewound embeds/probes (>25s behind live DVR edge) unless admin explicitly forced calibration
+    if (validCurrent && validDuration && duration > 60 && duration - rawApproxYt > 25 && !force) {
+      return;
+    }
     if (!manualDelay && validCurrent && validDuration && duration >= rawApproxYt && duration - rawApproxYt <= 45) {
       const gap = duration - rawApproxYt;
       const dArr = delaySamples.get(url) || [];
@@ -2113,8 +2130,9 @@ io.on('connection', (socket) => {
       delaySamples.set(url, dArr);
       const dSorted = dArr.slice().sort((a: number, b: number) => a - b);
       const medGap = dSorted[Math.floor(dSorted.length / 2)];
-      const inferred = Math.max(2, Math.min(14, Math.round(medGap * 0.65)));
-      if (Math.abs(inferred - delaySec) >= 2 && (dArr.length >= 2 || trusted)) {
+      const profile = await getStreamLatencyProfile(url);
+      const inferred = computeAutoYtSyncDelaySec(medGap, profile);
+      if (Math.abs(inferred - delaySec) >= 1 && (dArr.length >= 2 || trusted)) {
         delaySec = await setStreamSyncDelay(url, inferred, { manual: false });
       }
     }
@@ -2122,7 +2140,7 @@ io.on('connection', (socket) => {
     const nowMs = Date.now();
     const implied = nowMs - Math.round(effectiveYt * 1000);
     const existing = await getStreamEpoch(url);
-    const wasCalibrated = isStreamEpochCalibrated(url);
+    const wasCalibrated = await isStreamEpochCalibratedAsync(url);
 
     const broadcastCalibration = async (nextEpoch: number) => {
       await setStreamEpoch(url, nextEpoch, { manual: false, calibrated: true });
@@ -2130,7 +2148,7 @@ io.on('connection', (socket) => {
       // If first real player calibration corrected an uncalibrated boot guess by >= 3s,
       // shift those pre-calibration timeline entries onto the true stream clock so early balls reveal cleanly.
       if (!wasCalibrated && existing !== null) {
-        const shiftSec = (existing - nextEpoch) / 1000;
+        const shiftSec = (existing - nextEpoch) / 1000 + (delaySec - prevDelaySec);
         if (Math.abs(shiftSec) >= 3 && Math.abs(shiftSec) <= 3600) {
           const tl = matchScoreTimeline.get(matchId);
           if (tl && tl.length > 0 && tl.length <= 24) {
@@ -2437,14 +2455,15 @@ io.on('connection', (socket) => {
       socket.emit('stream:epoch', { epochMs: null, serverNowMs, url: '', delaySec: DEFAULT_YT_SYNC_DELAY_SEC, manualDelay: false, manual: false, calibrated: false, paused: false, frozenSec: null });
       return;
     }
-    const [epoch, delaySec, manual, manualDelay] = await Promise.all([
+    const [epoch, delaySec, manual, manualDelay, calibrated] = await Promise.all([
       getStreamEpoch(url),
       getStreamSyncDelay(url),
       isManualStreamEpoch(url),
       isManualSyncDelay(url),
+      isStreamEpochCalibratedAsync(url),
     ]);
     socket.emit('stream:epoch', epoch
-      ? { epochMs: epoch, serverNowMs, url, delaySec, manualDelay, manual, calibrated: isStreamEpochCalibrated(url), paused: false, frozenSec: null, epochSeconds: Math.max(0, Math.floor((serverNowMs - epoch) / 1000)) }
+      ? { epochMs: epoch, serverNowMs, url, delaySec, manualDelay, manual, calibrated, paused: false, frozenSec: null, epochSeconds: Math.max(0, Math.floor((serverNowMs - epoch) / 1000)) }
       : { epochMs: null, serverNowMs, url, delaySec, manualDelay, manual, calibrated: false, paused: false, frozenSec: null });
   });
 

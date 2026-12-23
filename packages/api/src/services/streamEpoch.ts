@@ -2,16 +2,49 @@ import { getRedis } from '../notifications/redis';
 
 const EPOCH_PREFIX = 'stream:epoch:';
 const MANUAL_PREFIX = 'stream:epoch:manual:';
-const DELAY_PREFIX = 'stream:sync:delay:';
+const CALIBRATED_PREFIX = 'stream:epoch:calibrated:';
+const DELAY_PREFIX = 'stream:sync:delay:v2:';
 const MANUAL_DELAY_PREFIX = 'stream:sync:delay:manual:';
+const LATENCY_PROFILE_PREFIX = 'stream:latency:v1:';
 const OFFSET_PREFIX = 'stream:offset:';
 const MATCH_CLOCK_PREFIX = 'match:clock:';
 const SCORE_TL_PREFIX = 'match:timeline:score:';
 const CMT_TL_PREFIX = 'match:timeline:cmt:';
 const EPOCH_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
-// Pure camera -> YouTube viewer currentTime transit lag (seconds).
-// Stream epoch tracks viewer currentTime directly (never double-counted with DVR duration).
-export const DEFAULT_YT_SYNC_DELAY_SEC = 6;
+
+export type YtLatencyProfile = 'ultraLow' | 'low' | 'normal';
+
+// Total camera -> PRISM/RTMP -> YouTube ingest -> Watch player currentTime transit lag (seconds).
+// Stream epoch tracks Watch player currentTime directly, so delaySec covers PRISM encode + YT ingest + DVR gap.
+export const DEFAULT_YT_SYNC_DELAY_SEC = 10;
+
+export const LATENCY_DEFAULT_DELAY_SEC: Record<YtLatencyProfile, number> = {
+  ultraLow: 10,
+  low: 14,
+  normal: 22,
+};
+
+/**
+ * Derive realistic camera-to-Watch latency (seconds) from YouTube player's live DVR buffer gap
+ * (`medGap = duration - currentTime`) plus encoder/RTMP/YouTube-ingest transit time.
+ */
+export function computeAutoYtSyncDelaySec(
+  medGapSec: number,
+  profile?: YtLatencyProfile | null,
+): number {
+  const gap = Math.max(0, Math.min(45, Number.isFinite(medGapSec) ? medGapSec : 0));
+  if (profile === 'normal' || (!profile && gap > 15)) {
+    return Math.max(18, Math.min(38, Math.round(10 + gap)));
+  }
+  if (profile === 'low' || (!profile && gap > 8)) {
+    return Math.max(12, Math.min(26, Math.round(7.5 + gap)));
+  }
+  if (!profile) {
+    // Unknown external YouTube/PRISM link: PRISM defaults to low/ultra-low (~11–13s glass transit)
+    return Math.max(11, Math.min(20, Math.round(6.8 + gap)));
+  }
+  return Math.max(10, Math.min(18, Math.round(5.8 + gap)));
+}
 
 export interface MatchClockState {
   paused: boolean;
@@ -27,6 +60,7 @@ const memoryManual = new Set<string>();
 const memoryCalibrated = new Set<string>();
 const memoryDelays = new Map<string, number>();
 const memoryManualDelays = new Set<string>();
+const memoryLatencyProfiles = new Map<string, YtLatencyProfile>();
 const memoryOffsets = new Map<string, number>();
 const memoryMatchClocks = new Map<string, MatchClockState>();
 const memoryScoreTimelines = new Map<string, PersistedScoreEvent[]>();
@@ -155,6 +189,11 @@ export async function setStreamEpoch(
     } else if (opts?.manual === false) {
       await redis.del(`${MANUAL_PREFIX}${keyHash}`);
     }
+    if (opts?.calibrated === true) {
+      await redis.set(`${CALIBRATED_PREFIX}${keyHash}`, '1', 'EX', EPOCH_TTL_SECONDS);
+    } else if (opts?.calibrated === false) {
+      await redis.del(`${CALIBRATED_PREFIX}${keyHash}`);
+    }
   } catch {
     // best-effort — in-memory mirror already updated
   }
@@ -165,6 +204,25 @@ export function isStreamEpochCalibrated(url: string): boolean {
   return memoryCalibrated.has(hashUrl(url));
 }
 
+export async function isStreamEpochCalibratedAsync(url: string): Promise<boolean> {
+  if (!url) return false;
+  const keyHash = hashUrl(url);
+  if (memoryCalibrated.has(keyHash)) return true;
+
+  const redis = getRedis();
+  if (!redis) return false;
+  try {
+    const v = await redis.get(`${CALIBRATED_PREFIX}${keyHash}`);
+    if (v === '1') {
+      memoryCalibrated.add(keyHash);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function getStreamEpoch(url: string): Promise<number | null> {
   if (!url) return null;
   const keyHash = hashUrl(url);
@@ -173,7 +231,13 @@ export async function getStreamEpoch(url: string): Promise<number | null> {
   const redis = getRedis();
   if (!redis) return null;
   try {
-    const v = await redis.get(`${EPOCH_PREFIX}${keyHash}`);
+    const [v, cal, man] = await Promise.all([
+      redis.get(`${EPOCH_PREFIX}${keyHash}`),
+      redis.get(`${CALIBRATED_PREFIX}${keyHash}`),
+      redis.get(`${MANUAL_PREFIX}${keyHash}`),
+    ]);
+    if (cal === '1') memoryCalibrated.add(keyHash);
+    if (man === '1') memoryManual.add(keyHash);
     if (v) {
       const parsed = Number(v);
       if (Number.isFinite(parsed)) {
@@ -219,6 +283,7 @@ export async function clearStreamEpoch(url: string): Promise<void> {
   try {
     await redis.del(`${EPOCH_PREFIX}${keyHash}`);
     await redis.del(`${MANUAL_PREFIX}${keyHash}`);
+    await redis.del(`${CALIBRATED_PREFIX}${keyHash}`);
     await redis.del(`${MANUAL_DELAY_PREFIX}${keyHash}`);
   } catch {}
 }
@@ -274,7 +339,10 @@ export async function getStreamSyncDelay(url: string): Promise<number> {
   if (memoryDelays.has(keyHash)) return memoryDelays.get(keyHash)!;
 
   const redis = getRedis();
-  if (!redis) return DEFAULT_YT_SYNC_DELAY_SEC;
+  if (!redis) {
+    const profile = memoryLatencyProfiles.get(keyHash);
+    return profile ? LATENCY_DEFAULT_DELAY_SEC[profile] : DEFAULT_YT_SYNC_DELAY_SEC;
+  }
   try {
     const v = await redis.get(`${DELAY_PREFIX}${keyHash}`);
     if (v !== null) {
@@ -285,7 +353,40 @@ export async function getStreamSyncDelay(url: string): Promise<number> {
       }
     }
   } catch {}
-  return DEFAULT_YT_SYNC_DELAY_SEC;
+  const profile = await getStreamLatencyProfile(url);
+  return profile ? LATENCY_DEFAULT_DELAY_SEC[profile] : DEFAULT_YT_SYNC_DELAY_SEC;
+}
+
+export async function setStreamLatencyProfile(
+  url: string,
+  profile: YtLatencyProfile,
+): Promise<YtLatencyProfile> {
+  if (!url) return profile;
+  const keyHash = hashUrl(url);
+  memoryLatencyProfiles.set(keyHash, profile);
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.set(`${LATENCY_PROFILE_PREFIX}${keyHash}`, profile, 'EX', EPOCH_TTL_SECONDS);
+    } catch {}
+  }
+  return profile;
+}
+
+export async function getStreamLatencyProfile(url: string): Promise<YtLatencyProfile | null> {
+  if (!url) return null;
+  const keyHash = hashUrl(url);
+  if (memoryLatencyProfiles.has(keyHash)) return memoryLatencyProfiles.get(keyHash)!;
+  const redis = getRedis();
+  if (!redis) return null;
+  try {
+    const v = await redis.get(`${LATENCY_PROFILE_PREFIX}${keyHash}`);
+    if (v === 'ultraLow' || v === 'low' || v === 'normal') {
+      memoryLatencyProfiles.set(keyHash, v);
+      return v;
+    }
+  } catch {}
+  return null;
 }
 
 // Camera / segment offset relative to the unified match clock (in seconds).

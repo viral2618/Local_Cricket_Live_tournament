@@ -222,6 +222,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [, setClockTick] = useState(0);
   const [lastBallYtSeconds, setLastBallYtSeconds] = useState<number | null>(null);
   const [lastWicketYtSeconds, setLastWicketYtSeconds] = useState<number | null>(null);
+  const [lastBallScoredAtMs, setLastBallScoredAtMs] = useState<number | null>(null);
   const [lastBallLabel, setLastBallLabel] = useState('');
   const [lastBallWasWicket, setLastBallWasWicket] = useState(false);
   const [endMatchPrompt, setEndMatchPrompt] = useState(false);
@@ -472,7 +473,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   // ── Stream epoch sync — persisted per-URL server-side (Redis) ──
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
   const [startWarn, setStartWarn] = useState(false);
-  const [syncDelaySec, setSyncDelaySec] = useState(6);
+  const [syncDelaySec, setSyncDelaySec] = useState(10);
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -570,6 +571,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     let done = false;
     let latestCur: number | null = null;
     let latestDur: number | null = null;
+    let seekedToLive = false;
+    const probeStartedAt = Date.now();
 
     const sendProbeHandshake = () => {
       const win = ytProbeIframeRef.current?.contentWindow;
@@ -592,8 +595,27 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (done) return;
       const hasCur = typeof latestCur === 'number' && Number.isFinite(latestCur) && latestCur >= 0.5;
       const hasDur = typeof latestDur === 'number' && Number.isFinite(latestDur) && latestDur >= 2 && latestDur <= 86400;
-      // Never lock an unforced auto-probe off DVR duration alone — wait for real player currentTime
-      const reportTime = hasCur ? latestCur! : (allowDurationFallback && ytProbeRunKey.force && hasDur ? latestDur! : null);
+      const isRewoundSample = hasCur && hasDur && latestDur! > 22 && latestDur! - latestCur! > 25;
+      if (isRewoundSample && !seekedToLive && !allowDurationFallback) {
+        seekedToLive = true;
+        try {
+          const target = Math.max(0, latestDur! - (latestDur! > 45 ? 6 : 3));
+          ytProbeIframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
+            '*',
+          );
+          ytProbeIframeRef.current?.contentWindow?.postMessage(
+            JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+            '*',
+          );
+        } catch {}
+        return;
+      }
+      // Never lock an unforced auto-probe off DVR duration alone or a rewound probe position
+      const reportTime =
+        hasCur && !isRewoundSample
+          ? latestCur!
+          : (allowDurationFallback && ytProbeRunKey.force && hasDur ? latestDur! : null);
       if (reportTime !== null) {
         done = true;
         socketRef.current?.emit('stream:time:report', {
@@ -626,7 +648,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) {
         latestCur = cur;
       }
-      if (latestCur !== null && latestCur >= 0.5) {
+      const waitedLongEnough = Date.now() - probeStartedAt >= 2000;
+      if (latestCur !== null && latestCur >= 0.5 && (latestDur !== null || waitedLongEnough)) {
         finishProbe(false);
       }
     };
@@ -741,7 +764,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
     socketRef.current?.emit('score:update', {
       matchId,
-      score: { ...stamped, clientEventId, clientPressedAtMs: pressedAt },
+      score: {
+        ...stamped,
+        clientEventId,
+        clientPressedAtMs: pressedAt,
+        pressedAgoMs: Math.max(0, Math.min(2500, Date.now() - pressedAt)),
+      },
     });
   }
 
@@ -867,6 +895,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       setLastBallYtSeconds(deliveryYtSec);
       if (outcome.wicketFell) setLastWicketYtSeconds(deliveryYtSec);
     }
+    setLastBallScoredAtMs(Date.now());
     setLastBallLabel(`${outcome.ballCode || outcome.summary} · ${outcome.updated.overs} ov`);
     setLastBallWasWicket(Boolean(outcome.wicketFell));
 
@@ -2182,10 +2211,19 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   ? ytProbeRunKey
                     ? 'Matching stream clock automatically with live video…'
                     : streamCalibrated
-                      ? 'Score, commentary, and highlights are automatically locked to the live stream.'
-                      : 'Auto-sync active — locks to live video within seconds of playback.'
+                      ? `Score, commentary & highlights auto-locked (${syncDelaySec}s live stream lag).`
+                      : `Auto-sync active — calibrating to live video (${syncDelaySec}s stream lag).`
                   : 'Attach a YouTube link once so highlights and viewer score sync automatically.'}
             </p>
+            {!streamPaused && probeVideoId && syncDelaySec > 0 && lastBallScoredAtMs !== null && (() => {
+              const remSec = Math.ceil((lastBallScoredAtMs + syncDelaySec * 1000 - Date.now()) / 1000);
+              if (remSec <= 0 || remSec > 46) return null;
+              return (
+                <p className="text-[11.5px] font-medium text-[var(--gc-ochre-ink)] tabular-nums">
+                  Revealing on Watch stream in {remSec}s…
+                </p>
+              );
+            })()}
 
             {!probeVideoId && (
               <input
@@ -2292,11 +2330,39 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   </button>
                 </form>
                 <div className="pt-2 border-t border-[var(--gc-border)] flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex items-center justify-between text-xs gap-2">
                     <span className="text-[var(--gc-text-2)] font-medium">Broadcast latency offset</span>
-                    <span className="tabular-nums font-bold text-[var(--gc-ochre-ink)]">
-                      {manualDelayMode ? `${syncDelaySec}s (Manual)` : `Auto (${syncDelaySec}s)`}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const val = Math.max(0, syncDelaySec - 1);
+                          setSyncDelaySec(val);
+                          setManualDelayMode(true);
+                          socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: val });
+                        }}
+                        className="w-6 h-6 rounded-md border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] font-bold"
+                        title="Reveal score 1s earlier"
+                      >
+                        -
+                      </button>
+                      <span className="tabular-nums font-bold text-[var(--gc-ochre-ink)] min-w-[78px] text-center">
+                        {manualDelayMode ? `${syncDelaySec}s (Manual)` : `Auto (${syncDelaySec}s)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const val = Math.min(45, syncDelaySec + 1);
+                          setSyncDelaySec(val);
+                          setManualDelayMode(true);
+                          socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: val });
+                        }}
+                        className="w-6 h-6 rounded-md border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] font-bold"
+                        title="Delay score 1s more to match slower stream"
+                      >
+                        +
+                      </button>
+                    </div>
                   </div>
                   <input
                     type="range"
@@ -2328,9 +2394,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                       Auto
                     </button>
                     {[
-                      { label: '0s (Screen)', value: 0 },
-                      { label: '5s (Fast)', value: 5 },
-                      { label: '12s (Normal)', value: 12 },
+                      { label: '0s (Direct)', value: 0 },
+                      { label: '10s (PRISM)', value: 10 },
+                      { label: '14s (Slow)', value: 14 },
+                      { label: '22s (Normal)', value: 22 },
                     ].map((p) => (
                       <button
                         key={p.value}

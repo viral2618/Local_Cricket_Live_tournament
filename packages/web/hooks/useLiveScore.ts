@@ -30,10 +30,11 @@ export function isMeaningfulScore(s: Partial<MatchScore> | null | undefined): bo
   );
 }
 
-export function readCachedScore(matchId: string): MatchScore | null {
+export function readCachedScore(matchId: string, watchMode = false): MatchScore | null {
   if (typeof window === 'undefined' || !matchId) return null;
   try {
-    const raw = window.localStorage.getItem(`${SCORE_CACHE_PREFIX}${matchId}`);
+    const key = watchMode ? `${SCORE_CACHE_PREFIX}watch:${matchId}` : `${SCORE_CACHE_PREFIX}${matchId}`;
+    const raw = window.localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? (parsed as MatchScore) : null;
@@ -42,11 +43,14 @@ export function readCachedScore(matchId: string): MatchScore | null {
   }
 }
 
-export function writeCachedScore(matchId: string, score: MatchScore) {
+export function writeCachedScore(matchId: string, score: MatchScore, watchMode = false) {
   if (typeof window === 'undefined' || !matchId) return;
   try {
-    window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(score));
-    window.dispatchEvent(new CustomEvent(LOCAL_SCORE_EVENT, { detail: { matchId, score } }));
+    const key = watchMode ? `${SCORE_CACHE_PREFIX}watch:${matchId}` : `${SCORE_CACHE_PREFIX}${matchId}`;
+    window.localStorage.setItem(key, JSON.stringify(score));
+    if (!watchMode) {
+      window.dispatchEvent(new CustomEvent(LOCAL_SCORE_EVENT, { detail: { matchId, score } }));
+    }
   } catch {}
 }
 
@@ -54,6 +58,7 @@ export function clearCachedScore(matchId: string) {
   if (typeof window === 'undefined' || !matchId) return;
   try {
     window.localStorage.removeItem(`${SCORE_CACHE_PREFIX}${matchId}`);
+    window.localStorage.removeItem(`${SCORE_CACHE_PREFIX}watch:${matchId}`);
     window.localStorage.removeItem(`gc:scorer-ui:${matchId}`);
   } catch {}
 }
@@ -90,13 +95,13 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
   // Hybrid mode on watch page: hydrate instant live score immediately,
   // then smoothly sync to YouTube playhead whenever video ticks are fresh.
   const syncToVideo = opts?.syncToVideo === true;
-  const [score, setScore] = useState<MatchScore | null>(() => readCachedScore(matchId));
+  const [score, setScore] = useState<MatchScore | null>(() => readCachedScore(matchId, syncToVideo));
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) return;
 
-    const cached = readCachedScore(matchId);
+    const cached = readCachedScore(matchId, syncToVideo);
     if (cached && isMeaningfulScore(cached)) {
       setScore(cached);
     }
@@ -144,7 +149,8 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       });
       if (isMeaningfulScore(s)) {
         try {
-          window.localStorage.setItem(`${SCORE_CACHE_PREFIX}${matchId}`, JSON.stringify(s));
+          const cacheKey = syncToVideo ? `${SCORE_CACHE_PREFIX}watch:${matchId}` : `${SCORE_CACHE_PREFIX}${matchId}`;
+          window.localStorage.setItem(cacheKey, JSON.stringify(s));
         } catch {}
       }
     };

@@ -85,7 +85,7 @@ export default function YouTubeGoLivePanel({
   const [cameraName, setCameraName] = useState('Main Camera');
   const [title, setTitle] = useState('');
   const [privacy, setPrivacy] = useState<'unlisted' | 'public'>('unlisted');
-  const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('low');
+  const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('ultraLow');
 
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -819,9 +819,9 @@ export default function YouTubeGoLivePanel({
                       setLatency(e.target.value as 'ultraLow' | 'low' | 'normal')
                     }
                   >
-                    <option value="low">Low latency (~12s) — best for commentary</option>
-                    <option value="ultraLow">Ultra-low sync (~3–6s)</option>
-                    <option value="normal">Normal (~20s)</option>
+                    <option value="ultraLow">Ultra-low sync (~10s glass lag)</option>
+                    <option value="low">Low latency (~14s) — smooth on 4G</option>
+                    <option value="normal">Normal (~22s) — best stability</option>
                   </select>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">

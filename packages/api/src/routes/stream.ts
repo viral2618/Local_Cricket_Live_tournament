@@ -8,12 +8,21 @@ import { authMiddleware } from '../middleware/auth';
 import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
 import { invalidateMatchesCache } from './matches';
 import {
+  LATENCY_DEFAULT_DELAY_SEC,
   freezeMatchStreamClock,
   getStreamOffsetSec,
   isMainCameraName,
+  isManualSyncDelay,
   isYouTubeUrl,
   resumeMatchStreamClock,
+  setStreamLatencyProfile,
+  setStreamSyncDelay,
 } from '../services/streamEpoch';
+import {
+  YT_SESSION_COOKIE_NAME,
+  getYouTubeSession,
+  parseCookieHeader,
+} from '../services/youtubeOAuth';
 import ytdl from '@distube/ytdl-core';
 
 const router = Router();
@@ -23,6 +32,44 @@ const STREAMS_CACHE_TTL_MS = 5_000;
 export function invalidateStreamsCache(matchId?: string) {
   if (matchId) streamsCache.delete(matchId);
   else streamsCache.clear();
+}
+
+function extractYtIdFromUrl(rawUrl: string): string {
+  const m = String(rawUrl || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m?.[1] || '';
+}
+
+async function detectAndSeedYtLatency(req: Request, rawUrl: string): Promise<void> {
+  if (!rawUrl || !isYouTubeUrl(rawUrl)) return;
+  const videoId = extractYtIdFromUrl(rawUrl);
+  if (!videoId) return;
+  try {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const sid = cookies[YT_SESSION_COOKIE_NAME];
+    if (!sid) return;
+    const session = getYouTubeSession(sid);
+    if (!session?.accessToken || session.expiresAt <= Date.now()) return;
+    const resp = await fetch(
+      `https://www.googleapis.com/youtube/v3/liveBroadcasts?part=contentDetails&id=${encodeURIComponent(videoId)}`,
+      {
+        headers: { Authorization: `Bearer ${session.accessToken}` },
+        signal: AbortSignal.timeout(1500),
+      },
+    );
+    if (!resp.ok) return;
+    const json: any = await resp.json().catch(() => null);
+    const rawPref = json?.items?.[0]?.contentDetails?.latencyPreference;
+    const pref: 'ultraLow' | 'low' | 'normal' | null =
+      rawPref === 'ultraLow' || rawPref === 'low' || rawPref === 'normal' ? rawPref : null;
+    if (pref) {
+      await setStreamLatencyProfile(rawUrl, pref);
+      if (!(await isManualSyncDelay(rawUrl))) {
+        await setStreamSyncDelay(rawUrl, LATENCY_DEFAULT_DELAY_SEC[pref], { manual: false });
+      }
+    }
+  } catch {
+    // Non-blocking best-effort enrichment
+  }
 }
 
 async function ownsMatch(matchId: string, userId?: string): Promise<boolean> {
@@ -335,6 +382,7 @@ router.post('/', authMiddleware, async (req, res) => {
     .single();
   if (error) return res.status(400).json({ error: error.message });
   await ensureMatchStreamingEnabled(String(match_id));
+  await detectAndSeedYtLatency(req, String(hls_url));
   const resumed = await resumeMatchStreamClock(String(match_id), String(hls_url));
   const now = Date.now();
   invalidateStreamsCache(match_id);
@@ -391,6 +439,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     if (is_active === true || hls_url !== undefined) {
       await ensureMatchStreamingEnabled(data.match_id);
       if (data.hls_url) {
+        await detectAndSeedYtLatency(req, String(data.hls_url));
         const resumed = await resumeMatchStreamClock(data.match_id, String(data.hls_url));
         emitToMatch(data.match_id, 'stream:epoch', {
           epochMs: resumed.epochMs,

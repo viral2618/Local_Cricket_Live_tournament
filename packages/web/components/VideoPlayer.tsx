@@ -441,6 +441,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const userPausedYtRef = useRef(false);
   const lastAutoSeekAtRef = useRef(0);
   const lastInfoAtRef = useRef(0);
+  const lastTimeTickAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
   const drsReplayRef = useRef<{ active: boolean; startSec: number | null; endSec: number | null; loop: boolean }>({
     active: false,
@@ -492,11 +493,11 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const pinYtToLive = useCallback((reason: 'initial' | 'drift' | 'resume' | 'visibility' | 'manual'): boolean => {
     const dur = ytDurationRef.current;
     const win = iframeRef.current?.contentWindow;
-    if (dur !== null && Number.isFinite(dur) && dur > 60 && win) {
+    if (dur !== null && Number.isFinite(dur) && dur > 22 && win) {
       // Leave a safe buffer behind YouTube's DVR edge so seekTo never lands past
       // the latest playable segment. Prefer the canonical room live second when it
       // falls cleanly inside YouTube's playable window so all viewers watch the same clip!
-      const margin = reason === 'manual' ? 4 : 6;
+      const margin = dur > 45 ? (reason === 'manual' ? 4 : 6) : 3;
       const maxPlayable = Math.max(0, dur - margin);
       const roomLiveUnified = matchId ? getRoomLiveVideoSec(matchId) : null;
       const roomLiveRaw =
@@ -546,6 +547,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     userPausedYtRef.current = false;
     lastAutoSeekAtRef.current = 0;
     lastInfoAtRef.current = 0;
+    lastTimeTickAtRef.current = 0;
     ytHasPinnedInitialRef.current = false;
     ytQualityAppliedRef.current = false;
     localOfflineEmittedRef.current = false;
@@ -622,6 +624,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       const rawTime = info?.currentTime ?? (d.event === 'infoDelivery' ? d.info?.currentTime : undefined) ?? d.currentTime;
       if (typeof rawTime === 'number' && isFinite(rawTime) && rawTime >= 0) {
         ytTimeRef.current = rawTime;
+        lastTimeTickAtRef.current = Date.now();
         if (lastProgressVal === null || Math.abs(rawTime - lastProgressVal) >= 0.1) {
           lastProgressVal = rawTime;
           lastProgressAtMs = Date.now();
@@ -658,16 +661,17 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       // Only auto-seek on genuine large drift so viewers never hit a rebuffer loop.
       const liveDur = ytDurationRef.current;
       const curTime = ytTimeRef.current;
-      if (liveDur !== null && liveDur > 60 && curTime !== null) {
+      if (liveDur !== null && liveDur > 22 && curTime !== null) {
         const lag = Math.max(0, liveDur - curTime);
-        setYtBehindSec(lag > 25 ? Math.round(lag) : 0);
+        setYtBehindSec(liveDur > 60 && lag > 25 ? Math.round(lag) : 0);
 
         if (!ytHasPinnedInitialRef.current) {
           ytHasPinnedInitialRef.current = true;
-          if (!userPausedYtRef.current && lag > 22) {
+          if (!userPausedYtRef.current && lag > 16) {
             pinYtToLive('initial');
           }
         } else if (
+          liveDur > 60 &&
           !userPausedYtRef.current &&
           document.visibilityState === 'visible' &&
           lag > 35 &&
@@ -681,8 +685,8 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
 
     const queryPlayer = () => {
       if (document.visibilityState !== 'visible' || ytPausedRef.current) return;
-      // Skip polling if YouTube is already pushing infoDelivery updates natively.
-      if (lastInfoAtRef.current > 0 && Date.now() - lastInfoAtRef.current < 900) return;
+      // Skip polling only if YouTube recently pushed an actual currentTime tick (not just duration/state metadata).
+      if (lastTimeTickAtRef.current > 0 && Date.now() - lastTimeTickAtRef.current < 900) return;
       postYtCommand('getCurrentTime', []);
       postYtCommand('getDuration', []);
       postYtCommand('getPlayerState', []);

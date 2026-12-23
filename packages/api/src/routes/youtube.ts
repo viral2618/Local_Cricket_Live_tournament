@@ -6,11 +6,13 @@ import { invalidateStreamsCache } from './stream';
 import { invalidateMatchesCache } from './matches';
 import {
   DEFAULT_YT_SYNC_DELAY_SEC,
+  LATENCY_DEFAULT_DELAY_SEC,
   getMatchClockState,
   getStreamEpoch,
   pickCanonicalStream,
   resumeMatchStreamClock,
   setStreamEpoch,
+  setStreamLatencyProfile,
   setStreamOffsetSec,
   setStreamSyncDelay,
 } from '../services/streamEpoch';
@@ -41,11 +43,7 @@ const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YOUTUBE_SCOPE = 'https://www.googleapis.com/auth/youtube';
 
-const LATENCY_SYNC_DELAY_SEC: Record<'ultraLow' | 'low' | 'normal', number> = {
-  ultraLow: 3,
-  low: 5,
-  normal: 12,
-};
+const LATENCY_SYNC_DELAY_SEC = LATENCY_DEFAULT_DELAY_SEC;
 
 function setSessionCookie(res: Response, sessionId: string) {
   res.cookie(YT_SESSION_COOKIE_NAME, sessionId, {
@@ -577,6 +575,7 @@ router.post('/go-live', async (req, res) => {
     const embedUrl = `https://www.youtube.com/embed/${broadcastId}`;
 
     // 4. Configure realistic camera-to-player delay, lock to canonical/paused match clock, and record offsetSec
+    await setStreamLatencyProfile(watchUrl, safeLatency);
     const syncDelaySec = await setStreamSyncDelay(watchUrl, LATENCY_SYNC_DELAY_SEC[safeLatency], { manual: false });
     let sharedEpochMs: number | null = null;
     let clockPausedResumed: { epochMs: number; offsetSec: number; delaySec: number; resumedFromSec: number } | null = null;
@@ -756,11 +755,12 @@ router.post('/transition', async (req, res) => {
   const safeLatency: 'ultraLow' | 'low' | 'normal' =
     latencyPreference === 'low' || latencyPreference === 'normal' ? latencyPreference : 'ultraLow';
   const safeCamera = String(cameraName || 'Main Camera').trim().slice(0, 60) || 'Main Camera';
-  const delaySec = LATENCY_SYNC_DELAY_SEC[safeLatency];
   const watchUrl = `https://www.youtube.com/watch?v=${safeBroadcastId}`;
 
-  async function ensureStreamAttachedAndSynced() {
-    await setStreamSyncDelay(watchUrl, delaySec);
+  async function ensureStreamAttachedAndSynced(resolvedLatency: 'ultraLow' | 'low' | 'normal' = safeLatency) {
+    const targetDelaySec = LATENCY_SYNC_DELAY_SEC[resolvedLatency];
+    await setStreamLatencyProfile(watchUrl, resolvedLatency);
+    await setStreamSyncDelay(watchUrl, targetDelaySec);
     let sharedEpochMs: number | null = null;
     let attached = false;
 
@@ -841,7 +841,7 @@ router.post('/transition', async (req, res) => {
               epochMs: resumed.epochMs,
               serverNowMs: nowMs,
               url: watchUrl,
-              delaySec,
+              delaySec: targetDelaySec,
               paused: false,
               frozenSec: resumed.resumedFromSec,
               epochSeconds: Math.floor(resumed.resumedFromSec),
@@ -851,7 +851,7 @@ router.post('/transition', async (req, res) => {
               mode: 'yt',
               serverNowMs: nowMs,
               epochMs: resumed.epochMs,
-              delaySec,
+              delaySec: targetDelaySec,
               targetVideoSec: resumed.resumedFromSec,
               paused: false,
               frozenSec: resumed.resumedFromSec,
@@ -863,7 +863,8 @@ router.post('/transition', async (req, res) => {
       }
     }
 
-    await setStreamSyncDelay(watchUrl, delaySec, { manual: false });
+    await setStreamLatencyProfile(watchUrl, resolvedLatency);
+    await setStreamSyncDelay(watchUrl, targetDelaySec, { manual: false });
     if (!(await getStreamEpoch(watchUrl))) {
       await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now(), { manual: false });
     }
@@ -883,6 +884,11 @@ router.post('/transition', async (req, res) => {
   let currentLife: string = bItem?.status?.lifeCycleStatus || 'unknown';
   const boundStreamId: string = bItem?.contentDetails?.boundStreamId || '';
   const autoStartEnabled = Boolean(bItem?.contentDetails?.enableAutoStart);
+  const ytActualLatency = bItem?.contentDetails?.latencyPreference;
+  const effectiveLatency: 'ultraLow' | 'low' | 'normal' =
+    ytActualLatency === 'ultraLow' || ytActualLatency === 'low' || ytActualLatency === 'normal'
+      ? ytActualLatency
+      : safeLatency;
 
   if (!bItem && bCheck.ok) {
     return res.status(404).json({ error: 'Broadcast not found on your YouTube channel.' });
@@ -900,7 +906,7 @@ router.post('/transition', async (req, res) => {
   // Handle already-in-target or terminal states gracefully
   if (broadcastStatus === 'live') {
     if (currentLife === 'live' || currentLife === 'liveStarting') {
-      const attached = await ensureStreamAttachedAndSynced();
+      const attached = await ensureStreamAttachedAndSynced(effectiveLatency);
       return res.json({
         broadcastId: safeBroadcastId,
         lifeCycleStatus: currentLife,
@@ -998,7 +1004,7 @@ router.post('/transition', async (req, res) => {
             if (tr.ok) break;
           }
           if (polledLife === 'live' || polledLife === 'liveStarting') {
-            const attached = await ensureStreamAttachedAndSynced();
+            const attached = await ensureStreamAttachedAndSynced(effectiveLatency);
             return res.json({
               broadcastId: safeBroadcastId,
               lifeCycleStatus: polledLife,
@@ -1014,7 +1020,7 @@ router.post('/transition', async (req, res) => {
         }
 
         if (!tr.ok) {
-          await ensureStreamAttachedAndSynced();
+          await ensureStreamAttachedAndSynced(effectiveLatency);
           return res.status(202).json({
             broadcastId: safeBroadcastId,
             lifeCycleStatus: currentLife,
@@ -1026,7 +1032,7 @@ router.post('/transition', async (req, res) => {
           });
         }
       } else if (autoStartEnabled) {
-        await ensureStreamAttachedAndSynced();
+        await ensureStreamAttachedAndSynced(effectiveLatency);
         return res.status(202).json({
           broadcastId: safeBroadcastId,
           lifeCycleStatus: currentLife,
@@ -1053,7 +1059,7 @@ router.post('/transition', async (req, res) => {
 
   let attached = false;
   if (broadcastStatus === 'live') {
-    attached = await ensureStreamAttachedAndSynced();
+    attached = await ensureStreamAttachedAndSynced(effectiveLatency);
   }
 
   const finalLife = tr.data?.status?.lifeCycleStatus || broadcastStatus;
