@@ -185,6 +185,7 @@ uniform float uDome;       // 0 = G mask, 1 = spherical rounded-square fly-eye d
 uniform float uVelocity;   // kinetic transition energy for subtle optical micro-refraction
 uniform float uExit;       // 0..1 silky physical anticipation + optical iris push-through reveal
 uniform vec2 uPointer;     // subtle damped pointer/touch parallax shifting studio key light
+uniform float uLogoDim;    // clamped reference stage size so emblem stays compact on tablets/desktops
 
 float sampleSharp(vec2 uv) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
@@ -202,9 +203,11 @@ float sampleRing(vec2 uv) {
 }
 
 void main() {
-  float minDim = min(uResolution.x, uResolution.y);
-  vec2 p = (vUv - 0.5) * (uResolution / minDim);
-  float radLen = length(p);
+  float minDim = max(1.0, min(uResolution.x, uResolution.y));
+  float logoDim = max(1.0, uLogoDim);
+  vec2 pIris = (vUv - 0.5) * (uResolution / minDim);
+  vec2 p = (vUv - 0.5) * (uResolution / logoDim);
+  float radLen = length(pIris);
   float safeScale = max(0.14, uScale);
 
   float lum = 0.0;
@@ -431,66 +434,66 @@ interface LensState {
  *   5. Quick optical refocus & damped spring settle down to COMPACT splash-logo size (scale = 0.30)!
  */
 const TIMELINE: { t: number; ease: EaseMode; v: LensState }[] = [
-  // 0.00 — Crisp luminous AM halftone dot matrix "G" (instant wow on frame #1)
+  // 0.00 — Crisp luminous AM halftone dot matrix "G" (compact app-splash scale)
   {
     t: 0.0,
     ease: 'hold',
-    v: { grid: 50, macro: 1.0, tileZoom: 0.2, gap: 0.06, lensPinch: 0.15, slice: 0.0, halftone: 1.0, coreMix: 0.0, bloom: 0.9, scale: 0.56, dome: 0.1 },
+    v: { grid: 44, macro: 1.0, tileZoom: 0.2, gap: 0.06, lensPinch: 0.15, slice: 0.0, halftone: 1.0, coreMix: 0.0, bloom: 0.85, scale: 0.34, dome: 0.1 },
   },
   {
-    t: 0.11,
+    t: 0.09,
     ease: 'quart',
-    v: { grid: 48, macro: 1.0, tileZoom: 0.22, gap: 0.06, lensPinch: 0.2, slice: 0.0, halftone: 1.0, coreMix: 0.0, bloom: 0.85, scale: 0.58, dome: 0.12 },
+    v: { grid: 42, macro: 1.0, tileZoom: 0.22, gap: 0.06, lensPinch: 0.2, slice: 0.0, halftone: 1.0, coreMix: 0.0, bloom: 0.8, scale: 0.35, dome: 0.12 },
   },
-  // 0.22 → 0.31 — Glossy 3D convex pillow-glass cube lens array (matches 00:10 / 00:27)
+  // 0.18 → 0.27 — Glossy 3D convex pillow-glass cube lens array
   {
-    t: 0.22,
+    t: 0.18,
     ease: 'quart',
-    v: { grid: 24, macro: 0.96, tileZoom: 0.3, gap: 0.11, lensPinch: 1.0, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.28, scale: 0.64, dome: 0.72 },
+    v: { grid: 20, macro: 0.96, tileZoom: 0.3, gap: 0.11, lensPinch: 1.0, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.24, scale: 0.38, dome: 0.72 },
   },
   {
-    t: 0.31,
+    t: 0.27,
     ease: 'hold',
-    v: { grid: 21, macro: 0.94, tileZoom: 0.38, gap: 0.1, lensPinch: 0.92, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.2, scale: 0.66, dome: 0.82 },
+    v: { grid: 18, macro: 0.94, tileZoom: 0.38, gap: 0.1, lensPinch: 0.92, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.18, scale: 0.39, dome: 0.82 },
   },
-  // 0.42 → 0.51 — Fly-eye compound spherical dome filled with crisp repeated mini-"G"s (00:07 / 00:13)
+  // 0.36 → 0.45 — Fly-eye compound spherical dome filled with crisp repeated mini-"G"s
   {
-    t: 0.42,
+    t: 0.36,
     ease: 'expo',
-    v: { grid: 13.5, macro: 0.76, tileZoom: 0.92, gap: 0.06, lensPinch: 0.24, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.72, dome: 1.0 },
+    v: { grid: 11.5, macro: 0.76, tileZoom: 0.92, gap: 0.06, lensPinch: 0.24, slice: 0.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.4, dome: 1.0 },
   },
   {
-    t: 0.51,
+    t: 0.45,
     ease: 'quart',
-    v: { grid: 8.5, macro: 0.6, tileZoom: 0.88, gap: 0.055, lensPinch: 0.18, slice: 0.12, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.68, dome: 0.92 },
+    v: { grid: 8.0, macro: 0.6, tileZoom: 0.88, gap: 0.055, lensPinch: 0.18, slice: 0.12, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.38, dome: 0.92 },
   },
-  // 0.60 → 0.72 — Iconic 5×5 / 6×6 sliced concentric optical grid "G" with crisp black cuts (00:09 / 00:26)
+  // 0.54 → 0.64 — Iconic 5×5 sliced concentric optical grid "G" with crisp cuts
   {
-    t: 0.6,
+    t: 0.54,
     ease: 'spring',
-    v: { grid: 5.5, macro: 0.42, tileZoom: 0.62, gap: 0.044, lensPinch: 0.08, slice: 1.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.62, dome: 0.5 },
+    v: { grid: 5.5, macro: 0.42, tileZoom: 0.62, gap: 0.044, lensPinch: 0.08, slice: 1.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.35, dome: 0.5 },
   },
   {
-    t: 0.72,
+    t: 0.64,
     ease: 'hold',
-    v: { grid: 5.0, macro: 0.4, tileZoom: 0.58, gap: 0.04, lensPinch: 0.06, slice: 1.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.59, dome: 0.4 },
+    v: { grid: 5.0, macro: 0.4, tileZoom: 0.58, gap: 0.04, lensPinch: 0.06, slice: 1.0, halftone: 0.0, coreMix: 0.0, bloom: 0.0, scale: 0.33, dome: 0.4 },
   },
-  // 0.80 — Quick luminous AM halftone refocus pulling inward
+  // 0.70 — Quick luminous AM halftone refocus pulling inward
   {
-    t: 0.8,
+    t: 0.7,
     ease: 'quart',
-    v: { grid: 46, macro: 0.98, tileZoom: 0.18, gap: 0.07, lensPinch: 0.25, slice: 0.0, halftone: 0.82, coreMix: 0.28, bloom: 0.6, scale: 0.43, dome: 0.1 },
+    v: { grid: 40, macro: 0.98, tileZoom: 0.18, gap: 0.07, lensPinch: 0.25, slice: 0.0, halftone: 0.8, coreMix: 0.32, bloom: 0.5, scale: 0.29, dome: 0.1 },
   },
-  // 0.88 → 1.00 — COMPACT, razor-sharp splash-screen-sized solid white "G" dead center!
+  // 0.77 → 1.00 — Crisp, clean centered app-splash icon "G" (~82px CSS dead-center) held cleanly
   {
-    t: 0.89,
+    t: 0.77,
     ease: 'spring',
-    v: { grid: 1, macro: 1.0, tileZoom: 1.0, gap: 0.0, lensPinch: 0.0, slice: 0.0, halftone: 0.0, coreMix: 1.0, bloom: 0.1, scale: 0.3, dome: 0.0 },
+    v: { grid: 1, macro: 1.0, tileZoom: 1.0, gap: 0.0, lensPinch: 0.0, slice: 0.0, halftone: 0.0, coreMix: 1.0, bloom: 0.08, scale: 0.25, dome: 0.0 },
   },
   {
     t: 1.0,
     ease: 'hold',
-    v: { grid: 1, macro: 1.0, tileZoom: 1.0, gap: 0.0, lensPinch: 0.0, slice: 0.0, halftone: 0.0, coreMix: 1.0, bloom: 0.0, scale: 0.3, dome: 0.0 },
+    v: { grid: 1, macro: 1.0, tileZoom: 1.0, gap: 0.0, lensPinch: 0.0, slice: 0.0, halftone: 0.0, coreMix: 1.0, bloom: 0.0, scale: 0.25, dome: 0.0 },
   },
 ];
 
@@ -533,6 +536,7 @@ function drawFallback2D(
   ring: HTMLCanvasElement,
   w: number,
   h: number,
+  logoDim: number,
   progress: number,
   exitProgress: number,
   invert: boolean
@@ -550,7 +554,7 @@ function drawFallback2D(
 
   const { state: f } = sampleTimeline(progress);
   const sideScale = f.scale * (1 - 0.09 * pull + eSmooth * 2.8);
-  const side = Math.min(w, h) * sideScale;
+  const side = logoDim * sideScale;
   const x0 = (w - side) * 0.5;
   const y0 = (h - side) * 0.5;
 
@@ -759,10 +763,11 @@ export default function MobilePwaSplash() {
       powerPreference: 'high-performance',
     });
 
+    let currentDpr = 1;
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.floor(window.innerWidth * dpr));
-      const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+      currentDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.floor(window.innerWidth * currentDpr));
+      const h = Math.max(1, Math.floor(window.innerHeight * currentDpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -797,12 +802,14 @@ export default function MobilePwaSplash() {
             exitStartRef.current !== null && !reducedMotionRef.current
               ? clamp01((now - exitStartRef.current) / EXIT_DURATION_MS)
               : 0;
+          const logoDim = Math.min(canvas.width, canvas.height, Math.round(320 * currentDpr));
           drawFallback2D(
             ctx2d,
             sharp,
             ring,
             canvas.width,
             canvas.height,
+            logoDim,
             progress,
             exitProg,
             themeRef.current === 'daylight'
@@ -890,6 +897,7 @@ export default function MobilePwaSplash() {
     const uVelocity = gl.getUniformLocation(prog, 'uVelocity');
     const uExit = gl.getUniformLocation(prog, 'uExit');
     const uPointer = gl.getUniformLocation(prog, 'uPointer');
+    const uLogoDim = gl.getUniformLocation(prog, 'uLogoDim');
 
     gl.uniform1i(uTex, 0);
     gl.uniform1i(uGlow, 1);
@@ -931,6 +939,7 @@ export default function MobilePwaSplash() {
       gl.uniform1f(uVelocity, velocity);
       gl.uniform1f(uExit, exitProg);
       gl.uniform2f(uPointer, smoothPx, smoothPy);
+      gl.uniform1f(uLogoDim, Math.min(canvas.width, canvas.height, Math.round(320 * currentDpr)));
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!reducedMotionRef.current) {
@@ -984,8 +993,32 @@ export default function MobilePwaSplash() {
       role="dialog"
       aria-modal="true"
       aria-label="Gullycast launch screen"
+      onClick={dismiss}
     >
       <canvas ref={canvasRef} className="gc-sp-canvas" aria-hidden="true" />
+      {phase === 'play' && (
+        <div className="gc-sp-from" aria-label="from Viral">
+          <span className="gc-sp-from-label">from</span>
+          <span className="gc-sp-from-brand">
+            <svg
+              className="gc-sp-from-mark"
+              width="20"
+              height="19"
+              viewBox="0 0 106 100"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                fillRule="evenodd"
+                clipRule="evenodd"
+                d="M51.5 0.5 C65.0 0.5 71.5 8.5 75.5 20.5 C80.0 34.0 88.5 48.0 98.5 63.0 C105.0 73.0 106.0 81.5 104.2 89.0 C102.0 97.2 94.8 100.0 84.0 100.0 C74.0 100.0 65.5 91.5 52.5 91.5 C39.5 91.5 30.5 100.0 18.5 100.0 C7.5 100.0 1.0 95.0 0.2 85.0 C-0.4 76.5 4.0 68.5 12.0 56.5 C21.5 42.5 28.0 29.5 32.5 16.5 C36.8 5.2 42.5 0.5 51.5 0.5 Z M54.5 23.5 C48.0 23.5 45.0 30.0 45.5 40.5 C46.2 55.5 56.5 74.0 68.5 79.8 C76.2 83.2 83.2 77.0 83.2 65.0 C83.2 47.5 67.8 23.5 54.5 23.5 Z"
+                fill={theme === 'daylight' ? '#0f172a' : '#ffffff'}
+              />
+            </svg>
+            <span className="gc-sp-from-name">Viral</span>
+          </span>
+        </div>
+      )}
     </div>
   );
 }
