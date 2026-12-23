@@ -7,7 +7,7 @@ import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
   subscribeYtSync, hasTimeline, getEarliestTimelineEntry,
   getEffectivePlayhead, setServerSyncAnchor, clearTimelineOnly,
-  getServerSyncAnchor, getSyncLagSec,
+  getServerSyncAnchor, getSyncLagSec, isYtPlayheadFresh,
   type ServerSyncAnchor,
 } from '@/lib/ytSync';
 
@@ -172,15 +172,18 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         }
         // Playhead IS valid and timeline IS populated, so video simply hasn't reached
         // the first scored event yet: hold a clean 0/0 pre-ball state (zero spoiler),
-        // UNLESS the viewer is right at live edge and an uncalibrated timestamp jumped >16s ahead.
+        // UNLESS the viewer is right at live edge, playhead is stale, and an uncalibrated timestamp jumped far ahead.
         const earliest = getEarliestTimelineEntry(matchId);
         if (earliest?.score) {
           const eScore = earliest.score as MatchScore;
           const leadSec = earliest.ytSeconds - t;
-          const anchorDelay = getServerSyncAnchor(matchId)?.delaySec ?? 6;
+          const anchorDelay = getServerSyncAnchor(matchId)?.delaySec ?? 10;
           const syncLag = getSyncLagSec(matchId);
           const atLiveEdge = syncLag === null || syncLag <= 15;
-          const implausibleFutureJump = atLiveEdge && leadSec > Math.max(20, anchorDelay + 14);
+          const implausibleFutureJump =
+            atLiveEdge &&
+            !isYtPlayheadFresh(matchId, 10000) &&
+            leadSec > Math.max(45, anchorDelay + 25);
           if (implausibleFutureJump && latestLive && isMeaningfulScore(latestLive)) {
             commitScore(latestLive);
             return;
@@ -226,7 +229,14 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         }
         return;
       }
-      // Fallback ONLY when timeline is empty or non-synced view
+      // In synced YT mode, wait for timeline instead of spoiling raw un-delayed future score
+      if (syncToVideo && syncMode && !hasTimeline(matchId) && getServerSyncAnchor(matchId)?.mode === 'yt') {
+        if (latestLive && !isMeaningfulScore(latestLive)) {
+          commitScore(latestLive, { allowBlank: true });
+        }
+        return;
+      }
+      // Fallback ONLY when non-synced view or non-YT stream
       if (latestLive) {
         commitScore(latestLive, { allowBlank: !isMeaningfulScore(latestLive) });
       }
@@ -237,11 +247,31 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       fetch(`${API}/api/matches/${matchId}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then((m) => {
-          if (!active || !m?.live_score || typeof m.live_score !== 'object') return;
-          const dbScore = m.live_score as MatchScore;
+          if (!active || !m) return;
+          // On the Watch page, seed server sync anchor & use video-synced score so reload never spoils ahead
+          if (syncToVideo && m.sync_state && typeof m.sync_state === 'object') {
+            setServerSyncAnchor(matchId, m.sync_state as ServerSyncAnchor);
+            if (m.sync_state.mode === 'yt' || m.sync_state.mode === 'hls') {
+              syncMode = true;
+            }
+          }
+          const candidate = syncToVideo && m.sync_state?.mode === 'yt'
+            ? (m.synced_score ?? null)
+            : (m.live_score ?? null);
+          if (!candidate || typeof candidate !== 'object') {
+            if (syncToVideo && m.sync_state?.mode === 'yt') apply();
+            return;
+          }
+          const dbScore = candidate as MatchScore;
           const dbMeaningful = isMeaningfulScore(dbScore);
           const liveMeaningful = latestLive ? isMeaningfulScore(latestLive) : false;
           if (!dbMeaningful && liveMeaningful) return;
+          if (syncToVideo && m.sync_state?.mode === 'yt') {
+            latestLive = dbScore;
+            commitScore(dbScore, { allowBlank: !dbMeaningful });
+            apply();
+            return;
+          }
           if (!latestLive || (dbMeaningful && !liveMeaningful) || (dbScore.seq ?? 0) >= (latestLive.seq ?? 0)) {
             latestLive = dbScore;
             apply();
@@ -256,6 +286,11 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         return;
       }
       latestLive = s;
+      // Do not flash un-delayed raw score if we already know this is a delayed YouTube stream
+      if (syncToVideo && syncMode && getServerSyncAnchor(matchId)?.mode === 'yt') {
+        if (hasTimeline(matchId)) apply();
+        return;
+      }
       apply();
     };
 
@@ -292,19 +327,21 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (!syncToVideo || !payload || (payload.matchId && payload.matchId !== matchId)) return;
       setServerSyncAnchor(matchId, payload);
       if (payload.mode === 'yt' || payload.mode === 'hls') syncMode = true;
+      else if (payload.mode === 'live') syncMode = false;
       apply();
     };
 
-    const onTimeline = (payload: { events?: any[]; epochMs?: number | null; delaySec?: number; serverNowMs?: number; matchId?: string }) => {
-      if (!syncToVideo) return;
+    const onTimeline = (payload: { events?: any[]; epochMs?: number | null; delaySec?: number; serverNowMs?: number; matchId?: string; paused?: boolean; frozenSec?: number | null }) => {
+      if (!syncToVideo || (payload?.matchId && payload.matchId !== matchId)) return;
       syncMode = true;
-      if (payload?.epochMs || payload?.serverNowMs) {
+      if (payload?.epochMs !== undefined || payload?.serverNowMs !== undefined || payload?.paused !== undefined) {
         setServerSyncAnchor(matchId, {
           matchId,
-          mode: 'yt',
           epochMs: payload.epochMs,
           delaySec: payload.delaySec,
           serverNowMs: payload.serverNowMs,
+          paused: payload.paused,
+          frozenSec: payload.frozenSec,
         });
       }
       setTimeline(matchId, payload?.events || []);
@@ -312,7 +349,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     };
 
     const onEvent = (ev: any) => {
-      if (!ev || !syncToVideo) return;
+      if (!ev || !syncToVideo || (ev.matchId && ev.matchId !== matchId)) return;
       syncMode = true;
       pushTimelineEvent(matchId, { ytSeconds: ev.ytSeconds, score: ev.score, scoredAt: ev.scoredAt });
       if (ev.score && isMeaningfulScore(ev.score)) {
@@ -321,7 +358,8 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       apply();
     };
 
-    const onSyncMode = (p?: { mode?: string }) => {
+    const onSyncMode = (p?: { matchId?: string; mode?: string }) => {
+      if (p?.matchId && p.matchId !== matchId) return;
       if (syncToVideo && (!p?.mode || p.mode === 'yt' || p.mode === 'hls')) {
         syncMode = true;
         apply();
@@ -333,7 +371,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (syncToVideo) socket.emit('sync:state:get', { matchId, includeTimelines: true });
     };
 
-    // Always hydrate live_score immediately over HTTP (never leave watch page stuck at 0/0)
+    // Always hydrate live/synced score immediately over HTTP (never leave watch page stuck at 0/0)
     hydrateHttp();
 
     socket.on('connect', onConnect);
@@ -346,7 +384,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     window.addEventListener(LOCAL_SCORE_EVENT, onLocalScore);
     if (socket.connected) {
       socket.emit('join:match', matchId);
-      if (syncToVideo) socket.emit('sync:state:get', { matchId });
+      if (syncToVideo) socket.emit('sync:state:get', { matchId, includeTimelines: true });
     }
 
     const unsub = subscribeYtSync(matchId, () => {

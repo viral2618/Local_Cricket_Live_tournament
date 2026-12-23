@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveScore, useScoreSocket, type MatchScore } from '@/hooks/useLiveScore';
 import {
+  getEffectivePlayhead,
   getTimelineEvents,
   hasTimeline,
   isYtSyncActive,
@@ -124,15 +125,22 @@ function ScoreHistoryContent({
   const currentOverLabel = useRef(1);
   const seededRef = useRef(false);
   const [history, setHistory] = useState<BallEntry[]>([]);
+  const [rawDbHistory, setRawDbHistory] = useState<BallEntry[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<YtSyncEvent[]>(() =>
     getTimelineEvents(matchId),
   );
+  const [playheadSec, setPlayheadSec] = useState<number | null>(() =>
+    syncToVideo ? getEffectivePlayhead(matchId) : null,
+  );
+  const [syncActive, setSyncActive] = useState<boolean>(() =>
+    syncToVideo && isYtSyncActive(matchId) && hasTimeline(matchId),
+  );
   const [replayingSec, setReplayingSec] = useState<number | null>(null);
 
-  // Stay subscribed to the shared ytSync timeline so every ball gets an exact replay timestamp
+  // Stay subscribed to the shared ytSync timeline & playhead so every ball appears
+  // in sync with the video frame and gets an exact replay timestamp
   useEffect(() => {
-    setTimelineEvents(getTimelineEvents(matchId));
-    return subscribeYtSync(matchId, () => {
+    const syncNow = () => {
       const latest = getTimelineEvents(matchId);
       setTimelineEvents((prev) =>
         prev.length === latest.length &&
@@ -140,28 +148,60 @@ function ScoreHistoryContent({
           ? prev
           : [...latest],
       );
-    });
-  }, [matchId]);
+      setSyncActive(syncToVideo && isYtSyncActive(matchId) && hasTimeline(matchId));
+      if (syncToVideo) {
+        const eff = getEffectivePlayhead(matchId);
+        setPlayheadSec((prev) => {
+          if (eff === null) return null;
+          if (prev !== null && Math.abs(eff - prev) < 0.25) return prev;
+          return eff;
+        });
+      }
+    };
+    syncNow();
+    return subscribeYtSync(matchId, syncNow);
+  }, [matchId, syncToVideo]);
 
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
 
     const onHistory = (entries: BallEntry[]) => {
-      if (seededRef.current || !Array.isArray(entries) || entries.length === 0) return;
-      // Avoid spoiling future balls only when an active YT timeline is already synced ahead
-      if (syncToVideo && isYtSyncActive(matchId) && hasTimeline(matchId) && prevBallsKeyRef.current !== '') return;
+      if (!Array.isArray(entries) || entries.length === 0) return;
+      // Always keep a copy for playhead-filtered rendering during active YT sync
+      // so mid-match joiners see past balls without spoiling future deliveries.
+      if (syncToVideo && isYtSyncActive(matchId) && hasTimeline(matchId)) {
+        setRawDbHistory(entries);
+        seededRef.current = true;
+        return;
+      }
+      if (seededRef.current) return;
       seededRef.current = true;
       setHistory(entries);
+      setRawDbHistory(entries);
       const last = entries[entries.length - 1];
       prevInning.current = last.inning;
       currentOverLabel.current = last.overLabel;
     };
 
+    const onResetDone = () => {
+      seededRef.current = false;
+      setHistory([]);
+      setRawDbHistory([]);
+      prevBallsRef.current = [];
+      prevBallsKeyRef.current = '';
+      prevInning.current = 1;
+      prevOvers.current = 0;
+      currentOverLabel.current = 1;
+      setReplayingSec(null);
+    };
+
     socket.on('score:history', onHistory);
+    socket.on('score:reset:done', onResetDone);
     if (socket.connected) socket.emit('join:match', matchId);
     return () => {
       socket.off('score:history', onHistory);
+      socket.off('score:reset:done', onResetDone);
     };
   }, [matchId, syncToVideo, socketRef]);
 
@@ -253,10 +293,82 @@ function ScoreHistoryContent({
     return map;
   }, [timelineEvents]);
 
-  const { inning1Groups, inning2Groups, hasAnyTimestamps } = useMemo(() => {
+  const { inning1Groups, inning2Groups, hasAnyTimestamps, visibleCount } = useMemo(() => {
+    const cutoff = syncActive ? playheadSec : null;
+    // Choose the authoritative source list: when synced to a YT timeline with raw DB
+    // history available, filter rawDbHistory strictly by video playhead so rewinding
+    // hides future balls and joining mid-match shows already-bowled balls accurately.
+    const sourceEntries =
+      syncActive && rawDbHistory.length > 0 ? rawDbHistory : history;
+
+    // Determine latest score snapshot revealed at or before the current video playhead
+    let revealedInn: number | null = null;
+    let revealedOverLabel: number | null = null;
+    let revealedOvers: number | null = null;
+    if (syncActive && cutoff !== null) {
+      for (let i = timelineEvents.length - 1; i >= 0; i--) {
+        const ev = timelineEvents[i];
+        if (typeof ev.ytSeconds === 'number' && ev.ytSeconds <= cutoff + 0.25 && ev.score) {
+          revealedInn = Number(ev.score.inning ?? 1);
+          const ovRaw = Number(ev.score.overs ?? 0);
+          revealedOvers = Number.isFinite(ovRaw) ? ovRaw : 0;
+          revealedOverLabel =
+            revealedOvers > 0 && revealedOvers % 1 === 0
+              ? Math.max(1, Math.floor(revealedOvers))
+              : Math.floor(revealedOvers) + 1;
+          break;
+        }
+      }
+    }
+
     const groupMap = new Map<string, OverGroup>();
-    for (const e of history) {
+    const perOverIdx = new Map<string, number>();
+    let foundTs = false;
+    let shown = 0;
+
+    for (const e of sourceEntries) {
       const key = `${e.inning}-${e.overLabel}`;
+      const idx = perOverIdx.get(key) ?? 0;
+      perOverIdx.set(key, idx + 1);
+
+      let resolvedTs: number | null =
+        typeof e.ytSeconds === 'number' && Number.isFinite(e.ytSeconds)
+          ? e.ytSeconds
+          : null;
+      if (resolvedTs === null) {
+        const evs = timelineByInningOver.get(key) || [];
+        const bySeq = evs[idx];
+        if (bySeq && typeof bySeq.ytSeconds === 'number' && Number.isFinite(bySeq.ytSeconds)) {
+          resolvedTs = bySeq.ytSeconds;
+        }
+      }
+
+      // Strictly hide any future delivery beyond the current video playhead
+      if (syncActive) {
+        if (cutoff === null) continue;
+        if (resolvedTs !== null) {
+          if (resolvedTs > cutoff + 0.25) continue;
+        } else if (revealedInn !== null && revealedOverLabel !== null) {
+          if (e.inning > revealedInn) continue;
+          if (e.inning === revealedInn && e.overLabel > revealedOverLabel) continue;
+          if (
+            e.inning === revealedInn &&
+            e.overLabel === revealedOverLabel &&
+            typeof e.oversSnap === 'number' &&
+            revealedOvers !== null &&
+            e.oversSnap > revealedOvers + 0.001
+          ) {
+            continue;
+          }
+        } else {
+          // No revealed event yet at this playhead — avoid spoiling un-timestamped future balls
+          continue;
+        }
+      }
+
+      if (resolvedTs !== null) foundTs = true;
+      shown += 1;
+
       let g = groupMap.get(key);
       if (!g) {
         g = {
@@ -270,34 +382,12 @@ function ScoreHistoryContent({
         };
         groupMap.set(key, g);
       }
-      g.balls.push(e);
+      if (resolvedTs !== null && g.firstYtSec === null) g.firstYtSec = resolvedTs;
+      g.balls.push(resolvedTs !== null ? { ...e, ytSeconds: resolvedTs } : e);
       g.runs += ballRuns(e.ball);
       const upper = (e.ball || '').trim().toUpperCase();
       if (upper === 'W' || upper === 'OUT') g.wickets++;
       g.bowler = e.bowler;
-    }
-
-    let foundTs = false;
-    for (const [key, g] of groupMap.entries()) {
-      const evs = timelineByInningOver.get(key) || [];
-      g.balls = g.balls.map((b, idx) => {
-        if (typeof b.ytSeconds === 'number' && Number.isFinite(b.ytSeconds)) {
-          foundTs = true;
-          if (g.firstYtSec === null) g.firstYtSec = b.ytSeconds;
-          return b;
-        }
-        // Best-effort match against timeline events inside the same over
-        const bySeq = evs[idx];
-        const ts =
-          bySeq && typeof bySeq.ytSeconds === 'number' && Number.isFinite(bySeq.ytSeconds)
-            ? bySeq.ytSeconds
-            : null;
-        if (ts !== null) {
-          foundTs = true;
-          if (g.firstYtSec === null) g.firstYtSec = ts;
-        }
-        return ts !== null ? { ...b, ytSeconds: ts } : b;
-      });
     }
 
     const groups = [...groupMap.values()].reverse();
@@ -305,8 +395,9 @@ function ScoreHistoryContent({
       inning1Groups: groups.filter((g) => g.inning === 1),
       inning2Groups: groups.filter((g) => g.inning === 2),
       hasAnyTimestamps: foundTs,
+      visibleCount: shown,
     };
-  }, [history, timelineByInningOver]);
+  }, [history, rawDbHistory, timelineByInningOver, timelineEvents, syncActive, playheadSec]);
 
   const handleJump = useCallback(
     (sec: number) => {
@@ -321,7 +412,7 @@ function ScoreHistoryContent({
     dispatchBackToLive(matchId);
   }, [matchId]);
 
-  if (history.length === 0) {
+  if (visibleCount === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-10 gap-2.5 text-center">
         <Icon name="clock" size={20} className="text-[var(--gc-text-3)]" />
@@ -457,7 +548,7 @@ function ScoreHistoryContent({
 
   return (
     <div className="w-full flex flex-col gap-4">
-      <span className="sr-only">Ball by ball, {history.length} balls</span>
+      <span className="sr-only">Ball by ball, {visibleCount} balls</span>
 
       {replayingSec !== null && (
         <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] px-3 py-2 flex-wrap">

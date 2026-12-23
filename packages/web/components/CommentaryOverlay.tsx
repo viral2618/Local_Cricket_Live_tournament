@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useCommentary } from '@/hooks/useCommentary';
+import { isPlaybackFrozen, subscribeYtSync } from '@/lib/ytSync';
 import Commentator from '@/components/Commentator';
 import { CAST, readCommentatorId, type CastId } from '@/components/CommentatorCast';
 
@@ -11,7 +12,7 @@ const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4
 
 export default function CommentaryOverlay({ matchId, hasRightRail = false, syncToVideo = false }: Props) {
   const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId, { syncToVideo });
-  const [charId, setCharId] = useState<CastId>(() => readCommentatorId());
+  const [charId, setCharId] = useState<CastId>('virat');
   const [visible, setVisible] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [text, setText] = useState('');
@@ -23,6 +24,9 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const triedApiFallbackRef = useRef<boolean>(false);
   const lastPlayedKeyRef = useRef<string>('');
   const lastVoiceRef = useRef<string>(voice);
+  const pausedByVideoRef = useRef<boolean>(false);
+  const unlockedRef = useRef<boolean>(false);
+  useEffect(() => { unlockedRef.current = unlocked; }, [unlocked]);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[charId] ?? CAST.virat;
 
@@ -47,6 +51,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
 
   useEffect(() => {
     const syncChar = () => setCharId(readCommentatorId());
+    syncChar();
     window.addEventListener('storage', syncChar);
     window.addEventListener('gc-commentator-change', syncChar);
     return () => {
@@ -92,28 +97,29 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   }, [unlocked]);
 
   useEffect(() => {
-    if (!latest) {
+    if (!latest || !enabled) {
       if (timerRef.current) clearTimeout(timerRef.current);
       latestAudioUrlRef.current = '';
       latestApiAudioUrlRef.current = '';
       lastPlayedKeyRef.current = '';
+      pausedByVideoRef.current = false;
       setVisible(false);
       setSpeaking(false);
       setText('');
       if (audioRef.current) audioRef.current.pause();
       return;
     }
-    if (!enabled) return;
     const playKey = latest.id || `${latest.ytSeconds ?? 'live'}:${latest.audioUrl}`;
     if (playKey === lastPlayedKeyRef.current) return;
     lastPlayedKeyRef.current = playKey;
     setText(latest.text);
     setVisible(true);
     if (timerRef.current) clearTimeout(timerRef.current);
+    // 15s safety ceiling so long clips aren't cut off mid-sentence; onEnded hides sooner.
     timerRef.current = setTimeout(() => {
       setVisible(false);
       setSpeaking(false);
-    }, 8000);
+    }, 15000);
 
     const audio = audioRef.current;
     if (!audio) return;
@@ -125,9 +131,45 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     audio.pause();
     audio.src = fullUrl;
     audio.load();
+    if (syncToVideo && isPlaybackFrozen(matchId)) {
+      pausedByVideoRef.current = true;
+      setSpeaking(false);
+      return;
+    }
+    pausedByVideoRef.current = false;
     audio.play().catch(() => setSpeaking(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [latest]);
+  }, [latest, enabled, matchId, syncToVideo]);
+
+  // Pause commentary audio automatically when viewer pauses/buffers video, and resume on play
+  useEffect(() => {
+    if (!syncToVideo || !matchId) return;
+    const syncFreeze = () => {
+      const audio = audioRef.current;
+      if (!audio) return;
+      const frozen = isPlaybackFrozen(matchId);
+      if (frozen) {
+        if (!audio.paused && !audio.ended) {
+          pausedByVideoRef.current = true;
+          audio.pause();
+          setSpeaking(false);
+        }
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+      } else if (pausedByVideoRef.current && enabled && unlockedRef.current && latestAudioUrlRef.current && !audio.ended) {
+        pausedByVideoRef.current = false;
+        audio.play().catch(() => setSpeaking(false));
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          setVisible(false);
+          setSpeaking(false);
+        }, 15000);
+      }
+    };
+    return subscribeYtSync(matchId, syncFreeze);
+  }, [matchId, syncToVideo, enabled]);
 
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
 
@@ -157,7 +199,14 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
         playsInline
         onPlaying={() => setSpeaking(true)}
         onPause={() => setSpeaking(false)}
-        onEnded={() => setSpeaking(false)}
+        onEnded={() => {
+          setSpeaking(false);
+          pausedByVideoRef.current = false;
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => {
+            setVisible(false);
+          }, 1200);
+        }}
         onError={() => {
           const audio = audioRef.current;
           const fallback = latestApiAudioUrlRef.current;

@@ -115,12 +115,12 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
 
   const activeStream = streams.find((s) => s.key === activeCam);
   const activeOffsetRef = useRef(0);
-  useEffect(() => {
-    activeOffsetRef.current =
-      typeof activeStream?.offsetSec === 'number' && Number.isFinite(activeStream.offsetSec)
-        ? Math.max(0, activeStream.offsetSec)
-        : 0;
-  }, [activeStream]);
+  // Keep ref updated synchronously so the very first postMessage after switching cameras
+  // uses the new camera's offset instead of the previous camera's offset.
+  activeOffsetRef.current =
+    typeof activeStream?.offsetSec === 'number' && Number.isFinite(activeStream.offsetSec)
+      ? Math.max(0, activeStream.offsetSec)
+      : 0;
 
   const { resolvedUrl, streamType, ytEmbedUrl } = useMemo(() => {
   const raw = activeStream?.hls_url ?? '';
@@ -355,7 +355,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     if (!matchId) return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) return;
     const s = acquireMatchSocket(matchId);
-    const onEpoch = (payload: { epochMs?: number | null; serverNowMs?: number; delaySec?: number; paused?: boolean; frozenSec?: number | null }) => {
+    const onEpoch = (payload: { epochMs?: number | null; serverNowMs?: number; delaySec?: number; paused?: boolean; frozenSec?: number | null; cleared?: boolean }) => {
       const offsetMs =
         typeof payload?.serverNowMs === 'number' && Number.isFinite(payload.serverNowMs)
           ? payload.serverNowMs - Date.now()
@@ -394,6 +394,16 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       } else {
         epochRef.current = null;
         setSyncTimerSec(null);
+        setServerSyncAnchor(matchId, {
+          matchId,
+          mode: isYT ? 'yt' : 'hls',
+          epochMs: null,
+          serverNowMs: payload?.serverNowMs,
+          delaySec: payload?.delaySec,
+          paused: false,
+          frozenSec: null,
+          cleared: Boolean(payload?.cleared),
+        });
       }
     };
     const onSyncState = (payload: ServerSyncAnchor) => {
@@ -535,7 +545,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       setYtPaused(false);
     }
     return false;
-  }, [postYtCommand]);
+  }, [matchId, postYtCommand]);
 
   // --- YT <-> score auto-sync + gentle live-edge pinning + feed-drop watchdog ---
   // Listen to YouTube iframe postMessage for real currentTime, live DVR duration, and ended/error/stall states.
@@ -1041,7 +1051,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       }
     };
     window.addEventListener('gc:player-replay', onReplay);
-    const videoEl = !isYT ? videoRef.current : null;
+    const videoEl = !isYT && !isMjpeg ? videoRef.current : null;
     const onHlsTimeUpdate = () => {
       if (!videoEl) return;
       if (Number.isFinite(videoEl.currentTime) && videoEl.currentTime >= 0) {
@@ -1080,7 +1090,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         videoEl.removeEventListener('waiting', onHlsWaiting);
       }
     };
-  }, [matchId, isYT, postYtCommand, pinYtToLive, snapHlsToLive]);
+  }, [matchId, isYT, isMjpeg, postYtCommand, pinYtToLive, snapHlsToLive]);
 
   async function toggleFullscreen() {
     const wrapper = fsWrapperRef.current as any;

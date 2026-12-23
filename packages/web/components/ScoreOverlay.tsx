@@ -487,13 +487,24 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
     if (timerRef.current) clearTimeout(timerRef.current);
   }, []);
 
-  /* Ball event detection: handles both seq increments and lastBalls updates */
+  /* Ball event detection: fire only on forward progression (never on rewind/sync-back or reset) */
   useEffect(() => {
     if (!score) return;
     const seq = score.seq ?? 0;
     const balls = score.lastBalls || [];
     const count = balls.length;
     const latest = count > 0 ? balls[count - 1] : undefined;
+
+    const isReset =
+      score.inning === 1 && score.runs === 0 && score.wickets === 0 && score.overs === 0 && count === 0;
+    if (isReset) {
+      prevSeq.current = seq;
+      prevBallCount.current = 0;
+      prevLastBall.current = undefined;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      setEvent(null);
+      return;
+    }
 
     // Seed baseline on first mount so viewers joining mid-match don't get a stale flash
     if (prevSeq.current === -1 && prevBallCount.current === -1) {
@@ -503,16 +514,20 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
       return;
     }
 
-    const seqChanged = seq > 0 && seq !== prevSeq.current;
-    const ballChanged =
-      count > prevBallCount.current ||
-      (count > 0 && count === prevBallCount.current && latest !== prevLastBall.current);
+    const seqMovedForward =
+      seq > 0 &&
+      seq > prevSeq.current &&
+      (prevSeq.current <= 0 || seq - prevSeq.current <= 2);
+    const ballChangedFallback =
+      seq === 0 &&
+      (count === prevBallCount.current + 1 ||
+        (count > 0 && count === prevBallCount.current && latest !== prevLastBall.current));
 
     prevSeq.current = seq;
     prevBallCount.current = count;
     prevLastBall.current = latest;
 
-    if (!seqChanged && !ballChanged) return;
+    if (!seqMovedForward && !ballChangedFallback) return;
 
     const detected = detectBallEvent(latest);
     if (!detected) return;
@@ -523,9 +538,12 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
     timerRef.current = setTimeout(() => setEvent(null), DURATIONS[detected]);
   }, [score]);
 
-  /* Win detection: stays visible until dismissed */
+  /* Win detection: stays visible until dismissed or rewound before result */
   useEffect(() => {
-    if (!score || score.inning !== 2 || !score.target) return;
+    if (!score || score.inning !== 2 || !score.target) {
+      setEvent((prev) => (prev === 'WIN' ? null : prev));
+      return;
+    }
     const maxW = score.maxWickets ?? 10;
     const chaseWon = score.runs >= score.target;
     const defenceWon =
@@ -540,6 +558,7 @@ const ScoreOverlayInner = memo(function ScoreOverlayInner({
       setWinnerName(score.bowlingTeam || teamB);
       setWinnerResult(`won by ${margin} run${margin !== 1 ? 's' : ''}`);
     } else {
+      setEvent((prev) => (prev === 'WIN' ? null : prev));
       return;
     }
     if (timerRef.current) clearTimeout(timerRef.current);

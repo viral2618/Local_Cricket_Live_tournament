@@ -60,8 +60,8 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       if (!syncToVideo || !ytMode) return;
       const t = getEffectivePlayhead(matchId);
       if (t !== null) {
-        // Reset dedupe when user rewinds/seeks backwards so matching ball commentary replays cleanly
-        if (lastPlayheadSec >= 0 && t < lastPlayheadSec - 3) {
+        // Reset dedupe when user rewinds OR jumps forward far so matching ball commentary plays cleanly
+        if (lastPlayheadSec >= 0 && (t < lastPlayheadSec - 3 || t > lastPlayheadSec + 25)) {
           lastShownKey = '';
         }
         lastPlayheadSec = t;
@@ -100,19 +100,25 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
 
     const onConnect = () => {
       socket.emit('commentary:state:get', { matchId });
+      if (syncToVideo) socket.emit('sync:state:get', { matchId, includeTimelines: true });
     };
 
-    const onSyncMode = (p?: { mode?: string }) => {
-      if (syncToVideo && (!p?.mode || p.mode === 'yt')) {
+    const onSyncMode = (p?: { matchId?: string; mode?: string }) => {
+      if (p?.matchId && p.matchId !== matchId) return;
+      if (syncToVideo && (!p?.mode || p.mode === 'yt' || p.mode === 'hls')) {
         ytMode = true;
-        setYtSyncActive(matchId, true);
+        if (!p?.mode || p.mode === 'yt') setYtSyncActive(matchId, true);
+        applySynced();
       }
     };
 
-    const onTimeline = (payload: { events?: YtCommentaryEvent[] }) => {
-      if (!syncToVideo) return;
+    const onTimeline = (payload: { matchId?: string; events?: YtCommentaryEvent[]; serverNowMs?: number }) => {
+      if (!syncToVideo || (payload?.matchId && payload.matchId !== matchId)) return;
       ytMode = true;
       setYtSyncActive(matchId, true);
+      if (typeof payload?.serverNowMs === 'number') {
+        setServerSyncAnchor(matchId, { matchId, serverNowMs: payload.serverNowMs });
+      }
       setCommentaryTimeline(matchId, payload?.events || []);
       applySynced();
     };
@@ -151,7 +157,17 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       if (!syncToVideo || !payload || (payload.matchId && payload.matchId !== matchId)) return;
       setServerSyncAnchor(matchId, payload);
       if (payload.mode === 'yt' || payload.mode === 'hls') ytMode = true;
+      else if (payload.mode === 'live') ytMode = false;
       applySynced();
+    };
+
+    const onResetDone = (payload: { matchId?: string }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      lastShownKey = '';
+      lastPlayheadSec = -1;
+      latestLiveCommentary = null;
+      setCommentaryTimeline(matchId, []);
+      setLatest(null);
     };
 
     socket.on('connect', onConnect);
@@ -160,6 +176,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
     socket.on('commentary:timeline', onTimeline);
     socket.on('commentary:audio', onAudio);
     socket.on('commentary:state', onState);
+    socket.on('score:reset:done', onResetDone);
     if (socket.connected) onConnect();
 
     const unsub = subscribeYtSync(matchId, applySynced);
@@ -179,6 +196,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       socket.off('commentary:timeline', onTimeline);
       socket.off('commentary:audio', onAudio);
       socket.off('commentary:state', onState);
+      socket.off('score:reset:done', onResetDone);
       releaseMatchSocket(matchId);
     };
   }, [matchId, syncToVideo]);

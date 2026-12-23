@@ -421,7 +421,7 @@ function WatchPageContent() {
     setStreamReloadKey((k) => k + 1);
   }, [refreshStreams]);
 
-  const syncToVideo = (loading || hasRealStream) && !adBreak;
+  const syncToVideo = loading || hasRealStream;
   const liveScore = useLiveScore(id, { syncToVideo });
   const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
     ? liveScore

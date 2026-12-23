@@ -19,7 +19,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { closeRedis, getRedis, isRedisConfigured, isRedisConnected } from './notifications/redis';
 import authRoutes from './routes/auth';
 import streamRoutes, { invalidateStreamsCache } from './routes/stream';
-import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setMatchDeletedHandler } from './routes/matches';
+import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setSyncInfoProvider, setMatchDeletedHandler } from './routes/matches';
 import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage, finalizeMatchHighlights } from './routes/highlights';
 import { enrichHighlight, deoverlapHighlightWindows } from './utils/highlightClip';
 import { enqueueMatchHighlightJob } from './services/highlightJobQueue';
@@ -575,9 +575,187 @@ async function hydrateScoreFromDb(matchId: string): Promise<MatchScore> {
   return getScore(matchId);
 }
 
+// Per-match delayed public score timers so /home and /matches cards match /watch video timing
+const pendingPublicScoreTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+
+function clearPendingPublicScoreTimers(matchId: string) {
+  const timers = pendingPublicScoreTimers.get(matchId);
+  if (timers) {
+    for (const t of timers) clearTimeout(t);
+    pendingPublicScoreTimers.delete(matchId);
+  }
+}
+
+function resolveScoreAtTime(
+  tl: { ytSeconds: number; scoredAt: number; score: MatchScore }[],
+  t: number,
+): MatchScore | null {
+  if (!tl || tl.length === 0) return null;
+  let lo = 0;
+  let hi = tl.length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (tl[mid].ytSeconds <= t) {
+      ans = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return ans >= 0 ? tl[ans].score : null;
+}
+
+function zeroBaselineScore(base: MatchScore): MatchScore {
+  return {
+    ...base,
+    runs: 0,
+    wickets: 0,
+    overs: 0,
+    inning: 1,
+    target: null,
+    batter1Runs: 0,
+    batter1Balls: 0,
+    batter1Fours: 0,
+    batter1Sixes: 0,
+    batter2Runs: 0,
+    batter2Balls: 0,
+    batter2Fours: 0,
+    batter2Sixes: 0,
+    bowlerOvers: 0,
+    bowlerRuns: 0,
+    bowlerWickets: 0,
+    lastBalls: [],
+    crr: 0,
+    rrr: 0,
+    partnership: 0,
+    partnershipBalls: 0,
+    last5OversRuns: 0,
+    lastWicket: '',
+    matchOver: false,
+    isInningOver: false,
+    seq: 0,
+  };
+}
+
+async function getPublicSyncSnapshot(matchId: string): Promise<{
+  synced_score: MatchScore | null;
+  sync_state: {
+    matchId: string;
+    mode: 'yt' | 'hls' | 'live';
+    serverNowMs: number;
+    epochMs: number | null;
+    delaySec: number;
+    targetVideoSec: number | null;
+    paused: boolean;
+    frozenSec: number | null;
+  };
+}> {
+  const serverNowMs = Date.now();
+  const [sInfo, clock] = await Promise.all([
+    getCanonicalStreamInfo(matchId),
+    getMatchClockState(matchId),
+  ]);
+  const sUrl = sInfo.url;
+  const isPaused = Boolean(clock?.paused);
+  if (sUrl && isYouTubeUrl(sUrl)) {
+    const [ep, delaySec] = await Promise.all([getStreamEpoch(sUrl), getStreamSyncDelay(sUrl)]);
+    const targetVideoSec = isPaused
+      ? Math.max(0, clock!.frozenSec)
+      : ep
+        ? Math.max(0, Math.round(((serverNowMs - ep) / 1000) * 10) / 10)
+        : null;
+    let tl = matchScoreTimeline.get(matchId) || [];
+    if (tl.length === 0) {
+      const persisted = await loadScoreTimeline(matchId);
+      if (persisted.length > 0) {
+        tl = persisted.map((e) => ({ ytSeconds: e.ytSeconds, scoredAt: e.scoredAt, score: e.score as MatchScore }));
+        matchScoreTimeline.set(matchId, tl);
+      }
+    }
+    let syncedScore: MatchScore | null = null;
+    if (tl.length > 0 && targetVideoSec !== null) {
+      const resolved = resolveScoreAtTime(tl, targetVideoSec);
+      if (resolved) {
+        syncedScore = resolved;
+      } else {
+        const earliest = tl[0];
+        const hasAction =
+          (earliest.score?.runs ?? 0) > 0 ||
+          (earliest.score?.wickets ?? 0) > 0 ||
+          (earliest.score?.overs ?? 0) > 0;
+        syncedScore = earliest.ytSeconds - targetVideoSec > 0.5 && hasAction
+          ? zeroBaselineScore(earliest.score)
+          : earliest.score;
+      }
+    } else {
+      const raw = matchScores.get(matchId);
+      syncedScore = raw && isMeaningfulScore(raw) ? raw : null;
+    }
+    return {
+      synced_score: syncedScore,
+      sync_state: {
+        matchId,
+        mode: 'yt',
+        serverNowMs,
+        epochMs: isPaused ? null : (ep || null),
+        delaySec,
+        targetVideoSec,
+        paused: isPaused,
+        frozenSec: isPaused ? clock!.frozenSec : null,
+      },
+    };
+  }
+  const raw = matchScores.get(matchId);
+  return {
+    synced_score: raw && isMeaningfulScore(raw) ? raw : null,
+    sync_state: {
+      matchId,
+      mode: sUrl ? 'hls' : 'live',
+      serverNowMs,
+      epochMs: null,
+      delaySec: 0,
+      targetVideoSec: isPaused ? clock!.frozenSec : null,
+      paused: isPaused,
+      frozenSec: isPaused ? clock!.frozenSec : null,
+    },
+  };
+}
+
+function scheduleDelayedPublicScoreEmit(matchId: string, ytSeconds: number, score: MatchScore, liveEdgeSec: number) {
+  const waitMs = Math.max(0, Math.min(45_000, Math.round((ytSeconds - liveEdgeSec) * 1000)));
+  if (waitMs < 350) {
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score });
+    return;
+  }
+  const timer = setTimeout(() => {
+    const arr = pendingPublicScoreTimers.get(matchId);
+    if (arr) {
+      const idx = arr.indexOf(timer);
+      if (idx >= 0) arr.splice(idx, 1);
+      if (arr.length === 0) pendingPublicScoreTimers.delete(matchId);
+    }
+    const tl = matchScoreTimeline.get(matchId);
+    if (!tl || tl.length === 0) return;
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score });
+  }, waitMs);
+  if (typeof (timer as any).unref === 'function') (timer as any).unref();
+  const list = pendingPublicScoreTimers.get(matchId) || [];
+  list.push(timer);
+  if (list.length > 25) {
+    const oldest = list.shift();
+    if (oldest) clearTimeout(oldest);
+  }
+  pendingPublicScoreTimers.set(matchId, list);
+}
+
 setLiveScoreProvider((matchId: string) => {
   const s = matchScores.get(matchId);
   return s && isMeaningfulScore(s) ? s : null;
+});
+
+setSyncInfoProvider(async (matchId: string) => {
+  return getPublicSyncSnapshot(matchId);
 });
 
 const activeAdBreaks = new Map<string, { isActive: boolean; ads: any[] }>();
@@ -637,6 +815,7 @@ setMatchDeletedHandler((matchId: string) => {
   matchSummaries.delete(matchId);
   matchScoreTimeline.delete(matchId);
   matchCommentaryTimeline.delete(matchId);
+  clearPendingPublicScoreTimers(matchId);
   activeStreamUrlCache.delete(matchId);
   clearMatchViewers(matchId);
   commentaryClipCache.delete(matchId);
@@ -1000,17 +1179,27 @@ io.on('connection', (socket) => {
     return ok;
   };
 
-  // Lightweight multi-match score + viewer subscription (1 socket, 0 DB queries) for /home and /matches
-  socket.on('subscribe:scores', (matchIds: string[]) => {
+  // Lightweight multi-match score + viewer subscription (1 socket) for /home and /matches.
+  // Sends video-synced score for live YT matches so cards match the Watch page without spoilers.
+  socket.on('subscribe:scores', async (matchIds: string[]) => {
     if (!Array.isArray(matchIds)) return;
+    const validIds = matchIds
+      .slice(0, 50)
+      .filter((rawId): rawId is string => typeof rawId === 'string' && VIEWER_UUID_RE.test(rawId));
     const batch: Record<string, MatchScore> = {};
     const viewersBatch: Record<string, number> = {};
-    for (const rawId of matchIds.slice(0, 50)) {
-      if (typeof rawId !== 'string' || !VIEWER_UUID_RE.test(rawId)) continue;
-      socket.join(`scores:${rawId}`);
-      batch[rawId] = getScore(rawId);
-      viewersBatch[rawId] = getViewerCount(rawId);
-    }
+    await Promise.all(
+      validIds.map(async (rawId) => {
+        socket.join(`scores:${rawId}`);
+        viewersBatch[rawId] = getViewerCount(rawId);
+        try {
+          const snap = await getPublicSyncSnapshot(rawId);
+          batch[rawId] = snap.synced_score ?? getScore(rawId);
+        } catch {
+          batch[rawId] = getScore(rawId);
+        }
+      })
+    );
     socket.emit('scores:batch', batch);
     socket.emit('viewers:batch', viewersBatch);
   });
@@ -1337,6 +1526,7 @@ io.on('connection', (socket) => {
     let scoreEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let baselineEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
     let isYtMatch = false;
+    let ytLiveEdgeNowSec = 0;
     try {
       const [streamInfo, clock] = await Promise.all([
         getCanonicalStreamInfo(matchId),
@@ -1370,6 +1560,9 @@ io.on('connection', (socket) => {
         const liveEdgeSec = clock?.paused
           ? Math.max(0, clock.frozenSec)
           : Math.max(0, (clampedPressedMs - (epoch ?? serverNowMs)) / 1000);
+        ytLiveEdgeNowSec = clock?.paused
+          ? Math.max(0, clock.frozenSec)
+          : Math.max(0, (serverNowMs - (epoch ?? serverNowMs)) / 1000);
         const ytSeconds = Math.round((liveEdgeSec + delaySec) * 10) / 10;
         let arr = matchScoreTimeline.get(matchId) || [];
         if (arr.length === 0) {
@@ -1393,16 +1586,14 @@ io.on('connection', (socket) => {
         if (arr.length > 400) arr.splice(0, arr.length - 400);
         matchScoreTimeline.set(matchId, arr);
         void saveScoreTimeline(matchId, arr);
-        const targetVideoSec = clock?.paused
-          ? Math.max(0, clock.frozenSec)
-          : Math.max(0, Math.round(((serverNowMs - (epoch ?? serverNowMs)) / 1000) * 10) / 10);
+        const targetVideoSec = ytLiveEdgeNowSec;
         io.to(`match:${matchId}`).emit('sync:state', {
           matchId,
           mode: 'yt',
           serverNowMs,
           epochMs: clock?.paused ? null : epoch,
           delaySec,
-          targetVideoSec,
+          targetVideoSec: Math.round(targetVideoSec * 10) / 10,
           paused: Boolean(clock?.paused),
           frozenSec: clock?.paused ? clock.frozenSec : null,
         });
@@ -1410,10 +1601,15 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
-    // Always emit live score (scorer panel + non-YT clients rely on it) and notify list subscribers.
+    // Always emit raw live score to the match room (scorer panel + non-YT clients rely on it).
+    // For public card rooms (`scores:${matchId}`), delay YT matches to align with the Watch page video!
     io.to(`match:${matchId}`).emit('score', updated);
-    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
-    if (isYtMatch) io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
+    if (isYtMatch && scoreEvent) {
+      scheduleDelayedPublicScoreEmit(matchId, scoreEvent.ytSeconds, updated, ytLiveEdgeNowSec);
+      io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
+    } else {
+      io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
+    }
     if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
     if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
     // Durability: persist the whole live score so a restart can re-seed
@@ -2021,6 +2217,7 @@ io.on('connection', (socket) => {
     if (!(await canScoreMatch(matchId))) return;
     const url = await getActiveStreamUrl(matchId);
     if (!url) return;
+    const prevDelay = await getStreamSyncDelay(url);
     const profile = auto ? await getStreamLatencyProfile(url) : null;
     const autoDefault = profile ? LATENCY_DEFAULT_DELAY_SEC[profile] : DEFAULT_YT_SYNC_DELAY_SEC;
     const nextDelay = auto
@@ -2038,6 +2235,60 @@ io.on('connection', (socket) => {
       : epoch
         ? Math.max(0, Math.round(((serverNowMs - epoch) / 1000) * 10) / 10)
         : null;
+    // Shift any still-pending (unrevealed) score & commentary events by the delay delta so tweaks apply immediately
+    const delayDelta = nextDelay - prevDelay;
+    if (delayDelta !== 0 && targetVideoSec !== null) {
+      const tl = matchScoreTimeline.get(matchId);
+      if (tl && tl.length > 0) {
+        let changed = false;
+        const nextTl = tl.map((e) => {
+          if (e.ytSeconds > targetVideoSec) {
+            changed = true;
+            return { ...e, ytSeconds: Math.max(targetVideoSec, Math.round((e.ytSeconds + delayDelta) * 10) / 10) };
+          }
+          return e;
+        });
+        if (changed) {
+          nextTl.sort((a, b) => a.ytSeconds - b.ytSeconds || (a.score?.seq ?? 0) - (b.score?.seq ?? 0));
+          matchScoreTimeline.set(matchId, nextTl);
+          void saveScoreTimeline(matchId, nextTl);
+          clearPendingPublicScoreTimers(matchId);
+          for (const e of nextTl) {
+            if (e.ytSeconds > targetVideoSec) {
+              scheduleDelayedPublicScoreEmit(matchId, e.ytSeconds, e.score, targetVideoSec);
+            }
+          }
+          io.to(`match:${matchId}`).emit('score:timeline', {
+            matchId,
+            events: nextTl.slice(-250),
+            epochMs: isPaused ? null : epoch,
+            delaySec: nextDelay,
+            serverNowMs,
+          });
+        }
+      }
+      const ctl = matchCommentaryTimeline.get(matchId);
+      if (ctl && ctl.length > 0) {
+        let changedCmt = false;
+        const nextCtl = ctl.map((e) => {
+          if (e.ytSeconds > targetVideoSec) {
+            changedCmt = true;
+            return { ...e, ytSeconds: Math.max(targetVideoSec, Math.round((e.ytSeconds + delayDelta) * 10) / 10) };
+          }
+          return e;
+        });
+        if (changedCmt) {
+          nextCtl.sort((a, b) => a.ytSeconds - b.ytSeconds || a.seq - b.seq);
+          matchCommentaryTimeline.set(matchId, nextCtl);
+          void saveCommentaryTimeline(matchId, nextCtl);
+          io.to(`match:${matchId}`).emit('commentary:timeline', {
+            matchId,
+            events: nextCtl.slice(-120),
+            serverNowMs,
+          });
+        }
+      }
+    }
     io.to(`match:${matchId}`).emit('stream:epoch', {
       epochMs: isPaused ? null : epoch,
       serverNowMs,
@@ -2072,9 +2323,19 @@ io.on('connection', (socket) => {
     await clearStreamEpoch(url);
     epochSamples.delete(url);
     delaySamples.delete(url);
-    console.log(`[StreamEpoch] cleared match=${slog(matchId)}`);
-    socket.emit('stream:epoch', { epochMs: null, url, cleared: true, manual: false, calibrated: false, paused: false, frozenSec: null });
-    io.to(`match:${matchId}`).emit('stream:epoch', { epochMs: null, url, cleared: true, manual: false, calibrated: false, paused: false, frozenSec: null });
+    const clearedPayload = { epochMs: null, serverNowMs: Date.now(), url, cleared: true, manual: false, calibrated: false, paused: false, frozenSec: null };
+    socket.emit('stream:epoch', clearedPayload);
+    io.to(`match:${matchId}`).emit('stream:epoch', clearedPayload);
+    io.to(`match:${matchId}`).emit('sync:state', {
+      matchId,
+      mode: url && isYouTubeUrl(url) ? 'yt' : 'live',
+      serverNowMs: clearedPayload.serverNowMs,
+      epochMs: null,
+      targetVideoSec: null,
+      paused: false,
+      frozenSec: null,
+      cleared: true,
+    });
   });
 
   const epochSamples = (global as any).__gcEpochSamples || ((global as any).__gcEpochSamples = new Map<string, number[]>());
@@ -2146,18 +2407,25 @@ io.on('connection', (socket) => {
       await setStreamEpoch(url, nextEpoch, { manual: false, calibrated: true });
       await markMatchClockRunning(matchId, url, Math.max(0, (nowMs - nextEpoch) / 1000));
       // If first real player calibration corrected an uncalibrated boot guess by >= 3s,
-      // shift those pre-calibration timeline entries onto the true stream clock so early balls reveal cleanly.
+      // shift those pre-calibration timeline entries onto the true stream clock so balls reveal cleanly.
       if (!wasCalibrated && existing !== null) {
         const shiftSec = (existing - nextEpoch) / 1000 + (delaySec - prevDelaySec);
-        if (Math.abs(shiftSec) >= 3 && Math.abs(shiftSec) <= 3600) {
+        if (Math.abs(shiftSec) >= 3 && Math.abs(shiftSec) <= 7200) {
           const tl = matchScoreTimeline.get(matchId);
-          if (tl && tl.length > 0 && tl.length <= 24) {
+          if (tl && tl.length > 0 && tl.length <= 250) {
             const shifted = tl.map((e) => ({
               ...e,
               ytSeconds: Math.max(0, Math.round((e.ytSeconds + shiftSec) * 10) / 10),
             }));
             matchScoreTimeline.set(matchId, shifted);
             void saveScoreTimeline(matchId, shifted);
+            const liveNowAfter = Math.max(0, (nowMs - nextEpoch) / 1000);
+            clearPendingPublicScoreTimers(matchId);
+            for (const ev of shifted) {
+              if (ev.ytSeconds > liveNowAfter) {
+                scheduleDelayedPublicScoreEmit(matchId, ev.ytSeconds, ev.score, liveNowAfter);
+              }
+            }
             io.to(`match:${matchId}`).emit('score:timeline', {
               matchId,
               events: shifted.slice(-250),
@@ -2167,7 +2435,7 @@ io.on('connection', (socket) => {
             });
           }
           const ctl = matchCommentaryTimeline.get(matchId);
-          if (ctl && ctl.length > 0 && ctl.length <= 24) {
+          if (ctl && ctl.length > 0 && ctl.length <= 120) {
             const shiftedCmt = ctl.map((e) => ({
               ...e,
               ytSeconds: Math.max(0, Math.round((e.ytSeconds + shiftSec) * 10) / 10),
@@ -2600,6 +2868,7 @@ io.on('connection', (socket) => {
     matchHighlights.set(matchId, []);
     matchScoreTimeline.delete(matchId);
     matchCommentaryTimeline.delete(matchId);
+    clearPendingPublicScoreTimers(matchId);
     void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);

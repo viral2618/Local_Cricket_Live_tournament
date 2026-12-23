@@ -19,6 +19,7 @@ export interface ServerSyncAnchor {
   targetVideoSec?: number | null;
   paused?: boolean;
   frozenSec?: number | null;
+  cleared?: boolean;
 }
 
 interface StoredSyncAnchor {
@@ -63,6 +64,19 @@ export function setServerSyncAnchor(matchId: string, anchor: ServerSyncAnchor) {
   if (!matchId || !anchor) return;
   const now = Date.now();
   const prev = syncAnchors.get(matchId);
+  if (anchor.cleared) {
+    syncAnchors.set(matchId, {
+      mode: anchor.mode ?? prev?.mode ?? 'yt',
+      epochMs: null,
+      delaySec: typeof anchor.delaySec === 'number' && Number.isFinite(anchor.delaySec) && anchor.delaySec >= 0 ? anchor.delaySec : (prev?.delaySec ?? 0),
+      serverOffsetMs: typeof anchor.serverNowMs === 'number' && Number.isFinite(anchor.serverNowMs) ? anchor.serverNowMs - now : (prev?.serverOffsetMs ?? 0),
+      updatedAtMs: now,
+      paused: false,
+      frozenSec: null,
+    });
+    notify(matchId);
+    return;
+  }
   const serverOffsetMs =
     typeof anchor.serverNowMs === 'number' && Number.isFinite(anchor.serverNowMs)
       ? anchor.serverNowMs - now
@@ -94,6 +108,14 @@ export function setServerSyncAnchor(matchId: string, anchor: ServerSyncAnchor) {
 
 export function getServerSyncAnchor(matchId: string): StoredSyncAnchor | null {
   return syncAnchors.get(matchId) ?? null;
+}
+
+export function isPlaybackFrozen(matchId: string): boolean {
+  const ph = playheads.get(matchId);
+  if (ph && (ph.paused || ph.buffering)) return true;
+  const anchor = syncAnchors.get(matchId);
+  if (anchor?.paused) return true;
+  return false;
 }
 
 /**
@@ -165,11 +187,14 @@ export function setYtCurrentTime(matchId: string, seconds: number, source: 'yt' 
   if (!Number.isFinite(seconds) || seconds < 0) return;
   const now = Date.now();
   const prev = playheads.get(matchId);
+  // If currentTime is actively advancing, clear any stuck paused/buffering flag
+  // (YouTube embeds occasionally emit polled currentTime without a fresh playerState=1).
+  const isAdvancing = Boolean(prev && now - prev.updatedAtMs <= 10_000 && seconds - prev.seconds >= 0.15);
   playheads.set(matchId, {
     seconds,
     updatedAtMs: now,
-    paused: prev?.paused ?? false,
-    buffering: prev?.buffering ?? false,
+    paused: isAdvancing ? false : (prev?.paused ?? false),
+    buffering: isAdvancing ? false : (prev?.buffering ?? false),
     rate: prev?.rate ?? 1,
     source,
   });
@@ -217,7 +242,7 @@ function getEffectivePlayheadFromState(state: PlayheadState | undefined, nowMs: 
 }
 
 /**
- * Single source of truth playhead shared by Scoreboard AND Commentary:
+ * Single source of truth playhead shared by Scoreboard, ScoreHistory AND Commentary:
  * 1) Real video playhead (frozen on pause/buffer, smoothly extrapolated between iframe ticks)
  * 2) If iframe hasn't ticked yet on boot, falls back to server-canonical room live video second
  */
@@ -229,13 +254,15 @@ export function getEffectivePlayhead(matchId: string): number | null {
     if (est !== null) return est;
   }
   const roomLive = getRoomLiveVideoSec(matchId);
-  // Restore viewer's own last position from device RAM/sessionStorage only if near live edge
-  // (never lock a freshly reloaded live stream onto a stale 45s-old tab playhead).
-  const saved = getSavedPlayhead(matchId);
-  if (saved && (roomLive === null || roomLive - saved.videoSec <= 8)) {
-    return saved.videoSec;
+  if (roomLive !== null) {
+    // Restore viewer's own last position from sessionStorage only when near live edge
+    const saved = getSavedPlayhead(matchId);
+    if (saved && roomLive - saved.videoSec <= 8 && saved.videoSec <= roomLive + 1) {
+      return saved.videoSec;
+    }
+    return roomLive;
   }
-  return roomLive;
+  return null;
 }
 
 export function getYtCurrentTime(matchId: string): number | null {
@@ -326,6 +353,8 @@ export function clearTimeline(matchId: string) {
 
 export function clearTimelineOnly(matchId: string) {
   timelines.delete(matchId);
+  commentaryTimelines.delete(matchId);
+  notify(matchId);
 }
 
 export function resolveSyncedScoreAt(matchId: string, t: number): any | null {

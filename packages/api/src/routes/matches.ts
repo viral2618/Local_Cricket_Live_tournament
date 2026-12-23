@@ -52,6 +52,11 @@ export function setLiveScoreProvider(fn: (matchId: string) => any | null) {
   liveScoreProvider = fn;
 }
 
+let syncInfoProvider: ((matchId: string) => Promise<{ synced_score: any | null; sync_state: any | null } | null>) | null = null;
+export function setSyncInfoProvider(fn: (matchId: string) => Promise<{ synced_score: any | null; sync_state: any | null } | null>) {
+  syncInfoProvider = fn;
+}
+
 let matchDeletedHandler: ((matchId: string) => void) | null = null;
 export function setMatchDeletedHandler(fn: (matchId: string) => void) {
   matchDeletedHandler = fn;
@@ -193,9 +198,22 @@ router.get('/:id', async (req, res) => {
     ? data.live_score
     : null;
   const liveScore = ramScore || dbScore || null;
+  let syncedScore: any | null = null;
+  let syncState: any | null = null;
+  if (syncInfoProvider) {
+    try {
+      const info = await syncInfoProvider(req.params.id);
+      if (info) {
+        syncedScore = info.synced_score ?? null;
+        syncState = info.sync_state ?? null;
+      }
+    } catch {}
+  }
   res.json({
     ...data,
     live_score: liveScore,
+    synced_score: syncedScore,
+    sync_state: syncState,
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   });
