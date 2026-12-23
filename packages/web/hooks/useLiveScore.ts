@@ -7,6 +7,7 @@ import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
   subscribeYtSync, hasTimeline, getEarliestTimelineEntry,
   getEffectivePlayhead, setServerSyncAnchor, clearTimelineOnly,
+  getServerSyncAnchor, getSyncLagSec,
   type ServerSyncAnchor,
 } from '@/lib/ytSync';
 
@@ -164,11 +165,21 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
           return;
         }
         // Playhead IS valid and timeline IS populated, so video simply hasn't reached
-        // the first scored event yet: hold a clean 0/0 pre-ball state (zero spoiler).
+        // the first scored event yet: hold a clean 0/0 pre-ball state (zero spoiler),
+        // UNLESS the viewer is right at live edge and an uncalibrated timestamp jumped >16s ahead.
         const earliest = getEarliestTimelineEntry(matchId);
         if (earliest?.score) {
           const eScore = earliest.score as MatchScore;
-          const isFuture = t < earliest.ytSeconds - 1.5;
+          const leadSec = earliest.ytSeconds - t;
+          const anchorDelay = getServerSyncAnchor(matchId)?.delaySec ?? 6;
+          const syncLag = getSyncLagSec(matchId);
+          const atLiveEdge = syncLag === null || syncLag <= 15;
+          const implausibleFutureJump = atLiveEdge && leadSec > Math.max(20, anchorDelay + 14);
+          if (implausibleFutureJump && latestLive && isMeaningfulScore(latestLive)) {
+            commitScore(latestLive);
+            return;
+          }
+          const isFuture = leadSec > 0.5;
           const hasAction = (eScore.runs ?? 0) > 0 || (eScore.wickets ?? 0) > 0 || (eScore.overs ?? 0) > 0;
           if (isFuture && hasAction) {
             commitScore(
@@ -336,12 +347,12 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (syncMode) apply();
     });
 
-    // Smooth 1s heartbeat advances extrapolated playhead ticks seamlessly even if iframe infoDelivery skips
+    // Smooth 250ms heartbeat advances extrapolated playhead ticks seamlessly at sub-second precision
     const freshnessTimer = syncToVideo
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           if (syncMode) apply();
-        }, 1000)
+        }, 250)
       : null;
 
     return () => {

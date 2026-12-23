@@ -167,7 +167,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           if (ytMode) applySynced();
-        }, 1000)
+        }, 250)
       : null;
 
     return () => {

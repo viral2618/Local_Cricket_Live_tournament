@@ -373,6 +373,15 @@ function ScoreHistoryContent({
                 {og.balls.map((b, i) => {
                   const canJump = typeof b.ytSeconds === 'number' && Number.isFinite(b.ytSeconds);
                   const isActive = canJump && replayingSec !== null && Math.abs(replayingSec - b.ytSeconds!) <= 1;
+                  const isLatest = og === list[0] && i === og.balls.length - 1;
+                  const chip = (
+                    <span
+                      className="gc-over-chip inline-flex"
+                      style={{ animationDelay: `${Math.min(i, 7) * 35}ms` }}
+                    >
+                      <BallChip code={b.ball} size="sm" pop={isLatest} />
+                    </span>
+                  );
                   if (canJump) {
                     return (
                       <button
@@ -385,11 +394,11 @@ function ScoreHistoryContent({
                           isActive ? 'ring-2 ring-[var(--gc-ochre)] ring-offset-1 ring-offset-[var(--gc-bg)]' : ''
                         }`}
                       >
-                        <BallChip code={b.ball} size="sm" />
+                        {chip}
                       </button>
                     );
                   }
-                  return <BallChip key={`${i}-${b.ball}`} code={b.ball} size="sm" />;
+                  return <span key={`${i}-${b.ball}`} className="inline-flex">{chip}</span>;
                 })}
               </div>
 

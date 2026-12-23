@@ -11,6 +11,7 @@ import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
 import { invalidateStreamsCache } from './stream';
 import { invalidateHighlightsCache } from './highlights';
+import { freezeMatchStreamClock, isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -345,6 +346,64 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   });
   if (streaming_enabled !== undefined) {
     emitStreamsChanged(req.params.id, 'updated');
+    const now = Date.now();
+    if (streaming_enabled === false) {
+      const { data: activeRows } = await supabase
+        .from('streams')
+        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
+        .eq('match_id', req.params.id)
+        .eq('is_active', true);
+      const { stream } = pickCanonicalStream(activeRows || []);
+      const frozen = await freezeMatchStreamClock(req.params.id, stream?.hls_url ? String(stream.hls_url) : undefined);
+      emitToMatch(req.params.id, 'stream:epoch', {
+        epochMs: null,
+        serverNowMs: now,
+        url: frozen.url,
+        delaySec: frozen.delaySec,
+        paused: true,
+        frozenSec: frozen.frozenSec,
+        epochSeconds: Math.floor(frozen.frozenSec),
+      });
+      emitToMatch(req.params.id, 'sync:state', {
+        matchId: req.params.id,
+        mode: isYouTubeUrl(frozen.url) ? 'yt' : 'hls',
+        serverNowMs: now,
+        epochMs: null,
+        delaySec: frozen.delaySec,
+        targetVideoSec: frozen.frozenSec,
+        paused: true,
+        frozenSec: frozen.frozenSec,
+      });
+    } else if (streaming_enabled === true) {
+      const { data: activeRows } = await supabase
+        .from('streams')
+        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
+        .eq('match_id', req.params.id)
+        .eq('is_active', true);
+      const { stream } = pickCanonicalStream(activeRows || []);
+      const url = stream?.hls_url ? String(stream.hls_url) : '';
+      const resumed = await resumeMatchStreamClock(req.params.id, url);
+      emitToMatch(req.params.id, 'stream:epoch', {
+        epochMs: resumed.epochMs,
+        serverNowMs: now,
+        url,
+        delaySec: resumed.delaySec,
+        paused: false,
+        frozenSec: resumed.resumedFromSec,
+        epochSeconds: Math.floor(resumed.resumedFromSec),
+      });
+      emitToMatch(req.params.id, 'sync:state', {
+        matchId: req.params.id,
+        mode: url && isYouTubeUrl(url) ? 'yt' : 'hls',
+        serverNowMs: now,
+        epochMs: resumed.epochMs,
+        delaySec: resumed.delaySec,
+        targetVideoSec: resumed.resumedFromSec,
+        paused: false,
+        frozenSec: resumed.resumedFromSec,
+      });
+      emitToMatch(req.params.id, 'stream:feed:online', { matchId: req.params.id, url, resumedFromSec: resumed.resumedFromSec });
+    }
   }
   res.json(data);
 });

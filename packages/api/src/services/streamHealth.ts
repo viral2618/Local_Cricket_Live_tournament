@@ -1,10 +1,11 @@
 import http from 'http';
 import https from 'https';
 import { supabase } from './supabase';
-import { emitStreamsChanged } from './socketHub';
+import { emitStreamsChanged, emitToMatch } from './socketHub';
+import { freezeMatchStreamClock, resumeMatchStreamClock } from './streamEpoch';
 
-const CHECK_INTERVAL_MS = 60_000;
-const MAX_FAILS_BEFORE_OFFLINE = 3;
+const CHECK_INTERVAL_MS = 20_000;
+const MAX_FAILS_BEFORE_OFFLINE = 2;
 
 function isYouTubeStreamUrl(url: string): boolean {
   try {
@@ -24,7 +25,7 @@ export async function probeStreamUrl(url: string): Promise<{ ok: boolean; reason
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol)) return { ok: false, reason: 'invalid protocol' };
     // YouTube frequently rate-limits / challenges datacenter GETs or temporarily 404s before edge warmup;
-    // avoid auto-disabling YouTube embeds via HTML scraping.
+    // client Watch player telemetry detects YouTube stream drops immediately without datacenter scraping.
     if (isYouTubeStreamUrl(url)) return { ok: true };
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
@@ -58,7 +59,6 @@ export async function checkLiveMatchStreams() {
     .not('hls_url', 'is', null)
     .neq('hls_url', '');
   if (sErr) {
-    // Missing health columns (migration not run) would land here
     console.warn('stream health: could not list streams —', sErr.message);
     return;
   }
@@ -72,10 +72,7 @@ export async function checkLiveMatchStreams() {
     const state = ok ? 'ok' : fails >= MAX_FAILS_BEFORE_OFFLINE ? 'offline' : 'down';
 
     const updates: Record<string, unknown> = { health_state: state, health_fails: fails };
-    // Dead for 3 straight probes while a live match runs → flip off so
-    // viewers stop getting a broken feed; the badge tells the admin.
     if (!ok && fails >= MAX_FAILS_BEFORE_OFFLINE && s.is_active) updates.is_active = false;
-    // Stream healed on its own → bring it back
     if (ok && !s.is_active) updates.is_active = true;
 
     const changed = state !== (s.health_state || 'ok') || updates.is_active !== undefined;
@@ -84,7 +81,61 @@ export async function checkLiveMatchStreams() {
       console.warn(`stream health: update failed for ${s.id}:`, error.message);
       continue;
     }
-    if (changed && s.match_id) emitStreamsChanged(s.match_id, 'health');
+    if (changed && s.match_id) {
+      emitStreamsChanged(s.match_id, 'health');
+      if (state === 'offline') {
+        const hasAnotherActive = streams.some(
+          (other: any) => other.id !== s.id && other.match_id === s.match_id && other.is_active && other.health_state !== 'offline',
+        );
+        if (!hasAnotherActive) {
+          const frozen = await freezeMatchStreamClock(s.match_id, s.hls_url);
+          const now = Date.now();
+          emitToMatch(s.match_id, 'stream:epoch', {
+            epochMs: null,
+            serverNowMs: now,
+            url: s.hls_url,
+            delaySec: frozen.delaySec,
+            paused: true,
+            frozenSec: frozen.frozenSec,
+            epochSeconds: Math.floor(frozen.frozenSec),
+          });
+          emitToMatch(s.match_id, 'sync:state', {
+            matchId: s.match_id,
+            mode: 'hls',
+            serverNowMs: now,
+            epochMs: null,
+            delaySec: frozen.delaySec,
+            targetVideoSec: frozen.frozenSec,
+            paused: true,
+            frozenSec: frozen.frozenSec,
+          });
+          emitToMatch(s.match_id, 'stream:feed:offline', { matchId: s.match_id, reason: 'health_offline' });
+        }
+      } else if (ok && updates.is_active === true) {
+        const resumed = await resumeMatchStreamClock(s.match_id, s.hls_url);
+        const now = Date.now();
+        emitToMatch(s.match_id, 'stream:epoch', {
+          epochMs: resumed.epochMs,
+          serverNowMs: now,
+          url: s.hls_url,
+          delaySec: resumed.delaySec,
+          paused: false,
+          frozenSec: resumed.resumedFromSec,
+          epochSeconds: Math.floor(resumed.resumedFromSec),
+        });
+        emitToMatch(s.match_id, 'sync:state', {
+          matchId: s.match_id,
+          mode: 'hls',
+          serverNowMs: now,
+          epochMs: resumed.epochMs,
+          delaySec: resumed.delaySec,
+          targetVideoSec: resumed.resumedFromSec,
+          paused: false,
+          frozenSec: resumed.resumedFromSec,
+        });
+        emitToMatch(s.match_id, 'stream:feed:online', { matchId: s.match_id, url: s.hls_url, resumedFromSec: resumed.resumedFromSec });
+      }
+    }
     if (!ok) console.warn(`stream health: ${s.camera_name} ${state} (${fails}/${MAX_FAILS_BEFORE_OFFLINE})`);
   }
 }

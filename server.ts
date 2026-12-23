@@ -4,7 +4,7 @@ import { createRequire } from 'module';
 
 const require = createRequire(__filename);
 const dotenv = require(require.resolve('dotenv', {
-  paths: [__dirname, path.resolve(__dirname, 'packages/api')],
+  paths: [__dirname, path.resolve(__dirname, 'packages/api'), path.resolve(__dirname, 'packages/web')],
 }));
 
 dotenv.config({ path: path.resolve(__dirname, 'packages/api/.env'), override: true });
@@ -24,7 +24,7 @@ if (/yourdomain\.com/i.test(process.env.NEXT_PUBLIC_WEB_URL || '')) {
 process.env.PORT = '3000';
 
 const next = require(require.resolve('next', {
-  paths: [path.resolve(__dirname, 'packages/web')],
+  paths: [path.resolve(__dirname, 'packages/web'), __dirname],
 }));
 
 async function bootstrap() {

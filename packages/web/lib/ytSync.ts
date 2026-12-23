@@ -17,6 +17,8 @@ export interface ServerSyncAnchor {
   epochMs?: number | null;
   delaySec?: number;
   targetVideoSec?: number | null;
+  paused?: boolean;
+  frozenSec?: number | null;
 }
 
 interface StoredSyncAnchor {
@@ -25,6 +27,8 @@ interface StoredSyncAnchor {
   delaySec: number;
   serverOffsetMs: number;
   updatedAtMs: number;
+  paused: boolean;
+  frozenSec: number | null;
 }
 
 interface PlayheadState {
@@ -63,6 +67,13 @@ export function setServerSyncAnchor(matchId: string, anchor: ServerSyncAnchor) {
     typeof anchor.serverNowMs === 'number' && Number.isFinite(anchor.serverNowMs)
       ? anchor.serverNowMs - now
       : prev?.serverOffsetMs ?? 0;
+  const paused = anchor.paused !== undefined ? Boolean(anchor.paused) : (prev?.paused ?? false);
+  const frozenSec =
+    typeof anchor.frozenSec === 'number' && Number.isFinite(anchor.frozenSec)
+      ? Math.max(0, anchor.frozenSec)
+      : paused
+        ? (prev?.frozenSec ?? null)
+        : null;
   const epochMs =
     anchor.epochMs === null
       ? null
@@ -74,8 +85,8 @@ export function setServerSyncAnchor(matchId: string, anchor: ServerSyncAnchor) {
       ? anchor.delaySec
       : prev?.delaySec ?? 0;
   const mode = anchor.mode ?? prev?.mode ?? 'yt';
-  syncAnchors.set(matchId, { mode, epochMs, delaySec, serverOffsetMs, updatedAtMs: now });
-  if (mode === 'yt' && epochMs !== null) {
+  syncAnchors.set(matchId, { mode, epochMs, delaySec, serverOffsetMs, updatedAtMs: now, paused, frozenSec });
+  if (mode === 'yt' && (epochMs !== null || paused)) {
     ytSyncActive.set(matchId, true);
   }
   notify(matchId);
@@ -87,13 +98,17 @@ export function getServerSyncAnchor(matchId: string): StoredSyncAnchor | null {
 
 /**
  * Canonical room live video second (server-clock-adjusted so every device agrees
- * on the exact same moment regardless of phone clock skew).
+ * on the exact same moment regardless of phone clock skew). Holds steady when paused.
  */
 export function getRoomLiveVideoSec(matchId: string): number | null {
   const anchor = syncAnchors.get(matchId);
-  if (!anchor || anchor.epochMs === null) return null;
+  if (!anchor) return null;
+  if (anchor.paused && typeof anchor.frozenSec === 'number') {
+    return Math.max(0, anchor.frozenSec);
+  }
+  if (anchor.epochMs === null) return null;
   const serverNow = Date.now() + anchor.serverOffsetMs;
-  return Math.max(0, (serverNow - anchor.epochMs) / 1000 - anchor.delaySec);
+  return Math.max(0, (serverNow - anchor.epochMs) / 1000);
 }
 
 const PLAYHEAD_SS_PREFIX = 'gc_playhead_';
@@ -159,8 +174,8 @@ export function setYtCurrentTime(matchId: string, seconds: number, source: 'yt' 
     source,
   });
   savePlayheadToSession(matchId, seconds);
-  // Notify sync listeners when integer second changes, on first tick, or on seek jumps (>1s)
-  if (!prev || Math.floor(prev.seconds) !== Math.floor(seconds) || Math.abs(seconds - prev.seconds) > 1) {
+  // Notify sync listeners at 0.25s steps, on first tick, or on seek jumps (>0.5s)
+  if (!prev || Math.floor(prev.seconds * 4) !== Math.floor(seconds * 4) || Math.abs(seconds - prev.seconds) > 0.5) {
     notify(matchId);
   }
 }
@@ -213,10 +228,14 @@ export function getEffectivePlayhead(matchId: string): number | null {
     const est = getEffectivePlayheadFromState(ph, now);
     if (est !== null) return est;
   }
-  // Restore viewer's own last position from device RAM/sessionStorage (zero Redis cost)
+  const roomLive = getRoomLiveVideoSec(matchId);
+  // Restore viewer's own last position from device RAM/sessionStorage only if near live edge
+  // (never lock a freshly reloaded live stream onto a stale 45s-old tab playhead).
   const saved = getSavedPlayhead(matchId);
-  if (saved) return saved.videoSec;
-  return getRoomLiveVideoSec(matchId);
+  if (saved && (roomLive === null || roomLive - saved.videoSec <= 8)) {
+    return saved.videoSec;
+  }
+  return roomLive;
 }
 
 export function getYtCurrentTime(matchId: string): number | null {

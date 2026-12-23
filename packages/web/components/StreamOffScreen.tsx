@@ -14,15 +14,29 @@ const EVENTS: Record<string, { label: string; sub: string; color: string; bg: st
   'NB': { label: 'NB', sub: 'NO BALL',      color: '#d18a5a', bg: 'rgba(40,18,5,0.97)'  },
 };
 
+function fmtHeldClock(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
 export default function StreamOffScreen({
   matchTitle,
   matchId,
   streamingEnabled = false,
+  feedOffline = false,
+  pausedSec = null,
   onRetry,
 }: {
   matchTitle?: string;
   matchId: string;
   streamingEnabled?: boolean;
+  feedOffline?: boolean;
+  pausedSec?: number | null;
   onRetry?: () => void;
 }) {
   const score = useLiveScore(matchId);
@@ -93,11 +107,11 @@ export default function StreamOffScreen({
         }}>
           <span style={{
             width: 7, height: 7, borderRadius: '50%',
-            background: streamingEnabled ? '#e5a93c' : '#c2703c', display: 'inline-block',
+            background: streamingEnabled && !feedOffline ? '#e5a93c' : '#c2703c', display: 'inline-block',
             animation: 'pulseDot 1.4s ease-in-out infinite',
           }} />
-          <span style={{ color: streamingEnabled ? '#e5a93c' : '#c2703c', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
-            {streamingEnabled ? 'Connecting Stream' : 'Stream Paused'}
+          <span style={{ color: streamingEnabled && !feedOffline ? '#e5a93c' : '#c2703c', fontSize: 11, fontWeight: 700, letterSpacing: 2, textTransform: 'uppercase' }}>
+            {streamingEnabled && !feedOffline ? 'Connecting Stream' : 'Stream Off'}
           </span>
         </div>
       </div>
@@ -179,11 +193,28 @@ export default function StreamOffScreen({
         borderTop: '1px solid rgba(255,255,255,0.05)',
         padding: '8px 16px',
         display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12,
+        flexWrap: 'wrap',
       }}>
+        {typeof pausedSec === 'number' && Number.isFinite(pausedSec) && pausedSec > 0 && (
+          <span style={{
+            color: '#e5a93c',
+            fontSize: 11,
+            fontWeight: 700,
+            fontVariantNumeric: 'tabular-nums',
+            background: 'rgba(229,169,60,0.1)',
+            border: '1px solid rgba(229,169,60,0.25)',
+            padding: '2px 8px',
+            borderRadius: 6,
+          }}>
+            Timer Held · {fmtHeldClock(pausedSec)}
+          </span>
+        )}
         <span style={{ color: '#8f8478', fontSize: 11 }}>
-          {streamingEnabled
-            ? 'Stream ON hai — video feed connect ho rahi hai…'
-            : 'Admin stream shuru karenge tab live aayega'}
+          {feedOffline
+            ? 'Live video feed stopped — auto-resuming from here when next stream starts'
+            : streamingEnabled
+              ? 'Stream ON hai — video feed connect ho rahi hai…'
+              : 'Admin stream shuru karenge tab live aayega'}
         </span>
         {onRetry && (
           <button

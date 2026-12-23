@@ -11,6 +11,7 @@ import {
 } from '@/hooks/useLiveScore';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
+import { CompletionCheckmark } from '@/components/Ui';
 import {
   applyDelivery,
   isBoxCricketType,
@@ -207,9 +208,15 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [streamStartSet, setStreamStartSet] = useState(false);
   const [streamAlreadyRunning, setStreamAlreadyRunning] = useState(false);
   const [streamEpochManual, setStreamEpochManual] = useState(false);
+  const [streamCalibrated, setStreamCalibrated] = useState(false);
+  const [streamPaused, setStreamPaused] = useState(false);
+  const [streamFrozenSec, setStreamFrozenSec] = useState<number | null>(null);
+  const streamPausedRef = useRef<{ paused: boolean; frozenSec: number | null }>({ paused: false, frozenSec: null });
+  const [manualDelayMode, setManualDelayMode] = useState(false);
+  const [showAdvancedSync, setShowAdvancedSync] = useState(false);
   const [epochHydrated, setEpochHydrated] = useState(false);
   const [ytProbeRunKey, setYtProbeRunKey] = useState<{ key: number; force: boolean } | null>(null);
-  const ytAutoProbedRef = useRef(false);
+  const lastProbeAtRef = useRef<number>(0);
   const ytProbeIframeRef = useRef<HTMLIFrameElement>(null);
   const [clockInput, setClockInput] = useState('');
   const [, setClockTick] = useState(0);
@@ -430,20 +437,42 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       setMatchOver(true);
       setLastActionNote(payload?.message || 'Match is completed. Create a new match to play again.');
     };
+    const refreshActiveStream = () => {
+      const API = process.env.NEXT_PUBLIC_API_URL || '';
+      fetch(`${API}/api/streams/${matchId}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((streamsData) => {
+          if (!Array.isArray(streamsData)) return;
+          const ytStream = streamsData.find(
+            (s: any) => s?.is_active !== false && typeof s?.hls_url === 'string' && /youtube\.com|youtu\.be/i.test(s.hls_url),
+          );
+          if (ytStream?.hls_url) {
+            setActiveStreamUrl(ytStream.hls_url);
+            const id = parseYtVideoId(ytStream.hls_url);
+            if (id) setYtVideoId((prev) => prev || id);
+            socket.emit('stream:epoch:get', { matchId });
+          }
+        })
+        .catch(() => {});
+    };
     socket.on('highlight:summary', handler);
     socket.on('match:update', onMatchUpdate);
     socket.on('score:locked', onScoreLocked);
+    socket.on('streams:update', refreshActiveStream);
+    socket.on('stream:reload', refreshActiveStream);
     return () => {
       socket.off('highlight:summary', handler);
       socket.off('match:update', onMatchUpdate);
       socket.off('score:locked', onScoreLocked);
+      socket.off('streams:update', refreshActiveStream);
+      socket.off('stream:reload', refreshActiveStream);
     };
   }, [socketRef.current, matchId]);
 
   // ── Stream epoch sync — persisted per-URL server-side (Redis) ──
   const [streamEpochUrl, setStreamEpochUrl] = useState('');
   const [startWarn, setStartWarn] = useState(false);
-  const [syncDelaySec, setSyncDelaySec] = useState(20);
+  const [syncDelaySec, setSyncDelaySec] = useState(6);
   useEffect(() => {
     const socket = socketRef.current;
     if (!socket) return;
@@ -452,30 +481,69 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       url?: string;
       alreadyRunning?: boolean;
       delaySec?: number;
+      manualDelay?: boolean;
       manual?: boolean;
+      calibrated?: boolean;
+      paused?: boolean;
+      frozenSec?: number | null;
     }) => {
       if (typeof e?.delaySec === 'number') setSyncDelaySec(e.delaySec);
       setEpochHydrated(true);
       setStreamEpochManual(Boolean(e?.manual));
-      if (e && typeof e.epochMs === 'number') {
-        streamStartRef.current = e.epochMs;
-        setStreamStartSet(true);
-        setStreamAlreadyRunning(!!e.alreadyRunning);
-        setStartWarn(false);
-      } else {
+      setStreamCalibrated(Boolean(e?.calibrated));
+      setManualDelayMode(Boolean(e?.manualDelay));
+      if (e?.paused) {
+        const held = typeof e.frozenSec === 'number' && Number.isFinite(e.frozenSec)
+          ? Math.max(0, e.frozenSec)
+          : streamStartRef.current !== null
+            ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
+            : (streamPausedRef.current.frozenSec ?? 0);
         streamStartRef.current = null;
-        setStreamStartSet(false);
+        streamPausedRef.current = { paused: true, frozenSec: held };
+        setStreamPaused(true);
+        setStreamFrozenSec(held);
+        setStreamStartSet(true);
         setStreamAlreadyRunning(false);
         setStartWarn(false);
+      } else {
+        streamPausedRef.current = { paused: false, frozenSec: null };
+        setStreamPaused(false);
+        setStreamFrozenSec(null);
+        if (e && typeof e.epochMs === 'number') {
+          streamStartRef.current = e.epochMs;
+          setStreamStartSet(true);
+          setStreamAlreadyRunning(!!e.alreadyRunning);
+          setStartWarn(false);
+        } else {
+          streamStartRef.current = null;
+          setStreamStartSet(false);
+          setStreamAlreadyRunning(false);
+          setStartWarn(false);
+        }
       }
       if (e?.url) setStreamEpochUrl(e.url);
     };
+    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      const held = typeof payload?.frozenSec === 'number' && Number.isFinite(payload.frozenSec)
+        ? Math.max(0, payload.frozenSec)
+        : streamStartRef.current !== null
+          ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
+          : (streamPausedRef.current.frozenSec ?? 0);
+      streamStartRef.current = null;
+      streamPausedRef.current = { paused: true, frozenSec: held };
+      setStreamPaused(true);
+      setStreamFrozenSec(held);
+      setStreamStartSet(true);
+    };
     const onConnect = () => socket.emit('stream:epoch:get', { matchId });
     socket.on('stream:epoch', epochHandler);
+    socket.on('stream:feed:offline', onFeedOffline);
     socket.on('connect', onConnect);
     if (socket.connected) socket.emit('stream:epoch:get', { matchId });
     return () => {
       socket.off('stream:epoch', epochHandler);
+      socket.off('stream:feed:offline', onFeedOffline);
       socket.off('connect', onConnect);
     };
   }, [socketRef.current, matchId]);
@@ -485,15 +553,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     activeStreamUrl || streamEpochUrl || (probeVideoId ? `https://www.youtube.com/watch?v=${probeVideoId}` : '');
 
   useEffect(() => {
-    if (!epochHydrated || !probeVideoId || ytAutoProbedRef.current) return;
-    const currentElapsed =
-      streamStartRef.current !== null ? Math.floor((Date.now() - streamStartRef.current) / 1000) : null;
-    const needsCalibration = currentElapsed === null || (!streamEpochManual && currentElapsed < 30);
-    if (needsCalibration) {
-      ytAutoProbedRef.current = true;
-      setYtProbeRunKey({ key: Date.now(), force: false });
-    }
-  }, [epochHydrated, probeVideoId, streamEpochManual]);
+    if (!epochHydrated || !probeVideoId || streamEpochManual || streamCalibrated || streamPaused) return;
+    const tryProbe = () => {
+      const now = Date.now();
+      if (now - lastProbeAtRef.current < 16000) return;
+      lastProbeAtRef.current = now;
+      setYtProbeRunKey({ key: now, force: false });
+    };
+    tryProbe();
+    const iv = setInterval(tryProbe, 18000);
+    return () => clearInterval(iv);
+  }, [epochHydrated, probeVideoId, streamEpochManual, streamCalibrated, streamPaused]);
 
   useEffect(() => {
     if (!ytProbeRunKey || !probeVideoId) return;
@@ -518,21 +588,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       } catch {}
     };
 
-    const finishProbe = () => {
+    const finishProbe = (allowDurationFallback: boolean) => {
       if (done) return;
-      const eff =
-        latestCur !== null && latestDur !== null && latestDur <= 86400
-          ? (latestDur >= latestCur && latestDur - latestCur <= 120 ? latestDur : latestCur)
-          : latestCur !== null
-            ? latestCur
-            : latestDur !== null && latestDur <= 86400
-              ? latestDur
-              : null;
-      if (typeof eff === 'number' && Number.isFinite(eff) && eff >= 2) {
+      const hasCur = typeof latestCur === 'number' && Number.isFinite(latestCur) && latestCur >= 0.5;
+      const hasDur = typeof latestDur === 'number' && Number.isFinite(latestDur) && latestDur >= 2 && latestDur <= 86400;
+      // Never lock an unforced auto-probe off DVR duration alone — wait for real player currentTime
+      const reportTime = hasCur ? latestCur! : (allowDurationFallback && ytProbeRunKey.force && hasDur ? latestDur! : null);
+      if (reportTime !== null) {
         done = true;
         socketRef.current?.emit('stream:time:report', {
           matchId,
-          ytSeconds: typeof latestCur === 'number' && Number.isFinite(latestCur) ? latestCur : eff,
+          ytSeconds: reportTime,
           duration: latestDur ?? undefined,
           url: probeStreamUrl,
           force: ytProbeRunKey.force,
@@ -560,18 +626,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) {
         latestCur = cur;
       }
-      if ((latestDur !== null && latestDur > 15) || (latestCur !== null && latestCur >= 5)) {
-        finishProbe();
+      if (latestCur !== null && latestCur >= 0.5) {
+        finishProbe(false);
       }
     };
 
     window.addEventListener('message', onMsg);
-    const poll = setInterval(sendProbeHandshake, 1200);
-    const t0 = setTimeout(sendProbeHandshake, 600);
+    const poll = setInterval(sendProbeHandshake, 1000);
+    const t0 = setTimeout(sendProbeHandshake, 500);
     const maxTimeout = setTimeout(() => {
-      finishProbe();
+      finishProbe(true);
       setYtProbeRunKey(null);
-    }, 7000);
+    }, 7500);
 
     return () => {
       window.removeEventListener('message', onMsg);
@@ -582,12 +648,15 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }, [ytProbeRunKey, probeVideoId, probeStreamUrl, matchId, socketRef]);
 
   useEffect(() => {
-    if (!streamStartSet) return;
+    if (!streamStartSet || streamPaused) return;
     const t = setInterval(() => setClockTick((x) => x + 1), 1000);
     return () => clearInterval(t);
-  }, [streamStartSet]);
-  const streamClock =
-    streamStartRef.current !== null ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000)) : null;
+  }, [streamStartSet, streamPaused]);
+  const streamClock = streamPaused
+    ? Math.max(0, Math.floor(streamFrozenSec ?? 0))
+    : streamStartRef.current !== null
+      ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
+      : null;
 
   // Sync matchOver from score using maxWickets + chase won check (never unlock a completed match)
   useEffect(() => {
@@ -610,9 +679,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }, [matchLocked, score?.inning, score?.runs, score?.wickets, score?.overs, score?.totalOvers, score?.target, score?.maxWickets, score?.matchOver]);
 
   function emitHighlight(type: '4' | '6' | 'W' | 'NB' | 'WD', batter: string, customLabel?: string) {
-    if (streamStartRef.current === null) setStartWarn(true);
-    const ytSeconds =
-      streamStartRef.current !== null ? Math.floor((Date.now() - streamStartRef.current) / 1000) : 0;
+    if (streamStartRef.current === null && !streamPausedRef.current.paused) setStartWarn(true);
+    const ytSeconds = streamPausedRef.current.paused
+      ? Math.max(0, Math.floor(streamPausedRef.current.frozenSec ?? 0))
+      : streamStartRef.current !== null
+        ? Math.floor((Date.now() - streamStartRef.current) / 1000)
+        : 0;
     const label =
       customLabel ||
       (type === 'W'
@@ -660,13 +732,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (undoStack.current.length > 30) undoStack.current.shift();
       setUndoCount(undoStack.current.length);
     }
+    const pressedAt = Date.now();
     const stamped: MatchScore = { ...updated, seq: (updated.seq ?? 0) + 1 };
     writeCachedScore(matchId, stamped);
     const clientEventId =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    socketRef.current?.emit('score:update', { matchId, score: { ...stamped, clientEventId } });
+        : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
+    socketRef.current?.emit('score:update', {
+      matchId,
+      score: { ...stamped, clientEventId, clientPressedAtMs: pressedAt },
+    });
   }
 
   function undoLastBall(customNote?: string) {
@@ -782,8 +858,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setLastActionNote(outcome.summary);
 
     // Stamp exact delivery/wicket moment so DRS replays jump straight to the ball
-    const deliveryYtSec =
-      streamStartRef.current !== null
+    const deliveryYtSec = streamPausedRef.current.paused
+      ? Math.max(0, Math.floor(streamPausedRef.current.frozenSec ?? 0))
+      : streamStartRef.current !== null
         ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
         : null;
     if (deliveryYtSec !== null) {
@@ -1522,6 +1599,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         <div className="bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)] rounded-2xl px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap">
+              <CompletionCheckmark size={18} label="Match completed" />
               <span className="text-[var(--gc-ochre-ink)] font-bold text-sm">Match Completed · Locked</span>
               {resultLabel && (
                 <span className="text-[var(--gc-text)] text-sm font-medium break-words">{resultLabel}</span>
@@ -2062,17 +2140,54 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         <div className="flex flex-col gap-4 min-w-0">
           <MiniScorecard score={score} />
 
-          {/* YT Highlights Tracker */}
+          {/* Automatic Live Video Sync (zero manual setup needed) */}
           <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-[13.5px] font-semibold text-[var(--gc-text)]">YouTube highlights &amp; sync</h2>
-              {streamStartSet && (
-                <span className="text-[12px] font-mono tabular-nums text-[var(--gc-green-ink)]">
-                  {fmtClock(streamClock ?? 0)}
-                </span>
-              )}
+              <div className="flex items-center gap-2 min-w-0">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    streamPaused
+                      ? 'bg-[var(--gc-ochre)]'
+                      : probeVideoId
+                        ? streamCalibrated || streamStartSet
+                          ? 'bg-[var(--gc-green)]'
+                          : 'bg-[var(--gc-ochre)] animate-pulse'
+                        : 'bg-[var(--gc-text-3)] opacity-50'
+                  }`}
+                />
+                <h2 className="text-[13.5px] font-semibold text-[var(--gc-text)] truncate">
+                  Live Video Sync
+                </h2>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {streamStartSet && (
+                  <span className={`text-[12px] font-mono tabular-nums ${streamPaused ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-green-ink)]'}`}>
+                    {fmtClock(streamClock ?? 0)}{streamPaused ? ' · Paused' : ''}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedSync((v) => !v)}
+                  className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-text)] underline underline-offset-2"
+                >
+                  {showAdvancedSync ? 'Hide options' : 'Options'}
+                </button>
+              </div>
             </div>
-            <div className="flex flex-col gap-2">
+
+            <p className="text-[12px] text-[var(--gc-text-3)] leading-snug">
+              {streamPaused
+                ? `Stream paused — timer held at ${fmtClock(streamClock ?? 0)} (resumes automatically on next stream).`
+                : probeVideoId
+                  ? ytProbeRunKey
+                    ? 'Matching stream clock automatically with live video…'
+                    : streamCalibrated
+                      ? 'Score, commentary, and highlights are automatically locked to the live stream.'
+                      : 'Auto-sync active — locks to live video within seconds of playback.'
+                  : 'Attach a YouTube link once so highlights and viewer score sync automatically.'}
+            </p>
+
+            {!probeVideoId && (
               <input
                 value={ytVideoId}
                 onChange={(e) => setYtVideoId(e.target.value)}
@@ -2080,133 +2195,169 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   const id = parseYtVideoId(ytVideoId);
                   if (id) setYtVideoId(id);
                 }}
-                placeholder="YouTube URL or Video ID"
-                className="min-h-[40px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
+                placeholder="Paste YouTube URL or Video ID"
+                className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
               />
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => socketRef.current?.emit('stream:mark-start', { matchId })}
-                  className={`flex-1 min-w-[160px] min-h-[38px] text-xs font-semibold px-3 py-2 rounded-xl transition-colors ${
-                    streamStartSet
-                      ? 'bg-[var(--gc-green-tint)] border border-[var(--gc-green)] text-[var(--gc-green-ink)]'
-                      : 'bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)]'
-                  }`}
-                >
-                  {streamStartSet ? `Clock running · ${fmtClock(streamClock ?? 0)}` : 'Mark Stream Start'}
-                </button>
+            )}
+
+            {ytProbeRunKey && probeVideoId && (
+              <iframe
+                key={ytProbeRunKey.key}
+                ref={ytProbeIframeRef}
+                src={`https://www.youtube.com/embed/${probeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
+                onLoad={() => {
+                  const win = ytProbeIframeRef.current?.contentWindow;
+                  if (!win) return;
+                  try {
+                    win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
+                  } catch {}
+                  try {
+                    win.postMessage(JSON.stringify({ event: 'command', func: 'getDuration', args: [] }), '*');
+                    win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*');
+                  } catch {}
+                }}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="w-px h-px opacity-0 pointer-events-none absolute -left-[9999px]"
+              />
+            )}
+
+            {startWarn && !streamStartSet && !probeVideoId && (
+              <p className="text-[var(--gc-live-ink)] text-xs">
+                No stream connected yet — link your live YouTube video above or in Camera settings.
+              </p>
+            )}
+
+            {showAdvancedSync && (
+              <div className="pt-2.5 border-t border-[var(--gc-border)] flex flex-col gap-2.5">
                 {probeVideoId && (
+                  <input
+                    value={ytVideoId}
+                    onChange={(e) => setYtVideoId(e.target.value)}
+                    onBlur={() => {
+                      const id = parseYtVideoId(ytVideoId);
+                      if (id) setYtVideoId(id);
+                    }}
+                    placeholder="YouTube URL or Video ID"
+                    className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
+                  />
+                )}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setYtProbeRunKey({ key: Date.now(), force: true })}
-                    className="min-h-[38px] text-xs font-semibold px-3 py-2 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)] transition-colors"
-                    title="Auto-detect current elapsed time from the live YouTube stream"
+                    onClick={() => socketRef.current?.emit('stream:mark-start', { matchId })}
+                    className="flex-1 min-w-[140px] min-h-[36px] text-xs font-semibold px-3 py-1.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text)] hover:border-[var(--gc-green)] transition-colors"
                   >
-                    {ytProbeRunKey ? 'Syncing…' : 'Sync YT Live'}
+                    {streamStartSet ? `Clock · ${fmtClock(streamClock ?? 0)}` : 'Mark Stream Start'}
                   </button>
-                )}
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const parsed = parseClockInput(clockInput);
-                  if (parsed === null) return;
-                  socketRef.current?.emit('stream:time:set', {
-                    matchId,
-                    elapsedSec: parsed,
-                    url: probeStreamUrl || undefined,
-                  });
-                  setClockInput('');
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  value={clockInput}
-                  onChange={(e) => setClockInput(e.target.value)}
-                  placeholder="Stream time (e.g. 1:02:30)"
-                  className="flex-1 min-w-0 min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
-                />
-                <button
-                  type="submit"
-                  disabled={parseClockInput(clockInput) === null}
-                  className="min-h-[38px] text-xs font-semibold px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text)] hover:border-[var(--gc-green)] disabled:opacity-40 transition-colors shrink-0"
-                >
-                  Set Clock
-                </button>
-              </form>
-              {ytProbeRunKey && probeVideoId && (
-                <iframe
-                  key={ytProbeRunKey.key}
-                  ref={ytProbeIframeRef}
-                  src={`https://www.youtube.com/embed/${probeVideoId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
-                  onLoad={() => {
-                    const win = ytProbeIframeRef.current?.contentWindow;
-                    if (!win) return;
-                    try {
-                      win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*');
-                    } catch {}
-                    try {
-                      win.postMessage(JSON.stringify({ event: 'command', func: 'getDuration', args: [] }), '*');
-                    } catch {}
-                  }}
-                  tabIndex={-1}
-                  aria-hidden="true"
-                  className="w-px h-px opacity-0 pointer-events-none absolute -left-[9999px]"
-                />
-              )}
-              {streamAlreadyRunning && (
-                <p className="text-[11px] text-[var(--gc-text-3)]">
-                  Same feed running — don&apos;t re-mark start for a back-to-back match.
-                </p>
-              )}
-              {startWarn && !streamStartSet && (
-                <p className="text-[var(--gc-live-ink)] text-xs">
-                  Stream clock isn&apos;t set yet — click Mark Stream Start or Sync YT Live so highlights match video timing.
-                </p>
-              )}
-              <div className="pt-2 border-t border-[var(--gc-border)] flex flex-col gap-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-[var(--gc-text-2)] font-medium">YouTube Score Sync Delay</span>
-                  <span className="tabular-nums font-bold text-[var(--gc-ochre-ink)]">{syncDelaySec}s</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={45}
-                  step={1}
-                  value={syncDelaySec}
-                  onChange={(e) => {
-                    const val = Number(e.target.value);
-                    setSyncDelaySec(val);
-                    socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: val });
-                  }}
-                  className="w-full accent-[var(--gc-brand)] cursor-pointer"
-                />
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {[
-                    { label: '0s (Scoring from YT)', value: 0 },
-                    { label: '15s', value: 15 },
-                    { label: '20s (Ground live)', value: 20 },
-                  ].map((p) => (
+                  {probeVideoId && (
                     <button
-                      key={p.value}
                       type="button"
                       onClick={() => {
-                        setSyncDelaySec(p.value);
-                        socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: p.value });
+                        lastProbeAtRef.current = Date.now();
+                        setYtProbeRunKey({ key: Date.now(), force: true });
+                      }}
+                      className="min-h-[36px] text-xs font-semibold px-3 py-1.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:border-[var(--gc-ochre)] transition-colors"
+                    >
+                      {ytProbeRunKey ? 'Syncing…' : 'Re-sync YT'}
+                    </button>
+                  )}
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = parseClockInput(clockInput);
+                    if (parsed === null) return;
+                    socketRef.current?.emit('stream:time:set', {
+                      matchId,
+                      elapsedSec: parsed,
+                      url: probeStreamUrl || undefined,
+                    });
+                    setClockInput('');
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input
+                    value={clockInput}
+                    onChange={(e) => setClockInput(e.target.value)}
+                    placeholder="Manual stream time (e.g. 1:02:30)"
+                    className="flex-1 min-w-0 min-h-[36px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-green)] placeholder-[var(--gc-text-3)] font-mono"
+                  />
+                  <button
+                    type="submit"
+                    disabled={parseClockInput(clockInput) === null}
+                    className="min-h-[36px] text-xs font-semibold px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text)] hover:border-[var(--gc-green)] disabled:opacity-40 transition-colors shrink-0"
+                  >
+                    Set
+                  </button>
+                </form>
+                <div className="pt-2 border-t border-[var(--gc-border)] flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-[var(--gc-text-2)] font-medium">Broadcast latency offset</span>
+                    <span className="tabular-nums font-bold text-[var(--gc-ochre-ink)]">
+                      {manualDelayMode ? `${syncDelaySec}s (Manual)` : `Auto (${syncDelaySec}s)`}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={45}
+                    step={1}
+                    value={syncDelaySec}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setSyncDelaySec(val);
+                      setManualDelayMode(true);
+                      socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: val });
+                    }}
+                    className="w-full accent-[var(--gc-brand)] cursor-pointer"
+                  />
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setManualDelayMode(false);
+                        socketRef.current?.emit('stream:sync-delay:set', { matchId, auto: true });
                       }}
                       className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
-                        syncDelaySec === p.value
-                          ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
+                        !manualDelayMode
+                          ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)] text-[var(--gc-green-ink)]'
                           : 'bg-[var(--gc-raised)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
                       }`}
                     >
-                      {p.label}
+                      Auto
                     </button>
-                  ))}
+                    {[
+                      { label: '0s (Screen)', value: 0 },
+                      { label: '5s (Fast)', value: 5 },
+                      { label: '12s (Normal)', value: 12 },
+                    ].map((p) => (
+                      <button
+                        key={p.value}
+                        type="button"
+                        onClick={() => {
+                          setSyncDelaySec(p.value);
+                          setManualDelayMode(true);
+                          socketRef.current?.emit('stream:sync-delay:set', { matchId, delaySec: p.value });
+                        }}
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition-colors ${
+                          manualDelayMode && syncDelaySec === p.value
+                            ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)] text-[var(--gc-ochre-ink)]'
+                            : 'bg-[var(--gc-raised)] border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
+                {streamAlreadyRunning && (
+                  <p className="text-[11px] text-[var(--gc-text-3)]">
+                    Same feed running — continuous clock kept automatically for back-to-back matches.
+                  </p>
+                )}
               </div>
-            </div>
+            )}
           </section>
         </div>
       </div>

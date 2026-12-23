@@ -33,6 +33,52 @@ export function StatusBadge({ status, showIcon = true }: { status: Status; showI
   );
 }
 
+const CHECK_SPARKS = [
+  { x: '-14px', y: '-12px' },
+  { x: '0px', y: '-18px' },
+  { x: '15px', y: '-11px' },
+  { x: '16px', y: '8px' },
+  { x: '-15px', y: '9px' },
+];
+
+export function CompletionCheckmark({ size = 20, label = 'Match completed' }: { size?: number; label?: string }) {
+  const stroke = size >= 24 ? 2.6 : 2.8;
+  return (
+    <span
+      className="gc-complete-check"
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label={label}
+    >
+      {CHECK_SPARKS.map((sp, idx) => (
+        <span
+          key={idx}
+          aria-hidden="true"
+          className="gc-complete-check__spark"
+          style={{
+            ['--gc-sx' as string]: sp.x,
+            ['--gc-sy' as string]: sp.y,
+            animationDelay: `${220 + idx * 35}ms`,
+          }}
+        />
+      ))}
+      <svg
+        width={Math.round(size * 0.62)}
+        height={Math.round(size * 0.62)}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={stroke}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path className="gc-complete-check__path" d="M5 13l4.2 4.2L19 7.5" />
+      </svg>
+    </span>
+  );
+}
+
 /* Ball chip. dot grey, 1-3 sand, four green, six plum, wicket maroon,
    wide ochre, no-ball rust, free hit outlined. */
 export function BallChip({ code, size = 'md', pop = false, label }: {

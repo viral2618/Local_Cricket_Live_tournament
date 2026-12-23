@@ -49,11 +49,16 @@ function WatchPageContent() {
   const [hasRealStream, setHasRealStream] = useState(false);
   const [chatReady, setChatReady] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
+  const [feedOffline, setFeedOffline] = useState(false);
+  const [pausedFrozenSec, setPausedFrozenSec] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
   const streamReqRef = useRef(0);
   const streamAppliedRef = useRef(0);
+  const prevStreamUrlsRef = useRef('');
   const trackedRef = useRef<string | null>(null);
   const [streamFetchFailed, setStreamFetchFailed] = useState(false);
+  const [ytRecoveryNonce, setYtRecoveryNonce] = useState(0);
+  const ytRecoveryIframeRef = useRef<HTMLIFrameElement>(null);
 
   // Track referral attribution (?src=wa|qr|reel|captain) once per session/match
   useEffect(() => {
@@ -137,9 +142,15 @@ function WatchPageContent() {
     if (!Array.isArray(streamData)) return false;
     const mapped = mapStreams(streamData);
     const next = mapped.length > 0 ? mapped : TEST_STREAMS;
+    const nextUrlSig = mapped.map((s) => s.hls_url).join('|');
+    if (nextUrlSig && prevStreamUrlsRef.current && nextUrlSig !== prevStreamUrlsRef.current) {
+      // A brand-new stream URL was attached — exit Stream Off immediately so playback resumes seamlessly
+      setFeedOffline(false);
+    }
+    if (nextUrlSig) prevStreamUrlsRef.current = nextUrlSig;
     setStreams((prev) =>
       prev.length === next.length &&
-      prev.every((s, i) => s.key === next[i].key && s.label === next[i].label && s.hls_url === next[i].hls_url)
+      prev.every((s, i) => s.key === next[i].key && s.label === next[i].label && s.hls_url === next[i].hls_url && (s.offsetSec ?? 0) === (next[i].offsetSec ?? 0))
         ? prev
         : next,
     );
@@ -206,18 +217,79 @@ function WatchPageContent() {
   }, [id, applyLatestStreams]);
 
   const streamingEnabled = match?.streaming_enabled ?? true;
-  const isWaitingForStream = !loading && (!streamingEnabled || streams.length === 0 || streamFetchFailed);
+  const isWaitingForStream = !loading && (!streamingEnabled || streams.length === 0 || streamFetchFailed || feedOffline);
 
-  // Auto-recheck stream status while paused/empty so viewers never stay stuck if a socket event was missed
+  // Auto-recheck stream status while paused/empty/offline so viewers never stay stuck if a socket event was missed
   useEffect(() => {
     if (!isWaitingForStream || !id) return;
     const retryMs = streamFetchFailed ? 3000 : 8000;
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       refreshStreams();
+      if (feedOffline) setYtRecoveryNonce((n) => n + 1);
     }, retryMs);
     return () => clearInterval(timer);
-  }, [isWaitingForStream, streamFetchFailed, id, refreshStreams]);
+  }, [isWaitingForStream, streamFetchFailed, feedOffline, id, refreshStreams]);
+
+  // Quiet background YouTube probe when paused mid-stream on the same URL — detects PRISM reconnect automatically
+  const firstYtId = (() => {
+    for (const s of streams) {
+      const m = (s.hls_url || '').match(/(?:youtube\.com\/(?:watch\?v=|live\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      if (m?.[1]) return m[1];
+    }
+    return '';
+  })();
+  useEffect(() => {
+    if (!feedOffline || !streamingEnabled || !hasRealStream || !firstYtId || !id) return;
+    let firstCur: number | null = null;
+    const onMsg = (e: MessageEvent) => {
+      if (!ytRecoveryIframeRef.current || e.source !== ytRecoveryIframeRef.current.contentWindow) return;
+      let d: any = e.data;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
+      if (!d || typeof d !== 'object') return;
+      const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
+      const pState = info?.playerState;
+      const cur = info?.currentTime ?? d.currentTime;
+      const activeYtUrl = streams.find((s) => /youtube\.com|youtu\.be/i.test(s.hls_url))?.hls_url || '';
+      if (typeof cur === 'number' && Number.isFinite(cur) && cur >= 0) {
+        if (firstCur === null) firstCur = cur;
+        else if (cur - firstCur >= 0.3 && pState !== 0) {
+          setFeedOffline(false);
+          setPausedFrozenSec(null);
+          setStreamReloadKey((k) => k + 1);
+          try {
+            const s = acquireMatchSocket(id);
+            s.emit('stream:feed:online', { matchId: id, url: activeYtUrl, rawPlayerSec: cur });
+            releaseMatchSocket(id);
+          } catch {}
+          return;
+        }
+      }
+      if (pState === 1 && typeof cur === 'number' && cur > 0) {
+        setFeedOffline(false);
+        setPausedFrozenSec(null);
+        setStreamReloadKey((k) => k + 1);
+        try {
+          const s = acquireMatchSocket(id);
+          s.emit('stream:feed:online', { matchId: id, url: activeYtUrl, rawPlayerSec: cur });
+          releaseMatchSocket(id);
+        } catch {}
+      }
+    };
+    const pollProbe = () => {
+      const win = ytRecoveryIframeRef.current?.contentWindow;
+      if (!win) return;
+      try { win.postMessage(JSON.stringify({ event: 'listening', id: 2, channel: 'widget' }), '*'); } catch {}
+      try { win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
+      try { win.postMessage(JSON.stringify({ event: 'command', func: 'getPlayerState', args: [] }), '*'); } catch {}
+    };
+    window.addEventListener('message', onMsg);
+    const iv = setInterval(pollProbe, 1200);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      clearInterval(iv);
+    };
+  }, [feedOffline, streamingEnabled, hasRealStream, firstYtId, id, streams, ytRecoveryNonce]);
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -236,11 +308,21 @@ function WatchPageContent() {
       socket.emit('ad:break:get', { matchId: id });
     };
     const onStreamsUpdate = ({ matchId }: { matchId?: string }) => {
-      if (!matchId || matchId === id) queueRefresh();
+      if (!matchId || matchId === id) {
+        setFeedOffline(false);
+        setPausedFrozenSec(null);
+        queueRefresh();
+      }
     };
     const onMatchUpdate = (patch: { matchId?: string; status?: string; streaming_enabled?: boolean; title?: string; venue?: string; match_date?: string }) => {
       if (patch?.matchId && patch.matchId !== id) return;
       invalidateCache('/api/matches/');
+      if (patch?.streaming_enabled === false) {
+        setFeedOffline(true);
+      } else if (patch?.streaming_enabled === true) {
+        setFeedOffline(false);
+        setPausedFrozenSec(null);
+      }
       setMatch((prev) =>
         prev
           ? {
@@ -265,8 +347,35 @@ function WatchPageContent() {
       }
     };
     const onStreamReload = () => {
+      setFeedOffline(false);
+      setPausedFrozenSec(null);
       queueRefresh();
       setStreamReloadKey(k => k + 1);
+    };
+    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null }) => {
+      if (payload?.matchId && payload.matchId !== id) return;
+      setFeedOffline(true);
+      if (typeof payload?.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
+        setPausedFrozenSec(payload.frozenSec);
+      }
+    };
+    const onFeedOnline = (payload: { matchId?: string }) => {
+      if (payload?.matchId && payload.matchId !== id) return;
+      setFeedOffline(false);
+      setPausedFrozenSec(null);
+      queueRefresh();
+      setStreamReloadKey((k) => k + 1);
+    };
+    const onClockPayload = (payload: { matchId?: string; paused?: boolean; frozenSec?: number | null; epochMs?: number | null }) => {
+      if (payload?.matchId && payload.matchId !== id) return;
+      if (payload?.paused) {
+        if (typeof payload.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
+          setPausedFrozenSec(payload.frozenSec);
+        }
+      } else if (typeof payload?.epochMs === 'number') {
+        setPausedFrozenSec(null);
+        setFeedOffline(false);
+      }
     };
     const onAdBreak = (payload: { matchId?: string; isActive: boolean; ads?: AdItem[] }) => {
       if (payload?.matchId && payload.matchId !== id) return;
@@ -278,6 +387,10 @@ function WatchPageContent() {
     socket.on('streams:update', onStreamsUpdate);
     socket.on('match:update', onMatchUpdate);
     socket.on('stream:reload', onStreamReload);
+    socket.on('stream:feed:offline', onFeedOffline);
+    socket.on('stream:feed:online', onFeedOnline);
+    socket.on('stream:epoch', onClockPayload);
+    socket.on('sync:state', onClockPayload);
     socket.on('ad:break', onAdBreak);
     if (socket.connected) onConnect();
     return () => {
@@ -286,10 +399,27 @@ function WatchPageContent() {
       socket.off('streams:update', onStreamsUpdate);
       socket.off('match:update', onMatchUpdate);
       socket.off('stream:reload', onStreamReload);
+      socket.off('stream:feed:offline', onFeedOffline);
+      socket.off('stream:feed:online', onFeedOnline);
+      socket.off('stream:epoch', onClockPayload);
+      socket.off('sync:state', onClockPayload);
       socket.off('ad:break', onAdBreak);
       releaseMatchSocket(id);
     };
   }, [id, refreshStreams]);
+
+  const handlePlayerOffline = useCallback(() => {
+    setFeedOffline(true);
+  }, []);
+  const handlePlayerOnline = useCallback(() => {
+    setFeedOffline(false);
+    setPausedFrozenSec(null);
+  }, []);
+  const handleRetryStream = useCallback(() => {
+    setFeedOffline(false);
+    refreshStreams();
+    setStreamReloadKey((k) => k + 1);
+  }, [refreshStreams]);
 
   const syncToVideo = (loading || hasRealStream) && !adBreak;
   const liveScore = useLiveScore(id, { syncToVideo });
@@ -350,8 +480,22 @@ function WatchPageContent() {
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
             syncToVideo={syncToVideo}
-            onRetryStream={refreshStreams}
+            feedOffline={feedOffline}
+            pausedFrozenSec={pausedFrozenSec}
+            onStreamOffline={handlePlayerOffline}
+            onStreamOnline={handlePlayerOnline}
+            onRetryStream={handleRetryStream}
           />
+          {feedOffline && streamingEnabled && hasRealStream && firstYtId && (
+            <iframe
+              key={`yt-rec-${ytRecoveryNonce}`}
+              ref={ytRecoveryIframeRef}
+              src={`https://www.youtube.com/embed/${firstYtId}?autoplay=1&mute=1&controls=0&playsinline=1&enablejsapi=1${typeof window !== 'undefined' ? `&origin=${encodeURIComponent(window.location.origin)}` : ''}`}
+              tabIndex={-1}
+              aria-hidden="true"
+              className="w-px h-px opacity-0 pointer-events-none fixed -left-[9999px]"
+            />
+          )}
         </div>
 
         <CommentaryOverlay matchId={id} hasRightRail syncToVideo={syncToVideo} />

@@ -6,8 +6,10 @@ import { invalidateStreamsCache } from './stream';
 import { invalidateMatchesCache } from './matches';
 import {
   DEFAULT_YT_SYNC_DELAY_SEC,
+  getMatchClockState,
   getStreamEpoch,
   pickCanonicalStream,
+  resumeMatchStreamClock,
   setStreamEpoch,
   setStreamOffsetSec,
   setStreamSyncDelay,
@@ -40,9 +42,9 @@ const YOUTUBE_API_BASE = 'https://www.googleapis.com/youtube/v3';
 const YOUTUBE_SCOPE = 'https://www.googleapis.com/auth/youtube';
 
 const LATENCY_SYNC_DELAY_SEC: Record<'ultraLow' | 'low' | 'normal', number> = {
-  ultraLow: 6,
-  low: 12,
-  normal: DEFAULT_YT_SYNC_DELAY_SEC,
+  ultraLow: 3,
+  low: 5,
+  normal: 12,
 };
 
 function setSessionCookie(res: Response, sessionId: string) {
@@ -574,32 +576,43 @@ router.post('/go-live', async (req, res) => {
     const watchUrl = `https://www.youtube.com/watch?v=${broadcastId}`;
     const embedUrl = `https://www.youtube.com/embed/${broadcastId}`;
 
-    // 4. Configure tighter sync delay, lock to canonical Main Camera epoch, and record segment/camera offsetSec
-    const syncDelaySec = await setStreamSyncDelay(watchUrl, LATENCY_SYNC_DELAY_SEC[safeLatency]);
+    // 4. Configure realistic camera-to-player delay, lock to canonical/paused match clock, and record offsetSec
+    const syncDelaySec = await setStreamSyncDelay(watchUrl, LATENCY_SYNC_DELAY_SEC[safeLatency], { manual: false });
     let sharedEpochMs: number | null = null;
+    let clockPausedResumed: { epochMs: number; offsetSec: number; delaySec: number; resumedFromSec: number } | null = null;
     if (matchId) {
-      const { data: existingStreams } = await supabase
-        .from('streams')
-        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
-        .eq('match_id', String(matchId))
-        .eq('is_active', true);
-      const { stream: canonical } = pickCanonicalStream(existingStreams || []);
-      if (canonical?.hls_url) {
-        const ep = await getStreamEpoch(String(canonical.hls_url));
-        if (ep) sharedEpochMs = ep;
-      }
-      if (!sharedEpochMs) {
-        for (const s of existingStreams || []) {
-          const ep = await getStreamEpoch(String((s as any).hls_url || ''));
-          if (ep) { sharedEpochMs = ep; break; }
+      const clock = await getMatchClockState(String(matchId));
+      if (clock) {
+        clockPausedResumed = await resumeMatchStreamClock(String(matchId), watchUrl);
+        sharedEpochMs = clockPausedResumed.epochMs;
+      } else {
+        const { data: existingStreams } = await supabase
+          .from('streams')
+          .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
+          .eq('match_id', String(matchId))
+          .eq('is_active', true);
+        const { stream: canonical } = pickCanonicalStream(existingStreams || []);
+        if (canonical?.hls_url) {
+          const ep = await getStreamEpoch(String(canonical.hls_url));
+          if (ep) sharedEpochMs = ep;
+        }
+        if (!sharedEpochMs) {
+          for (const s of existingStreams || []) {
+            const ep = await getStreamEpoch(String((s as any).hls_url || ''));
+            if (ep) { sharedEpochMs = ep; break; }
+          }
         }
       }
     }
-    const nowEpoch = Date.now() - syncDelaySec * 1000;
+    const nowEpoch = Date.now();
     const effectiveEpoch = sharedEpochMs ?? nowEpoch;
     await setStreamEpoch(watchUrl, effectiveEpoch, { manual: false });
     // Secondary cameras / resumed segments store their start offset relative to the unified match clock
-    const offsetSec = sharedEpochMs ? Math.max(0, Math.round((nowEpoch - sharedEpochMs) / 1000)) : 0;
+    const offsetSec = clockPausedResumed
+      ? clockPausedResumed.offsetSec
+      : sharedEpochMs
+        ? Math.max(0, Math.round((nowEpoch - sharedEpochMs) / 1000))
+        : 0;
     await setStreamOffsetSec(watchUrl, offsetSec);
 
     // 5. Optionally attach directly to the GullyCast match if admin owns it
@@ -636,6 +649,28 @@ router.post('/go-live', async (req, res) => {
           }
           invalidateStreamsCache(String(matchId));
           emitStreamsChanged(String(matchId), 'created');
+          const resumed = clockPausedResumed ?? await resumeMatchStreamClock(String(matchId), watchUrl);
+          const nowMs = Date.now();
+          emitToMatch(String(matchId), 'stream:epoch', {
+            epochMs: resumed.epochMs,
+            serverNowMs: nowMs,
+            url: watchUrl,
+            delaySec: syncDelaySec,
+            paused: false,
+            frozenSec: resumed.resumedFromSec,
+            epochSeconds: Math.floor(resumed.resumedFromSec),
+          });
+          emitToMatch(String(matchId), 'sync:state', {
+            matchId: String(matchId),
+            mode: 'yt',
+            serverNowMs: nowMs,
+            epochMs: resumed.epochMs,
+            delaySec: syncDelaySec,
+            targetVideoSec: resumed.resumedFromSec,
+            paused: false,
+            frozenSec: resumed.resumedFromSec,
+          });
+          emitToMatch(String(matchId), 'stream:feed:online', { matchId: String(matchId), url: watchUrl, resumedFromSec: resumed.resumedFromSec });
         }
       }
     }
@@ -792,13 +827,46 @@ router.post('/transition', async (req, res) => {
             }
           }
           if (attached) {
+            const clock = await getMatchClockState(mid);
+            const resumed = clock
+              ? await resumeMatchStreamClock(mid, watchUrl)
+              : await (async () => {
+                  const ep = sharedEpochMs ?? Date.now();
+                  await setStreamEpoch(watchUrl, ep, { manual: false });
+                  return await resumeMatchStreamClock(mid, watchUrl);
+                })();
+            sharedEpochMs = resumed.epochMs;
+            const nowMs = Date.now();
+            emitToMatch(mid, 'stream:epoch', {
+              epochMs: resumed.epochMs,
+              serverNowMs: nowMs,
+              url: watchUrl,
+              delaySec,
+              paused: false,
+              frozenSec: resumed.resumedFromSec,
+              epochSeconds: Math.floor(resumed.resumedFromSec),
+            });
+            emitToMatch(mid, 'sync:state', {
+              matchId: mid,
+              mode: 'yt',
+              serverNowMs: nowMs,
+              epochMs: resumed.epochMs,
+              delaySec,
+              targetVideoSec: resumed.resumedFromSec,
+              paused: false,
+              frozenSec: resumed.resumedFromSec,
+            });
+            emitToMatch(mid, 'stream:feed:online', { matchId: mid, url: watchUrl, resumedFromSec: resumed.resumedFromSec });
             emitToMatch(mid, 'stream:reload', { matchId: mid });
           }
         }
       }
     }
 
-    await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now() - delaySec * 1000, { manual: true });
+    await setStreamSyncDelay(watchUrl, delaySec, { manual: false });
+    if (!(await getStreamEpoch(watchUrl))) {
+      await setStreamEpoch(watchUrl, sharedEpochMs ?? Date.now(), { manual: false });
+    }
     return attached;
   }
 

@@ -3,18 +3,32 @@ import { getRedis } from '../notifications/redis';
 const EPOCH_PREFIX = 'stream:epoch:';
 const MANUAL_PREFIX = 'stream:epoch:manual:';
 const DELAY_PREFIX = 'stream:sync:delay:';
+const MANUAL_DELAY_PREFIX = 'stream:sync:delay:manual:';
 const OFFSET_PREFIX = 'stream:offset:';
+const MATCH_CLOCK_PREFIX = 'match:clock:';
 const SCORE_TL_PREFIX = 'match:timeline:score:';
 const CMT_TL_PREFIX = 'match:timeline:cmt:';
 const EPOCH_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
-export const DEFAULT_YT_SYNC_DELAY_SEC = 18;
+// Pure camera -> YouTube viewer currentTime transit lag (seconds).
+// Stream epoch tracks viewer currentTime directly (never double-counted with DVR duration).
+export const DEFAULT_YT_SYNC_DELAY_SEC = 6;
+
+export interface MatchClockState {
+  paused: boolean;
+  frozenSec: number;
+  activeUrl: string;
+  updatedAtMs: number;
+}
 
 // In-memory mirrors so YT sync & stream epochs work instantaneously even when
 // Redis is unavailable in local/container environments.
 const memoryEpochs = new Map<string, number>();
 const memoryManual = new Set<string>();
+const memoryCalibrated = new Set<string>();
 const memoryDelays = new Map<string, number>();
+const memoryManualDelays = new Set<string>();
 const memoryOffsets = new Map<string, number>();
+const memoryMatchClocks = new Map<string, MatchClockState>();
 const memoryScoreTimelines = new Map<string, PersistedScoreEvent[]>();
 const memoryCmtTimelines = new Map<string, PersistedCommentaryEvent[]>();
 
@@ -118,13 +132,19 @@ export function pickCanonicalStream<T extends StreamCandidate>(
   return { stream: sorted[0], isFallbackCamera: active.length > 1 };
 }
 
-// Stream epoch = absolute Date.now() when this match/feed clock started.
-export async function setStreamEpoch(url: string, epochMs: number, opts?: { manual?: boolean }): Promise<void> {
+// Stream epoch = absolute Date.now() when viewer live-edge currentTime === 0.
+export async function setStreamEpoch(
+  url: string,
+  epochMs: number,
+  opts?: { manual?: boolean; calibrated?: boolean }
+): Promise<void> {
   if (!url) return;
   const keyHash = hashUrl(url);
   memoryEpochs.set(keyHash, epochMs);
   if (opts?.manual === true) memoryManual.add(keyHash);
   else if (opts?.manual === false) memoryManual.delete(keyHash);
+  if (opts?.calibrated === true) memoryCalibrated.add(keyHash);
+  else if (opts?.calibrated === false) memoryCalibrated.delete(keyHash);
 
   const redis = getRedis();
   if (!redis) return;
@@ -138,6 +158,11 @@ export async function setStreamEpoch(url: string, epochMs: number, opts?: { manu
   } catch {
     // best-effort — in-memory mirror already updated
   }
+}
+
+export function isStreamEpochCalibrated(url: string): boolean {
+  if (!url) return false;
+  return memoryCalibrated.has(hashUrl(url));
 }
 
 export async function getStreamEpoch(url: string): Promise<number | null> {
@@ -186,28 +211,61 @@ export async function clearStreamEpoch(url: string): Promise<void> {
   const keyHash = hashUrl(url);
   memoryEpochs.delete(keyHash);
   memoryManual.delete(keyHash);
+  memoryCalibrated.delete(keyHash);
+  memoryManualDelays.delete(keyHash);
 
   const redis = getRedis();
   if (!redis) return;
   try {
     await redis.del(`${EPOCH_PREFIX}${keyHash}`);
     await redis.del(`${MANUAL_PREFIX}${keyHash}`);
+    await redis.del(`${MANUAL_DELAY_PREFIX}${keyHash}`);
   } catch {}
 }
 
-export async function setStreamSyncDelay(url: string, delaySec: number): Promise<number> {
-  const clamped = Math.max(0, Math.min(60, Math.round(delaySec)));
+export async function setStreamSyncDelay(
+  url: string,
+  delaySec: number,
+  opts?: { manual?: boolean }
+): Promise<number> {
+  const clamped = Math.max(0, Math.min(45, Math.round(delaySec)));
   if (!url) return clamped;
   const keyHash = hashUrl(url);
   memoryDelays.set(keyHash, clamped);
+  if (opts?.manual === true) memoryManualDelays.add(keyHash);
+  else if (opts?.manual === false) memoryManualDelays.delete(keyHash);
 
   const redis = getRedis();
   if (redis) {
     try {
       await redis.set(`${DELAY_PREFIX}${keyHash}`, String(clamped), 'EX', EPOCH_TTL_SECONDS);
+      if (opts?.manual === true) {
+        await redis.set(`${MANUAL_DELAY_PREFIX}${keyHash}`, '1', 'EX', EPOCH_TTL_SECONDS);
+      } else if (opts?.manual === false) {
+        await redis.del(`${MANUAL_DELAY_PREFIX}${keyHash}`);
+      }
     } catch {}
   }
   return clamped;
+}
+
+export async function isManualSyncDelay(url: string): Promise<boolean> {
+  if (!url) return false;
+  const keyHash = hashUrl(url);
+  if (memoryManualDelays.has(keyHash)) return true;
+
+  const redis = getRedis();
+  if (!redis) return false;
+  try {
+    const v = await redis.get(`${MANUAL_DELAY_PREFIX}${keyHash}`);
+    if (v === '1') {
+      memoryManualDelays.add(keyHash);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function getStreamSyncDelay(url: string): Promise<number> {
@@ -265,6 +323,128 @@ export async function getStreamOffsetSec(url: string): Promise<number> {
     }
   } catch {}
   return 0;
+}
+
+export async function getMatchClockState(matchId: string): Promise<MatchClockState | null> {
+  if (!matchId) return null;
+  const mem = memoryMatchClocks.get(matchId);
+  if (mem) return mem;
+  const redis = getRedis();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get(`${MATCH_CLOCK_PREFIX}${matchId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as MatchClockState;
+      if (parsed && typeof parsed.frozenSec === 'number') {
+        memoryMatchClocks.set(matchId, parsed);
+        return parsed;
+      }
+    }
+  } catch {}
+  return null;
+}
+
+export async function setMatchClockState(matchId: string, state: MatchClockState): Promise<void> {
+  if (!matchId) return;
+  memoryMatchClocks.set(matchId, state);
+  const redis = getRedis();
+  if (!redis) return;
+  try {
+    await redis.set(`${MATCH_CLOCK_PREFIX}${matchId}`, JSON.stringify(state), 'EX', EPOCH_TTL_SECONDS);
+  } catch {}
+}
+
+export async function markMatchClockRunning(matchId: string, streamUrl: string, currentSec = 0): Promise<void> {
+  if (!matchId) return;
+  const prev = await getMatchClockState(matchId);
+  await setMatchClockState(matchId, {
+    paused: false,
+    frozenSec: Math.max(prev?.frozenSec ?? 0, currentSec),
+    activeUrl: streamUrl || prev?.activeUrl || '',
+    updatedAtMs: Date.now(),
+  });
+}
+
+export async function freezeMatchStreamClock(
+  matchId: string,
+  streamUrl?: string,
+): Promise<{ frozenSec: number; url: string; delaySec: number; alreadyPaused: boolean }> {
+  const prev = await getMatchClockState(matchId);
+  const url = streamUrl || prev?.activeUrl || '';
+  const delaySec = url ? await getStreamSyncDelay(url) : DEFAULT_YT_SYNC_DELAY_SEC;
+  if (prev?.paused) {
+    return { frozenSec: prev.frozenSec, url, delaySec, alreadyPaused: true };
+  }
+  const epoch = url ? await getStreamEpoch(url) : null;
+  const frozenSec = epoch
+    ? Math.max(0, Math.round(((Date.now() - epoch) / 1000) * 10) / 10)
+    : Math.max(0, prev?.frozenSec ?? 0);
+  await setMatchClockState(matchId, {
+    paused: true,
+    frozenSec,
+    activeUrl: url,
+    updatedAtMs: Date.now(),
+  });
+  return { frozenSec, url, delaySec, alreadyPaused: false };
+}
+
+export async function resumeMatchStreamClock(
+  matchId: string,
+  newStreamUrl: string,
+): Promise<{ epochMs: number; offsetSec: number; delaySec: number; resumedFromSec: number }> {
+  const prev = await getMatchClockState(matchId);
+  const delaySec = newStreamUrl ? await getStreamSyncDelay(newStreamUrl) : DEFAULT_YT_SYNC_DELAY_SEC;
+  const now = Date.now();
+
+  if (prev && prev.paused) {
+    const resumedFromSec = Math.max(0, prev.frozenSec);
+    const epochMs = now - Math.round(resumedFromSec * 1000);
+    const isNewUrl = Boolean(newStreamUrl && prev.activeUrl && newStreamUrl !== prev.activeUrl);
+    const offsetSec = isNewUrl
+      ? await setStreamOffsetSec(newStreamUrl, Math.round(resumedFromSec))
+      : await getStreamOffsetSec(newStreamUrl);
+    if (newStreamUrl) {
+      await setStreamEpoch(newStreamUrl, epochMs, { manual: false, calibrated: false });
+    }
+    await setMatchClockState(matchId, {
+      paused: false,
+      frozenSec: resumedFromSec,
+      activeUrl: newStreamUrl || prev.activeUrl,
+      updatedAtMs: now,
+    });
+    return { epochMs, offsetSec, delaySec, resumedFromSec };
+  }
+
+  if (prev && !prev.paused && newStreamUrl && prev.activeUrl && newStreamUrl !== prev.activeUrl) {
+    const oldEpoch = await getStreamEpoch(prev.activeUrl);
+    const elapsed = oldEpoch
+      ? Math.max(0, Math.round(((now - oldEpoch) / 1000) * 10) / 10)
+      : Math.max(0, prev.frozenSec);
+    const epochMs = oldEpoch ?? now - Math.round(elapsed * 1000);
+    const offsetSec = await setStreamOffsetSec(newStreamUrl, Math.round(elapsed));
+    await setStreamEpoch(newStreamUrl, epochMs, { manual: false, calibrated: false });
+    await setMatchClockState(matchId, {
+      paused: false,
+      frozenSec: elapsed,
+      activeUrl: newStreamUrl,
+      updatedAtMs: now,
+    });
+    return { epochMs, offsetSec, delaySec, resumedFromSec: elapsed };
+  }
+
+  const existingEp = newStreamUrl ? await getStreamEpoch(newStreamUrl) : null;
+  const epochMs = existingEp ?? now;
+  const offsetSec = newStreamUrl ? await getStreamOffsetSec(newStreamUrl) : 0;
+  if (newStreamUrl && !existingEp) {
+    await setStreamEpoch(newStreamUrl, epochMs, { manual: false, calibrated: false });
+  }
+  await setMatchClockState(matchId, {
+    paused: false,
+    frozenSec: Math.max(0, Math.round(((now - epochMs) / 1000) * 10) / 10),
+    activeUrl: newStreamUrl,
+    updatedAtMs: now,
+  });
+  return { epochMs, offsetSec, delaySec, resumedFromSec: Math.max(0, (now - epochMs) / 1000) };
 }
 
 // Durable match timelines — survive Render restarts / sleep cycles so delayed viewers

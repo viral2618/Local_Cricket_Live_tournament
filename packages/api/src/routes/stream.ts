@@ -7,7 +7,13 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
 import { invalidateMatchesCache } from './matches';
-import { getStreamOffsetSec, isMainCameraName } from '../services/streamEpoch';
+import {
+  freezeMatchStreamClock,
+  getStreamOffsetSec,
+  isMainCameraName,
+  isYouTubeUrl,
+  resumeMatchStreamClock,
+} from '../services/streamEpoch';
 import ytdl from '@distube/ytdl-core';
 
 const router = Router();
@@ -329,8 +335,34 @@ router.post('/', authMiddleware, async (req, res) => {
     .single();
   if (error) return res.status(400).json({ error: error.message });
   await ensureMatchStreamingEnabled(String(match_id));
+  const resumed = await resumeMatchStreamClock(String(match_id), String(hls_url));
+  const now = Date.now();
   invalidateStreamsCache(match_id);
   emitStreamsChanged(match_id, 'created');
+  emitToMatch(String(match_id), 'stream:epoch', {
+    epochMs: resumed.epochMs,
+    serverNowMs: now,
+    url: String(hls_url),
+    delaySec: resumed.delaySec,
+    paused: false,
+    frozenSec: resumed.resumedFromSec,
+    epochSeconds: Math.floor(resumed.resumedFromSec),
+  });
+  emitToMatch(String(match_id), 'sync:state', {
+    matchId: String(match_id),
+    mode: isYouTubeUrl(String(hls_url)) ? 'yt' : 'hls',
+    serverNowMs: now,
+    epochMs: resumed.epochMs,
+    delaySec: resumed.delaySec,
+    targetVideoSec: resumed.resumedFromSec,
+    paused: false,
+    frozenSec: resumed.resumedFromSec,
+  });
+  emitToMatch(String(match_id), 'stream:feed:online', {
+    matchId: String(match_id),
+    url: String(hls_url),
+    resumedFromSec: resumed.resumedFromSec,
+  });
   res.status(201).json(data);
 });
 
@@ -355,8 +387,65 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     .single();
   if (error) return res.status(400).json({ error: error.message });
   if (data?.match_id) {
+    const now = Date.now();
     if (is_active === true || hls_url !== undefined) {
       await ensureMatchStreamingEnabled(data.match_id);
+      if (data.hls_url) {
+        const resumed = await resumeMatchStreamClock(data.match_id, String(data.hls_url));
+        emitToMatch(data.match_id, 'stream:epoch', {
+          epochMs: resumed.epochMs,
+          serverNowMs: now,
+          url: String(data.hls_url),
+          delaySec: resumed.delaySec,
+          paused: false,
+          frozenSec: resumed.resumedFromSec,
+          epochSeconds: Math.floor(resumed.resumedFromSec),
+        });
+        emitToMatch(data.match_id, 'sync:state', {
+          matchId: data.match_id,
+          mode: isYouTubeUrl(String(data.hls_url)) ? 'yt' : 'hls',
+          serverNowMs: now,
+          epochMs: resumed.epochMs,
+          delaySec: resumed.delaySec,
+          targetVideoSec: resumed.resumedFromSec,
+          paused: false,
+          frozenSec: resumed.resumedFromSec,
+        });
+        emitToMatch(data.match_id, 'stream:feed:online', {
+          matchId: data.match_id,
+          url: String(data.hls_url),
+          resumedFromSec: resumed.resumedFromSec,
+        });
+      }
+    } else if (is_active === false) {
+      const { data: remaining } = await supabase
+        .from('streams')
+        .select('id')
+        .eq('match_id', data.match_id)
+        .eq('is_active', true)
+        .limit(1);
+      if (!remaining || remaining.length === 0) {
+        const frozen = await freezeMatchStreamClock(data.match_id, data.hls_url ? String(data.hls_url) : undefined);
+        emitToMatch(data.match_id, 'stream:epoch', {
+          epochMs: null,
+          serverNowMs: now,
+          url: frozen.url,
+          delaySec: frozen.delaySec,
+          paused: true,
+          frozenSec: frozen.frozenSec,
+          epochSeconds: Math.floor(frozen.frozenSec),
+        });
+        emitToMatch(data.match_id, 'sync:state', {
+          matchId: data.match_id,
+          mode: isYouTubeUrl(frozen.url) ? 'yt' : 'hls',
+          serverNowMs: now,
+          epochMs: null,
+          delaySec: frozen.delaySec,
+          targetVideoSec: frozen.frozenSec,
+          paused: true,
+          frozenSec: frozen.frozenSec,
+        });
+      }
     }
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'updated');
@@ -372,11 +461,40 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .from('streams')
     .delete()
     .eq('id', req.params.id)
-    .select('match_id')
+    .select('match_id, hls_url')
     .maybeSingle();
   if (error) return res.status(400).json({ error: error.message });
   if (!data) return res.status(404).json({ error: 'Stream not found' });
   if (data.match_id) {
+    const { data: remaining } = await supabase
+      .from('streams')
+      .select('id')
+      .eq('match_id', data.match_id)
+      .eq('is_active', true)
+      .limit(1);
+    if (!remaining || remaining.length === 0) {
+      const frozen = await freezeMatchStreamClock(data.match_id, data.hls_url ? String(data.hls_url) : undefined);
+      const now = Date.now();
+      emitToMatch(data.match_id, 'stream:epoch', {
+        epochMs: null,
+        serverNowMs: now,
+        url: frozen.url,
+        delaySec: frozen.delaySec,
+        paused: true,
+        frozenSec: frozen.frozenSec,
+        epochSeconds: Math.floor(frozen.frozenSec),
+      });
+      emitToMatch(data.match_id, 'sync:state', {
+        matchId: data.match_id,
+        mode: isYouTubeUrl(frozen.url) ? 'yt' : 'hls',
+        serverNowMs: now,
+        epochMs: null,
+        delaySec: frozen.delaySec,
+        targetVideoSec: frozen.frozenSec,
+        paused: true,
+        frozenSec: frozen.frozenSec,
+      });
+    }
     invalidateStreamsCache(data.match_id);
     emitStreamsChanged(data.match_id, 'deleted');
   }

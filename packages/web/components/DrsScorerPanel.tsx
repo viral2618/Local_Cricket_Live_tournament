@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from '@/hooks/useLiveScore';
-import type { DrsDecision, DrsReviewType, DrsStatePublic } from '@/components/DrsOverlay';
+import { DrsDecisionCard, type DrsDecision, type DrsReviewType, type DrsStatePublic } from '@/components/DrsOverlay';
 import DrsFloatingPreview from '@/components/DrsFloatingPreview';
 
 interface Props {
@@ -68,6 +68,7 @@ export default function DrsScorerPanel({
   const [decisionNote, setDecisionNote] = useState('');
   const [clipOffsetSec, setClipOffsetSec] = useState(0);
   const [clipSource, setClipSource] = useState<'wicket' | 'ball' | 'now'>('wicket');
+  const [dismissedDecisionId, setDismissedDecisionId] = useState<string | null>(null);
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -509,6 +510,23 @@ export default function DrsScorerPanel({
           onDecision={sendDecision}
           onCancel={closeReview}
         />
+      )}
+
+      {/* Unified animated DRS Decision Card for Admin/Scorer right after decision locks */}
+      {active?.phase === 'decided' && active.decision && active.id !== dismissedDecisionId && !open && (
+        <div
+          className="fixed inset-0 z-[195] flex items-center justify-center bg-black/55 backdrop-blur-[2px] p-4"
+          onClick={() => setDismissedDecisionId(active.id)}
+        >
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-[360px]">
+            <DrsDecisionCard
+              review={active}
+              audience="scorer"
+              primaryLabel="Continue scoring"
+              onPrimary={() => setDismissedDecisionId(active.id)}
+            />
+          </div>
+        </div>
       )}
     </>
   );

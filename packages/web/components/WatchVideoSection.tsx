@@ -12,7 +12,7 @@ import DrsOverlay from '@/components/DrsOverlay';
 import StreamOffScreen from '@/components/StreamOffScreen';
 import { Icon, type IconName } from '@/components/Icon';
 import { quickNote } from '@/components/Feedback';
-import { BallChip } from '@/components/Ui';
+import { BallChip, CompletionCheckmark } from '@/components/Ui';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import type { ChatMessage } from '@/hooks/useChatMessages';
@@ -61,6 +61,10 @@ interface Props {
   chatConnected: boolean;
   onChatSend: (message: string, username: string) => void;
   syncToVideo: boolean;
+  feedOffline?: boolean;
+  pausedFrozenSec?: number | null;
+  onStreamOffline?: (info?: { reason?: string }) => void;
+  onStreamOnline?: () => void;
   onRetryStream?: () => void;
 }
 
@@ -188,13 +192,13 @@ const BroadcastScoreboard = memo(function BroadcastScoreboard({
           <div className="min-w-0 flex flex-col gap-2.5 lg:border-x lg:border-[var(--gc-border)] lg:px-6">
             {chaseWon ? (
               <p className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gc-green-ink)]">
-                <Icon name="trophy" size={16} />
+                <CompletionCheckmark size={18} label="Match complete" />
                 {score.battingTeam || teamA} won by {Math.max(0, 10 - score.wickets)}{' '}
                 {10 - score.wickets === 1 ? 'wicket' : 'wickets'}
               </p>
             ) : defendingWon ? (
               <p className="inline-flex items-center gap-2 text-[14px] font-semibold text-[var(--gc-green-ink)]">
-                <Icon name="trophy" size={16} />
+                <CompletionCheckmark size={18} label="Match complete" />
                 {score.bowlingTeam || teamB} won by {Math.max(0, (target ?? 0) - score.runs - 1)}{' '}
                 {(target ?? 0) - score.runs - 1 === 1 ? 'run' : 'runs'}
               </p>
@@ -287,14 +291,26 @@ const BroadcastScoreboard = memo(function BroadcastScoreboard({
               {recentBalls.length > 0 ? (
                 <>
                   {recentBalls.map((b, i) => (
-                    <BallChip key={`${i}-${b}`} code={b} size="sm" />
+                    <span
+                      key={`${score.inning}-${Math.floor(score.overs)}-${i}-${b}`}
+                      className="gc-over-chip inline-flex"
+                      style={{ animationDelay: `${Math.min(i, 5) * 45}ms` }}
+                    >
+                      <BallChip
+                        code={b}
+                        size="sm"
+                        pop={i === recentBalls.length - 1}
+                      />
+                    </span>
                   ))}
                   {!matchEnded &&
                     Array.from({ length: remainingSlots }).map((_, i) => (
                       <span
                         key={`slot-${i}`}
                         aria-hidden="true"
-                        className="w-7 h-7 rounded-full border border-dashed border-[var(--gc-border-strong)]"
+                        className={`w-7 h-7 rounded-full border border-dashed border-[var(--gc-border-strong)] ${
+                          i === 0 ? 'gc-over-slot-next' : ''
+                        }`}
                       />
                     ))}
                 </>
@@ -493,6 +509,10 @@ export default function WatchVideoSection(props: Props) {
     chatConnected,
     onChatSend,
     syncToVideo,
+    feedOffline = false,
+    pausedFrozenSec = null,
+    onStreamOffline,
+    onStreamOnline,
     onRetryStream,
   } = props;
 
@@ -501,7 +521,7 @@ export default function WatchVideoSection(props: Props) {
   const [copied, setCopied] = useState(false);
 
   const hasStreams = streams.length > 0;
-  const streamOff = !loading && (!streamingEnabled || !hasStreams);
+  const streamOff = !loading && (!streamingEnabled || !hasStreams || feedOffline);
   const showReport = matchEnded && !!score;
 
   // Memoize overlay so chat updates never re-render VideoPlayer
@@ -604,9 +624,12 @@ export default function WatchVideoSection(props: Props) {
                     Live
                   </span>
                 ) : (
-                  <span className="font-semibold text-[var(--gc-green-ink)] shrink-0">Final</span>
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--gc-green-ink)] shrink-0">
+                    <CompletionCheckmark size={15} label="Match final" />
+                    Final
+                  </span>
                 )}
-                {!(streamingEnabled && hasStreams) && viewerCount !== null && (
+                {!(streamingEnabled && hasStreams && !feedOffline) && viewerCount !== null && (
                   <>
                     <span aria-hidden="true" className="shrink-0">·</span>
                     <span className="inline-flex items-center gap-1 tabular-nums text-[var(--gc-text-2)] shrink-0">
@@ -678,7 +701,7 @@ export default function WatchVideoSection(props: Props) {
           <CornerFrost corner="tr" size={58} tone="light" />
         </div>
         <div className="relative w-full max-w-[1120px] mx-auto">
-          {streamingEnabled && hasStreams ? (
+          {streamingEnabled && hasStreams && !feedOffline ? (
             <div className="relative w-full">
               <VideoPlayer
                 streams={streams}
@@ -686,6 +709,8 @@ export default function WatchVideoSection(props: Props) {
                 matchId={matchId}
                 scoreOverlay={scoreOverlayNode}
                 viewerCount={viewerCount}
+                onStreamOffline={onStreamOffline}
+                onStreamOnline={onStreamOnline}
               />
               {!adBreak && (
                 <DrsOverlay matchId={matchId} hasRightRail />
@@ -701,6 +726,8 @@ export default function WatchVideoSection(props: Props) {
               matchTitle={matchTitle}
               matchId={matchId}
               streamingEnabled={streamingEnabled}
+              feedOffline={feedOffline}
+              pausedSec={pausedFrozenSec}
               onRetry={onRetryStream}
             />
           ) : (
