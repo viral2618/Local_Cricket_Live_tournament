@@ -728,15 +728,18 @@ export default function WatchVideoSection(props: Props) {
               streamingEnabled={streamingEnabled}
               feedOffline={feedOffline}
               pausedSec={pausedFrozenSec}
+              mode={feedOffline ? 'ended' : streamingEnabled ? 'intro' : 'paused'}
               onRetry={onRetryStream}
             />
           ) : (
-            <div className="w-full aspect-video bg-[#0b0f1c] grid place-items-center">
-              <div className="flex flex-col items-center gap-3">
-                <div className="gc-skel" style={{ width: 120, height: 8, borderRadius: 4 }} />
-                <p className="text-[13px] text-[var(--gc-text-3)]">Connecting to live stream…</p>
-              </div>
-            </div>
+            <StreamOffScreen
+              matchTitle={matchTitle}
+              matchId={matchId}
+              streamingEnabled={streamingEnabled}
+              feedOffline={false}
+              mode="intro"
+              onRetry={onRetryStream}
+            />
           )}
         </div>
       </div>

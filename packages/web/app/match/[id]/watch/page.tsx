@@ -12,7 +12,7 @@ import { PitchLoader } from '@/components/Ui';
 import UpcomingMatchScreen from '@/components/UpcomingMatchScreen';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; match_id?: string | null; }
-interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; match_date?: string; }
+interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; match_date?: string; created_by?: string; }
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
@@ -446,6 +446,12 @@ function WatchPageContent() {
         title={match.title || 'Upcoming Match'}
         venue={match.venue}
         matchDate={match.match_date}
+        createdBy={match.created_by}
+        hasStream={hasRealStream}
+        streamingEnabled={streamingEnabled}
+        onDateUpdated={(nextIso) => {
+          setMatch((prev) => (prev ? { ...prev, match_date: nextIso } : prev));
+        }}
         onRefresh={refreshStreams}
       />
     );

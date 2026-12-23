@@ -148,6 +148,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   }, [streams, activeCam]);
 
   const emitFeedOffline = useCallback((reason: string) => {
+    // Immediately mask the iframe/video on frame 0 so PRISM's last frame or YouTube's
+    // end-screen recommendations never flash before the parent swaps to StreamOffScreen.
+    setStreamEnded(true);
     if (!localOfflineEmittedRef.current) {
       localOfflineEmittedRef.current = true;
       if (matchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
@@ -164,6 +167,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const emitFeedOnline = useCallback((rawPlayerSec?: number) => {
     hlsFailsRef.current = 0;
     mjpegFailsRef.current = 0;
+    setStreamEnded(false);
     const wasOffline = localOfflineEmittedRef.current;
     localOfflineEmittedRef.current = false;
     if (wasOffline && matchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
@@ -642,6 +646,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     ytHasPinnedInitialRef.current = false;
     ytQualityAppliedRef.current = false;
     localOfflineEmittedRef.current = false;
+    setStreamEnded(false);
     setYtBehindSec(0);
     setYtSyncingLive(false);
 
@@ -821,16 +826,16 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       const nowMs = Date.now();
       const idleMs = nowMs - lastProgressAtMs;
       if (lastProgressVal !== null) {
-        if (idleMs >= 9000 && nowMs - nudgedAtMs >= 8000) {
+        if (idleMs >= 6000 && nowMs - nudgedAtMs >= 5000) {
           nudgedAtMs = nowMs;
           postYtCommand('getCurrentTime', []);
           postYtCommand('getPlayerState', []);
           postYtCommand('playVideo', []);
         }
-        if (idleMs >= 14500) {
+        if (idleMs >= 9500) {
           emitFeedOffline('yt_stall');
         }
-      } else if (nowMs - mountedAtMs >= 15000 && ytPlayerStateRef.current !== 1 && ytPlayerStateRef.current !== 2) {
+      } else if (nowMs - mountedAtMs >= 12000 && ytPlayerStateRef.current !== 1 && ytPlayerStateRef.current !== 2) {
         emitFeedOffline('yt_unavailable');
       }
     };
@@ -1483,17 +1488,46 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       </div>
     )}
 
-    {/* Stream ended */}
+    {/* Stream ended — branded GullyCast end slate */}
     {streamEnded && (
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-5 bg-black/90 z-10">
-        <div className="w-16 h-16 rounded-full bg-[var(--gc-raised)] border border-[var(--gc-border)] flex items-center justify-center">
-          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" strokeWidth="1.5" style={{ stroke: 'var(--gc-text-3)' }}><rect x="2" y="2" width="20" height="20" rx="4"/><line x1="8" y1="8" x2="16" y2="16"/><line x1="16" y1="8" x2="8" y2="16"/></svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090d1a] z-10 overflow-hidden px-4 text-center">
+        <img
+          src="/splash/stadium-dusk-wide.webp"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover opacity-35"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-t from-[#060912] via-[#090d1a]/75 to-[#060912]/85"
+        />
+        <img
+          src="/gullycast-logo.svg"
+          alt="GullyCast"
+          className="relative h-9 sm:h-11 w-auto drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)]"
+        />
+        <div className="relative flex flex-col gap-1">
+          <p className="text-white font-bold uppercase tracking-[0.06em] text-base sm:text-lg">Stream Ended</p>
+          <p className="text-white/70 text-xs max-w-[300px]">Thanks for watching on GullyCast. Broadcast ended by organizer.</p>
         </div>
-        <div className="text-center flex flex-col gap-1">
-          <p className="text-white font-semibold">Stream Ended</p>
-          <p className="text-white/40 text-xs">The broadcaster stopped the stream</p>
-        </div>
-        <button type="button" onClick={(e) => { e.stopPropagation(); retryMjpeg(); }} className="px-5 py-2 rounded-xl bg-[var(--gc-glass-lens)] hover:bg-[var(--gc-glass-pill)] text-[var(--gc-text)] text-sm font-medium border border-[var(--gc-border)] transition-colors">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (isYT) {
+              setStreamEnded(false);
+              localOfflineEmittedRef.current = false;
+              const src = iframeRef.current?.src;
+              if (iframeRef.current && src) {
+                iframeRef.current.src = '';
+                setTimeout(() => { if (iframeRef.current) iframeRef.current.src = src; }, 120);
+              }
+            } else {
+              retryMjpeg();
+            }
+          }}
+          className="relative px-4 py-1.5 rounded-lg bg-white/12 hover:bg-white/22 text-white text-xs font-semibold border border-white/20 transition-colors cursor-pointer"
+        >
           Retry
         </button>
       </div>

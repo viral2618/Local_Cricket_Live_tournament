@@ -310,12 +310,23 @@ router.post('/', authMiddleware, async (req, res) => {
 // PATCH /api/matches/:id — admin only, own matches only
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { status, title, venue, streaming_enabled, team_logo_home_temp, team_logo_away_temp, team_home, team_away } = req.body;
+  const { status, title, venue, match_date, streaming_enabled, team_logo_home_temp, team_logo_away_temp, team_home, team_away } = req.body;
   const updates: Record<string, unknown> = {};
   if (status !== undefined) updates.status = status;
   if (title !== undefined) updates.title = title;
   if (venue !== undefined) updates.venue = venue;
   if (streaming_enabled !== undefined) updates.streaming_enabled = streaming_enabled;
+  if (match_date !== undefined) {
+    if (match_date === null || match_date === '') {
+      updates.match_date = null;
+    } else {
+      const parsedDate = new Date(match_date);
+      if (Number.isNaN(parsedDate.getTime())) {
+        return res.status(400).json({ error: 'Invalid match_date' });
+      }
+      updates.match_date = parsedDate.toISOString();
+    }
+  }
   // team_home/team_away are UUID FK columns — skip string values, use team_logo fields instead
 
   // Migrate temp logos to main folder
@@ -362,6 +373,7 @@ router.patch('/:id', authMiddleware, async (req, res) => {
     streaming_enabled: data.streaming_enabled,
     title: data.title,
     venue: data.venue,
+    match_date: data.match_date,
   });
   if (streaming_enabled !== undefined) {
     emitStreamsChanged(req.params.id, 'updated');
