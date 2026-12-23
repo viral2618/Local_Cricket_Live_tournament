@@ -213,6 +213,7 @@ router.get('/:id', async (req, res) => {
     ...data,
     live_score: liveScore,
     synced_score: liveScore,
+    spoiler_delay_sec: Number(syncState?.spoilerDelaySec ?? 0),
     sync_state: syncState ? { ...syncState, mode: 'live' } : { matchId: req.params.id, mode: 'live' },
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',

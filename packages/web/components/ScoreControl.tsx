@@ -5,7 +5,7 @@ import {
   useLiveScore,
   useScoreSocket,
   MatchScore,
-  writeCachedScore,
+  writeScorerCachedScore,
   clearCachedScore,
   isMeaningfulScore,
 } from '@/hooks/useLiveScore';
@@ -801,7 +801,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     }
     const pressedAt = Date.now();
     const stamped: MatchScore = { ...updated, seq: (updated.seq ?? 0) + 1 };
-    writeCachedScore(matchId, stamped);
+    writeScorerCachedScore(matchId, stamped);
     const clientEventId =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
@@ -836,7 +836,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setLastBallWasWicket(false);
     setMatchOver(false);
     setLastActionNote(customNote || 'Undid last ball');
-    writeCachedScore(matchId, entry.score);
+    writeScorerCachedScore(matchId, entry.score);
     socketRef.current?.emit('score:update', { matchId, score: entry.score });
   }
 

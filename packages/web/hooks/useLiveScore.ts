@@ -14,6 +14,7 @@ import {
 export type { MatchScore };
 
 const SCORE_CACHE_PREFIX = 'gc:score:';
+const SCORER_CACHE_PREFIX = 'gc:scorer-score:';
 const LOCAL_SCORE_EVENT = 'gc:local-score';
 
 export function isMeaningfulScore(s: Partial<MatchScore> | null | undefined): boolean {
@@ -54,11 +55,20 @@ export function writeCachedScore(matchId: string, score: MatchScore, watchMode =
   } catch {}
 }
 
+/** Writes admin scorer draft score separately so it NEVER leaks into public /watch tabs or bypasses No-Spoiler mode. */
+export function writeScorerCachedScore(matchId: string, score: MatchScore) {
+  if (typeof window === 'undefined' || !matchId) return;
+  try {
+    window.localStorage.setItem(`${SCORER_CACHE_PREFIX}${matchId}`, JSON.stringify(score));
+  } catch {}
+}
+
 export function clearCachedScore(matchId: string) {
   if (typeof window === 'undefined' || !matchId) return;
   try {
     window.localStorage.removeItem(`${SCORE_CACHE_PREFIX}${matchId}`);
     window.localStorage.removeItem(`${SCORE_CACHE_PREFIX}watch:${matchId}`);
+    window.localStorage.removeItem(`${SCORER_CACHE_PREFIX}${matchId}`);
     window.localStorage.removeItem(`gc:scorer-ui:${matchId}`);
   } catch {}
 }
@@ -108,6 +118,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
 
     const socket = acquireMatchSocket(matchId);
     let syncMode = false;
+    let spoilerActive = false;
     let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
     let active = true;
 
@@ -262,9 +273,21 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
             if (syncToVideo && m.sync_state?.mode === 'yt') apply();
             return;
           }
+          const serverSpoilerDelay = Number(m.spoiler_delay_sec ?? m.sync_state?.spoilerDelaySec ?? 0);
+          if (Number.isFinite(serverSpoilerDelay) && serverSpoilerDelay > 0) {
+            spoilerActive = true;
+          } else {
+            spoilerActive = false;
+          }
           const dbScore = candidate as MatchScore;
           const dbMeaningful = isMeaningfulScore(dbScore);
           const liveMeaningful = latestLive ? isMeaningfulScore(latestLive) : false;
+          // Under Admin No-Spoiler mode, always trust the server's delayed public score over any stale localStorage cache
+          if (spoilerActive) {
+            latestLive = dbScore;
+            commitScore(dbScore, { allowBlank: !dbMeaningful });
+            return;
+          }
           if (!dbMeaningful && liveMeaningful) return;
           if (syncToVideo && m.sync_state?.mode === 'yt') {
             latestLive = dbScore;
@@ -280,15 +303,24 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
         .catch(() => {});
     };
 
+    const onSpoilerState = (payload: { matchId?: string; delaySec?: number }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      spoilerActive = Number(payload?.delaySec ?? 0) > 0;
+    };
+
     const onScore = (s: MatchScore) => {
       if (!s || typeof s !== 'object') return;
-      if (!isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
+      if (!spoilerActive && !isMeaningfulScore(s) && latestLive && isMeaningfulScore(latestLive)) {
         return;
       }
       latestLive = s;
       // Do not flash un-delayed raw score if we already know this is a delayed YouTube stream
       if (syncToVideo && syncMode && getServerSyncAnchor(matchId)?.mode === 'yt') {
         if (hasTimeline(matchId)) apply();
+        return;
+      }
+      if (spoilerActive) {
+        commitScore(s, { allowBlank: !isMeaningfulScore(s) });
         return;
       }
       apply();
@@ -316,7 +348,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
     };
 
     const onLocalScore = (ev: Event) => {
-      if (syncToVideo) return;
+      if (syncToVideo || spoilerActive) return;
       const detail = (ev as CustomEvent<{ matchId: string; score: MatchScore }>).detail;
       if (!detail || detail.matchId !== matchId) return;
       latestLive = detail.score;
@@ -376,6 +408,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
 
     socket.on('connect', onConnect);
     socket.on('score', onScore);
+    socket.on('spoiler:state', onSpoilerState);
     socket.on('score:reset:done', onResetDone);
     socket.on('score:timeline', onTimeline);
     socket.on('score:event', onEvent);
@@ -404,6 +437,7 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean }) 
       if (freshnessTimer) clearInterval(freshnessTimer);
       socket.off('connect', onConnect);
       socket.off('score', onScore);
+      socket.off('spoiler:state', onSpoilerState);
       socket.off('score:reset:done', onResetDone);
       socket.off('score:timeline', onTimeline);
       socket.off('score:event', onEvent);

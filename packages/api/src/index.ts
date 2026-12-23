@@ -739,10 +739,11 @@ async function getPublicSyncSnapshot(matchId: string): Promise<{
     targetVideoSec: number | null;
     paused: boolean;
     frozenSec: number | null;
+    spoilerDelaySec?: number;
   };
 }> {
   const serverNowMs = Date.now();
-  const [sInfo, clock] = await Promise.all([
+  const [sInfo, clock, spoilerDelaySec] = await Promise.all([
     getCanonicalStreamInfo(matchId),
     getMatchClockState(matchId),
     getSpoilerDelaySec(matchId),
@@ -794,6 +795,7 @@ async function getPublicSyncSnapshot(matchId: string): Promise<{
         targetVideoSec,
         paused: isPaused,
         frozenSec: isPaused ? clock!.frozenSec : null,
+        spoilerDelaySec,
       },
     };
   }
@@ -809,6 +811,7 @@ async function getPublicSyncSnapshot(matchId: string): Promise<{
       targetVideoSec: isPaused ? clock!.frozenSec : null,
       paused: isPaused,
       frozenSec: isPaused ? clock!.frozenSec : null,
+      spoilerDelaySec,
     },
   };
 }
@@ -1351,6 +1354,8 @@ io.on('connection', (socket) => {
 
   socket.on('join:match', async (matchId: string) => {
     socket.join(`match:${matchId}`);
+    const spoilerDelaySec = await getSpoilerDelaySec(matchId);
+    const pendingBalls = spoilerDelaySec > 0 ? (matchPendingBallCount.get(matchId) ?? 0) : 0;
     // YT-sync mode: send timeline + epoch + delaySec so client renders score at the video's playhead.
     try {
       const [sInfo, clock] = await Promise.all([
@@ -1408,8 +1413,11 @@ io.on('connection', (socket) => {
         if (isPaused) {
           socket.emit('stream:feed:offline', { matchId, url: sUrl, frozenSec: clock!.frozenSec, reason: 'clock_paused' });
         }
-        socket.emit('score:timeline', { matchId, events: tl.slice(-250), epochMs: isPaused ? null : (ep || null), delaySec, serverNowMs });
-        socket.emit('commentary:timeline', { matchId, events: ctl.slice(-120), serverNowMs });
+        const visibleTl = pendingBalls > 0 ? tl.slice(0, Math.max(0, tl.length - pendingBalls)) : tl;
+        const cmtCutoffMs = spoilerDelaySec > 0 ? serverNowMs - spoilerDelaySec * 1000 : Infinity;
+        const visibleCtl = spoilerDelaySec > 0 ? ctl.filter((e) => (e.scoredAt ?? 0) <= cmtCutoffMs) : ctl;
+        socket.emit('score:timeline', { matchId, events: visibleTl.slice(-250), epochMs: isPaused ? null : (ep || null), delaySec, serverNowMs });
+        socket.emit('commentary:timeline', { matchId, events: visibleCtl.slice(-120), serverNowMs });
       } else if (clock?.paused) {
         const delaySec = sUrl ? await getStreamSyncDelay(sUrl) : DEFAULT_YT_SYNC_DELAY_SEC;
         socket.emit('sync:state', {
@@ -1426,7 +1434,6 @@ io.on('connection', (socket) => {
       }
     } catch {}
     // Hydrate from DB if RAM is cold or empty, then send current public score (respects Admin No-Spoiler mode).
-    const spoilerDelaySec = await getSpoilerDelaySec(matchId);
     const hydratedScore = await hydrateScoreFromDb(matchId);
     const currentScore = spoilerDelaySec > 0
       ? (matchPublicScores.get(matchId) || zeroBaselineScore(hydratedScore))
@@ -1446,7 +1453,6 @@ io.on('connection', (socket) => {
     }
     // Send full ball history from RAM cache (15s TTL + live append on score:update)
     // Trim balls still inside the Admin No-Spoiler hold window so refreshes never spoil.
-    const pendingBalls = spoilerDelaySec > 0 ? (matchPendingBallCount.get(matchId) ?? 0) : 0;
     const emitTrimmedHistory = (rows: BallHistoryItem[]) => {
       const visible = pendingBalls > 0 ? rows.slice(0, Math.max(0, rows.length - pendingBalls)) : rows;
       if (visible.length > 0) socket.emit('score:history', visible);
