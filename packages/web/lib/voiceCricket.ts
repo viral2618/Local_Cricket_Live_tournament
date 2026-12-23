@@ -13,45 +13,177 @@ export type VoiceCommand =
   | { type: 'unknown'; raw: string; reason?: string };
 
 export interface VoiceParseOptions {
+  /** Optional legacy flag; defaults to false (direct no-prefix commands). */
   requireWakeWord?: boolean;
 }
+
+export interface SttAlternative {
+  transcript: string;
+  confidence?: number;
+}
+
+const CLEAN_PUNCT_RE = /[^\p{L}\p{M}\p{N}\s-]/gu;
+const MULTI_SPACE_RE = /\s+/g;
 
 function normalize(input: string): string {
   return input
     .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
-    .replace(/\s+/g, ' ')
+    .replace(CLEAN_PUNCT_RE, ' ')
+    .replace(MULTI_SPACE_RE, ' ')
     .trim();
 }
 
 /**
- * Unique wake-word prefixes (includes real Google en-IN / hi-IN STT variations
- * of "Gullycast" / "Hey Gully"). Avoids generic words like "score", "ball", "ok".
+ * Optional wake-word & casual filler prefixes (stripped cleanly if spoken,
+ * NEVER required so user can just say "Six", "Four", "Wide", etc. directly).
  */
-const WAKE_PREFIX_RE =
-  /^(?:hey\s+(?:gully|gali|galli|gulli)(?:\s*(?:cast|cost|fast))?|(?:gully|gali|galli|gulli)\s*(?:cast|cost|fast|score|mark)|score\s+(?:gully|gali|galli))\b[\s,:-]*/i;
-const WAKE_PREFIX_HI_RE = /^(?:हे\s+गली|गली\s*कास्ट|गली\s+स्कोर|गल्ली\s*कास्ट)\s*/;
+const OPTIONAL_WAKE_RE =
+  /^(?:(?:hey|hi|ok|okay|yo|hello|bhai|sir|score)\s+)?(?:(?:gully|gali|galli|gulli|galley|golly)\s*(?:cast|cost|fast|score|mark)?|(?:hey|ok|okay)\s+(?:gully|gali|galli|score))\b[\s,:-]*/i;
+const OPTIONAL_WAKE_HI_RE =
+  /^(?:(?:हे|ओके|भाई|सर)\s+)?(?:गली\s*कास्ट|गली\s+स्कोर|गल्ली\s*कास्ट|हे\s+गली)\s*/;
+
+const OPTIONAL_FILLER_RE = /^(?:ok|okay|hey|bhai|sir|please|score|ball|it's|its|that's|thats)\s+/i;
 
 /** Words indicating negation / retraction / dropped catch so we NEVER record a false event. */
 const NEGATION_RE =
   /\b(not|no|nahi|nahin|na|mat|dont|don't|drop|dropped|miss|missed|safe|cancel|wrong|wait|ruko|ruk|never|nope)\b/i;
 const NEGATION_HI_RE = /नहीं|नही|मत|ड्रॉप|छूट|छुटा|सेफ|रुको|गलत/;
+const VALID_NO_PHRASES_EN_RE = /\b(no ball|noball|no bawl|no run|no runs|no wicket)\b/gi;
+const VALID_NO_PHRASES_HI_RE = /नो बॉल|नोबॉल|नो रन/g;
 
-/** Exact "no ball" is valid even though it starts with "no". */
+const QUESTION_EN_RE =
+  /\b(kya|kitna|kitne|kitni|kab|hua|hui|bachi|bacha|batao|bata|kaise|kyun|kahan|match|baje|over)\b/;
+const QUESTION_HI_RE = /क्या|कितना|कितने|बताओ|कैसे|कब/;
+const CHANT_RE = /^(six|four|6|4|chakka|chauka|out|wicket)(\s+\1)+$/;
+
+const UNDO_EN_RE = /\b(undo|undo ball|undo last|revert|galti|wapas|waapas|pichli ball|last ball)\b/;
+const UNDO_HI_RE = /अंडू|गलती|वापस|रद्द/;
+const SKIP_EN_RE = /\b(skip|next|aage|continue|pass)\b/;
+const SKIP_HI_RE = /स्किप|अगला|आगे/;
+const SWAP_EN_RE = /\b(swap|swap strike|change strike|strike change)\b/;
+const SWAP_HI_RE = /स्ट्राइक बदल|स्वैप/;
+
+const WIDE_EN_RE = /\b(wide|wide ball|waid|vaid|wd|white ball|white)\b/;
+const WIDE_HI_RE = /वाइड|वाइट/;
+const WIDE_CLEAN_RE = /\b(wide|wide ball|waid|vaid|wd|white ball|white|plus)\b/g;
+
+const NOBALL_EN_RE = /\b(no ball|noball|no bawl|nb|overstep|free hit ball|freehit ball)\b/;
+const NOBALL_HI_RE = /नो बॉल|नोबॉल/;
+const NOBALL_CLEAN_RE = /\b(no ball|noball|no bawl|nb|overstep|free hit ball|freehit ball|plus)\b/g;
+
+const LEGBYE_EN_RE = /\b(leg bye|legbye|leg by|legby|lb)\b/;
+const LEGBYE_HI_RE = /लेग बाय|लेगबाई/;
+const LEGBYE_CLEAN_RE = /\b(leg bye|legbye|leg by|legby|lb)\b/g;
+
+const BYE_EN_RE = /\b(bye|byes)\b/;
+const BYE_HI_RE = /(^|\s)बाय(\s|$)/;
+const BYE_CLEAN_RE = /\b(bye|byes)\b/g;
+
+const NUM_6_EN_RE = /\b(six|sixer|maximum|siks|sicks|cix|sics|sixx|chakka|chhakka|chhaka|chhe|che|6)\b/;
+const NUM_6_HI_RE = /छक्का|छह|छे|सिक्स/;
+const NUM_6_HOMO_RE = /\b(sex|sick|sax|fix)\b/;
+const NUM_4_EN_RE = /\b(four|fore|boundary|chauka|chaar|char|4)\b/;
+const NUM_4_HI_RE = /चौका|चार|फोर/;
+const NUM_3_EN_RE = /\b(three|triple|teen|tri|3)\b/;
+const NUM_3_HI_RE = /तीन|थ्री/;
+const NUM_2_EN_RE = /\b(two|double|do run|do runs|2)\b/;
+const NUM_2_HI_RE = /दो|डबल|टू/;
+const NUM_1_EN_RE = /\b(one|single|ek|1)\b/;
+const NUM_1_HI_RE = /एक|सिंगल|वन/;
+const NUM_0_EN_RE = /\b(no run|no runs|dot ball|dot|dart|zero|khali|shunya|0)\b/;
+const NUM_0_HI_RE = /डॉट|नो रन|खाली|शून्य|जीरो/;
+
+/** O(1) fast-path lookup for 90% of single-word direct calls. */
+const FAST_EXACT_COMMANDS: Record<string, VoiceCommand> = {
+  dot: { type: 'run', runs: 0, label: 'Dot Ball (0)' },
+  zero: { type: 'run', runs: 0, label: 'Dot Ball (0)' },
+  khali: { type: 'run', runs: 0, label: 'Dot Ball (0)' },
+  '0': { type: 'run', runs: 0, label: 'Dot Ball (0)' },
+  one: { type: 'run', runs: 1, label: '1 Run' },
+  single: { type: 'run', runs: 1, label: '1 Run' },
+  ek: { type: 'run', runs: 1, label: '1 Run' },
+  won: { type: 'run', runs: 1, label: '1 Run' },
+  '1': { type: 'run', runs: 1, label: '1 Run' },
+  two: { type: 'run', runs: 2, label: '2 Runs' },
+  double: { type: 'run', runs: 2, label: '2 Runs' },
+  to: { type: 'run', runs: 2, label: '2 Runs' },
+  too: { type: 'run', runs: 2, label: '2 Runs' },
+  do: { type: 'run', runs: 2, label: '2 Runs' },
+  '2': { type: 'run', runs: 2, label: '2 Runs' },
+  three: { type: 'run', runs: 3, label: '3 Runs' },
+  triple: { type: 'run', runs: 3, label: '3 Runs' },
+  teen: { type: 'run', runs: 3, label: '3 Runs' },
+  free: { type: 'run', runs: 3, label: '3 Runs' },
+  '3': { type: 'run', runs: 3, label: '3 Runs' },
+  four: { type: 'run', runs: 4, label: 'FOUR! (4)' },
+  fore: { type: 'run', runs: 4, label: 'FOUR! (4)' },
+  for: { type: 'run', runs: 4, label: 'FOUR! (4)' },
+  chauka: { type: 'run', runs: 4, label: 'FOUR! (4)' },
+  '4': { type: 'run', runs: 4, label: 'FOUR! (4)' },
+  six: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  sixer: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  chakka: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  chhakka: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  sick: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  sex: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  siks: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  sicks: { type: 'run', runs: 6, label: 'SIX! (6)' },
+  '6': { type: 'run', runs: 6, label: 'SIX! (6)' },
+  wide: { type: 'wide', extraRuns: 0, label: 'Wide ball' },
+  wd: { type: 'wide', extraRuns: 0, label: 'Wide ball' },
+  noball: { type: 'noball', batRuns: 0, label: 'No Ball' },
+  nb: { type: 'noball', batRuns: 0, label: 'No Ball' },
+  bye: { type: 'bye', extraRuns: 1, label: 'Bye 1' },
+  legbye: { type: 'legbye', extraRuns: 1, label: 'Leg Bye 1' },
+  lb: { type: 'legbye', extraRuns: 1, label: 'Leg Bye 1' },
+  out: { type: 'wicket', kind: 'caught', label: 'Wicket (Out)' },
+  wicket: { type: 'wicket', kind: 'caught', label: 'Wicket (Out)' },
+  caught: { type: 'wicket', kind: 'caught', label: 'Catch Out' },
+  bowled: { type: 'wicket', kind: 'bowled', label: 'Bowled' },
+  lbw: { type: 'wicket', kind: 'lbw', label: 'LBW' },
+  stumped: { type: 'wicket', kind: 'stumped', label: 'Stumped' },
+  runout: { type: 'wicket', kind: 'run_out', label: 'Run Out' },
+  undo: { type: 'undo', label: 'Undo last ball' },
+  galti: { type: 'undo', label: 'Undo last ball' },
+  skip: { type: 'skip_prompt', label: 'Skip prompt' },
+  swap: { type: 'swap_strike', label: 'Swap strike' },
+};
+
+/** Exact "no ball" / "no run" is valid even though it starts with "no". */
 function hasNegationOutsideNoBall(t: string): boolean {
   const withoutValidPhrases = t
-    .replace(/\b(no ball|noball|no bawl|no run|no runs|no wicket)\b/gi, ' ')
-    .replace(/नो बॉल|नोबॉल|नो रन/g, ' ');
+    .replace(VALID_NO_PHRASES_EN_RE, ' ')
+    .replace(VALID_NO_PHRASES_HI_RE, ' ');
   return NEGATION_RE.test(withoutValidPhrases) || NEGATION_HI_RE.test(withoutValidPhrases);
 }
 
-function parseSmallNumber(t: string, allowZero = true): number | null {
-  if (/\b(six|sixer|siks|sicks|chakka|chhakka|chhaka|chhe|che|6)\b/.test(t) || /छक्का|छह|छे|सिक्स/.test(t)) return 6;
-  if (/\b(four|fore|boundary|chauka|chaar|char|4)\b/.test(t) || /चौका|चार|फोर/.test(t)) return 4;
-  if (/\b(three|triple|teen|tri|3)\b/.test(t) || /तीन|थ्री/.test(t)) return 3;
-  if (/\b(two|double|do run|2)\b/.test(t) || /दो|डबल|टू/.test(t)) return 2;
-  if (/\b(one|single|ek|1)\b/.test(t) || /एक|सिंगल|वन/.test(t)) return 1;
-  if (allowZero && (/\b(zero|dot|khali|shunya|0)\b/.test(t) || /डॉट|जीरो|शून्य|खाली/.test(t))) return 0;
+function parseSmallNumber(t: string, allowZero = true, shortIsolated = false): number | null {
+  if (
+    NUM_6_EN_RE.test(t) ||
+    NUM_6_HI_RE.test(t) ||
+    (shortIsolated && NUM_6_HOMO_RE.test(t))
+  ) {
+    return 6;
+  }
+  if (NUM_4_EN_RE.test(t) || NUM_4_HI_RE.test(t) || (shortIsolated && t === 'for')) {
+    return 4;
+  }
+  if (NUM_3_EN_RE.test(t) || NUM_3_HI_RE.test(t) || (shortIsolated && t === 'free')) {
+    return 3;
+  }
+  if (
+    NUM_2_EN_RE.test(t) ||
+    NUM_2_HI_RE.test(t) ||
+    (shortIsolated && (t === 'to' || t === 'too' || t === 'do'))
+  ) {
+    return 2;
+  }
+  if (NUM_1_EN_RE.test(t) || NUM_1_HI_RE.test(t) || (shortIsolated && t === 'won')) {
+    return 1;
+  }
+  if (allowZero && (NUM_0_EN_RE.test(t) || NUM_0_HI_RE.test(t))) {
+    return 0;
+  }
   return null;
 }
 
@@ -64,8 +196,9 @@ function parseCompositeDismissal(t: string): DismissalKind | undefined {
 
 /**
  * Parses English + Hinglish + Hindi spoken cricket scoring commands.
- * Designed for noisy turfs: strict wake-word matching, negation/drop-catch rejection,
- * composite extra+dismissal support, and homophone guards ("for"/"to"/"do").
+ * Direct no-prefix commands work out of the box ("Six", "Four", "1", "Wide", "Out"),
+ * while optional "Gullycast …" prefixes are stripped cleanly if spoken.
+ * Includes O(1) fast-path, negation/drop-catch rejection, chatter filtering, and en-IN homophones.
  */
 export function parseVoiceCricketCommand(
   rawTranscript: string,
@@ -74,79 +207,78 @@ export function parseVoiceCricketCommand(
   let t = normalize(rawTranscript);
   if (!t) return { type: 'unknown', raw: rawTranscript };
 
-  const words = t.split(' ').filter(Boolean);
-
-  // 1) Direct short Undo: exact 1–2 word command always works ("undo", "galti"),
-  //    avoiding casual banter like "are bhai galti ho gayi".
-  const isUndoWords =
-    /\b(undo|undo ball|undo last|revert|galti|wapas|waapas|pichli ball)\b/.test(t) ||
-    /अंडू|गलती|वापस|रद्द/.test(t);
-  if (isUndoWords && words.length <= 2) {
-    return { type: 'undo', label: 'Undo last ball' };
+  // Ultra-fast O(1) path for direct 1-word commands when wake word isn't required
+  if (!options.requireWakeWord) {
+    const exact = FAST_EXACT_COMMANDS[t];
+    if (exact) return exact;
   }
 
-  // 2) Wake-word shield for noisy turfs: blocks casual "score kya hua 6?", "ball 3", etc.
-  if (options.requireWakeWord) {
-    const matchedEn = WAKE_PREFIX_RE.exec(t);
-    const matchedHi = !matchedEn ? WAKE_PREFIX_HI_RE.exec(t) : null;
-    if (!matchedEn && !matchedHi) {
+  // 1) Strip optional wake-word or polite filler prefixes ("Gullycast six", "ok four", etc.)
+  const wakeEn = OPTIONAL_WAKE_RE.exec(t);
+  const wakeHi = !wakeEn ? OPTIONAL_WAKE_HI_RE.exec(t) : null;
+  if (wakeEn || wakeHi) {
+    t = t.slice((wakeEn?.[0] || wakeHi?.[0] || '').length).trim();
+    if (!t) return { type: 'unknown', raw: rawTranscript, reason: 'empty_after_wake' };
+    const afterWakeExact = FAST_EXACT_COMMANDS[t];
+    if (afterWakeExact) return afterWakeExact;
+  } else if (options.requireWakeWord) {
+    const words = t.split(' ').filter(Boolean);
+    const isShortUndo =
+      (UNDO_EN_RE.test(t) || UNDO_HI_RE.test(t)) && words.length <= 2;
+    if (!isShortUndo) {
       return { type: 'unknown', raw: rawTranscript, reason: 'no_wake_word' };
     }
-    t = t.slice((matchedEn?.[0] || matchedHi?.[0] || '').length).trim();
-    if (!t) return { type: 'unknown', raw: rawTranscript, reason: 'empty_after_wake' };
+  }
 
-    // Undo after wake word (e.g. "Gullycast undo", "Hey Gully galti")
-    if (
-      /\b(undo|revert|galti|wapas|waapas|last ball|pichli ball)\b/.test(t) ||
-      /अंडू|गलती|वापस|रद्द/.test(t)
-    ) {
-      return { type: 'undo', label: 'Undo last ball' };
-    }
+  // Strip a single casual filler prefix like "ok six", "it's four", "bhai wide"
+  t = t.replace(OPTIONAL_FILLER_RE, '').trim();
+  if (!t) return { type: 'unknown', raw: rawTranscript };
+  const postFillerExact = FAST_EXACT_COMMANDS[t];
+  if (postFillerExact) return postFillerExact;
 
-    // Reject long conversational sentences after the wake phrase (commands are 1–4 words)
-    if (t.split(' ').filter(Boolean).length > 4) {
-      return { type: 'unknown', raw: rawTranscript, reason: 'too_long' };
-    }
-  } else if (isUndoWords && words.length <= 3) {
+  const words = t.split(' ').filter(Boolean);
+  const isShort = words.length <= 2;
+
+  // 2) Undo command
+  if ((UNDO_EN_RE.test(t) || UNDO_HI_RE.test(t)) && words.length <= 3) {
     return { type: 'undo', label: 'Undo last ball' };
   }
 
-  // 3) Reject question / chatter words ("kya", "kitna", "hua", "bhai", "kab", "hai")
-  if (/\b(kya|kitna|kitne|kitni|kab|hua|hui|bachi|bacha|batao|bata)\b/.test(t) || /क्या|कितना|कितने|बताओ/.test(t)) {
+  // 3) Reject question / background conversation sentences
+  if (QUESTION_EN_RE.test(t) || QUESTION_HI_RE.test(t)) {
     return { type: 'unknown', raw: rawTranscript, reason: 'question_ignored' };
+  }
+  if (words.length > 4) {
+    return { type: 'unknown', raw: rawTranscript, reason: 'too_long' };
   }
 
   // 4) Reject spammy crowd chants like "six six", "four four four", "out out"
-  if (/^(six|four|6|4|chakka|chauka|out|wicket)(\s+\1)+$/.test(t)) {
+  if (CHANT_RE.test(t)) {
     return { type: 'unknown', raw: rawTranscript, reason: 'chant_ignored' };
   }
 
   // 5) Negation & drop-catch guard (NEVER score "not out", "catch drop", "nahi four", "not wide")
-  if (/\b(no wicket)\b/.test(t)) {
-    return { type: 'unknown', raw: rawTranscript, reason: 'negated' };
-  }
-  if (hasNegationOutsideNoBall(t)) {
+  if (/\b(no wicket)\b/.test(t) || hasNegationOutsideNoBall(t)) {
     return { type: 'unknown', raw: rawTranscript, reason: 'negated' };
   }
 
   // 6) Skip batter / bowler prompt hands-free
-  if (/\b(skip|next|aage|continue|pass)\b/.test(t) || /स्किप|अगला|आगे/.test(t)) {
+  if (SKIP_EN_RE.test(t) || SKIP_HI_RE.test(t)) {
     return { type: 'skip_prompt', label: 'Skip prompt' };
   }
 
   // 7) Swap strike
-  if (/\b(swap|swap strike|change strike|strike change)\b/.test(t) || /स्ट्राइक बदल|स्वैप/.test(t)) {
+  if (SWAP_EN_RE.test(t) || SWAP_HI_RE.test(t)) {
     return { type: 'swap_strike', label: 'Swap strike' };
   }
 
   // 8) Extras — Wide (supports "wide", "wide plus 2", "wide 4", "wide stumped", "wide run out")
-  if (/\b(wide|wide ball|waid|vaid|wd|white ball)\b/.test(t) || /वाइड|वाइट/.test(t)) {
+  if (WIDE_EN_RE.test(t) || WIDE_HI_RE.test(t)) {
     const dismissal = parseCompositeDismissal(t);
-    const cleaned = t.replace(/\b(wide|wide ball|waid|vaid|wd|white ball|plus)\b/g, ' ').trim();
-    // "wide one" without "plus" usually means plain 1-run wide — avoid double counting!
+    const cleaned = t.replace(WIDE_CLEAN_RE, ' ').trim();
     const hasPlus = /\bplus\b|\+/.test(t);
     let extraRuns = 0;
-    const n = parseSmallNumber(cleaned, false);
+    const n = parseSmallNumber(cleaned, false, cleaned.split(' ').filter(Boolean).length <= 1);
     if (n !== null && n > 0) {
       if (n === 1 && !hasPlus) extraRuns = 0;
       else extraRuns = Math.min(4, n);
@@ -164,12 +296,10 @@ export function parseVoiceCricketCommand(
   }
 
   // 9) Extras — No Ball (supports "no ball", "no ball 4", "no ball six", "no ball run out")
-  if (/\b(no ball|noball|no bawl|nb|overstep|free hit ball|freehit ball)\b/.test(t) || /नो बॉल|नोबॉल/.test(t)) {
+  if (NOBALL_EN_RE.test(t) || NOBALL_HI_RE.test(t)) {
     const dismissal = parseCompositeDismissal(t);
-    const cleaned = t
-      .replace(/\b(no ball|noball|no bawl|nb|overstep|free hit ball|freehit ball|plus)\b/g, ' ')
-      .trim();
-    const n = parseSmallNumber(cleaned, true);
+    const cleaned = t.replace(NOBALL_CLEAN_RE, ' ').trim();
+    const n = parseSmallNumber(cleaned, true, cleaned.split(' ').filter(Boolean).length <= 1);
     const batRuns = n !== null && n > 0 ? Math.min(6, n) : 0;
     return {
       type: 'noball',
@@ -184,15 +314,17 @@ export function parseVoiceCricketCommand(
   }
 
   // 10) Extras — Leg Bye (must come before Bye)
-  if (/\b(leg bye|legbye|leg by|legby|lb)\b/.test(t) || /लेग बाय|लेगबाई/.test(t)) {
-    const n = parseSmallNumber(t.replace(/\b(leg bye|legbye|leg by|legby|lb)\b/g, ' '), false);
+  if (LEGBYE_EN_RE.test(t) || LEGBYE_HI_RE.test(t)) {
+    const cleaned = t.replace(LEGBYE_CLEAN_RE, ' ').trim();
+    const n = parseSmallNumber(cleaned, false, true);
     const extraRuns = n !== null && n > 0 ? Math.min(4, n) : 1;
     return { type: 'legbye', extraRuns, label: `Leg Bye ${extraRuns}` };
   }
 
   // 11) Extras — Bye
-  if (/\b(bye|byes)\b/.test(t) || /(^|\s)बाय(\s|$)/.test(t)) {
-    const n = parseSmallNumber(t.replace(/\b(bye|byes)\b/g, ' '), false);
+  if (BYE_EN_RE.test(t) || BYE_HI_RE.test(t)) {
+    const cleaned = t.replace(BYE_CLEAN_RE, ' ').trim();
+    const n = parseSmallNumber(cleaned, false, true);
     const extraRuns = n !== null && n > 0 ? Math.min(4, n) : 1;
     return { type: 'bye', extraRuns, label: `Bye ${extraRuns}` };
   }
@@ -225,37 +357,97 @@ export function parseVoiceCricketCommand(
   }
 
   // 13) Dot ball / No run
-  if (/\b(no run|no runs|dot ball|dot|dart|zero|khali|shunya|0)\b/.test(t) || /डॉट|नो रन|खाली|शून्य|जीरो/.test(t)) {
+  if (NUM_0_EN_RE.test(t) || NUM_0_HI_RE.test(t)) {
     return { type: 'run', runs: 0, label: 'Dot Ball (0)' };
   }
 
-  // 14) Scoring shots (strict homophone guards so "for"/"to"/"do" inside phrases don't misfire)
-  if (/\b(six|sixer|maximum|chakka|chhakka|chhaka|chhe|che|siks|sicks|6)\b/.test(t) || /छक्का|छह|छे|सिक्स/.test(t)) {
+  // 14) Scoring shots (includes "six runs", "four runs", and en-IN homophones)
+  if (NUM_6_EN_RE.test(t) || NUM_6_HI_RE.test(t) || (isShort && NUM_6_HOMO_RE.test(t))) {
     return { type: 'run', runs: 6, label: 'SIX! (6)' };
   }
-  if (/\b(four|fore|boundary|chauka|chaar|char|4)\b/.test(t) || /चौका|चार|फोर/.test(t) || t === 'for') {
+  if (NUM_4_EN_RE.test(t) || NUM_4_HI_RE.test(t) || (isShort && t === 'for')) {
     return { type: 'run', runs: 4, label: 'FOUR! (4)' };
   }
-  if (/\b(three|triple|teen|tri|3)\b/.test(t) || /तीन|थ्री/.test(t)) {
+  if (NUM_3_EN_RE.test(t) || NUM_3_HI_RE.test(t) || (isShort && t === 'free')) {
     return { type: 'run', runs: 3, label: '3 Runs' };
   }
-  if (/\b(two|double|do run|do runs|2)\b/.test(t) || /दो|डबल|टू/.test(t) || t === 'to' || t === 'too' || t === 'do') {
+  if (
+    NUM_2_EN_RE.test(t) ||
+    NUM_2_HI_RE.test(t) ||
+    (isShort && (t === 'to' || t === 'too' || t === 'do'))
+  ) {
     return { type: 'run', runs: 2, label: '2 Runs' };
   }
-  if (/\b(one|single|ek|1)\b/.test(t) || /एक|सिंगल|वन/.test(t) || t === 'won') {
+  if (NUM_1_EN_RE.test(t) || NUM_1_HI_RE.test(t) || (isShort && t === 'won')) {
     return { type: 'run', runs: 1, label: '1 Run' };
   }
 
   return { type: 'unknown', raw: rawTranscript };
 }
 
-/** Plays crisp zero-dependency confirmation chimes using Web Audio API. */
+/**
+ * Inspects up to N SpeechRecognition alternatives so en-IN homophones (e.g. "sick" -> "six")
+ * still resolve cleanly while honoring safety rejections on the top hypothesis.
+ */
+export function pickBestVoiceAlternative(
+  alternatives: SttAlternative[],
+  options: VoiceParseOptions = {},
+): { transcript: string; confidence?: number; cmd: VoiceCommand } {
+  if (!alternatives.length) {
+    return { transcript: '', cmd: { type: 'unknown', raw: '' } };
+  }
+
+  const primary = alternatives[0];
+  const primaryCmd = parseVoiceCricketCommand(primary.transcript, options);
+  if (primaryCmd.type !== 'unknown') {
+    return { transcript: primary.transcript, confidence: primary.confidence, cmd: primaryCmd };
+  }
+
+  // Never bypass an explicit safety rejection via lower alternatives
+  if (
+    primaryCmd.reason === 'negated' ||
+    primaryCmd.reason === 'question_ignored' ||
+    primaryCmd.reason === 'chant_ignored'
+  ) {
+    return { transcript: primary.transcript, confidence: primary.confidence, cmd: primaryCmd };
+  }
+
+  for (let i = 1; i < alternatives.length; i++) {
+    const alt = alternatives[i];
+    const cmd = parseVoiceCricketCommand(alt.transcript, options);
+    if (cmd.type !== 'unknown') {
+      return {
+        transcript: alt.transcript,
+        confidence: alt.confidence ?? primary.confidence,
+        cmd,
+      };
+    }
+  }
+
+  return { transcript: primary.transcript, confidence: primary.confidence, cmd: primaryCmd };
+}
+
+let sharedToneCtx: AudioContext | null = null;
+
+function getToneAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedToneCtx || sharedToneCtx.state === 'closed') {
+    sharedToneCtx = new AudioCtx();
+  }
+  if (sharedToneCtx.state === 'suspended') {
+    void sharedToneCtx.resume().catch(() => {});
+  }
+  return sharedToneCtx;
+}
+
+/** Plays crisp zero-dependency confirmation chimes using a single reused AudioContext. */
 export function playVoiceTone(kind: 'ok' | 'boundary' | 'wicket' | 'undo' | 'warn') {
-  if (typeof window === 'undefined') return;
   try {
-    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    const ctx = getToneAudioContext();
+    if (!ctx) return;
+
     const playBeep = (freq: number, start: number, dur: number, vol = 0.14, type: OscillatorType = 'sine') => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -283,10 +475,6 @@ export function playVoiceTone(kind: 'ok' | 'boundary' | 'wicket' | 'undo' | 'war
     } else {
       playBeep(240, 0, 0.16, 0.09, 'square');
     }
-
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 600);
   } catch {
     // Audio playback blocked or unavailable
   }
@@ -299,7 +487,7 @@ export function speakVoiceFeedback(text: string, lang: 'en-IN' | 'hi-IN', onSpea
     window.speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang;
-    u.rate = 1.15;
+    u.rate = 1.2;
     u.volume = 1;
     if (onSpeakEnd) {
       u.onend = onSpeakEnd;
