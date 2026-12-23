@@ -421,7 +421,9 @@ function WatchPageContent() {
     setStreamReloadKey((k) => k + 1);
   }, [refreshStreams]);
 
-  const syncToVideo = loading || hasRealStream;
+  // Simple Real-Time mode: score, ball-by-ball & commentary update instantly alongside live video.
+  // Ball ytSeconds timestamps remain recorded solely for tap-to-replay jump chips.
+  const syncToVideo = false;
   const liveScore = useLiveScore(id, { syncToVideo });
   const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
     ? liveScore

@@ -7,6 +7,8 @@ import {
   getTimelineEvents,
   hasTimeline,
   isYtSyncActive,
+  pushTimelineEvent,
+  setTimeline,
   subscribeYtSync,
   type YtSyncEvent,
 } from '@/lib/ytSync';
@@ -124,6 +126,7 @@ function ScoreHistoryContent({
   const prevOvers = useRef(0);
   const currentOverLabel = useRef(1);
   const seededRef = useRef(false);
+  const alignPrevBallsFromSeedRef = useRef(false);
   const [history, setHistory] = useState<BallEntry[]>([]);
   const [rawDbHistory, setRawDbHistory] = useState<BallEntry[]>([]);
   const [timelineEvents, setTimelineEvents] = useState<YtSyncEvent[]>(() =>
@@ -177,6 +180,7 @@ function ScoreHistoryContent({
       }
       if (seededRef.current) return;
       seededRef.current = true;
+      alignPrevBallsFromSeedRef.current = true;
       setHistory(entries);
       setRawDbHistory(entries);
       const last = entries[entries.length - 1];
@@ -184,8 +188,23 @@ function ScoreHistoryContent({
       currentOverLabel.current = last.overLabel;
     };
 
+    const onTimeline = (payload: { matchId?: string; events?: YtSyncEvent[] }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      if (Array.isArray(payload?.events)) {
+        setTimeline(matchId, payload.events);
+      }
+    };
+
+    const onTimelineEvent = (ev: { matchId?: string; ytSeconds?: number; score?: any; scoredAt?: number }) => {
+      if (!ev || (ev.matchId && ev.matchId !== matchId)) return;
+      if (typeof ev.ytSeconds === 'number' && Number.isFinite(ev.ytSeconds)) {
+        pushTimelineEvent(matchId, { ytSeconds: ev.ytSeconds, score: ev.score, scoredAt: ev.scoredAt ?? Date.now() });
+      }
+    };
+
     const onResetDone = () => {
       seededRef.current = false;
+      alignPrevBallsFromSeedRef.current = false;
       setHistory([]);
       setRawDbHistory([]);
       prevBallsRef.current = [];
@@ -197,10 +216,14 @@ function ScoreHistoryContent({
     };
 
     socket.on('score:history', onHistory);
+    socket.on('score:timeline', onTimeline);
+    socket.on('score:event', onTimelineEvent);
     socket.on('score:reset:done', onResetDone);
     if (socket.connected) socket.emit('join:match', matchId);
     return () => {
       socket.off('score:history', onHistory);
+      socket.off('score:timeline', onTimeline);
+      socket.off('score:event', onTimelineEvent);
       socket.off('score:reset:done', onResetDone);
     };
   }, [matchId, syncToVideo, socketRef]);
@@ -225,6 +248,21 @@ function ScoreHistoryContent({
     const curr = score.lastBalls || [];
     const currKey = curr.join('|');
     const oversChanged = score.overs !== prevOvers.current;
+
+    // Right after DB score:history seeds on mid-match join, align baseline refs once
+    // without appending a duplicate of the already-loaded last ball.
+    if (alignPrevBallsFromSeedRef.current) {
+      alignPrevBallsFromSeedRef.current = false;
+      prevBallsRef.current = curr;
+      prevBallsKeyRef.current = currKey;
+      prevInning.current = score.inning;
+      prevOvers.current = score.overs;
+      if (score.overs > 0) {
+        currentOverLabel.current =
+          score.overs % 1 === 0 ? Math.max(1, Math.floor(score.overs)) : Math.floor(score.overs) + 1;
+      }
+      return;
+    }
 
     if (currKey === prevBallsKeyRef.current && score.inning === prevInning.current && !oversChanged) {
       return;

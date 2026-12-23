@@ -144,6 +144,9 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
         applySynced();
         return;
       }
+      // In real-time mode, play fresh commentary immediately and skip stale reconnect leftovers
+      const ageMs = typeof data.scoredAt === 'number' ? Date.now() - data.scoredAt : 0;
+      if (ageMs > 45000) return;
       showCommentary(data);
     };
 

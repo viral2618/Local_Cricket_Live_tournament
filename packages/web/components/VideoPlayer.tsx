@@ -92,6 +92,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const [ytMuted, setYtMuted] = useState(true);
   const ytMutedRef = useRef(true);
   const [ytBehindSec, setYtBehindSec] = useState(0);
+  const [ytSyncingLive, setYtSyncingLive] = useState(false);
   const [quality, setQuality] = useState('AUTO');
   const qualityRef = useRef('AUTO');
   useEffect(() => { qualityRef.current = quality; }, [quality]);
@@ -446,10 +447,16 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const ytDurationRef = useRef<number | null>(null);
+  const ytSeekableEndRef = useRef<number | null>(null);
+  const ytFirstDurRef = useRef<number | null>(null);
+  const ytMaxDurRef = useRef<number | null>(null);
   const ytTimeRef = useRef<number | null>(null);
   const ytPlayerStateRef = useRef<number | null>(null);
   const userPausedYtRef = useRef(false);
   const lastAutoSeekAtRef = useRef(0);
+  const seekingToLiveAtRef = useRef(0);
+  const liveSeekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastInfoAtRef = useRef(0);
   const lastTimeTickAtRef = useRef(0);
   const ytHasPinnedInitialRef = useRef(false);
@@ -500,29 +507,98 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     }
   }, [postYtCommand, ytQualityMap]);
 
-  const pinYtToLive = useCallback((reason: 'initial' | 'drift' | 'resume' | 'visibility' | 'manual'): boolean => {
+  // Resolve the true live edge in player-raw seconds, protecting against inflated
+  // scheduled broadcast lengths (e.g. YouTube reporting duration=3233s on a live stream).
+  const getYtLiveEdgeRaw = useCallback((): number | null => {
+    const seekableEnd = ytSeekableEndRef.current;
+    if (seekableEnd !== null && Number.isFinite(seekableEnd) && seekableEnd > 0) {
+      return seekableEnd;
+    }
     const dur = ytDurationRef.current;
+    const cur = ytTimeRef.current;
+    const roomLiveUnified = matchId ? getRoomLiveVideoSec(matchId) : null;
+    const roomLiveRaw =
+      roomLiveUnified !== null && Number.isFinite(roomLiveUnified)
+        ? Math.max(0, roomLiveUnified - activeOffsetRef.current)
+        : null;
+    if (
+      roomLiveRaw !== null &&
+      roomLiveRaw > 10 &&
+      dur !== null &&
+      dur - roomLiveRaw > 120 &&
+      (cur === null || cur <= roomLiveRaw + 60)
+    ) {
+      return roomLiveRaw;
+    }
+    return dur !== null && Number.isFinite(dur) && dur > 0 ? dur : roomLiveRaw;
+  }, [matchId]);
+
+  const pinYtToLive = useCallback((reason: 'initial' | 'drift' | 'resume' | 'visibility' | 'manual'): boolean => {
+    const liveEdge = getYtLiveEdgeRaw();
     const win = iframeRef.current?.contentWindow;
-    if (dur !== null && Number.isFinite(dur) && dur > 22 && win) {
-      // Leave a safe buffer behind YouTube's DVR edge so seekTo never lands past
-      // the latest playable segment. Prefer the canonical room live second when it
-      // falls cleanly inside YouTube's playable window so all viewers watch the same clip!
-      const margin = dur > 45 ? (reason === 'manual' ? 4 : 6) : 3;
-      const maxPlayable = Math.max(0, dur - margin);
+    if (reason === 'manual') {
+      // Always exit replay / slow-mo mode when user explicitly taps Go Live
+      drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
+      postYtCommand('setPlaybackRate', [1]);
+      setYtBehindSec(0);
+      setYtSyncingLive(true);
+      seekingToLiveAtRef.current = Date.now();
+      if (liveSeekTimerRef.current) clearTimeout(liveSeekTimerRef.current);
+      if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
+    }
+    if (liveEdge !== null && Number.isFinite(liveEdge) && liveEdge > 22 && win) {
+      // Leave a safe margin behind YouTube's live DVR edge so seekTo lands inside
+      // an actual playable segment instead of overshooting and snapping back to 0.
+      const margin = liveEdge > 45 ? (reason === 'manual' ? 6 : 8) : 3;
+      const maxPlayable = Math.max(0, liveEdge - margin);
       const roomLiveUnified = matchId ? getRoomLiveVideoSec(matchId) : null;
       const roomLiveRaw =
-        roomLiveUnified !== null ? Math.max(0, roomLiveUnified - activeOffsetRef.current) : null;
+        roomLiveUnified !== null && Number.isFinite(roomLiveUnified)
+          ? Math.max(0, roomLiveUnified - activeOffsetRef.current)
+          : null;
       const target =
-        roomLiveRaw !== null && roomLiveRaw >= 0 && roomLiveRaw <= maxPlayable && maxPlayable - roomLiveRaw <= 45
+        reason !== 'manual' &&
+        roomLiveRaw !== null &&
+        roomLiveRaw >= 0 &&
+        roomLiveRaw <= maxPlayable &&
+        maxPlayable - roomLiveRaw <= 45
           ? roomLiveRaw
           : maxPlayable;
+      postYtCommand('setPlaybackRate', [1]);
       postYtCommand('seekTo', [target, true]);
       postYtCommand('playVideo', []);
       lastAutoSeekAtRef.current = Date.now();
+      seekingToLiveAtRef.current = Date.now();
       userPausedYtRef.current = false;
       ytPausedRef.current = false;
       setYtPaused(false);
+      setYtBehindSec(0);
       if (matchId) setYtPlaybackState(matchId, { paused: false, buffering: false, rate: 1, source: 'yt' });
+
+      if (reason === 'manual') {
+        liveSeekTimerRef.current = setTimeout(() => {
+          postYtCommand('getDuration', []);
+          postYtCommand('getCurrentTime', []);
+          postYtCommand('playVideo', []);
+        }, 550);
+        // Verify after 2.2s that the seek actually landed near live; retry once with a safer margin if needed
+        liveRetryTimerRef.current = setTimeout(() => {
+          const edgeNow = getYtLiveEdgeRaw();
+          const curNow = ytTimeRef.current;
+          if (
+            edgeNow !== null &&
+            edgeNow > 45 &&
+            curNow !== null &&
+            edgeNow - curNow > 45 &&
+            !userPausedYtRef.current
+          ) {
+            postYtCommand('seekTo', [Math.max(0, edgeNow - 10), true]);
+            postYtCommand('playVideo', []);
+            seekingToLiveAtRef.current = Date.now();
+          }
+          setYtSyncingLive(false);
+        }, 2200);
+      }
       // Do NOT artificially jump ytCurrentTime here — wait for YouTube's real
       // infoDelivery.currentTime so score & commentary stay locked to actual video.
       return true;
@@ -531,7 +607,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       postYtCommand('getDuration', []);
       postYtCommand('getCurrentTime', []);
       postYtCommand('playVideo', []);
-      if (dur === null) {
+      if (liveEdge === null) {
         const src = iframeRef.current.src;
         if (src) {
           iframeRef.current.src = '';
@@ -543,25 +619,31 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       userPausedYtRef.current = false;
       ytPausedRef.current = false;
       setYtPaused(false);
+      liveRetryTimerRef.current = setTimeout(() => setYtSyncingLive(false), 1800);
     }
     return false;
-  }, [matchId, postYtCommand]);
+  }, [matchId, postYtCommand, getYtLiveEdgeRaw]);
 
   // --- YT <-> score auto-sync + gentle live-edge pinning + feed-drop watchdog ---
   // Listen to YouTube iframe postMessage for real currentTime, live DVR duration, and ended/error/stall states.
   useEffect(() => {
     if (!isYT || !matchId) return;
     ytDurationRef.current = null;
+    ytSeekableEndRef.current = null;
+    ytFirstDurRef.current = null;
+    ytMaxDurRef.current = null;
     ytTimeRef.current = null;
     ytPlayerStateRef.current = null;
     userPausedYtRef.current = false;
     lastAutoSeekAtRef.current = 0;
+    seekingToLiveAtRef.current = 0;
     lastInfoAtRef.current = 0;
     lastTimeTickAtRef.current = 0;
     ytHasPinnedInitialRef.current = false;
     ytQualityAppliedRef.current = false;
     localOfflineEmittedRef.current = false;
     setYtBehindSec(0);
+    setYtSyncingLive(false);
 
     const mountedAtMs = Date.now();
     let lastProgressAtMs = mountedAtMs;
@@ -580,9 +662,16 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
 
       let gotInfo = false;
+      const seekableEnd = info?.progressState?.seekableEnd;
+      if (typeof seekableEnd === 'number' && isFinite(seekableEnd) && seekableEnd > 0) {
+        ytSeekableEndRef.current = seekableEnd;
+        gotInfo = true;
+      }
       const dur = info?.duration;
       if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
         ytDurationRef.current = dur;
+        if (ytFirstDurRef.current === null) ytFirstDurRef.current = dur;
+        if (ytMaxDurRef.current === null || dur > ytMaxDurRef.current) ytMaxDurRef.current = dur;
         gotInfo = true;
       }
       const pState = info?.playerState;
@@ -667,26 +756,47 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         return;
       }
 
-      // Normal YouTube Live DVR buffer hovers ~10–18s behind info.duration.
-      // Only auto-seek on genuine large drift so viewers never hit a rebuffer loop.
-      const liveDur = ytDurationRef.current;
+      // Normal YouTube Live DVR buffer hovers ~10–26s behind the live edge.
+      // Use seekableEnd / server room-live edge instead of raw inflated duration,
+      // and suppress stale pre-seek lag values immediately after seeking.
+      const liveEdge = getYtLiveEdgeRaw();
       const curTime = ytTimeRef.current;
-      if (liveDur !== null && liveDur > 22 && curTime !== null) {
-        const lag = Math.max(0, liveDur - curTime);
-        setYtBehindSec(liveDur > 60 && lag > 25 ? Math.round(lag) : 0);
+      if (liveEdge !== null && liveEdge > 22 && curTime !== null) {
+        const lag = Math.max(0, liveEdge - curTime);
+        const nowMs = Date.now();
+        const inSeekGrace = seekingToLiveAtRef.current > 0 && nowMs - seekingToLiveAtRef.current < 4500;
+        const atInitialZero = curTime < 1 && !userPausedYtRef.current;
+        const isConfirmedLiveStream =
+          (ytSeekableEndRef.current !== null && ytSeekableEndRef.current > 0) ||
+          (ytMaxDurRef.current !== null && ytFirstDurRef.current !== null && ytMaxDurRef.current - ytFirstDurRef.current >= 1) ||
+          (matchId ? getRoomLiveVideoSec(matchId) !== null : false);
+
+        if (inSeekGrace) {
+          if (lag <= 25) {
+            seekingToLiveAtRef.current = 0;
+            setYtSyncingLive(false);
+          }
+          setYtBehindSec(0);
+        } else if (atInitialZero || lag > 21600 || !isConfirmedLiveStream) {
+          setYtBehindSec(0);
+        } else {
+          setYtBehindSec(liveEdge > 60 && lag > 30 ? Math.round(lag) : 0);
+        }
 
         if (!ytHasPinnedInitialRef.current) {
           ytHasPinnedInitialRef.current = true;
-          if (!userPausedYtRef.current && lag > 16) {
+          if (!userPausedYtRef.current && lag > 20) {
             pinYtToLive('initial');
           }
         } else if (
-          liveDur > 60 &&
+          isConfirmedLiveStream &&
+          liveEdge > 60 &&
           !userPausedYtRef.current &&
           document.visibilityState === 'visible' &&
-          lag > 35 &&
+          lag > 40 &&
+          !inSeekGrace &&
           ytPlayerStateRef.current === 1 &&
-          Date.now() - lastAutoSeekAtRef.current > 45000
+          nowMs - lastAutoSeekAtRef.current > 45000
         ) {
           pinYtToLive('drift');
         }
@@ -758,10 +868,12 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       window.removeEventListener('online', onVisibleOrOnline);
       clearTimeout(t1);
       clearTimeout(t2);
+      if (liveSeekTimerRef.current) clearTimeout(liveSeekTimerRef.current);
+      if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
       clearInterval(poll);
       clearInterval(watchdog);
     };
-  }, [isYT, matchId, ytEmbedUrl, sendYtHandshake, postYtCommand, pinYtToLive, emitFeedOffline, emitFeedOnline]);
+  }, [isYT, matchId, ytEmbedUrl, sendYtHandshake, postYtCommand, pinYtToLive, getYtLiveEdgeRaw, emitFeedOffline, emitFeedOnline]);
 
   // Report live-edge YouTube player time to keep score & commentary aligned automatically.
   // Admin / co-streamer send authoritative stream:time:report; regular live-edge viewers
@@ -800,8 +912,8 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         }
       } catch {}
     };
-    const iv = setInterval(report, isTrustedReporter ? 3000 : 4000);
-    const t0 = setTimeout(report, 1500);
+    const iv = setInterval(report, isTrustedReporter ? 3000 : 15000);
+    const t0 = setTimeout(report, isTrustedReporter ? 1500 : 2500 + Math.floor(Math.random() * 4000));
     return () => {
       clearInterval(iv);
       clearTimeout(t0);
@@ -895,6 +1007,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
 
   function handleGoLive() {
     if (isYT) {
+      drsReplayRef.current = { active: false, startSec: null, endSec: null, loop: false };
       pinYtToLive('manual');
       return;
     }
@@ -1147,12 +1260,22 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   }
 
   function formatSyncClock(totalSec: number): string {
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
+    const safe = Math.max(0, Math.floor(totalSec));
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = safe % 60;
     return h > 0
       ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
       : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function formatBehindLive(totalSec: number): string {
+    const safe = Math.max(0, Math.floor(totalSec));
+    if (safe < 60) return `-${safe}s`;
+    if (safe < 3600) return `-${Math.floor(safe / 60)}m`;
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    return m > 0 ? `-${h}h ${m}m` : `-${h}h`;
   }
 
   const effectivePaused = isYT ? ytPaused : paused;
@@ -1463,15 +1586,23 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       <button
         type="button"
         onClick={handleGoLive}
-        title="Jump to live edge"
+        title={isYT && ytBehindSec > 30 ? 'Jump back to live edge' : 'Sync to live edge'}
         className={`h-10 px-2.5 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer active:scale-95 ${
-          ytBehindSec > 25 || effectivePaused
+          ytBehindSec > 30 || effectivePaused
             ? 'bg-[var(--gc-live)] border-[var(--gc-live)] text-white'
             : 'bg-white/10 hover:bg-white/20 border-white/10 text-white'
         }`}
       >
-        <span className={`w-1.5 h-1.5 rounded-full animate-pulse ${ytBehindSec > 25 || effectivePaused ? 'bg-white' : 'bg-[var(--gc-live)]'}`} />
-        <span>{isYT && ytBehindSec > 25 ? `Live (-${ytBehindSec}s)` : 'Go Live'}</span>
+        <span className={`w-1.5 h-1.5 rounded-full ${ytSyncingLive ? 'bg-[var(--gc-ochre)] animate-ping' : ytBehindSec > 30 || effectivePaused ? 'bg-white animate-pulse' : 'bg-[var(--gc-live)] animate-pulse'}`} />
+        <span>
+          {ytSyncingLive
+            ? 'Syncing…'
+            : isYT && ytBehindSec > 30
+              ? `Live (${formatBehindLive(ytBehindSec)})`
+              : effectivePaused
+                ? 'Go Live'
+                : 'Live'}
+        </span>
       </button>
 
       {/* Quality picker — functional for BOTH YouTube & HLS */}

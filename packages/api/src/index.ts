@@ -459,9 +459,22 @@ const defaultScore = (): MatchScore => ({
 });
 
 const matchScores = new Map<string, MatchScore>();
-// Per-match timeline of score snapshots tagged with YT stream seconds (for auto sync)
+// Per-match RAM cache of ball_history so hundreds of mid-match joiners hit RAM instead of Supabase.
+interface BallHistoryItem {
+  inning: number;
+  overLabel: number;
+  ball: string;
+  bowler: string;
+  batter1: string;
+  batter1Runs: number;
+  batter2: string;
+  batter2Runs: number;
+}
+const BALL_HISTORY_TTL_MS = 15_000;
+const ballHistoryCache = new Map<string, { rows: BallHistoryItem[]; ts: number }>();
+// Per-match timeline of score snapshots tagged with YT stream seconds (for ball replay jump chips)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
-// Per-match timeline of commentary events tagged with YT stream seconds (for spoiler-free delayed playback)
+// Per-match timeline of commentary events tagged with YT stream seconds
 const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string; apiAudioUrl?: string }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
@@ -808,6 +821,25 @@ async function setAdBreakState(matchId: string, isActive: boolean, ads: any[]): 
   }
 }
 
+const drsVoteBroadcastTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearDrsVoteBroadcast(matchId: string) {
+  const t = drsVoteBroadcastTimers.get(matchId);
+  if (t) {
+    clearTimeout(t);
+    drsVoteBroadcastTimers.delete(matchId);
+  }
+}
+
+function scheduleDrsVoteBroadcast(matchId: string) {
+  if (drsVoteBroadcastTimers.has(matchId)) return;
+  const timer = setTimeout(() => {
+    drsVoteBroadcastTimers.delete(matchId);
+    io.to(`match:${matchId}`).emit('drs:state', getDrsStatePublic(matchId));
+  }, 250);
+  drsVoteBroadcastTimers.set(matchId, timer);
+}
+
 setMatchDeletedHandler((matchId: string) => {
   matchScores.delete(matchId);
   chatHistory.delete(matchId);
@@ -815,6 +847,7 @@ setMatchDeletedHandler((matchId: string) => {
   matchSummaries.delete(matchId);
   matchScoreTimeline.delete(matchId);
   matchCommentaryTimeline.delete(matchId);
+  ballHistoryCache.delete(matchId);
   clearPendingPublicScoreTimers(matchId);
   activeStreamUrlCache.delete(matchId);
   clearMatchViewers(matchId);
@@ -822,6 +855,7 @@ setMatchDeletedHandler((matchId: string) => {
   commentaryAudioCache.delete(matchId);
   commentaryTextCache.delete(matchId);
   void setAdBreakState(matchId, false, []);
+  clearDrsVoteBroadcast(matchId);
   clearDrsMatch(matchId);
   void clearMatchTimelines(matchId);
 });
@@ -1180,7 +1214,7 @@ io.on('connection', (socket) => {
   };
 
   // Lightweight multi-match score + viewer subscription (1 socket) for /home and /matches.
-  // Sends video-synced score for live YT matches so cards match the Watch page without spoilers.
+  // Real-time mode: immediately sends the latest live score so /home, /matches, and /watch always match.
   socket.on('subscribe:scores', async (matchIds: string[]) => {
     if (!Array.isArray(matchIds)) return;
     const validIds = matchIds
@@ -1193,8 +1227,7 @@ io.on('connection', (socket) => {
         socket.join(`scores:${rawId}`);
         viewersBatch[rawId] = getViewerCount(rawId);
         try {
-          const snap = await getPublicSyncSnapshot(rawId);
-          batch[rawId] = snap.synced_score ?? getScore(rawId);
+          batch[rawId] = await hydrateScoreFromDb(rawId);
         } catch {
           batch[rawId] = getScore(rawId);
         }
@@ -1294,23 +1327,31 @@ io.on('connection', (socket) => {
       await loadChatHistory(matchId);
       socket.emit('chat:history', getChatHistory(matchId).slice(-50));
     }
-    // Send full ball history from DB so late joiners see complete history
-    const { data: ballRows } = await supabase
-      .from('ball_history')
-      .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
-      .eq('match_id', matchId)
-      .order('created_at', { ascending: true });
-    if (ballRows && ballRows.length > 0) {
-      socket.emit('score:history', ballRows.map((r: any) => ({
-        inning: r.inning,
-        overLabel: r.over_label,
-        ball: r.ball,
-        bowler: r.bowler_name,
-        batter1: r.batter1_name,
-        batter1Runs: r.batter1_runs,
-        batter2: r.batter2_name,
-        batter2Runs: r.batter2_runs,
-      })));
+    // Send full ball history from RAM cache (15s TTL + live append on score:update)
+    // so sudden viewer spikes never hammer Supabase on every join.
+    const cachedHist = ballHistoryCache.get(matchId);
+    if (cachedHist && Date.now() - cachedHist.ts < BALL_HISTORY_TTL_MS) {
+      if (cachedHist.rows.length > 0) socket.emit('score:history', cachedHist.rows);
+    } else {
+      const { data: ballRows } = await supabase
+        .from('ball_history')
+        .select('inning, over_label, ball, bowler_name, batter1_name, batter1_runs, batter2_name, batter2_runs')
+        .eq('match_id', matchId)
+        .order('created_at', { ascending: true });
+      const mapped: BallHistoryItem[] = Array.isArray(ballRows)
+        ? ballRows.map((r: any) => ({
+            inning: r.inning,
+            overLabel: r.over_label,
+            ball: r.ball,
+            bowler: r.bowler_name,
+            batter1: r.batter1_name,
+            batter1Runs: r.batter1_runs,
+            batter2: r.batter2_name,
+            batter2Runs: r.batter2_runs,
+          }))
+        : [];
+      ballHistoryCache.set(matchId, { rows: mapped, ts: Date.now() });
+      if (mapped.length > 0) socket.emit('score:history', mapped);
     }
   });
 
@@ -1601,15 +1642,10 @@ io.on('connection', (socket) => {
     } catch (e) {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
-    // Always emit raw live score to the match room (scorer panel + non-YT clients rely on it).
-    // For public card rooms (`scores:${matchId}`), delay YT matches to align with the Watch page video!
+    // Real-time broadcast: emit latest score IMMEDIATELY to match room AND /home /matches cards.
+    // Ball ytSeconds timeline stays active purely for one-tap ball replay jumps.
     io.to(`match:${matchId}`).emit('score', updated);
-    if (isYtMatch && scoreEvent) {
-      scheduleDelayedPublicScoreEmit(matchId, scoreEvent.ytSeconds, updated, ytLiveEdgeNowSec);
-      io.to(`match:${matchId}`).emit('score:sync-mode', { matchId, mode: 'yt' });
-    } else {
-      io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
-    }
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
     if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
     if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
     // Durability: persist the whole live score so a restart can re-seed
@@ -1688,6 +1724,20 @@ io.on('connection', (socket) => {
           batter2_name: updated.batter2Name || '',
           batter2_runs: updated.batter2Runs || 0,
         };
+        const cachedHistEntry = ballHistoryCache.get(matchId);
+        if (cachedHistEntry) {
+          cachedHistEntry.rows.push({
+            inning: updated.inning,
+            overLabel,
+            ball: newBall,
+            bowler: updated.bowlerName || '',
+            batter1: updated.batter1Name || '',
+            batter1Runs: updated.batter1Runs || 0,
+            batter2: updated.batter2Name || '',
+            batter2Runs: updated.batter2Runs || 0,
+          });
+          cachedHistEntry.ts = Date.now();
+        }
         supabase.from('ball_history').insert({
           ...ballRow,
           client_event_id: clientEventId || null,
@@ -2511,11 +2561,11 @@ io.on('connection', (socket) => {
     } catch {}
   });
 
-  // Live-edge Watch viewers quietly contribute median samples when playing at live edge (rate-limited)
+  // Live-edge Watch viewers quietly contribute occasional samples for replay timestamping (strictly rate-limited)
   socket.on('stream:live-edge', async ({ matchId, ytSeconds, duration, url: clientUrl }: { matchId: string; ytSeconds: number; duration?: number; url?: string }) => {
     try {
       const now = Date.now();
-      if (now - lastViewerLiveEdgeAt < 3500) return;
+      if (now - lastViewerLiveEdgeAt < 10000) return;
       lastViewerLiveEdgeAt = now;
       if (!matchId || typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0.5 || ytSeconds > 86400) return;
       if (typeof duration === 'number' && isFinite(duration) && duration > 0 && duration - ytSeconds > 28) return;
@@ -2868,12 +2918,14 @@ io.on('connection', (socket) => {
     matchHighlights.set(matchId, []);
     matchScoreTimeline.delete(matchId);
     matchCommentaryTimeline.delete(matchId);
+    ballHistoryCache.delete(matchId);
     clearPendingPublicScoreTimers(matchId);
     void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);
     void setAdBreakState(matchId, false, []);
+    clearDrsVoteBroadcast(matchId);
     clearDrsMatch(matchId);
     invalidateHighlightsCache(matchId);
     const resetScore = defaultScore();
@@ -3001,7 +3053,14 @@ io.on('connection', (socket) => {
       }
       // 2) Otherwise look up the actual last wicket / last ball event from the match timeline (never "now"!)
       if (ytSeconds === null) {
-        const timeline = matchScoreTimeline.get(matchId) || [];
+        let timeline = matchScoreTimeline.get(matchId) || [];
+        if (timeline.length === 0) {
+          const persisted = await loadScoreTimeline(matchId);
+          if (persisted.length > 0) {
+            timeline = persisted.map((e) => ({ ytSeconds: e.ytSeconds, scoredAt: e.scoredAt, score: e.score as MatchScore }));
+            matchScoreTimeline.set(matchId, timeline);
+          }
+        }
         if (timeline.length > 0) {
           const isDismissalCheck = payload.type !== 'boundary';
           const lastWkt = isDismissalCheck
@@ -3071,7 +3130,7 @@ io.on('connection', (socket) => {
     const voterKey = String(socket.data?.user?.id || payload?.voterId || socket.id).slice(0, 80);
     const res = castDrsVote(matchId, String(payload?.reviewId || ''), voterKey, payload?.vote);
     if (res.ok) {
-      io.to(`match:${matchId}`).emit('drs:state', res.state);
+      scheduleDrsVoteBroadcast(matchId);
     }
   });
 
@@ -3083,6 +3142,7 @@ io.on('connection', (socket) => {
     }
     const res = decideDrsReview(matchId, payload?.decision);
     if (res.ok) {
+      clearDrsVoteBroadcast(matchId);
       io.to(`match:${matchId}`).emit('drs:state', res.state);
     }
     if (typeof ack === 'function') ack(res);
@@ -3090,6 +3150,7 @@ io.on('connection', (socket) => {
 
   socket.on('drs:close', async ({ matchId }: { matchId: string }) => {
     if (!matchId || !(await canScoreMatch(matchId))) return;
+    clearDrsVoteBroadcast(matchId);
     const state = closeDrsReview(matchId);
     io.to(`match:${matchId}`).emit('drs:state', state);
   });

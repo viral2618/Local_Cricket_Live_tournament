@@ -212,8 +212,8 @@ router.get('/:id', async (req, res) => {
   res.json({
     ...data,
     live_score: liveScore,
-    synced_score: syncedScore,
-    sync_state: syncState,
+    synced_score: liveScore,
+    sync_state: syncState ? { ...syncState, mode: 'live' } : { matchId: req.params.id, mode: 'live' },
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   });

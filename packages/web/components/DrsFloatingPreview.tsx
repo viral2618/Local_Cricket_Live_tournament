@@ -59,7 +59,6 @@ export default function DrsFloatingPreview({
   const [muted, setMuted] = useState<boolean>(true);
   const [paused, setPaused] = useState<boolean>(false);
   const [clipSec, setClipSec] = useState<number>(0);
-  const [reloadNonce, setReloadNonce] = useState(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastInfoAtRef = useRef<number>(0);
   const lastLoopSeekAtRef = useRef<number>(0);
@@ -199,7 +198,7 @@ export default function DrsFloatingPreview({
       window.clearTimeout(t2);
       window.clearInterval(poll);
     };
-  }, [ytVideoId, clipWin, minimized, review.id, review.phase, reloadNonce]);
+  }, [ytVideoId, clipWin, minimized, review.id, review.phase]);
 
   // Apply speed & mute immediately on control change
   useEffect(() => {
@@ -235,7 +234,7 @@ export default function DrsFloatingPreview({
       start: String(clipWin.startSec),
       end: String(clipWin.endSec),
       autoplay: '1',
-      mute: muted ? '1' : '0',
+      mute: mutedRef.current ? '1' : '0',
       playsinline: '1',
       rel: '0',
       modestbranding: '1',
@@ -244,7 +243,7 @@ export default function DrsFloatingPreview({
       iv_load_policy: '3',
     });
     return `https://www.youtube.com/embed/${ytVideoId}?${params.toString()}`;
-  }, [ytVideoId, clipWin, muted, reloadNonce]);
+  }, [ytVideoId, clipWin]);
 
   const replayClip = () => {
     setPaused(false);
@@ -253,7 +252,6 @@ export default function DrsFloatingPreview({
       postYt('seekTo', [clipWin.startSec, true]);
       postYt('setPlaybackRate', [speed]);
       postYt('playVideo', []);
-      setReloadNonce((n) => (n === 0 ? 1 : n + 1));
     }
     if (clipWin && onReplayMainPlayer) {
       onReplayMainPlayer(clipWin.startSec, clipWin.endSec, speed);
@@ -372,7 +370,7 @@ export default function DrsFloatingPreview({
         {ytVideoId && clipWin ? (
           <div className="relative w-full aspect-video bg-black border-b border-white/12 shrink-0">
             <iframe
-              key={`${review.id}-${reloadNonce}`}
+              key={review.id}
               ref={iframeRef}
               src={embedSrc}
               onLoad={sendHandshake}
