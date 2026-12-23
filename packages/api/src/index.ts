@@ -594,6 +594,7 @@ const pendingPublicScoreTimers = new Map<string, ReturnType<typeof setTimeout>[]
 const matchSpoilerDelaySec = new Map<string, number>();
 const matchPublicScores = new Map<string, MatchScore>();
 const matchPendingBallCount = new Map<string, number>();
+const matchPublicHoldUntil = new Map<string, number>();
 const SPOILER_DELAY_PREFIX = 'spoiler:delay:';
 const SPOILER_DELAY_TTL_SECONDS = 60 * 60 * 24;
 
@@ -644,7 +645,10 @@ function getPublicScore(matchId: string): MatchScore | null {
   if (delaySec > 0) {
     const pub = matchPublicScores.get(matchId);
     if (pub) return pub;
-    return raw ? zeroBaselineScore(raw) : null;
+    const hasPending =
+      (matchPendingBallCount.get(matchId) ?? 0) > 0 ||
+      (matchPublicHoldUntil.get(matchId) ?? 0) > Date.now();
+    if (hasPending) return raw ? zeroBaselineScore(raw) : null;
   }
   return raw && isMeaningfulScore(raw) ? raw : null;
 }
@@ -656,6 +660,7 @@ function clearPendingPublicScoreTimers(matchId: string) {
     pendingPublicScoreTimers.delete(matchId);
   }
   matchPendingBallCount.delete(matchId);
+  matchPublicHoldUntil.delete(matchId);
 }
 
 function trackPendingTimer(matchId: string, timer: ReturnType<typeof setTimeout>) {
@@ -1433,12 +1438,20 @@ io.on('connection', (socket) => {
         socket.emit('stream:feed:offline', { matchId, url: sUrl || clock.activeUrl, frozenSec: clock.frozenSec, reason: 'clock_paused' });
       }
     } catch {}
-    // Hydrate from DB if RAM is cold or empty, then send current public score (respects Admin No-Spoiler mode).
+    // Hydrate from DB if RAM is cold or empty, then send score.
+    // Scorers always receive the real live score; viewers wait during an active No-Spoiler hold
+    // without ever wiping a saved match to 0/0 when RAM is cold and no hold is active.
     const hydratedScore = await hydrateScoreFromDb(matchId);
-    const currentScore = spoilerDelaySec > 0
-      ? (matchPublicScores.get(matchId) || zeroBaselineScore(hydratedScore))
+    const isScorer = await canScoreMatch(matchId);
+    const holdUntilMs = matchPublicHoldUntil.get(matchId) ?? 0;
+    const hasPendingHold = (matchPendingBallCount.get(matchId) ?? 0) > 0 || holdUntilMs > Date.now();
+    const currentScore = !isScorer && spoilerDelaySec > 0
+      ? (matchPublicScores.get(matchId) || (hasPendingHold ? zeroBaselineScore(hydratedScore) : hydratedScore))
       : hydratedScore;
     socket.emit('spoiler:state', { matchId, delaySec: spoilerDelaySec });
+    if (isScorer && holdUntilMs > Date.now()) {
+      socket.emit('spoiler:hold', { matchId, untilMs: holdUntilMs, delaySec: spoilerDelaySec });
+    }
     socket.emit('score', currentScore);
     const currentAdBreak = await getAdBreakState(matchId);
     socket.emit('ad:break', { matchId, ...currentAdBreak });
@@ -1538,11 +1551,13 @@ io.on('connection', (socket) => {
   });
 
   // Admin or assigned scorer â€” full score update
-  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string } }) => {
+  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string; isDelivery?: boolean; isUndo?: boolean } }) => {
     const nowScoreTs = Date.now();
     if (nowScoreTs - lastScoreTime < 120) return;
     lastScoreTime = nowScoreTs;
     const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
+    const isDelivery = (score as any)?.isDelivery === true;
+    const isUndo = (score as any)?.isUndo === true;
     if (clientEventId) {
       const seenKey = matchId + ':' + clientEventId;
       const prevSeen = seenScoreEvents.get(seenKey);
@@ -1571,6 +1586,18 @@ io.on('connection', (socket) => {
       });
       return;
     }
+    // Under Admin No-Spoiler mode, block rapid extra deliveries while the current ball is still held
+    const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
+    const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
+    if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > nowScoreTs + 150) {
+      socket.emit('spoiler:hold', { matchId, untilMs: activeHoldUntil, delaySec: activeSpoilerDelay });
+      socket.emit('score:hold:blocked', {
+        matchId,
+        remainingSec: Math.max(1, Math.ceil((activeHoldUntil - nowScoreTs) / 1000)),
+      });
+      return;
+    }
+    const wasInsideHold = activeHoldUntil > nowScoreTs;
     const current = await hydrateScoreFromDb(matchId);
     const allowed: (keyof MatchScore)[] = [
       'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
@@ -1771,32 +1798,51 @@ io.on('connection', (socket) => {
       console.error('[ScoreSync] yt sync tag failed:', (e as any)?.message || e);
     }
     // Admin-only No-Spoiler mode: if delaySec > 0, hold public score & ball chips for X seconds
-    // so viewers watching YouTube Live aren't spoiled. Default (0s) emits instantly like Cricbuzz.
+    // so viewers watching YouTube Live aren't spoiled. Scorer always receives instant score:scorer.
     const ballChanged = Boolean(score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls));
-    const spoilerDelaySec = await getSpoilerDelaySec(matchId);
+    const spoilerDelaySec = activeSpoilerDelay;
     const scoreScoredAtMs = Date.now();
     if (spoilerDelaySec > 0) {
+      socket.emit('score:scorer', updated);
       if (!matchPublicScores.has(matchId)) {
         matchPublicScores.set(matchId, { ...current });
       }
-      if (ballChanged) {
-        matchPendingBallCount.set(matchId, (matchPendingBallCount.get(matchId) ?? 0) + 1);
-      }
-      const snapshotScore = { ...updated };
-      const snapshotBaseline = baselineEvent ? { ...baselineEvent } : null;
-      const snapshotEvent = scoreEvent ? { ...scoreEvent } : null;
-      const holdTimer = setTimeout(() => {
-        untrackPendingTimer(matchId, holdTimer);
-        if (ballChanged) {
-          matchPendingBallCount.set(matchId, Math.max(0, (matchPendingBallCount.get(matchId) ?? 1) - 1));
+      if (isUndo && wasInsideHold) {
+        // Ball was undone before viewers ever saw it: cancel the pending reveal cleanly.
+        clearPendingPublicScoreTimers(matchId);
+        socket.emit('spoiler:hold', { matchId, untilMs: 0, delaySec: spoilerDelaySec });
+      } else {
+        const shouldResetHoldWindow = isDelivery || (ballChanged && !wasInsideHold);
+        const holdUntilMs = shouldResetHoldWindow
+          ? scoreScoredAtMs + spoilerDelaySec * 1000
+          : Math.max(scoreScoredAtMs + 250, activeHoldUntil || scoreScoredAtMs + spoilerDelaySec * 1000);
+        const delayMs = Math.max(200, holdUntilMs - scoreScoredAtMs);
+        // Replace any prior pending emit with the latest state so rapid/follow-up updates never fire out of order.
+        const prevTimers = pendingPublicScoreTimers.get(matchId);
+        if (prevTimers) {
+          for (const t of prevTimers) clearTimeout(t);
+          pendingPublicScoreTimers.delete(matchId);
         }
-        matchPublicScores.set(matchId, snapshotScore);
-        io.to(`match:${matchId}`).emit('score', snapshotScore);
-        io.to(`scores:${matchId}`).emit('score:match', { matchId, score: snapshotScore });
-        if (snapshotBaseline) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotBaseline });
-        if (snapshotEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotEvent });
-      }, spoilerDelaySec * 1000);
-      trackPendingTimer(matchId, holdTimer);
+        matchPublicHoldUntil.set(matchId, holdUntilMs);
+        if (shouldResetHoldWindow) {
+          matchPendingBallCount.set(matchId, 1);
+          socket.emit('spoiler:hold', { matchId, untilMs: holdUntilMs, delaySec: spoilerDelaySec });
+        }
+        const snapshotScore = { ...updated };
+        const snapshotBaseline = baselineEvent ? { ...baselineEvent } : null;
+        const snapshotEvent = scoreEvent ? { ...scoreEvent } : null;
+        const holdTimer = setTimeout(() => {
+          untrackPendingTimer(matchId, holdTimer);
+          matchPendingBallCount.delete(matchId);
+          matchPublicHoldUntil.delete(matchId);
+          matchPublicScores.set(matchId, snapshotScore);
+          io.to(`match:${matchId}`).emit('score', snapshotScore);
+          io.to(`scores:${matchId}`).emit('score:match', { matchId, score: snapshotScore });
+          if (snapshotBaseline) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotBaseline });
+          if (snapshotEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotEvent });
+        }, delayMs);
+        trackPendingTimer(matchId, holdTimer);
+      }
     } else {
       matchPublicScores.set(matchId, updated);
       io.to(`match:${matchId}`).emit('score', updated);
@@ -3193,6 +3239,7 @@ io.on('connection', (socket) => {
     if (nextDelay === 0) {
       // Turning OFF: flush any held score immediately so viewers catch up to real time
       clearPendingPublicScoreTimers(matchId);
+      io.to(`match:${matchId}`).emit('spoiler:hold', { matchId, untilMs: 0, delaySec: 0 });
       const latest = matchScores.get(matchId);
       if (latest) {
         matchPublicScores.set(matchId, latest);

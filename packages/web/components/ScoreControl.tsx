@@ -179,7 +179,7 @@ export function parseClockInput(input: string): number | null {
 }
 
 export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }: Props) {
-  const score = useLiveScore(matchId);
+  const score = useLiveScore(matchId, { scorerMode: true });
   const socketRef = useScoreSocket(matchId);
   const [summaryReady, setSummaryReady] = useState(false);
   const [bowlerPrompt, setBowlerPrompt] = useState(false);
@@ -477,12 +477,21 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [spoilerDelaySec, setSpoilerDelaySec] = useState(0);
   const [spoilerHydrated, setSpoilerHydrated] = useState(false);
   const [spoilerAutoMode, setSpoilerAutoMode] = useState(false);
+  const [spoilerHoldUntilMs, setSpoilerHoldUntilMs] = useState<number | null>(null);
+  const [customSpoilerOpen, setCustomSpoilerOpen] = useState(false);
+  const [customSpoilerInput, setCustomSpoilerInput] = useState('10');
   const [spoilerMeasureNote, setSpoilerMeasureNote] = useState('');
   const [spoilerSaving, setSpoilerSaving] = useState(false);
   const [spoilerNowMs, setSpoilerNowMs] = useState(() => Date.now());
   const spoilerAutoKey = `gc:spoiler-auto:${matchId}`;
   const getAutoSpoilerSec = (raw: number) =>
     Math.max(5, Math.min(45, Math.round(Number.isFinite(raw) && raw >= 5 ? raw : 15)));
+
+  const spoilerHoldRemSec =
+    spoilerDelaySec > 0 && spoilerHoldUntilMs !== null
+      ? Math.max(0, Math.ceil((spoilerHoldUntilMs - spoilerNowMs) / 1000))
+      : 0;
+  const scoringLockedBySpoiler = spoilerHoldRemSec > 0;
 
   useEffect(() => {
     try {
@@ -491,6 +500,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       setSpoilerAutoMode(false);
     }
     setSpoilerMeasureNote('');
+    setSpoilerHoldUntilMs(null);
   }, [spoilerAutoKey]);
 
   useEffect(() => {
@@ -503,34 +513,56 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         setSpoilerHydrated(true);
         if (payload.delaySec === 0) {
           setSpoilerAutoMode(false);
+          setSpoilerHoldUntilMs(null);
           try {
             localStorage.removeItem(spoilerAutoKey);
           } catch {}
         }
       }
     };
+    const onSpoilerHold = (payload: { matchId?: string; untilMs?: number }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      const until = Number(payload?.untilMs ?? 0);
+      if (until > Date.now()) {
+        setSpoilerNowMs(Date.now());
+        setSpoilerHoldUntilMs(until);
+      } else {
+        setSpoilerHoldUntilMs(null);
+      }
+    };
+    const onHoldBlocked = (payload: { matchId?: string; remainingSec?: number }) => {
+      if (payload?.matchId && payload.matchId !== matchId) return;
+      const rem = Math.max(1, Number(payload?.remainingSec ?? 1));
+      setLastActionNote(`No-Spoiler hold active — wait ${rem}s before next ball.`);
+    };
     const onSpoilerConnect = () => socket.emit('spoiler:get', { matchId });
     socket.on('spoiler:state', onSpoilerState);
+    socket.on('spoiler:hold', onSpoilerHold);
+    socket.on('score:hold:blocked', onHoldBlocked);
     socket.on('connect', onSpoilerConnect);
     if (socket.connected) socket.emit('spoiler:get', { matchId });
     return () => {
       socket.off('spoiler:state', onSpoilerState);
+      socket.off('spoiler:hold', onSpoilerHold);
+      socket.off('score:hold:blocked', onHoldBlocked);
       socket.off('connect', onSpoilerConnect);
     };
   }, [socketRef.current, matchId, spoilerAutoKey]);
 
   useEffect(() => {
-    if (lastBallScoredAtMs === null) return;
-    const maxWindowMs = Math.max(60, spoilerDelaySec) * 1000;
-    if (Date.now() >= lastBallScoredAtMs + maxWindowMs) return;
+    const ballEndMs = lastBallScoredAtMs !== null ? lastBallScoredAtMs + Math.max(60, spoilerDelaySec) * 1000 : 0;
+    const holdEndMs = spoilerHoldUntilMs ?? 0;
+    const stopAtMs = Math.max(ballEndMs, holdEndMs);
+    if (stopAtMs <= 0 || Date.now() >= stopAtMs) return;
     setSpoilerNowMs(Date.now());
     const id = setInterval(() => {
       const now = Date.now();
       setSpoilerNowMs(now);
-      if (now >= lastBallScoredAtMs + maxWindowMs) clearInterval(id);
-    }, 500);
+      if (holdEndMs > 0 && now >= holdEndMs) setSpoilerHoldUntilMs(null);
+      if (now >= stopAtMs) clearInterval(id);
+    }, 250);
     return () => clearInterval(id);
-  }, [spoilerDelaySec, lastBallScoredAtMs]);
+  }, [spoilerDelaySec, lastBallScoredAtMs, spoilerHoldUntilMs]);
 
   const applySpoilerDelay = (
     nextSec: number,
@@ -546,6 +578,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         setSpoilerDelaySec(res.delaySec);
         setSpoilerHydrated(true);
         setSpoilerAutoMode(isAuto);
+        if (res.delaySec === 0) setSpoilerHoldUntilMs(null);
+        else setCustomSpoilerInput(String(res.delaySec));
         try {
           if (isAuto) localStorage.setItem(spoilerAutoKey, '1');
           else localStorage.removeItem(spoilerAutoKey);
@@ -839,7 +873,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const undoStack = useRef<Array<{ score: MatchScore; freeHit: boolean; dismissed: string[]; retired: string[] }>>([]);
   const [undoCount, setUndoCount] = useState(0);
 
-  function push(updated: MatchScore, snapshot?: MatchScore) {
+  function push(updated: MatchScore, snapshot?: MatchScore, opts?: { isDelivery?: boolean; isUndo?: boolean }) {
     if (matchLocked) {
       setLastActionNote('Match is completed. Create a new match to play again.');
       return;
@@ -872,6 +906,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         clientEventId,
         clientPressedAtMs: pressedAt,
         pressedAgoMs: Math.max(0, Math.min(2500, Date.now() - pressedAt)),
+        ...(opts?.isDelivery ? { isDelivery: true } : {}),
+        ...(opts?.isUndo ? { isUndo: true } : {}),
       },
     });
   }
@@ -894,9 +930,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setDismissedBatterLabel('');
     setLastBallWasWicket(false);
     setMatchOver(false);
+    setSpoilerHoldUntilMs(null);
     setLastActionNote(customNote || 'Undid last ball');
     writeScorerCachedScore(matchId, entry.score);
-    socketRef.current?.emit('score:update', { matchId, score: entry.score });
+    socketRef.current?.emit('score:update', { matchId, score: { ...entry.score, isUndo: true } });
   }
 
   function field(key: keyof MatchScore, value: any) {
@@ -978,11 +1015,20 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   function recordDelivery(input: DeliveryInput) {
     if (!score || matchOver) return;
     if (batterPrompt || bowlerPrompt) return;
+    if (scoringLockedBySpoiler) {
+      setLastActionNote(`No-Spoiler hold active — wait ${spoilerHoldRemSec}s before scoring the next ball.`);
+      return;
+    }
 
     const prev = structuredClone(score);
     const outcome = applyDelivery(score, input);
 
-    push(outcome.updated, prev);
+    if (spoilerDelaySec > 0) {
+      const nowMs = Date.now();
+      setSpoilerNowMs(nowMs);
+      setSpoilerHoldUntilMs(nowMs + spoilerDelaySec * 1000);
+    }
+    push(outcome.updated, prev, { isDelivery: true });
     setFreeHit(outcome.freeHitNext);
     setWicketModalOpen(false);
     setExtrasModalKind(null);
@@ -2033,6 +2079,12 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               </div>
             )}
 
+            {scoringLockedBySpoiler && (
+              <div className="text-xs rounded-xl border border-dashed border-[var(--gc-ochre)]/60 bg-[var(--gc-ochre-tint)] px-3 py-2 text-[var(--gc-ochre-ink)] font-semibold tabular-nums">
+                No-Spoiler hold active — next ball unlocks in {spoilerHoldRemSec}s. (Undo still works.)
+              </div>
+            )}
+
             {/* Regular Cricket OR Box Cricket non-Free-Hit primary runs */}
             {!(isBoxCricket && freeHit) && (
               <>
@@ -2051,7 +2103,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                         key={ball}
                         type="button"
                         onClick={() => addQuickBall(ball)}
-                        disabled={matchOver || batterPrompt || bowlerPrompt}
+                        disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                         className={`h-[64px] sm:h-[68px] rounded-xl border font-bold text-2xl tabular-nums transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}
                       >
                         {ball}
@@ -2065,7 +2117,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   <button
                     type="button"
                     onClick={() => openWicketModal(freeHit ? 'run_out' : 'caught', 'legal')}
-                    disabled={matchOver || batterPrompt || bowlerPrompt}
+                    disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                     className="h-[54px] rounded-xl font-bold text-[15px] bg-[var(--gc-live)] text-white hover:brightness-110 transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
                   >
                     Wicket
@@ -2074,7 +2126,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   <button
                     type="button"
                     onClick={() => openWicketModal('run_out', 'legal')}
-                    disabled={matchOver || batterPrompt || bowlerPrompt}
+                    disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                     className="h-[54px] rounded-xl font-bold text-[15px] bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/60 text-[var(--gc-live-ink)] hover:bg-[var(--gc-live)] hover:text-white transition-colors active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed"
                   >
                     Run Out
@@ -2096,7 +2148,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                       key={ex.id}
                       type="button"
                       onClick={() => setExtrasModalKind(ex.id)}
-                      disabled={matchOver || batterPrompt || bowlerPrompt}
+                      disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                       className="min-h-[50px] px-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] hover:border-[var(--gc-ochre)] text-[var(--gc-text)] transition-colors active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed flex flex-col items-center justify-center"
                     >
                       <span className="text-[12.5px] sm:text-[13px] font-semibold leading-tight whitespace-nowrap">{ex.label}</span>
@@ -2116,7 +2168,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                           type="button"
                           onClick={() => addQuickBall(v.code)}
                           title={v.desc}
-                          disabled={matchOver || batterPrompt || bowlerPrompt}
+                          disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                           className="min-h-[42px] rounded-xl font-semibold text-xs bg-[var(--gc-rust)] text-white hover:brightness-110 transition-transform active:scale-95 disabled:opacity-30"
                         >
                           {v.label}
@@ -2137,7 +2189,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                       key={ball}
                       type="button"
                       onClick={() => addQuickBall(ball)}
-                      disabled={matchOver || batterPrompt || bowlerPrompt}
+                      disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                       className={`h-[60px] rounded-xl font-bold text-sm tabular-nums transition-transform active:scale-95 hover:brightness-110 disabled:opacity-30 ${
                         ball === 'FH-6'
                           ? 'bg-[var(--gc-plum-ink)] text-[var(--gc-bg)]'
@@ -2152,24 +2204,24 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   <button
                     type="button"
                     onClick={() => openWicketModal('run_out', 'legal')}
-                    disabled={matchOver || batterPrompt || bowlerPrompt}
-                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-live)] text-white"
+                    disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
+                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-live)] text-white disabled:opacity-30"
                   >
                     FH Run Out
                   </button>
                   <button
                     type="button"
                     onClick={() => setExtrasModalKind('wide')}
-                    disabled={matchOver || batterPrompt || bowlerPrompt}
-                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-ochre)] text-[var(--gc-bg)]"
+                    disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
+                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-ochre)] text-[var(--gc-bg)] disabled:opacity-30"
                   >
                     FH Wide (keeps FH)
                   </button>
                   <button
                     type="button"
                     onClick={() => setExtrasModalKind('noball')}
-                    disabled={matchOver || batterPrompt || bowlerPrompt}
-                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-rust)] text-white"
+                    disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
+                    className="min-h-[44px] rounded-xl font-semibold text-xs bg-[var(--gc-rust)] text-white disabled:opacity-30"
                   >
                     FH No Ball (keeps FH)
                   </button>
@@ -2210,7 +2262,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <button
                 type="button"
                 onClick={() => openWicketModal('retired_hurt', 'legal')}
-                disabled={matchOver || batterPrompt || bowlerPrompt}
+                disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
                 className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-ochre-ink)] hover:border-[var(--gc-ochre)] disabled:opacity-30 whitespace-nowrap"
               >
                 Retired hurt
@@ -2246,7 +2298,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 isBoxCricket={isBoxCricket}
                 freeHit={freeHit}
                 freeHitEnabled={freeHitEnabled}
-                matchOver={matchOver || matchLocked}
+                matchOver={matchOver || matchLocked || scoringLockedBySpoiler}
                 batterPrompt={batterPrompt}
                 bowlerPrompt={bowlerPrompt}
                 eligibleBatters={eligibleReplacementBatters}
@@ -2302,8 +2354,20 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <button
                 type="button"
                 disabled={spoilerSaving}
-                onClick={() => applySpoilerDelay(getAutoSpoilerSec(syncDelaySec), { auto: true })}
-                className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                onClick={() => { setCustomSpoilerOpen(false); applySpoilerDelay(0); }}
+                className={`min-h-[32px] px-3 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                  spoilerDelaySec === 0
+                    ? 'bg-[var(--gc-green)] text-[#06150f] border-[var(--gc-green)]'
+                    : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                Off
+              </button>
+              <button
+                type="button"
+                disabled={spoilerSaving}
+                onClick={() => { setCustomSpoilerOpen(false); applySpoilerDelay(getAutoSpoilerSec(syncDelaySec), { auto: true }); }}
+                className={`min-h-[32px] px-3 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                   spoilerAutoMode && spoilerDelaySec > 0
                     ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
                     : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
@@ -2311,27 +2375,64 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               >
                 Auto ({getAutoSpoilerSec(syncDelaySec)}s)
               </button>
-              {[0, 10, 15, 18, 20, 25, 30].map((sec) => {
-                const active = !spoilerAutoMode && spoilerDelaySec === sec;
-                return (
-                  <button
-                    key={sec}
-                    type="button"
-                    disabled={spoilerSaving}
-                    onClick={() => applySpoilerDelay(sec)}
-                    className={`min-h-[32px] px-2.5 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
-                      active
-                        ? sec > 0
-                          ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
-                          : 'bg-[var(--gc-green)] text-[#06150f] border-[var(--gc-green)]'
-                        : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
-                    }`}
-                  >
-                    {sec === 0 ? 'Off' : `${sec}s`}
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                disabled={spoilerSaving}
+                onClick={() => { setCustomSpoilerOpen(false); applySpoilerDelay(5); }}
+                className={`min-h-[32px] px-3 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                  !spoilerAutoMode && spoilerDelaySec === 5
+                    ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
+                    : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                5s
+              </button>
+              <button
+                type="button"
+                disabled={spoilerSaving}
+                onClick={() => {
+                  if (spoilerDelaySec > 0) setCustomSpoilerInput(String(spoilerDelaySec));
+                  setCustomSpoilerOpen((v) => !v);
+                }}
+                className={`min-h-[32px] px-3 rounded-lg text-[12px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
+                  (!spoilerAutoMode && spoilerDelaySec > 0 && spoilerDelaySec !== 5) || customSpoilerOpen
+                    ? 'bg-[var(--gc-ochre)] text-[#111524] border-[var(--gc-ochre)]'
+                    : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] border-[var(--gc-border)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                {!spoilerAutoMode && spoilerDelaySec > 0 && spoilerDelaySec !== 5
+                  ? `Custom (${spoilerDelaySec}s)`
+                  : 'Custom'}
+              </button>
             </div>
+
+            {customSpoilerOpen && (
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min={5}
+                  max={60}
+                  value={customSpoilerInput}
+                  onChange={(e) => setCustomSpoilerInput(e.target.value)}
+                  placeholder="5–60"
+                  className="w-24 min-h-[34px] rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] px-2.5 text-[12.5px] font-semibold tabular-nums text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
+                />
+                <span className="text-[11.5px] text-[var(--gc-text-3)]">sec (5–60)</span>
+                <button
+                  type="button"
+                  disabled={spoilerSaving}
+                  onClick={() => {
+                    const n = Math.max(5, Math.min(60, Math.round(Number(customSpoilerInput) || 10)));
+                    setCustomSpoilerInput(String(n));
+                    setCustomSpoilerOpen(false);
+                    applySpoilerDelay(n);
+                  }}
+                  className="ml-auto min-h-[34px] px-3 rounded-lg text-[12px] font-semibold bg-[var(--gc-ochre)] text-[#111524] cursor-pointer disabled:opacity-50"
+                >
+                  Set
+                </button>
+              </div>
+            )}
 
             {lastBallScoredAtMs !== null && (() => {
               const elapsedSec = Math.round((spoilerNowMs - lastBallScoredAtMs) / 1000);
@@ -2357,21 +2458,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
 
             <p className="text-[11.5px] text-[var(--gc-text-3)] leading-snug">
               {spoilerAutoMode && spoilerDelaySec > 0
-                ? `Auto-using estimated live stream lag (${spoilerDelaySec}s). For exact match, score a ball & tap "Seen on YT" when it appears.`
+                ? `Auto-using estimated live stream lag (${spoilerDelaySec}s). Scoring pauses briefly during each ball's hold.`
                 : spoilerDelaySec > 0
-                  ? `Viewers' score, ball chips & commentary wait ${spoilerDelaySec}s to match YouTube video. Your scorer screen stays instant.`
-                  : 'Default Cricbuzz mode: instant score. Tap Auto or score a ball and tap "Seen on YT" to match your real stream delay.'}
+                  ? `Viewers wait ${spoilerDelaySec}s per ball. Scoring buttons temporarily lock until revealed (Undo stays on).`
+                  : 'Default instant mode. Pick Auto, 5s, or Custom to hold viewer score & prevent rapid double-clicks.'}
             </p>
 
-            {spoilerDelaySec > 0 && lastBallScoredAtMs !== null && (() => {
-              const remSec = Math.ceil((lastBallScoredAtMs + spoilerDelaySec * 1000 - spoilerNowMs) / 1000);
-              if (remSec <= 0 || remSec > spoilerDelaySec + 2) return null;
-              return (
-                <p className="text-[11.5px] font-semibold text-[var(--gc-ochre-ink)] tabular-nums">
-                  Revealing last ball to viewers in {remSec}s…
-                </p>
-              );
-            })()}
+            {scoringLockedBySpoiler && (
+              <p className="text-[11.5px] font-semibold text-[var(--gc-ochre-ink)] tabular-nums">
+                Revealing last ball to viewers in {spoilerHoldRemSec}s…
+              </p>
+            )}
           </section>
 
           {/* Automatic Live Video Sync (zero manual setup needed) */}
