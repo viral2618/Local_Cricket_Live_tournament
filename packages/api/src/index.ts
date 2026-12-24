@@ -56,7 +56,7 @@ import {
   DEFAULT_YT_SYNC_DELAY_SEC, LATENCY_DEFAULT_DELAY_SEC,
   computeAutoYtSyncDelaySec, getStreamLatencyProfile,
 } from './services/streamEpoch';
-import { setSocketServer, onStreamCacheInvalidate } from './services/socketHub';
+import { setSocketServer, onStreamCacheInvalidate, DEV_CONSOLE_ROOM, emitToDev, getDevRoomSize } from './services/socketHub';
 import {
   startRelayForSocket,
   stopRelayForSocket,
@@ -74,8 +74,23 @@ import {
 import { spawnSync } from 'child_process';
 import { initApiSentry, captureApiError } from './services/sentry';
 import { startWatchdog, recordServerError, getWatchdogSnapshot } from './services/watchdog';
-import { telemetryMiddleware, pushLog, startTelemetrySampler, recordLiveScoreActivity, recordHealthCheckResult } from './services/telemetry';
-import { devConsoleRouter, telemetryBeaconRouter, setDevSocketStatsProvider } from './routes/devConsole';
+import {
+  telemetryMiddleware,
+  pushLog,
+  startTelemetrySampler,
+  recordLiveScoreActivity,
+  recordHealthCheckResult,
+  setTelemetryEventListeners,
+  setFullLogCapture,
+  type StructuredLogEntry,
+} from './services/telemetry';
+import {
+  devConsoleRouter,
+  telemetryBeaconRouter,
+  setDevSocketStatsProvider,
+  verifyDevSocketAccess,
+  buildDevLiveIssuesPayload,
+} from './routes/devConsole';
 
 initApiSentry();
 initFirebase();
@@ -1330,6 +1345,77 @@ async function getActiveStreamUrl(matchId: string): Promise<string> {
   return info.url;
 }
 
+// ── Lazy Real-Time Dev Console Streaming (0% idle CPU/RAM on t3.micro) ──
+let devHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let devLogFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let devPendingLogs: StructuredLogEntry[] = [];
+let devPulseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function flushDevLogs() {
+  devLogFlushTimer = null;
+  if (devPendingLogs.length === 0) return;
+  if (getDevRoomSize() === 0) {
+    devPendingLogs = [];
+    return;
+  }
+  const batch = devPendingLogs;
+  devPendingLogs = [];
+  emitToDev('dev:logs', { entries: batch });
+}
+
+function syncDevLiveStreamState() {
+  const active = getDevRoomSize() > 0;
+  setFullLogCapture(active);
+  if (active) {
+    if (!devHeartbeatTimer) {
+      devHeartbeatTimer = setInterval(() => {
+        if (getDevRoomSize() === 0) {
+          syncDevLiveStreamState();
+          return;
+        }
+        emitToDev('dev:health', buildDevLiveIssuesPayload());
+      }, 2000);
+      if (typeof devHeartbeatTimer.unref === 'function') devHeartbeatTimer.unref();
+    }
+    setTelemetryEventListeners({
+      onLog: (entry) => {
+        if (getDevRoomSize() === 0) return;
+        devPendingLogs.push(entry);
+        if (devPendingLogs.length > 50) devPendingLogs.shift();
+        if (!devLogFlushTimer) {
+          devLogFlushTimer = setTimeout(flushDevLogs, 150);
+          if (typeof devLogFlushTimer.unref === 'function') devLogFlushTimer.unref();
+        }
+      },
+      onPageview: () => {
+        if (getDevRoomSize() === 0 || devPulseTimer) return;
+        devPulseTimer = setTimeout(() => {
+          devPulseTimer = null;
+          if (getDevRoomSize() > 0) {
+            emitToDev('dev:pulse', { type: 'pageview', ts: Date.now() });
+          }
+        }, 1000);
+        if (typeof devPulseTimer.unref === 'function') devPulseTimer.unref();
+      },
+    });
+  } else {
+    if (devHeartbeatTimer) {
+      clearInterval(devHeartbeatTimer);
+      devHeartbeatTimer = null;
+    }
+    if (devLogFlushTimer) {
+      clearTimeout(devLogFlushTimer);
+      devLogFlushTimer = null;
+    }
+    if (devPulseTimer) {
+      clearTimeout(devPulseTimer);
+      devPulseTimer = null;
+    }
+    devPendingLogs = [];
+    setTelemetryEventListeners({});
+  }
+}
+
 io.on('connection', (socket) => {
   if (process.env.NODE_ENV !== 'production') console.log('Client connected:', slog(socket.id));
 
@@ -1337,6 +1423,33 @@ io.on('connection', (socket) => {
   if (isAdmin(socket) && socket.data.user?.id) {
     socket.join(`admin:${socket.data.user.id}`);
   }
+
+  // Private double-gated real-time telemetry subscription for Developer Console
+  socket.on('dev:subscribe', async (payload: { authToken?: string; devToken?: string } | undefined, ack?: (res: any) => void) => {
+    const check = await verifyDevSocketAccess({
+      authToken: payload?.authToken,
+      devToken: payload?.devToken,
+      userAgent: String(socket.handshake.headers['user-agent'] || ''),
+    });
+    if (!check.ok) {
+      if (typeof ack === 'function') ack({ ok: false, error: check.error || 'Unauthorized' });
+      return;
+    }
+    socket.join(DEV_CONSOLE_ROOM);
+    socket.data.isDevConsole = true;
+    syncDevLiveStreamState();
+    const initial = buildDevLiveIssuesPayload();
+    socket.emit('dev:health', initial);
+    if (typeof ack === 'function') ack({ ok: true });
+  });
+
+  socket.on('dev:unsubscribe', () => {
+    if (socket.data.isDevConsole) {
+      socket.leave(DEV_CONSOLE_ROOM);
+      socket.data.isDevConsole = false;
+      syncDevLiveStreamState();
+    }
+  });
 
   // Track which match this socket is viewing
   let currentMatchId: string | null = null;
@@ -3668,6 +3781,11 @@ io.on('connection', (socket) => {
     }
     if (currentMatchId) {
       removeAttachedViewer(currentMatchId, socket.id);
+    }
+    if (socket.data.isDevConsole) {
+      socket.leave(DEV_CONSOLE_ROOM);
+      socket.data.isDevConsole = false;
+      setImmediate(syncDevLiveStreamState);
     }
     if (process.env.NODE_ENV !== 'production') console.log('Client disconnected:', slog(socket.id));
   });

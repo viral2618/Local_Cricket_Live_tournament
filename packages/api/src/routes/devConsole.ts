@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import os from 'os';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import sharp from 'sharp';
@@ -11,6 +12,7 @@ import { getRedis, isRedisConfigured, isRedisConnected } from '../notifications/
 import { getWatchdogSnapshot, getLastErrorSample } from '../services/watchdog';
 import { isEmailConfigured } from '../services/email';
 import { fetchSentryIssues, isSentryApiConfigured } from '../services/sentryProxy';
+import { kickDevRoom } from '../services/socketHub';
 import {
   APP_LABELS,
   getErrorGroups,
@@ -428,6 +430,8 @@ devConsoleRouter.post('/unlock', devUnlockLimiter, authMiddleware, requireDevelo
   await redis.del(lockKey).catch(() => {});
   const jti = crypto.randomBytes(16).toString('hex');
   await setActiveSessionJti(jti);
+  // Immediately kick any previous live socket session so single-session lock is instant
+  kickDevRoom('Session replaced by a new developer unlock.');
 
   const expiresAt = Date.now() + DEV_TOKEN_TTL_SEC * 1000;
   const devToken = jwt.sign(
@@ -458,17 +462,70 @@ devConsoleRouter.post('/unlock', devUnlockLimiter, authMiddleware, requireDevelo
   return res.json({ ok: true, devToken, expiresAt, singleSession: true });
 });
 
-// Require Gate 1 + Gate 2 + single active session on every route below
-devConsoleRouter.use(authMiddleware, requireDeveloperIdentity, requireDevSession);
+export async function verifyDevSocketAccess(input: {
+  authToken?: string;
+  devToken?: string;
+  userAgent?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const configuredEmail = getConfiguredDeveloperEmail();
+  const configuredPass = getConfiguredPasscode();
+  if (!configuredEmail || !configuredPass) {
+    return { ok: false, error: 'Developer console is not configured.' };
+  }
+  const authToken = String(input.authToken || '').trim();
+  const devToken = String(input.devToken || '').trim();
+  if (!authToken || !devToken) {
+    return { ok: false, error: 'Authentication required.' };
+  }
+  try {
+    const authPayload = jwt.verify(authToken, process.env.JWT_SECRET!, {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live',
+      audience: 'cricket-live-client',
+    }) as { id?: string; email?: string };
+    const authEmail = String(authPayload?.email || '').trim().toLowerCase();
+    if (!authPayload?.id || !authEmail || !timingSafeStringMatch(authEmail, configuredEmail)) {
+      return { ok: false, error: 'Access denied.' };
+    }
 
-// POST /api/dev/lock — explicitly revoke active session on server
-devConsoleRouter.post('/lock', async (_req: AuthRequest, res: Response) => {
-  await clearActiveSessionJti();
-  return res.json({ ok: true });
-});
+    const devPayload = jwt.verify(devToken, getDevSigningSecret(), {
+      algorithms: ['HS256'],
+      issuer: DEV_JWT_ISSUER,
+      audience: DEV_JWT_AUDIENCE,
+    }) as { purpose?: string; sub?: string; email?: string; jti?: string; ua?: string };
 
-// GET /api/dev/issues — PRIMARY ultra-light home endpoint (ZERO DB queries!)
-devConsoleRouter.get('/issues', devReadLimiter, (_req: Request, res: Response) => {
+    if (
+      devPayload.purpose !== 'dev_console' ||
+      devPayload.sub !== authPayload.id ||
+      String(devPayload.email || '').toLowerCase() !== authEmail ||
+      !devPayload.jti
+    ) {
+      return { ok: false, error: 'Developer session invalid.' };
+    }
+
+    const activeJti = await getActiveSessionJti();
+    if (!activeJti || activeJti !== devPayload.jti) {
+      return { ok: false, error: 'Session replaced or locked.' };
+    }
+
+    if (devPayload.ua) {
+      const uaHash = crypto
+        .createHash('sha256')
+        .update(String(input.userAgent || 'unknown').slice(0, 128))
+        .digest('hex')
+        .slice(0, 16);
+      if (devPayload.ua !== uaHash) {
+        return { ok: false, error: 'Device signature changed.' };
+      }
+    }
+
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Developer session expired.' };
+  }
+}
+
+export function buildDevLiveIssuesPayload() {
   const connectedClients = socketStatsProvider.getConnectedClients();
   const watchdog = getWatchdogSnapshot(connectedClients);
   const liveMatchIdsWithViewers = socketStatsProvider.getLiveMatchMeta
@@ -482,13 +539,25 @@ devConsoleRouter.get('/issues', devReadLimiter, (_req: Request, res: Response) =
     liveMatchIdsWithViewers,
   });
 
-  return res.json({
+  const cpus = Math.max(1, os.cpus()?.length || 1);
+  const load1m = Math.round((os.loadavg()[0] || 0) * 100) / 100;
+  const cpuPctApprox = Math.min(100, Math.round((load1m / cpus) * 100));
+  const rssMb = Math.round(process.memoryUsage().rss / 1024 / 1024);
+
+  return {
     ...snapshot,
     topHealth: {
       ramPct: watchdog.memory.usedPct,
       ramUsedMb: watchdog.memory.usedMb,
       ramTotalMb: watchdog.memory.totalMb,
+      ramAvailableMb: watchdog.memory.availableMb,
       swapPct: watchdog.memory.swapPct,
+      swapUsedMb: watchdog.memory.swapUsedMb,
+      swapTotalMb: watchdog.memory.swapTotalMb,
+      rssMb,
+      load1m,
+      cpuCount: cpus,
+      cpuPctApprox,
       connectedClients,
       peakClients: watchdog.peakClients,
       uptimeSec: watchdog.uptimeSec,
@@ -499,9 +568,26 @@ devConsoleRouter.get('/issues', devReadLimiter, (_req: Request, res: Response) =
       redisConnected: isRedisConnected(),
       redisConfigured: isRedisConfigured(),
       emailConfigured: isEmailConfigured(),
+      sentryDsnConfigured: Boolean((process.env.SENTRY_DSN || '').trim()),
+      sentryWebDsnConfigured: Boolean((process.env.NEXT_PUBLIC_SENTRY_DSN || '').trim()),
       sentryApiConfigured: isSentryApiConfigured(),
     },
-  });
+  };
+}
+
+// Require Gate 1 + Gate 2 + single active session on every route below
+devConsoleRouter.use(authMiddleware, requireDeveloperIdentity, requireDevSession);
+
+// POST /api/dev/lock — explicitly revoke active session on server
+devConsoleRouter.post('/lock', async (_req: AuthRequest, res: Response) => {
+  await clearActiveSessionJti();
+  kickDevRoom('Developer console locked.');
+  return res.json({ ok: true });
+});
+
+// GET /api/dev/issues — PRIMARY ultra-light home endpoint (ZERO DB queries!)
+devConsoleRouter.get('/issues', devReadLimiter, (_req: Request, res: Response) => {
+  return res.json(buildDevLiveIssuesPayload());
 });
 
 // GET /api/dev/overview?range=1h (lazy-loaded only when user opens Charts tab)

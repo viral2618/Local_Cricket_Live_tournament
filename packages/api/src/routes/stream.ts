@@ -28,10 +28,14 @@ import ytdl from '@distube/ytdl-core';
 const router = Router();
 const streamsCache = new Map<string, { data: any[]; ts: number }>();
 const STREAMS_CACHE_TTL_MS = 5_000;
+const streamsMineCache = new Map<string, { data: any[]; expiresAt: number }>();
+const streamsMineInFlight = new Map<string, Promise<any[]>>();
+const STREAMS_MINE_CACHE_TTL_MS = 15_000;
 
 export function invalidateStreamsCache(matchId?: string) {
   if (matchId) streamsCache.delete(matchId);
   else streamsCache.clear();
+  streamsMineCache.clear();
 }
 
 function extractYtIdFromUrl(rawUrl: string): string {
@@ -146,23 +150,48 @@ async function assertSafeOutboundUrl(raw: string, opts?: { allowPrivate?: boolea
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
 
-// GET /api/streams/mine — batched streams for all matches owned by logged-in admin (kills N+1)
+// GET /api/streams/mine — batched streams for all matches owned by logged-in admin (15s cached + deduped)
 router.get('/mine', authMiddleware, async (req, res) => {
   const userId = (req as any).user?.id;
   if (!userId || (req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { data: myMatches, error: mErr } = await supabase
-    .from('matches')
-    .select('id')
-    .eq('created_by', userId);
-  if (mErr) return res.status(500).json({ error: mErr.message });
-  const ids = (myMatches || []).map((m: any) => m.id).filter(Boolean);
-  if (ids.length === 0) return res.json([]);
-  const { data, error } = await supabase
-    .from('streams')
-    .select('id, match_id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
-    .in('match_id', ids);
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data ?? []);
+  const now = Date.now();
+  const hit = streamsMineCache.get(userId);
+  if (hit && hit.expiresAt > now) {
+    return res.json(hit.data);
+  }
+  try {
+    let pending = streamsMineInFlight.get(userId);
+    if (!pending) {
+      pending = (async () => {
+        const { data: myMatches, error: mErr } = await supabase
+          .from('matches')
+          .select('id')
+          .eq('created_by', userId);
+        if (mErr) throw new Error(mErr.message);
+        const ids = (myMatches || []).map((m: any) => m.id).filter(Boolean);
+        if (ids.length === 0) {
+          streamsMineCache.set(userId, { data: [], expiresAt: Date.now() + STREAMS_MINE_CACHE_TTL_MS });
+          return [];
+        }
+        const { data, error } = await supabase
+          .from('streams')
+          .select('id, match_id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+          .in('match_id', ids);
+        if (error) throw new Error(error.message);
+        const rows = data ?? [];
+        streamsMineCache.set(userId, { data: rows, expiresAt: Date.now() + STREAMS_MINE_CACHE_TTL_MS });
+        return rows;
+      })().finally(() => {
+        streamsMineInFlight.delete(userId);
+      });
+      streamsMineInFlight.set(userId, pending);
+    }
+    const rows = await pending;
+    return res.json(rows);
+  } catch (err: any) {
+    if (hit) return res.json(hit.data);
+    return res.status(500).json({ error: err?.message || 'Failed to load streams' });
+  }
 });
 
 // 60s TTL cache + in-flight deduplication for /yt-proxy so bursts never trigger YouTube 429s

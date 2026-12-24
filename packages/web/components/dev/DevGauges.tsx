@@ -3,13 +3,10 @@
 import React from 'react';
 import { DEV_COLORS } from './DevPanel';
 
-/**
- * Semi-circle live visitor arc gauge modeled on the primary Grafana reference panel.
- */
 export function ArcVisitorGauge({
   value,
   max,
-  label = 'Active Viewers',
+  label = 'Active viewers',
   sublabel,
 }: {
   value: number;
@@ -19,73 +16,38 @@ export function ArcVisitorGauge({
 }) {
   const safeMax = Math.max(10, max || 10);
   const ratio = Math.max(0, Math.min(1, value / safeMax));
-  const r = 64;
+  const r = 62;
   const cx = 90;
   const cy = 84;
   const arcLen = Math.PI * r;
   const dashOffset = arcLen * (1 - ratio);
-  // Needle angle: 180deg (left) -> 0deg (right)
-  const angleRad = Math.PI * (1 - ratio);
-  const nx = cx + (r - 12) * Math.cos(angleRad);
-  const ny = cy - (r - 12) * Math.sin(angleRad);
 
   return (
     <div className="flex flex-col items-center justify-center h-full">
-      <svg viewBox="0 0 180 112" className="w-full max-w-[210px] overflow-visible">
+      <svg viewBox="0 0 180 104" className="w-full max-w-[200px] overflow-visible">
         <defs>
-          <linearGradient id="gcArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+          <linearGradient id="gcArcGradClean" x1="0%" y1="100%" x2="100%" y2="0%">
             <stop offset="0%" stopColor={DEV_COLORS.cyan} />
-            <stop offset="55%" stopColor={DEV_COLORS.emerald} />
-            <stop offset="100%" stopColor={DEV_COLORS.lime} />
+            <stop offset="100%" stopColor={DEV_COLORS.emerald} />
           </linearGradient>
         </defs>
-        {/* Background track */}
         <path
           d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
           fill="none"
-          stroke="#151d28"
-          strokeWidth="12"
+          stroke="#1d2635"
+          strokeWidth="9"
           strokeLinecap="round"
         />
         <path
           d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
           fill="none"
-          stroke="#2d3b50"
-          strokeWidth="10"
-          strokeLinecap="round"
-        />
-        {/* Active progress arc */}
-        <path
-          d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
-          fill="none"
-          stroke="url(#gcArcGrad)"
-          strokeWidth="10"
+          stroke="url(#gcArcGradClean)"
+          strokeWidth="9"
           strokeLinecap="round"
           strokeDasharray={arcLen}
           strokeDashoffset={dashOffset}
-          style={{ transition: 'stroke-dashoffset 450ms ease-out' }}
+          style={{ transition: 'stroke-dashoffset 400ms cubic-bezier(0.16, 1, 0.3, 1)' }}
         />
-        {/* Tick marks */}
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-          const a = Math.PI * (1 - t);
-          const x1 = cx + (r - 8) * Math.cos(a);
-          const y1 = cy - (r - 8) * Math.sin(a);
-          const x2 = cx + (r + 8) * Math.cos(a);
-          const y2 = cy - (r + 8) * Math.sin(a);
-          return <line key={t} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#19212c" strokeWidth="2" />;
-        })}
-        {/* Needle */}
-        <line
-          x1={cx}
-          y1={cy}
-          x2={nx}
-          y2={ny}
-          stroke={DEV_COLORS.cyan}
-          strokeWidth="2"
-          strokeLinecap="round"
-          style={{ transition: 'all 450ms ease-out' }}
-        />
-        <circle cx={cx} cy={cy} r="4.5" fill="#151c26" stroke={DEV_COLORS.cyan} strokeWidth="2" />
         <text x={cx - r} y={cy + 16} textAnchor="middle" fill="#64748b" fontSize="9" fontFamily="monospace">
           0
         </text>
@@ -93,23 +55,20 @@ export function ArcVisitorGauge({
           {safeMax}
         </text>
       </svg>
-      <div className="text-center -mt-3">
-        <div className="font-mono text-[28px] font-bold leading-none tabular-nums text-[#f8fafc]">
-          {value.toLocaleString()}
+      <div className="text-center -mt-4">
+        <div className="font-mono text-[28px] font-semibold leading-none tabular-nums text-slate-50">
+          {value.toLocaleString('en-IN')}
         </div>
-        <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#94a3b8] mt-1">{label}</div>
-        {sublabel && <div className="text-[10px] text-[#64748b] font-mono mt-0.5">{sublabel}</div>}
+        <div className="text-[11px] text-slate-400 mt-1.5">{label}</div>
+        {sublabel && <div className="font-mono text-[10px] text-slate-500 mt-0.5 tabular-nums">{sublabel}</div>}
       </div>
     </div>
   );
 }
 
-/**
- * Analog circular speedometer dial modeled on the reference "Server load 46.43%" gauge.
- */
 export function SpeedometerGauge({
   pct,
-  label = 'RAM Pressure',
+  label = 'RAM load',
   detail,
 }: {
   pct: number;
@@ -119,15 +78,12 @@ export function SpeedometerGauge({
   const clamped = Math.max(0, Math.min(100, Number.isFinite(pct) ? pct : 0));
   const cx = 90;
   const cy = 90;
-  const r = 64;
-  // Sweep from 135deg to 405deg (270deg span)
+  const r = 62;
   const startDeg = 135;
   const sweepDeg = 270;
-  const needleDeg = startDeg + (clamped / 100) * sweepDeg;
-  const needleRad = (needleDeg * Math.PI) / 180;
 
   const arcColor =
-    clamped >= 85 ? DEV_COLORS.rose : clamped >= 65 ? DEV_COLORS.amber : DEV_COLORS.cyan;
+    clamped >= 85 ? DEV_COLORS.rose : clamped >= 65 ? DEV_COLORS.amber : DEV_COLORS.emerald;
 
   const polar = (radius: number, deg: number) => {
     const rad = (deg * Math.PI) / 180;
@@ -141,110 +97,60 @@ export function SpeedometerGauge({
     return `M ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArc} 0 ${end.x} ${end.y}`;
   };
 
-  const ticks = Array.from({ length: 21 }, (_, i) => i * 5);
-
   return (
     <div className="flex flex-col items-center justify-center h-full">
-      <svg viewBox="0 0 180 162" className="w-full max-w-[184px]">
-        {/* Outer dial bevel */}
-        <circle cx={cx} cy={cy} r={r + 12} fill="#18202c" stroke="#2d3b50" strokeWidth="1.5" />
-        {/* Track arc */}
-        <path d={describeArc(startDeg, startDeg + sweepDeg, r)} fill="none" stroke="#2b384c" strokeWidth="8" strokeLinecap="round" />
-        {/* Active arc */}
+      <svg viewBox="0 0 180 156" className="w-full max-w-[172px]">
+        <path
+          d={describeArc(startDeg, startDeg + sweepDeg, r)}
+          fill="none"
+          stroke="#1d2635"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
         {clamped > 0.2 && (
           <path
             d={describeArc(startDeg, startDeg + (clamped / 100) * sweepDeg, r)}
             fill="none"
             stroke={arcColor}
-            strokeWidth="8"
+            strokeWidth="9"
             strokeLinecap="round"
-            style={{ transition: 'all 450ms ease-out' }}
+            style={{ transition: 'stroke 200ms ease' }}
           />
         )}
-        {/* Ticks & numeric labels */}
-        {ticks.map((t) => {
-          const deg = startDeg + (t / 100) * sweepDeg;
-          const isMajor = t % 20 === 0;
-          const inner = polar(isMajor ? r - 12 : r - 7, deg);
-          const outer = polar(r - 3, deg);
-          const labelPt = polar(r - 22, deg);
-          return (
-            <g key={t}>
-              <line
-                x1={inner.x}
-                y1={inner.y}
-                x2={outer.x}
-                y2={outer.y}
-                stroke={isMajor ? '#cbd5e1' : '#51647f'}
-                strokeWidth={isMajor ? 1.5 : 1}
-              />
-              {isMajor && (
-                <text
-                  x={labelPt.x}
-                  y={labelPt.y + 3}
-                  textAnchor="middle"
-                  fill="#7b8ea8"
-                  fontSize="8"
-                  fontFamily="monospace"
-                >
-                  {t}
-                </text>
-              )}
-            </g>
-          );
-        })}
-        {/* Needle */}
-        <line
-          x1={cx}
-          y1={cy}
-          x2={cx + (r - 16) * Math.cos(needleRad)}
-          y2={cy + (r - 16) * Math.sin(needleRad)}
-          stroke="#f8fafc"
-          strokeWidth="2"
-          strokeLinecap="round"
-          style={{ transition: 'all 450ms ease-out' }}
-        />
-        <circle cx={cx} cy={cy} r="5" fill={arcColor} />
-        <circle cx={cx} cy={cy} r="2" fill="#0f172a" />
-        {/* Digital readout */}
         <text
           x={cx}
-          y={cy + 40}
+          y={cy + 6}
           textAnchor="middle"
           fill="#f8fafc"
-          fontSize="16"
-          fontWeight="700"
+          fontSize="24"
+          fontWeight="600"
           fontFamily="monospace"
         >
-          {clamped.toFixed(1)}%
+          {clamped.toFixed(0)}%
         </text>
         <text
           x={cx}
-          y={cy + 54}
+          y={cy + 26}
           textAnchor="middle"
-          fill="#7a8ba3"
-          fontSize="8"
-          fontFamily="monospace"
+          fill="#94a3b8"
+          fontSize="10"
         >
-          {label.toUpperCase()}
+          {label}
         </text>
       </svg>
-      {detail && <div className="font-mono text-[10px] text-[#7a8ba3] -mt-1">{detail}</div>}
+      {detail && <div className="font-mono text-[10px] text-slate-400 -mt-3 tabular-nums">{detail}</div>}
     </div>
   );
 }
 
-/**
- * Thick radial progress ring modeled on the reference "$154K" and twin bottom ring cards.
- */
 export function RadialRingGauge({
   pct,
   centerValue,
   centerLabel,
   color = DEV_COLORS.cyan,
-  secondaryColor = DEV_COLORS.violet,
-  size = 132,
-  strokeWidth = 11,
+  secondaryColor = DEV_COLORS.emerald,
+  size = 112,
+  strokeWidth = 8,
   caption,
 }: {
   pct: number;
@@ -262,7 +168,7 @@ export function RadialRingGauge({
   const cy = size / 2;
   const circ = 2 * Math.PI * r;
   const dashOffset = circ * (1 - clamped / 100);
-  const gradId = `gcRing_${centerLabel.replace(/[^a-z0-9]/gi, '')}_${Math.round(size)}`;
+  const gradId = `gcRingClean_${centerLabel.replace(/[^a-z0-9]/gi, '')}_${Math.round(size)}`;
 
   return (
     <div className="flex flex-col items-center justify-center gap-1.5">
@@ -274,8 +180,7 @@ export function RadialRingGauge({
               <stop offset="100%" stopColor={secondaryColor} />
             </linearGradient>
           </defs>
-          <circle cx={cx} cy={cy} r={r} fill="none" stroke="#161f2c" strokeWidth={strokeWidth} />
-          <circle cx={cx} cy={cy} r={r} fill="none" stroke="#2d3b50" strokeWidth={strokeWidth - 2} />
+          <circle cx={cx} cy={cy} r={r} fill="none" stroke="#1d2635" strokeWidth={strokeWidth} />
           <circle
             cx={cx}
             cy={cy}
@@ -286,26 +191,21 @@ export function RadialRingGauge({
             strokeLinecap="round"
             strokeDasharray={circ}
             strokeDashoffset={dashOffset}
-            style={{ transition: 'stroke-dashoffset 500ms ease-out' }}
+            style={{ transition: 'stroke-dashoffset 450ms cubic-bezier(0.16, 1, 0.3, 1)' }}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-          <span className="font-mono text-[19px] font-bold leading-none tabular-nums text-[#f8fafc]">
+          <span className="font-mono text-[18px] font-semibold leading-none tabular-nums text-slate-50">
             {centerValue}
           </span>
-          <span className="text-[9px] font-mono uppercase tracking-[0.08em] text-[#94a3b8] mt-1">
-            {centerLabel}
-          </span>
+          <span className="text-[10px] text-slate-400 mt-1">{centerLabel}</span>
         </div>
       </div>
-      {caption && <span className="text-[10px] font-mono text-[#64748b] text-center">{caption}</span>}
+      {caption && <span className="font-mono text-[10px] text-slate-500 text-center tabular-nums">{caption}</span>}
     </div>
   );
 }
 
-/**
- * Schematic dot-matrix interval health bar inspired by references #2 & #3.
- */
 export function DotMatrixPulse({
   points,
 }: {
@@ -314,16 +214,17 @@ export function DotMatrixPulse({
   const recent = points.slice(-36);
   if (recent.length === 0) {
     return (
-      <div className="text-[10px] font-mono text-[#64748b] py-3 text-center">
+      <div className="text-[11px] text-slate-500 py-3 text-center">
         Waiting for traffic buckets...
       </div>
     );
   }
+  const cols = Math.min(18, Math.max(9, Math.ceil(recent.length / 2)));
   return (
-    <div className="space-y-2">
-      <div className="grid grid-cols-12 sm:grid-cols-18 gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.min(18, Math.max(8, Math.ceil(recent.length / 2)))}, minmax(0, 1fr))` }}>
+    <div className="space-y-2.5">
+      <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
         {recent.map((p, i) => {
-          let bg = '#273446';
+          let bg = '#1b2433';
           let title = `${p.label}: idle`;
           if (p.s5xx > 0) {
             bg = DEV_COLORS.rose;
@@ -332,25 +233,25 @@ export function DotMatrixPulse({
             bg = DEV_COLORS.amber;
             title = `${p.label}: ${p.requests} req (${p.s4xx} 4xx)`;
           } else if (p.requests > 0) {
-            bg = p.requests > 20 ? DEV_COLORS.lime : DEV_COLORS.cyan;
+            bg = p.requests > 20 ? DEV_COLORS.emerald : DEV_COLORS.cyan;
             title = `${p.label}: ${p.requests} req (OK)`;
           }
           return (
             <div
               key={`${p.label}-${i}`}
               title={title}
-              className="h-3.5 rounded-[2px] border border-black/25 transition-transform hover:scale-125"
+              className="h-3 rounded-[3px] transition-transform duration-150 hover:scale-110"
               style={{ backgroundColor: bg }}
             />
           );
         })}
       </div>
-      <div className="flex flex-wrap items-center gap-3 text-[9px] font-mono uppercase tracking-[0.08em] text-[#7a8ba3]">
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[1px]" style={{ backgroundColor: DEV_COLORS.lime }} />High OK</span>
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[1px]" style={{ backgroundColor: DEV_COLORS.cyan }} />Healthy</span>
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[1px]" style={{ backgroundColor: DEV_COLORS.amber }} />4xx</span>
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[1px]" style={{ backgroundColor: DEV_COLORS.rose }} />5xx</span>
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-[1px] bg-[#273446]" />Idle</span>
+      <div className="flex flex-wrap items-center gap-3 text-[10px] text-slate-500">
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-emerald-500" />High traffic</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-cyan-400" />Healthy</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-amber-500" />4xx</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-rose-500" />5xx</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 rounded-[2px] bg-[#1b2433]" />Idle</span>
       </div>
     </div>
   );

@@ -3,6 +3,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { sendEmail, isEmailConfigured, type SendEmailResult } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
+import { invalidateScorersMeCache } from './myScorers';
 
 const router = Router();
 
@@ -183,6 +184,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
   }).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
+  invalidateScorersMeCache(data.email);
   const emailStatus = await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req));
   res.status(201).json({ ...data, email_status: emailStatus });
 });
@@ -197,6 +199,7 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
   const { data, error } = await supabase.from('scorers').update(updates).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
+  invalidateScorersMeCache(data.email);
   // Assigning a match (or switching it) should tell the scorer right away.
   const shouldEmail = !!data.match_id && (updates.match_id !== undefined || updates.role !== undefined);
   const emailStatus = shouldEmail ? await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req)) : null;
@@ -218,6 +221,7 @@ router.post('/:id/resend', authMiddleware, adminOnly, async (req, res) => {
 router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
   const { error } = await supabase.from('scorers').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateScorersMeCache();
   res.json({ success: true });
 });
 

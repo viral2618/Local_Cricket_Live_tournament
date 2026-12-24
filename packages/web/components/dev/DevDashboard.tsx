@@ -23,6 +23,7 @@ import {
   Cell,
 } from 'recharts';
 import { useAuthStore } from '@/store/authStore';
+import { appSocket } from '@/lib/appSocket';
 import {
   DEV_COLORS,
   DevPanel,
@@ -54,7 +55,8 @@ const IS_PLACEHOLDER_API = /your-api\.up\.railway\.app|yourdomain\.com/i.test(RA
 const API_BASE = !IS_PLACEHOLDER_API && RAW_API_URL ? RAW_API_URL.replace(/\/+$/, '') : '';
 
 type TabKey = 'issues' | 'overview' | 'traffic' | 'errors' | 'logs' | 'operations' | 'payment' | 'audit';
-type RefreshMs = 0 | 30000 | 60000;
+type StreamMode = 'live' | 'manual';
+type SocketStatus = 'connecting' | 'live' | 'offline';
 
 interface GateStatus {
   loading: boolean;
@@ -74,26 +76,24 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'errors', label: 'Errors & Sentry' },
   { key: 'logs', label: 'Logs' },
   { key: 'operations', label: 'Matches & Ads' },
-  { key: 'payment', label: 'Payment Setup' },
+  { key: 'payment', label: 'Payments' },
   { key: 'audit', label: 'Audit' },
 ];
 
 const STATUS_RING_COLORS = {
-  s2xx: DEV_COLORS.cyan,
+  s2xx: DEV_COLORS.emerald,
   s3xx: DEV_COLORS.violet,
   s4xx: DEV_COLORS.amber,
-  s5xx: DEV_COLORS.pink,
+  s5xx: DEV_COLORS.rose,
 };
 
 const PAGE_BAR_COLORS = [
   DEV_COLORS.cyan,
-  DEV_COLORS.lime,
-  DEV_COLORS.violet,
-  DEV_COLORS.pink,
-  DEV_COLORS.amber,
   DEV_COLORS.emerald,
+  DEV_COLORS.violet,
+  DEV_COLORS.amber,
+  DEV_COLORS.rose,
   DEV_COLORS.sky,
-  DEV_COLORS.orange,
 ];
 
 function MiniSparkCard({
@@ -103,7 +103,6 @@ function MiniSparkCard({
   data,
   dataKey,
   color,
-  badge,
 }: {
   title: string;
   value: string;
@@ -111,35 +110,24 @@ function MiniSparkCard({
   data: any[];
   dataKey: string;
   color: string;
-  badge?: string;
 }) {
   const gradId = `spark_${dataKey}_${title.replace(/[^a-z0-9]/gi, '')}`;
   return (
-    <section className="rounded-[4px] border border-[#303e52] bg-[#212a38] flex flex-col justify-between overflow-hidden min-w-0">
-      <div className="px-3 pt-2.5 flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[11px] font-medium text-[#cbd5e1] truncate">{title}</span>
-            {badge && (
-              <span className="font-mono text-[8px] uppercase px-1 py-[1px] rounded-[2px] border border-[#3b4c64] text-[#94a3b8]">
-                {badge}
-              </span>
-            )}
-          </div>
-          <div className="font-mono text-[22px] font-bold leading-tight tabular-nums text-[#f8fafc] mt-0.5">
-            {value}
-          </div>
-          <div className="font-mono text-[10px] text-[#7a8ba3] truncate">{sub}</div>
+    <section className="rounded-xl border border-[#202938] bg-[#111722] flex flex-col justify-between overflow-hidden min-w-0">
+      <div className="px-4 pt-3.5">
+        <div className="text-[12px] text-slate-400 truncate">{title}</div>
+        <div className="font-mono text-[24px] font-semibold leading-tight tabular-nums text-slate-50 mt-1">
+          {value}
         </div>
-        <span className="h-2 w-2 rounded-full mt-1 shrink-0" style={{ backgroundColor: color }} />
+        <div className="font-mono text-[11px] text-slate-500 truncate mt-0.5">{sub}</div>
       </div>
-      <div className="h-[54px] w-full mt-1">
+      <div className="h-[52px] w-full mt-2">
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 4, right: 0, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={color} stopOpacity={0.38} />
-                <stop offset="100%" stopColor={color} stopOpacity={0.02} />
+                <stop offset="0%" stopColor={color} stopOpacity={0.28} />
+                <stop offset="100%" stopColor={color} stopOpacity={0} />
               </linearGradient>
             </defs>
             <Tooltip content={<GrafanaTooltip />} />
@@ -158,6 +146,23 @@ function MiniSparkCard({
       </div>
     </section>
   );
+}
+
+function matchesLogFilters(entry: any, level: string, statusFilter: string, query: string): boolean {
+  if (level !== 'all' && entry.level !== level) return false;
+  if (statusFilter !== 'all') {
+    const s = Number(entry.status || 0);
+    if (statusFilter === '2xx' && (s < 200 || s >= 300)) return false;
+    if (statusFilter === '3xx' && (s < 300 || s >= 400)) return false;
+    if (statusFilter === '4xx' && (s < 400 || s >= 500)) return false;
+    if (statusFilter === '5xx' && s < 500) return false;
+  }
+  const q = query.trim().toLowerCase();
+  if (q) {
+    const hay = `${entry.method || ''} ${entry.route || ''} ${entry.status || ''} ${entry.message || ''} ${entry.requestId || ''}`.toLowerCase();
+    if (!hay.includes(q)) return false;
+  }
+  return true;
 }
 
 export default function DevDashboard() {
@@ -184,8 +189,9 @@ export default function DevDashboard() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('issues');
   const [range, setRange] = useState<TimeRangeKey>('1h');
-  // Default Paused = 0% continuous background server load on mobile/desktop
-  const [refreshMs, setRefreshMs] = useState<RefreshMs>(0);
+  // Default: true zero-polling real-time Socket.IO stream (0% idle load on t3.micro)
+  const [streamMode, setStreamMode] = useState<StreamMode>('live');
+  const [socketStatus, setSocketStatus] = useState<SocketStatus>('offline');
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [syncing, setSyncing] = useState(false);
   const [fetchError, setFetchError] = useState('');
@@ -208,8 +214,21 @@ export default function DevDashboard() {
 
   const activeTokenRef = useRef(devToken);
   activeTokenRef.current = devToken;
+  const logFilterRef = useRef({ level: logLevel, status: logStatus, query: logQuery, paused: logsPaused });
+  logFilterRef.current = { level: logLevel, status: logStatus, query: logQuery, paused: logsPaused };
+  const activeTabRef = useRef(activeTab);
+  activeTabRef.current = activeTab;
+  const socketRef = useRef<ReturnType<typeof appSocket> | null>(null);
 
   const lockConsole = useCallback((reason?: string, notifyServer = false) => {
+    if (socketRef.current) {
+      try {
+        socketRef.current.emit('dev:unsubscribe');
+        socketRef.current.disconnect();
+      } catch {}
+      socketRef.current = null;
+    }
+    setSocketStatus('offline');
     if (notifyServer && token && activeTokenRef.current) {
       void fetch(`${API_BASE}/api/dev/lock`, {
         method: 'POST',
@@ -407,31 +426,108 @@ export default function DevDashboard() {
     }
   }, [token, activeTab, range, logLevel, logStatus, logQuery, logsPaused, auditQuery, devFetchJson]);
 
-  // Initial + filter-driven fetch when unlocked
+  // Initial + tab/filter-driven fetch when unlocked
   useEffect(() => {
     if (!gate.unlocked || !devToken) return;
     void loadActiveData();
   }, [gate.unlocked, devToken, activeTab, range, logLevel, logStatus, logQuery, auditQuery, loadActiveData]);
 
-  // Auto-refresh timer (automatically pauses when browser tab is hidden)
+  // Zero-polling Real-Time Socket.IO stream (activates ONLY while console is unlocked in Live mode)
   useEffect(() => {
-    if (!gate.unlocked || !devToken || refreshMs <= 0) return;
-    const id = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      if (activeTab === 'logs' && logsPaused) return;
-      void loadActiveData();
-    }, refreshMs);
-    return () => clearInterval(id);
-  }, [gate.unlocked, devToken, refreshMs, activeTab, logsPaused, loadActiveData]);
+    if (!gate.unlocked || !token || !devToken || streamMode !== 'live') {
+      if (socketRef.current) {
+        try {
+          socketRef.current.emit('dev:unsubscribe');
+          socketRef.current.disconnect();
+        } catch {}
+        socketRef.current = null;
+      }
+      setSocketStatus('offline');
+      return;
+    }
+
+    setSocketStatus('connecting');
+    const socket = appSocket(API_BASE);
+    socketRef.current = socket;
+
+    const subscribe = () => {
+      socket.emit('dev:subscribe', { authToken: token, devToken }, (ack: any) => {
+        if (ack?.ok) {
+          setSocketStatus('live');
+        } else {
+          setSocketStatus('offline');
+          if (ack?.error) lockConsole(ack.error);
+        }
+      });
+    };
+
+    socket.on('connect', subscribe);
+    socket.on('disconnect', () => setSocketStatus('connecting'));
+    socket.on('connect_error', () => setSocketStatus('offline'));
+
+    socket.on('dev:revoked', (payload: { reason?: string }) => {
+      lockConsole(payload?.reason || 'Session locked or replaced.');
+    });
+
+    // Live 2s zero-DB server health + issues push
+    socket.on('dev:health', (snapshot: any) => {
+      if (!snapshot) return;
+      setIssuesData(snapshot);
+      setLastSyncedAt(new Date().toISOString());
+    });
+
+    // Real-time micro-batched log push (150ms flush from server)
+    socket.on('dev:logs', (payload: { entries?: any[] }) => {
+      const incoming = payload?.entries;
+      if (!Array.isArray(incoming) || incoming.length === 0) return;
+      setLastSyncedAt(new Date().toISOString());
+      const f = logFilterRef.current;
+      if (f.paused) return;
+      const filtered = incoming.filter((e) => matchesLogFilters(e, f.level, f.status, f.query));
+      setLogsData((prev: any) => {
+        if (!prev) return prev;
+        const existingIds = new Set((prev.entries || []).map((x: any) => x.id));
+        const fresh = filtered.filter((x) => !existingIds.has(x.id)).reverse();
+        if (fresh.length === 0) {
+          return { ...prev, totalBuffered: Math.min(350, Number(prev.totalBuffered || 0) + incoming.length) };
+        }
+        const merged = [...fresh, ...(prev.entries || [])].slice(0, 200);
+        return {
+          ...prev,
+          totalBuffered: Math.min(350, Math.max(merged.length, Number(prev.totalBuffered || 0) + incoming.length)),
+          entries: merged,
+        };
+      });
+    });
+
+    // Lightweight pulse on new pageviews when Traffic/Charts view is open
+    socket.on('dev:pulse', () => {
+      if (activeTabRef.current === 'traffic' || activeTabRef.current === 'overview') {
+        setLastSyncedAt(new Date().toISOString());
+      }
+    });
+
+    if (socket.connected) subscribe();
+
+    return () => {
+      try {
+        socket.emit('dev:unsubscribe');
+        socket.disconnect();
+      } catch {}
+      socketRef.current = null;
+      setSocketStatus('offline');
+    };
+  }, [gate.unlocked, token, devToken, streamMode, lockConsole]);
 
   const series: any[] = overviewData?.series || [];
   const kpis = overviewData?.kpis || {};
   const watchdog = overviewData?.watchdog || {};
   const mem = watchdog.memory || { totalMb: 0, usedMb: 0, availableMb: 0, usedPct: 0, swapTotalMb: 0, swapUsedMb: 0, swapPct: 0 };
-  const services = overviewData?.services || {};
+  const services = issuesData?.services || overviewData?.services || {};
   const endpoints: any[] = overviewData?.endpoints || [];
   const topPages: any[] = overviewData?.topPages || [];
   const devices: any[] = overviewData?.devices || [];
+  const liveIssueCount = Number(issuesData?.summary?.total ?? 0);
 
   const statusDonutData = useMemo(() => {
     return [
@@ -462,41 +558,35 @@ export default function DevDashboard() {
     }));
   }, [series, mem.usedPct]);
 
-  // ── Double-Gate Auth Screens (Dark Slate Schematic Aesthetic) ──
+  // ── Double-Gate Auth Screens ──
   if (!_hasHydrated || gate.loading) {
     return (
-      <div className="min-h-screen bg-[#151c26] text-[#e2e8f0] flex items-center justify-center p-6">
-        <div className="font-mono text-[12px] tracking-[0.16em] uppercase text-cyan-300 animate-pulse">
-          Verifying Developer Gate...
-        </div>
+      <div className="min-h-screen bg-[#0b0f17] text-slate-300 flex items-center justify-center p-6">
+        <div className="text-[13px] text-slate-400">Verifying developer access...</div>
       </div>
     );
   }
 
   if (!token || !isAuthenticated()) {
     return (
-      <div className="min-h-screen bg-[#151c26] text-[#f1f5f9] flex items-center justify-center p-4">
-        <div className="relative w-full max-w-[440px] rounded-[4px] border border-[#303e52] bg-[#212a38] p-6">
-          <span className="pointer-events-none absolute left-0 top-0 h-3 w-3 border-l-2 border-t-2 border-cyan-400" />
-          <span className="pointer-events-none absolute right-0 top-0 h-3 w-3 border-r-2 border-t-2 border-cyan-400" />
-          <span className="pointer-events-none absolute bottom-0 left-0 h-3 w-3 border-b-2 border-l-2 border-pink-400" />
-          <span className="pointer-events-none absolute bottom-0 right-0 h-3 w-3 border-b-2 border-r-2 border-pink-400" />
-          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-[#7a8ba3] border-b border-[#2b374b] pb-3">
-            <span>GC_OBS // GATE 01</span>
-            <span className="text-pink-400">LOCKED</span>
+      <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-[420px] rounded-xl border border-[#202938] bg-[#111722] p-6 space-y-4">
+          <div className="flex items-center justify-between text-[12px] text-slate-400 border-b border-[#1b2432] pb-3">
+            <span className="font-medium text-slate-200">Gullycast Ops</span>
+            <span className="text-rose-400">Locked</span>
           </div>
-          <h1 className="text-[20px] font-bold tracking-tight mt-4">Developer Command Center</h1>
-          <p className="text-[12px] text-[#94a3b8] mt-2 leading-relaxed">
-            This observability console is strictly restricted to the verified developer account and requires a secondary passcode unlock.
-          </p>
-          <div className="mt-5 flex items-center gap-3">
-            <Link
-              href="/login?next=/dev"
-              className="flex-1 text-center rounded-[3px] border border-cyan-400/60 bg-cyan-400/15 hover:bg-cyan-400/25 py-2.5 font-mono text-[12px] font-semibold uppercase tracking-wider text-cyan-200 transition-colors"
-            >
-              Sign In With Developer Account
-            </Link>
+          <div className="space-y-1.5">
+            <h1 className="text-[20px] font-semibold tracking-tight text-slate-50">Developer console</h1>
+            <p className="text-[13px] text-slate-400 leading-relaxed">
+              Restricted to the verified developer account and protected by a secondary passcode.
+            </p>
           </div>
+          <Link
+            href="/login?next=/dev"
+            className="block w-full text-center rounded-lg bg-cyan-500 hover:bg-cyan-400 py-2.5 text-[13px] font-semibold text-[#041016] transition-colors"
+          >
+            Sign in with developer account
+          </Link>
         </div>
       </div>
     );
@@ -504,38 +594,38 @@ export default function DevDashboard() {
 
   if (!gate.configured) {
     return (
-      <div className="min-h-screen bg-[#151c26] text-[#f1f5f9] flex items-center justify-center p-4">
-        <div className="relative w-full max-w-[520px] rounded-[4px] border border-amber-400/40 bg-[#212a38] p-6 space-y-4">
-          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-amber-300 border-b border-[#2b374b] pb-3">
-            <span>GC_OBS // SETUP REQUIRED</span>
-            <span>FAIL-CLOSED</span>
+      <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-[500px] rounded-xl border border-[#202938] bg-[#111722] p-6 space-y-4">
+          <div className="flex items-center justify-between text-[12px] border-b border-[#1b2432] pb-3">
+            <span className="font-medium text-slate-200">Setup required</span>
+            <span className="text-amber-400">Fail-closed</span>
           </div>
-          <h1 className="text-[19px] font-bold">Configure Double-Gate Secrets</h1>
-          <p className="text-[12px] text-[#94a3b8] leading-relaxed">
-            For security, the developer console stays locked until both required server environment variables are configured on your API server:
+          <h1 className="text-[19px] font-semibold text-slate-50">Configure server secrets</h1>
+          <p className="text-[13px] text-slate-400 leading-relaxed">
+            Set both environment variables on your API server to unlock the console:
           </p>
-          <div className="rounded-[3px] border border-[#2d3b50] bg-[#141b25] p-3 font-mono text-[11px] space-y-1.5">
+          <div className="rounded-lg border border-[#1d2736] bg-[#0b0f17] p-3.5 font-mono text-[12px] space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-cyan-300">DEVELOPER_EMAIL</span>
-              <span className={gate.emailConfigured ? 'text-lime-300' : 'text-pink-400'}>
-                {gate.emailConfigured ? 'CONFIGURED' : 'MISSING'}
+              <span className="text-slate-200">DEVELOPER_EMAIL</span>
+              <span className={gate.emailConfigured ? 'text-emerald-400' : 'text-rose-400'}>
+                {gate.emailConfigured ? 'Configured' : 'Missing'}
               </span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-cyan-300">DEVELOPER_PASSCODE</span>
-              <span className={gate.passcodeConfigured ? 'text-lime-300' : 'text-pink-400'}>
-                {gate.passcodeConfigured ? 'CONFIGURED' : 'MISSING'}
+              <span className="text-slate-200">DEVELOPER_PASSCODE</span>
+              <span className={gate.passcodeConfigured ? 'text-emerald-400' : 'text-rose-400'}>
+                {gate.passcodeConfigured ? 'Configured' : 'Missing'}
               </span>
             </div>
           </div>
-          <p className="text-[11px] text-[#7a8ba3] font-mono">
-            Optional for live Sentry issues: SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT
+          <p className="text-[12px] text-slate-500">
+            Optional Sentry variables: <span className="font-mono text-slate-400">SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN, SENTRY_AUTH_TOKEN, SENTRY_ORG, SENTRY_PROJECT</span>
           </p>
           <Link
             href="/home"
-            className="inline-block rounded-[3px] border border-[#3a4b63] bg-[#18202c] hover:bg-[#232f40] px-4 py-2 font-mono text-[11px] text-[#e2e8f0]"
+            className="inline-block rounded-lg border border-[#263244] bg-[#0e141e] hover:bg-[#17202e] px-4 py-2 text-[12px] font-medium text-slate-200 transition-colors"
           >
-            Back to App
+            Back to app
           </Link>
         </div>
       </div>
@@ -544,20 +634,18 @@ export default function DevDashboard() {
 
   if (!gate.isDeveloperEmail) {
     return (
-      <div className="min-h-screen bg-[#151c26] text-[#f1f5f9] flex items-center justify-center p-4">
-        <div className="relative w-full max-w-[440px] rounded-[4px] border border-pink-500/40 bg-[#212a38] p-6">
-          <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-pink-400 border-b border-[#2b374b] pb-3">
-            403 // ACCESS DENIED
-          </div>
-          <h1 className="text-[19px] font-bold mt-4">Developer Only</h1>
-          <p className="text-[12px] text-[#94a3b8] mt-2 leading-relaxed">
-            Your signed-in account ({user?.email || 'unknown'}) is not authorized to access this observability console.
+      <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-[420px] rounded-xl border border-[#202938] bg-[#111722] p-6 space-y-4">
+          <div className="text-[12px] text-rose-400 border-b border-[#1b2432] pb-3">403 · Access denied</div>
+          <h1 className="text-[19px] font-semibold text-slate-50">Developer only</h1>
+          <p className="text-[13px] text-slate-400 leading-relaxed">
+            Your signed-in account ({user?.email || 'unknown'}) is not authorized to open this console.
           </p>
           <Link
             href="/home"
-            className="mt-5 inline-block rounded-[3px] border border-[#3a4b63] bg-[#18202c] hover:bg-[#232f40] px-4 py-2 font-mono text-[11px] text-[#e2e8f0]"
+            className="inline-block rounded-lg border border-[#263244] bg-[#0e141e] hover:bg-[#17202e] px-4 py-2 text-[12px] font-medium text-slate-200 transition-colors"
           >
-            Return Home
+            Return home
           </Link>
         </div>
       </div>
@@ -566,31 +654,26 @@ export default function DevDashboard() {
 
   if (!gate.unlocked || !devToken) {
     return (
-      <div className="min-h-screen bg-[#151c26] text-[#f1f5f9] flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex items-center justify-center p-4">
         <form
           onSubmit={handleUnlock}
-          className="relative w-full max-w-[440px] rounded-[4px] border border-[#303e52] bg-[#212a38] p-6 space-y-4"
+          className="w-full max-w-[420px] rounded-xl border border-[#202938] bg-[#111722] p-6 space-y-4"
         >
-          <span className="pointer-events-none absolute left-0 top-0 h-3 w-3 border-l-2 border-t-2 border-cyan-400" />
-          <span className="pointer-events-none absolute right-0 top-0 h-3 w-3 border-r-2 border-t-2 border-cyan-400" />
-          <span className="pointer-events-none absolute bottom-0 left-0 h-3 w-3 border-b-2 border-l-2 border-lime-400" />
-          <span className="pointer-events-none absolute bottom-0 right-0 h-3 w-3 border-b-2 border-r-2 border-lime-400" />
-
-          <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] border-b border-[#2b374b] pb-3">
-            <span className="text-[#94a3b8]">GC_OBS // GATE 02</span>
-            <span className="text-lime-300">EMAIL VERIFIED</span>
+          <div className="flex items-center justify-between text-[12px] border-b border-[#1b2432] pb-3">
+            <span className="font-medium text-slate-200">Gullycast Ops</span>
+            <span className="text-emerald-400">Email verified</span>
           </div>
 
-          <div>
-            <h1 className="text-[19px] font-bold tracking-tight">Unlock Telemetry Console</h1>
-            <p className="font-mono text-[11px] text-[#7a8ba3] mt-1 truncate">
-              {user?.email} · Read-only session (2h, memory-only)
+          <div className="space-y-1">
+            <h1 className="text-[20px] font-semibold tracking-tight text-slate-50">Unlock console</h1>
+            <p className="text-[12px] text-slate-400 truncate">
+              {user?.email} · Memory-only 2h single session
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="dev-passcode" className="block font-mono text-[10px] uppercase tracking-[0.1em] text-[#94a3b8]">
-              Developer Passcode
+            <label htmlFor="dev-passcode" className="block text-[12px] font-medium text-slate-300">
+              Developer passcode
             </label>
             <div className="relative">
               <input
@@ -600,13 +683,13 @@ export default function DevDashboard() {
                 onChange={(e) => setPasscode(e.target.value)}
                 autoComplete="off"
                 autoFocus
-                placeholder="Enter DEVELOPER_PASSCODE"
-                className="w-full rounded-[3px] border border-[#3a4b63] bg-[#141b25] px-3 py-2.5 pr-16 font-mono text-[13px] text-[#f8fafc] placeholder:text-[#4e607a] focus:outline-none focus:border-cyan-400"
+                placeholder="Enter passcode"
+                className="w-full rounded-lg border border-[#263244] bg-[#0b0f17] px-3.5 py-2.5 pr-16 font-mono text-[13px] text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500"
               />
               <button
                 type="button"
                 onClick={() => setShowPass((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] uppercase text-[#7a8ba3] hover:text-cyan-300 cursor-pointer"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-slate-400 hover:text-slate-200 cursor-pointer"
               >
                 {showPass ? 'Hide' : 'Show'}
               </button>
@@ -614,7 +697,7 @@ export default function DevDashboard() {
           </div>
 
           {unlockError && (
-            <div className="rounded-[3px] border border-pink-500/40 bg-pink-500/10 px-3 py-2 font-mono text-[11px] text-pink-300">
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-300">
               {unlockError}
             </div>
           )}
@@ -622,66 +705,81 @@ export default function DevDashboard() {
           <button
             type="submit"
             disabled={unlockBusy || !passcode.trim()}
-            className="w-full rounded-[3px] border border-cyan-400/70 bg-cyan-400/20 hover:bg-cyan-400/30 disabled:opacity-50 py-2.5 font-mono text-[12px] font-semibold uppercase tracking-[0.1em] text-cyan-100 transition-colors cursor-pointer"
+            className="w-full rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 py-2.5 text-[13px] font-semibold text-[#041016] transition-colors cursor-pointer"
           >
-            {unlockBusy ? 'Verifying...' : 'Unlock Read-Only Console'}
+            {unlockBusy ? 'Verifying...' : 'Unlock console'}
           </button>
 
-          <div className="flex items-center justify-between pt-1 font-mono text-[10px] text-[#64748b]">
-            <span>5 fails = 15m lockout</span>
-            <Link href="/home" className="hover:text-[#cbd5e1]">Exit</Link>
+          <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+            <span>5 failed attempts lock for 15 minutes</span>
+            <Link href="/home" className="hover:text-slate-300">Exit</Link>
           </div>
         </form>
       </div>
     );
   }
 
-  // ── Authenticated Grafana Dark-Slate Command Center ──
+  // ── Authenticated Real-Time Command Center ──
   const expiresMins = devExpiresAt ? Math.max(0, Math.round((devExpiresAt - Date.now()) / 60000)) : 0;
-  const maxVisitorScale = Math.max(20, Number(watchdog.peakClients || 0) * 2, Number(kpis.connectedClients || 0) + 10);
+  const maxVisitorScale = Math.max(20, Number(watchdog.peakClients || 0) * 2, Number(issuesData?.topHealth?.connectedClients ?? kpis.connectedClients ?? 0) + 10);
   const streamHealthPct =
     kpis.totalMatches > 0 ? Math.min(100, Math.round((Math.max(1, kpis.liveMatches + kpis.upcomingMatches) / kpis.totalMatches) * 100)) : 100;
+  const liveConnectedClients = Number(issuesData?.topHealth?.connectedClients ?? kpis.connectedClients ?? 0);
+  const liveRamPct = Number(issuesData?.topHealth?.ramPct ?? mem.usedPct ?? 0);
+  const liveRamFreeMb = Number(issuesData?.topHealth?.ramAvailableMb ?? mem.availableMb ?? 0);
 
   return (
-    <div className="min-h-screen bg-[#151c26] text-[#f1f5f9] flex flex-col">
-      {/* Sticky Grafana-Style Global Telemetry Toolbar */}
-      <header className="sticky top-0 z-40 border-b border-[#2c3a4f] bg-[#19212e]/95 backdrop-blur-md">
-        <div className="px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="h-7 w-7 rounded-[3px] border border-cyan-400/50 bg-[#121923] flex items-center justify-center shrink-0">
-              <span className="h-2.5 w-2.5 rounded-[1px] bg-gradient-to-br from-cyan-400 via-lime-400 to-pink-500" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono text-[12px] font-bold tracking-[0.08em] uppercase text-[#f8fafc] truncate">
-                  Gullycast Ops
-                </span>
-                <span className="hidden sm:inline-flex items-center px-1.5 py-[1px] rounded-[2px] border border-cyan-400/40 bg-cyan-400/10 font-mono text-[9px] uppercase tracking-[0.1em] text-cyan-300">
-                  DEV CONSOLE
-                </span>
-                <span className="inline-flex items-center px-1.5 py-[1px] rounded-[2px] border border-lime-400/40 bg-lime-400/10 font-mono text-[9px] uppercase tracking-[0.1em] text-lime-300">
-                  READ-ONLY
-                </span>
-              </div>
-              <div className="font-mono text-[9px] text-[#64748b] truncate">
-                {lastSyncedAt ? `Synced ${formatTimeShort(lastSyncedAt)}` : 'Initializing...'} · Lock in {expiresMins}m
-              </div>
+    <div className="min-h-screen bg-[#0b0f17] text-slate-100 flex flex-col">
+      {/* Clean Sticky Header */}
+      <header className="sticky top-0 z-40 border-b border-[#1b2432] bg-[#0b0f17]/90 backdrop-blur-md">
+        <div className="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="text-[15px] font-semibold tracking-tight text-slate-50 whitespace-nowrap shrink-0">
+              Gullycast Ops
+            </span>
+            <span className="hidden sm:inline text-slate-700" aria-hidden="true">|</span>
+            <div className="hidden sm:flex items-center gap-2 text-[12px] text-slate-400 whitespace-nowrap">
+              <span
+                className={`h-2 w-2 rounded-full shrink-0 ${
+                  streamMode === 'live' && socketStatus === 'live'
+                    ? 'bg-emerald-400'
+                    : streamMode === 'live' && socketStatus === 'connecting'
+                      ? 'bg-amber-400'
+                      : 'bg-slate-500'
+                }`}
+              />
+              <span className={streamMode === 'live' && socketStatus === 'live' ? 'text-emerald-400 font-medium' : 'text-slate-400'}>
+                {streamMode === 'live'
+                  ? socketStatus === 'live'
+                    ? 'Live'
+                    : socketStatus === 'connecting'
+                      ? 'Connecting'
+                      : 'Offline'
+                  : 'Manual'}
+              </span>
+              <span aria-hidden="true" className="text-slate-700">·</span>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {lastSyncedAt ? formatTimeShort(lastSyncedAt) : 'Starting...'}
+              </span>
+              <span aria-hidden="true" className="text-slate-700">·</span>
+              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                {expiresMins}m left
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* Time range selector (shown only on time-series views) */}
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {(activeTab === 'overview' || activeTab === 'traffic' || activeTab === 'errors') && (
-              <div className="inline-flex items-center rounded-[2px] border border-[#303e52] bg-[#131a24] p-[2px]">
+              <div className="inline-flex items-center p-0.5 rounded-lg border border-[#202938] bg-[#111722]">
                 {TIME_RANGES.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => setRange(r)}
-                    className={`px-2 py-1 font-mono text-[10px] rounded-[2px] cursor-pointer transition-colors ${
+                    className={`px-2.5 py-1 font-mono text-[11px] rounded-md cursor-pointer transition-colors whitespace-nowrap ${
                       range === r
-                        ? 'bg-[#2a3950] text-cyan-300 font-semibold'
-                        : 'text-[#7a8ba3] hover:text-[#e2e8f0]'
+                        ? 'bg-[#1f293a] text-slate-50 font-medium'
+                        : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
                     {r}
@@ -690,43 +788,41 @@ export default function DevDashboard() {
               </div>
             )}
 
-            {/* Auto-refresh selector (default Paused for 0% continuous server load) */}
-            {activeTab !== 'payment' && (
-              <select
-                value={String(refreshMs)}
-                onChange={(e) => setRefreshMs(Number(e.target.value) as RefreshMs)}
-                aria-label="Auto refresh interval"
-                className="rounded-[2px] border border-[#303e52] bg-[#131a24] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] focus:outline-none focus:border-cyan-400"
-              >
-                <option value="0">Manual (0% load)</option>
-                <option value="30000">Auto: 30s</option>
-                <option value="60000">Auto: 60s</option>
-              </select>
-            )}
+            <button
+              type="button"
+              onClick={() => setStreamMode((m) => (m === 'live' ? 'manual' : 'live'))}
+              className={`px-3 py-1.5 rounded-lg border text-[12px] font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                streamMode === 'live'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-[#263244] bg-[#111722] text-slate-300 hover:text-white'
+              }`}
+            >
+              {streamMode === 'live' ? 'Live push' : 'Manual'}
+            </button>
 
             {activeTab !== 'payment' && (
               <button
                 type="button"
                 onClick={() => void loadActiveData()}
                 disabled={syncing}
-                className="px-2.5 py-1 rounded-[2px] border border-[#303e52] bg-[#131a24] hover:bg-[#222f42] font-mono text-[10px] text-cyan-300 cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 rounded-lg border border-[#263244] bg-[#111722] hover:bg-[#182231] text-[12px] font-medium text-slate-200 cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap"
               >
-                {syncing ? '...' : 'Refresh'}
+                {syncing ? 'Syncing...' : 'Refresh'}
               </button>
             )}
 
             <button
               type="button"
               onClick={() => lockConsole(undefined, true)}
-              className="px-2.5 py-1 rounded-[2px] border border-pink-500/40 bg-pink-500/10 hover:bg-pink-500/20 font-mono text-[10px] text-pink-300 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-[12px] font-medium text-rose-300 cursor-pointer transition-colors whitespace-nowrap"
             >
               Lock
             </button>
           </div>
         </div>
 
-        {/* Section Tabs */}
-        <nav className="px-3 sm:px-4 flex items-center gap-1 overflow-x-auto border-t border-[#243042]">
+        {/* Clean Tab Bar */}
+        <nav className="max-w-[1600px] mx-auto px-4 flex items-center gap-1 overflow-x-auto border-t border-[#161e2b]">
           {TABS.map((t) => {
             const active = activeTab === t.key;
             return (
@@ -734,39 +830,45 @@ export default function DevDashboard() {
                 key={t.key}
                 type="button"
                 onClick={() => setActiveTab(t.key)}
-                className={`relative px-3 py-2 font-mono text-[11px] whitespace-nowrap cursor-pointer transition-colors ${
-                  active ? 'text-cyan-300 font-semibold' : 'text-[#7a8ba3] hover:text-[#e2e8f0]'
+                className={`relative px-3 py-2.5 text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  active ? 'text-slate-50' : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
                 {t.label}
+                {t.key === 'issues' && liveIssueCount > 0 && (
+                  <span className="ml-1.5 font-mono text-[11px] text-rose-400 tabular-nums">
+                    {liveIssueCount}
+                  </span>
+                )}
                 {active && (
-                  <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-gradient-to-r from-cyan-400 to-lime-400" />
+                  <span className="absolute left-3 right-3 bottom-0 h-[2px] rounded-full bg-cyan-400" />
                 )}
               </button>
             );
           })}
-          <div className="ml-auto hidden lg:flex items-center gap-2 font-mono text-[9px] text-[#64748b] pl-4 shrink-0">
-            <span className="inline-flex items-center gap-1">
-              <i className={`h-1.5 w-1.5 rounded-full ${services.redisConnected ? 'bg-lime-400' : 'bg-amber-400'}`} />
-              {services.redisConnected ? 'REDIS LIVE' : 'MEM FALLBACK'}
+          <div className="ml-auto hidden lg:flex items-center gap-3 text-[11px] text-slate-500 pl-4 shrink-0 whitespace-nowrap">
+            <span>
+              Redis: <span className={services.redisConnected ? 'text-emerald-400' : 'text-amber-400'}>{services.redisConnected ? 'Connected' : 'Fallback'}</span>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <i className={`h-1.5 w-1.5 rounded-full ${services.dbConfigured ? 'bg-cyan-400' : 'bg-pink-400'}`} />
-              DB {services.dbConfigured ? 'OK' : 'OFF'}
+            <span aria-hidden="true" className="text-slate-700">·</span>
+            <span>
+              DB: <span className={services.dbConfigured ? 'text-emerald-400' : 'text-rose-400'}>{services.dbConfigured ? 'Ready' : 'Off'}</span>
             </span>
-            <span className="inline-flex items-center gap-1">
-              <i className={`h-1.5 w-1.5 rounded-full ${services.sentryApiConfigured ? 'bg-purple-400' : 'bg-slate-500'}`} />
-              SENTRY {services.sentryApiConfigured ? 'SYNC' : 'LOGS ONLY'}
+            <span aria-hidden="true" className="text-slate-700">·</span>
+            <span>
+              Sentry: <span className={services.sentryApiConfigured ? 'text-emerald-400' : services.sentryDsnConfigured ? 'text-cyan-400' : 'text-slate-400'}>
+                {services.sentryApiConfigured ? 'Synced' : services.sentryDsnConfigured ? 'Ingest only' : 'Local'}
+              </span>
             </span>
           </div>
         </nav>
       </header>
 
-      <main className="p-3 sm:p-4 flex-1 space-y-3 max-w-[1920px] w-full mx-auto">
+      <main className="p-4 flex-1 space-y-4 max-w-[1600px] w-full mx-auto">
         {fetchError && (
-          <div className="rounded-[3px] border border-pink-500/40 bg-pink-500/10 px-3 py-2 font-mono text-[11px] text-pink-300 flex items-center justify-between gap-2">
+          <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-[12px] text-rose-300 flex items-center justify-between gap-2">
             <span>Telemetry error: {fetchError}</span>
-            <button type="button" onClick={() => void loadActiveData()} className="underline cursor-pointer">
+            <button type="button" onClick={() => void loadActiveData()} className="underline font-medium cursor-pointer">
               Retry
             </button>
           </div>
@@ -779,24 +881,22 @@ export default function DevDashboard() {
         {activeTab === 'overview' && (
           <>
             {!overviewData ? (
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                 {[1, 2, 3, 4].map((n) => (
-                  <div key={n} className="h-[130px] rounded-[4px] border border-[#2c3a4f] bg-[#1e2735] animate-pulse" />
+                  <div key={n} className="h-[132px] rounded-xl border border-[#202938] bg-[#111722] animate-pulse" />
                 ))}
               </div>
             ) : (
-              <div className="space-y-3">
-                {/* ── ROW 1: Sparkline KPIs + Health Donut + Mini Histogram (matches primary reference top row) ── */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-4">
                   <div className="lg:col-span-2">
                     <MiniSparkCard
-                      title="API Requests"
+                      title="API requests"
                       value={formatCompact(kpis.requests ?? 0)}
                       sub={`${range} window`}
                       data={series}
                       dataKey="requests"
                       color={DEV_COLORS.violet}
-                      badge="HTTP"
                     />
                   </div>
                   <div className="lg:col-span-2">
@@ -806,13 +906,12 @@ export default function DevDashboard() {
                       sub={`${formatCompact(kpis.totalPageviews ?? 0)} total`}
                       data={series}
                       dataKey="pageviews"
-                      color={DEV_COLORS.lime}
-                      badge="LIVE"
+                      color={DEV_COLORS.emerald}
                     />
                   </div>
                   <div className="lg:col-span-2">
                     <MiniSparkCard
-                      title="Avg Latency"
+                      title="Avg latency"
                       value={`${kpis.avgLatencyMs ?? 0}ms`}
                       sub={`p95: ${kpis.p95LatencyMs ?? 0}ms`}
                       data={series}
@@ -822,73 +921,67 @@ export default function DevDashboard() {
                   </div>
                   <div className="lg:col-span-2">
                     <MiniSparkCard
-                      title="Error Rate"
+                      title="Error rate"
                       value={`${kpis.errorRatePct ?? 0}%`}
                       sub={`${(kpis.s4xx || 0) + (kpis.s5xx || 0)} errors`}
                       data={series}
                       dataKey="errorRate"
-                      color={DEV_COLORS.pink}
+                      color={DEV_COLORS.rose}
                     />
                   </div>
 
-                  {/* Health Ring Donut Card */}
-                  <DevPanel title="API Success" subtitle={`${kpis.requests ?? 0} req`} className="lg:col-span-2" bodyClassName="flex items-center justify-center py-2">
+                  <DevPanel title="API success" subtitle={`${kpis.requests ?? 0} requests`} className="lg:col-span-2" bodyClassName="flex items-center justify-center py-2">
                     <RadialRingGauge
                       pct={kpis.successRatePct ?? 100}
                       centerValue={`${kpis.successRatePct ?? 100}%`}
                       centerLabel="2xx/3xx"
                       color={DEV_COLORS.cyan}
-                      secondaryColor={DEV_COLORS.lime}
-                      size={98}
-                      strokeWidth={9}
+                      secondaryColor={DEV_COLORS.emerald}
+                      size={94}
+                      strokeWidth={8}
                     />
                   </DevPanel>
 
-                  {/* Mini Dual Histogram Card */}
-                  <DevPanel title="Traffic Mix" subtitle="Req vs Errors" className="lg:col-span-2" bodyClassName="p-2">
-                    <div className="h-[92px]">
+                  <DevPanel title="Traffic mix" subtitle="OK vs errors" className="lg:col-span-2" bodyClassName="p-2.5">
+                    <div className="h-[88px]">
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={series.slice(-16)} margin={{ top: 4, right: 2, left: 2, bottom: 0 }}>
-                          <Tooltip content={<GrafanaTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
-                          <Bar dataKey="s2xx" name="2xx OK" fill={DEV_COLORS.amber} radius={[1, 1, 0, 0]} />
-                          <Bar dataKey="s4xx" name="4xx" fill={DEV_COLORS.violet} radius={[1, 1, 0, 0]} />
-                          <Bar dataKey="s5xx" name="5xx" fill={DEV_COLORS.pink} radius={[1, 1, 0, 0]} />
+                          <Tooltip content={<GrafanaTooltip />} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
+                          <Bar dataKey="s2xx" name="2xx OK" fill={DEV_COLORS.emerald} radius={[2, 2, 0, 0]} />
+                          <Bar dataKey="s4xx" name="4xx" fill={DEV_COLORS.amber} radius={[2, 2, 0, 0]} />
+                          <Bar dataKey="s5xx" name="5xx" fill={DEV_COLORS.rose} radius={[2, 2, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
                   </DevPanel>
                 </div>
 
-                {/* ── ROW 2: Viewers Area Curve + Arc Gauge + EC2 RAM Area + Speedometer Gauge (reference mid row) ── */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                   <DevPanel
-                    title="Connected Viewers & Concurrency"
-                    subtitle={`Peak since boot: ${watchdog.peakClients ?? 0} · Live match rooms: ${watchdog.activeMatchViewers ?? 0}`}
-                    badge="LIVE"
-                    badgeTone="lime"
-                    accent
+                    title="Connected viewers"
+                    subtitle={`Peak ${watchdog.peakClients ?? 0} · Match rooms ${watchdog.activeMatchViewers ?? 0}`}
                     className="lg:col-span-4"
                   >
                     <div className="h-[195px]">
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={series} margin={{ top: 10, right: 8, left: -20, bottom: 0 }}>
                           <defs>
-                            <linearGradient id="gcViewersLime" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor={DEV_COLORS.lime} stopOpacity={0.42} />
-                              <stop offset="100%" stopColor={DEV_COLORS.lime} stopOpacity={0.02} />
+                            <linearGradient id="gcViewersClean" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor={DEV_COLORS.emerald} stopOpacity={0.32} />
+                              <stop offset="100%" stopColor={DEV_COLORS.emerald} stopOpacity={0} />
                             </linearGradient>
                           </defs>
                           <CartesianGrid stroke={DEV_COLORS.grid} strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="label" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
-                          <YAxis tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                          <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
+                          <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
                           <Tooltip content={<GrafanaTooltip suffix=" sockets" />} />
                           <Area
                             type="monotone"
                             dataKey="viewers"
-                            name="Connected Sockets"
-                            stroke={DEV_COLORS.lime}
-                            strokeWidth={2.2}
-                            fill="url(#gcViewersLime)"
+                            name="Connected sockets"
+                            stroke={DEV_COLORS.emerald}
+                            strokeWidth={2}
+                            fill="url(#gcViewersClean)"
                           />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -896,46 +989,45 @@ export default function DevDashboard() {
                   </DevPanel>
 
                   <DevPanel
-                    title="Current Active Viewers"
+                    title="Live sockets"
                     subtitle={`Scale cap ${maxVisitorScale}`}
-                    accent
                     className="lg:col-span-2"
                   >
                     <ArcVisitorGauge
-                      value={Number(kpis.connectedClients || 0)}
+                      value={liveConnectedClients}
                       max={maxVisitorScale}
-                      label="Socket Clients"
+                      label="Connected"
                       sublabel={`Peak ${watchdog.peakClients ?? 0}`}
                     />
                   </DevPanel>
 
                   <DevPanel
-                    title="EC2 Server Memory"
-                    subtitle={`${mem.usedMb} MiB / ${mem.totalMb} MiB · Swap ${mem.swapUsedMb}/${mem.swapTotalMb} MiB`}
-                    badge={mem.usedPct >= 85 ? 'HIGH' : 'HEALTHY'}
-                    badgeTone={mem.usedPct >= 85 ? 'pink' : 'cyan'}
+                    title="Server memory"
+                    subtitle={`${mem.usedMb} / ${mem.totalMb} MiB · Swap ${mem.swapUsedMb}/${mem.swapTotalMb} MiB`}
+                    meta={liveRamPct >= 85 ? 'High' : 'Nominal'}
+                    metaTone={liveRamPct >= 85 ? 'rose' : 'emerald'}
                     className="lg:col-span-4"
                   >
                     <div className="h-[195px]">
                       <ResponsiveContainer width="100%" height="100%">
                         <AreaChart data={ramChartSeries} margin={{ top: 10, right: 8, left: -20, bottom: 0 }}>
                           <defs>
-                            <linearGradient id="gcRamCyan" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor={DEV_COLORS.cyan} stopOpacity={0.38} />
-                              <stop offset="100%" stopColor={DEV_COLORS.emerald} stopOpacity={0.04} />
+                            <linearGradient id="gcRamClean" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor={DEV_COLORS.cyan} stopOpacity={0.28} />
+                              <stop offset="100%" stopColor={DEV_COLORS.cyan} stopOpacity={0} />
                             </linearGradient>
                           </defs>
                           <CartesianGrid stroke={DEV_COLORS.grid} strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="label" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
-                          <YAxis domain={[0, 100]} tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} unit="%" />
+                          <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={24} />
+                          <YAxis domain={[0, 100]} tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} unit="%" />
                           <Tooltip content={<GrafanaTooltip suffix="%" />} />
                           <Area
                             type="monotone"
                             dataKey="ramPct"
-                            name="RAM Used"
-                            stroke={DEV_COLORS.emerald}
+                            name="RAM used"
+                            stroke={DEV_COLORS.cyan}
                             strokeWidth={2}
-                            fill="url(#gcRamCyan)"
+                            fill="url(#gcRamClean)"
                           />
                         </AreaChart>
                       </ResponsiveContainer>
@@ -943,108 +1035,84 @@ export default function DevDashboard() {
                   </DevPanel>
 
                   <DevPanel
-                    title="Memory Pressure"
-                    subtitle="Live /proc/meminfo"
-                    accent
+                    title="RAM pressure"
+                    subtitle="/proc/meminfo live"
                     className="lg:col-span-2"
                   >
                     <SpeedometerGauge
-                      pct={Number(mem.usedPct || 0)}
-                      label="RAM Load"
-                      detail={`${mem.availableMb} MiB free`}
+                      pct={liveRamPct}
+                      label="RAM used"
+                      detail={`${liveRamFreeMb} MiB free`}
                     />
                   </DevPanel>
                 </div>
 
-                {/* ── 4-Tile Status Strip (reference horizontal metric bar) ── */}
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="rounded-[4px] border border-[#303e52] bg-[#212a38] px-3.5 py-2.5">
-                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#7a8ba3]">Process Uptime</div>
-                    <div className="font-mono text-[19px] font-bold tabular-nums text-lime-300 mt-0.5">
-                      {formatUptime(watchdog.uptimeSec || 0)}
-                    </div>
-                    <div className="h-[3px] w-full bg-[#161e2a] mt-2 rounded-[1px] overflow-hidden">
-                      <div className="h-full bg-lime-400 w-full" />
+                <div className="grid grid-cols-2 lg:grid-cols-4 rounded-xl border border-[#202938] bg-[#111722] divide-x divide-y lg:divide-y-0 divide-[#1b2432] overflow-hidden">
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11px] text-slate-400">Process uptime</div>
+                    <div className="font-mono text-[20px] font-semibold tabular-nums text-emerald-400 mt-1">
+                      {formatUptime(issuesData?.topHealth?.uptimeSec ?? watchdog.uptimeSec ?? 0)}
                     </div>
                   </div>
-                  <div className="rounded-[4px] border border-[#303e52] bg-[#212a38] px-3.5 py-2.5">
-                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#7a8ba3]">New Users (24h / 7d)</div>
-                    <div className="font-mono text-[19px] font-bold tabular-nums text-cyan-300 mt-0.5">
-                      +{kpis.newUsers24h ?? 0} <span className="text-[12px] text-[#7a8ba3]">/ +{kpis.newUsers7d ?? 0}</span>
-                    </div>
-                    <div className="h-[3px] w-full bg-[#161e2a] mt-2 rounded-[1px] overflow-hidden">
-                      <div className="h-full bg-cyan-400" style={{ width: `${Math.min(100, Math.max(8, (kpis.newUsers7d || 0) * 5))}%` }} />
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11px] text-slate-400">New users (24h / 7d)</div>
+                    <div className="font-mono text-[20px] font-semibold tabular-nums text-cyan-400 mt-1">
+                      +{kpis.newUsers24h ?? 0} <span className="text-[13px] text-slate-500">/ +{kpis.newUsers7d ?? 0}</span>
                     </div>
                   </div>
-                  <div className="rounded-[4px] border border-[#303e52] bg-[#212a38] px-3.5 py-2.5">
-                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#7a8ba3]">Recent 5xx (5m)</div>
-                    <div className={`font-mono text-[19px] font-bold tabular-nums mt-0.5 ${(watchdog.recent5xxCount || 0) > 0 ? 'text-pink-400' : 'text-emerald-300'}`}>
-                      {watchdog.recent5xxCount ?? 0}
-                    </div>
-                    <div className="h-[3px] w-full bg-[#161e2a] mt-2 rounded-[1px] overflow-hidden">
-                      <div
-                        className={`h-full ${(watchdog.recent5xxCount || 0) > 0 ? 'bg-pink-400' : 'bg-emerald-400'}`}
-                        style={{ width: (watchdog.recent5xxCount || 0) > 0 ? `${Math.min(100, watchdog.recent5xxCount * 20)}%` : '100%' }}
-                      />
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11px] text-slate-400">Recent 5xx (5m)</div>
+                    <div className={`font-mono text-[20px] font-semibold tabular-nums mt-1 ${(issuesData?.topHealth?.recent5xxCount ?? watchdog.recent5xxCount ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                      {issuesData?.topHealth?.recent5xxCount ?? watchdog.recent5xxCount ?? 0}
                     </div>
                   </div>
-                  <div className="rounded-[4px] border border-[#303e52] bg-[#212a38] px-3.5 py-2.5">
-                    <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#7a8ba3]">Total Registered Users</div>
-                    <div className="font-mono text-[19px] font-bold tabular-nums text-purple-300 mt-0.5">
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11px] text-slate-400">Registered users</div>
+                    <div className="font-mono text-[20px] font-semibold tabular-nums text-slate-50 mt-1">
                       {formatCompact(kpis.totalUsers ?? 0)}
-                    </div>
-                    <div className="h-[3px] w-full bg-[#161e2a] mt-2 rounded-[1px] overflow-hidden">
-                      <div className="h-full bg-purple-400" style={{ width: '78%' }} />
                     </div>
                   </div>
                 </div>
 
-                {/* ── ROW 3: Combo Bar+Line Chart + Top Pages Bars + Status & Device Donuts ── */}
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
                   <DevPanel
-                    title="Requests, Pageviews & p95 Latency"
-                    subtitle="Grouped cyan/lime bars with amber latency overlay"
-                    badge={range.toUpperCase()}
-                    badgeTone="cyan"
+                    title="Requests, pageviews and p95 latency"
+                    subtitle={`Window: ${range}`}
                     className="xl:col-span-7"
                   >
-                    <div className="h-[270px]">
+                    <div className="h-[268px]">
                       <ResponsiveContainer width="100%" height="100%">
                         <ComposedChart data={series} margin={{ top: 10, right: 8, left: -12, bottom: 0 }}>
                           <CartesianGrid stroke={DEV_COLORS.grid} strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="label" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={20} />
-                          <YAxis yAxisId="left" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                          <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={20} />
+                          <YAxis yAxisId="left" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
                           <YAxis yAxisId="right" orientation="right" tick={{ fill: DEV_COLORS.amber, fontSize: 10 }} axisLine={false} tickLine={false} unit="ms" />
-                          <Tooltip content={<GrafanaTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
-                          <Bar yAxisId="left" dataKey="requests" name="API Requests" fill={DEV_COLORS.cyan} radius={[2, 2, 0, 0]} maxBarSize={14} />
-                          <Bar yAxisId="left" dataKey="pageviews" name="Pageviews" fill={DEV_COLORS.lime} radius={[2, 2, 0, 0]} maxBarSize={14} />
-                          <Line yAxisId="right" type="monotone" dataKey="p95LatencyMs" name="p95 Latency (ms)" stroke={DEV_COLORS.amber} strokeWidth={2.2} dot={false} />
+                          <Tooltip content={<GrafanaTooltip />} cursor={{ fill: 'rgba(255,255,255,0.03)' }} />
+                          <Bar yAxisId="left" dataKey="requests" name="API requests" fill={DEV_COLORS.cyan} radius={[3, 3, 0, 0]} maxBarSize={14} />
+                          <Bar yAxisId="left" dataKey="pageviews" name="Pageviews" fill={DEV_COLORS.emerald} radius={[3, 3, 0, 0]} maxBarSize={14} />
+                          <Line yAxisId="right" type="monotone" dataKey="p95LatencyMs" name="p95 latency (ms)" stroke={DEV_COLORS.amber} strokeWidth={2} dot={false} />
                         </ComposedChart>
                       </ResponsiveContainer>
                     </div>
                   </DevPanel>
 
-                  <DevPanel
-                    title="Most-Used Pages"
-                    subtitle="Top routes by anonymous views"
-                    className="xl:col-span-3"
-                  >
+                  <DevPanel title="Most-used pages" subtitle="Anonymous views" className="xl:col-span-3">
                     {topPages.length === 0 ? (
                       <EmptyTelemetry label="No pageviews yet" hint="Visits across Gullycast populate this live." />
                     ) : (
-                      <div className="space-y-2.5">
+                      <div className="space-y-3">
                         {topPages.slice(0, 6).map((p, idx) => {
                           const color = PAGE_BAR_COLORS[idx % PAGE_BAR_COLORS.length];
                           return (
                             <div key={p.path} className="space-y-1">
-                              <div className="flex items-center justify-between gap-2 text-[11px]">
-                                <span className="font-mono text-[#e2e8f0] truncate">{p.path}</span>
-                                <span className="font-mono tabular-nums text-[#94a3b8] shrink-0">
-                                  {p.count} <span className="text-[#64748b]">{p.sharePct}%</span>
+                              <div className="flex items-center justify-between gap-2 text-[12px]">
+                                <span className="font-mono text-slate-200 truncate">{p.path}</span>
+                                <span className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">
+                                  {p.count} <span className="text-slate-600">{p.sharePct}%</span>
                                 </span>
                               </div>
-                              <div className="h-1.5 w-full rounded-[2px] bg-[#161e2a] overflow-hidden">
-                                <div className="h-full rounded-[2px]" style={{ width: `${Math.max(3, p.sharePct)}%`, backgroundColor: color }} />
+                              <div className="h-1 w-full rounded-full bg-[#1b2432] overflow-hidden">
+                                <div className="h-full rounded-full" style={{ width: `${Math.max(3, p.sharePct)}%`, backgroundColor: color }} />
                               </div>
                             </div>
                           );
@@ -1053,15 +1121,15 @@ export default function DevDashboard() {
                     )}
                   </DevPanel>
 
-                  <DevPanel title="HTTP Status Ring" subtitle={`${kpis.requests ?? 0} total`} className="xl:col-span-2">
+                  <DevPanel title="HTTP status mix" subtitle={`${kpis.requests ?? 0} total`} className="xl:col-span-2">
                     {statusDonutData.length === 0 ? (
                       <EmptyTelemetry label="Idle" />
                     ) : (
                       <div className="flex flex-col items-center justify-center h-full">
-                        <div className="relative h-[136px] w-[136px]">
+                        <div className="relative h-[132px] w-[132px]">
                           <ResponsiveContainer width="100%" height="100%">
                             <PieChart>
-                              <Pie data={statusDonutData} dataKey="value" nameKey="name" innerRadius={42} outerRadius={60} paddingAngle={2} stroke="#151c26" strokeWidth={2}>
+                              <Pie data={statusDonutData} dataKey="value" nameKey="name" innerRadius={40} outerRadius={58} paddingAngle={2} stroke="#111722" strokeWidth={2}>
                                 {statusDonutData.map((d) => (
                                   <Cell key={d.name} fill={d.color} />
                                 ))}
@@ -1070,14 +1138,14 @@ export default function DevDashboard() {
                             </PieChart>
                           </ResponsiveContainer>
                           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                            <span className="font-mono text-[15px] font-bold text-[#f8fafc]">{formatCompact(kpis.requests ?? 0)}</span>
-                            <span className="font-mono text-[8px] uppercase text-[#7a8ba3]">REQ</span>
+                            <span className="font-mono text-[14px] font-semibold text-slate-50">{formatCompact(kpis.requests ?? 0)}</span>
+                            <span className="text-[9px] text-slate-500">Requests</span>
                           </div>
                         </div>
                         <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 font-mono text-[10px]">
                           {statusDonutData.map((d) => (
-                            <span key={d.name} className="inline-flex items-center gap-1 text-[#cbd5e1]">
-                              <i className="h-2 w-2 rounded-[1px]" style={{ backgroundColor: d.color }} />
+                            <span key={d.name} className="inline-flex items-center gap-1.5 text-slate-300 tabular-nums">
+                              <span className="h-2 w-2 rounded-[2px]" style={{ backgroundColor: d.color }} />
                               {d.name.split(' ')[0]}: {d.value}
                             </span>
                           ))}
@@ -1087,13 +1155,10 @@ export default function DevDashboard() {
                   </DevPanel>
                 </div>
 
-                {/* ── ROW 4: Endpoint Scatter + Multi-Line Trend + Twin Radial Rings + Dot Matrix ── */}
-                <div className="grid grid-cols-1 xl:grid-cols-12 gap-3">
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
                   <DevPanel
-                    title="Endpoint Latency Scatter"
-                    subtitle="Avg vs p95 latency across routes (bubble = hits)"
-                    badge="LATENCY"
-                    badgeTone="pink"
+                    title="Endpoint latency scatter"
+                    subtitle="Average vs p95 latency (bubble size = hits)"
                     className="xl:col-span-4"
                   >
                     {scatterData.length === 0 ? (
@@ -1103,24 +1168,24 @@ export default function DevDashboard() {
                         <ResponsiveContainer width="100%" height="100%">
                           <ScatterChart margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
                             <CartesianGrid stroke={DEV_COLORS.grid} strokeDasharray="3 3" />
-                            <XAxis type="number" dataKey="avgMs" name="Avg" unit="ms" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} />
-                            <YAxis type="number" dataKey="p95Ms" name="p95" unit="ms" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} />
-                            <ZAxis type="number" dataKey="count" range={[40, 260]} name="Hits" />
+                            <XAxis type="number" dataKey="avgMs" name="Avg" unit="ms" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <YAxis type="number" dataKey="p95Ms" name="p95" unit="ms" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} />
+                            <ZAxis type="number" dataKey="count" range={[40, 240]} name="Hits" />
                             <Tooltip
-                              cursor={{ strokeDasharray: '3 3', stroke: '#4c5f78' }}
+                              cursor={{ strokeDasharray: '3 3', stroke: '#334155' }}
                               content={({ active, payload }) => {
                                 if (!active || !payload?.length) return null;
                                 const pt = payload[0]?.payload;
                                 return (
-                                  <div className="rounded-[3px] border border-[#3e506b] bg-[#141b25]/95 px-2.5 py-2 text-[10px] font-mono shadow-xl">
-                                    <div className="text-cyan-300 font-semibold max-w-[220px] truncate">{pt.route}</div>
-                                    <div className="text-[#e2e8f0] mt-1">Hits: {pt.count} · Errors: {pt.errors}</div>
-                                    <div className="text-amber-300">Avg: {pt.avgMs}ms · p95: {pt.p95Ms}ms</div>
+                                  <div className="rounded-lg border border-[#2b374a] bg-[#0d131d]/95 px-3 py-2 text-[11px] font-mono shadow-xl">
+                                    <div className="text-cyan-400 font-medium max-w-[240px] truncate">{pt.route}</div>
+                                    <div className="text-slate-200 mt-1">Hits: {pt.count} · Errors: {pt.errors}</div>
+                                    <div className="text-amber-400">Avg: {pt.avgMs}ms · p95: {pt.p95Ms}ms</div>
                                   </div>
                                 );
                               }}
                             />
-                            <Scatter name="Endpoints" data={scatterData} fill={DEV_COLORS.pink} fillOpacity={0.85} />
+                            <Scatter name="Endpoints" data={scatterData} fill={DEV_COLORS.cyan} fillOpacity={0.8} />
                           </ScatterChart>
                         </ResponsiveContainer>
                       </div>
@@ -1128,51 +1193,50 @@ export default function DevDashboard() {
                   </DevPanel>
 
                   <DevPanel
-                    title="Request & Error Multi-Line Trend"
-                    subtitle="Live traffic resilience comparison"
+                    title="Response status trend"
+                    subtitle="2xx vs 4xx vs 5xx over time"
                     className="xl:col-span-4"
                   >
                     <div className="h-[205px]">
                       <ResponsiveContainer width="100%" height="100%">
                         <LineChart data={series} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
                           <CartesianGrid stroke={DEV_COLORS.grid} strokeDasharray="3 3" vertical={false} />
-                          <XAxis dataKey="label" tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={22} />
-                          <YAxis tick={{ fill: '#7a8ba3', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                          <XAxis dataKey="label" tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} minTickGap={22} />
+                          <YAxis tick={{ fill: '#64748b', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
                           <Tooltip content={<GrafanaTooltip />} />
-                          <Line type="monotone" dataKey="s2xx" name="2xx Success" stroke={DEV_COLORS.cyan} strokeWidth={2} dot={false} />
-                          <Line type="monotone" dataKey="s4xx" name="4xx Client" stroke={DEV_COLORS.amber} strokeWidth={2} dot={false} />
-                          <Line type="monotone" dataKey="s5xx" name="5xx Server" stroke={DEV_COLORS.pink} strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="s2xx" name="2xx success" stroke={DEV_COLORS.emerald} strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="s4xx" name="4xx client" stroke={DEV_COLORS.amber} strokeWidth={2} dot={false} />
+                          <Line type="monotone" dataKey="s5xx" name="5xx server" stroke={DEV_COLORS.rose} strokeWidth={2} dot={false} />
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
                   </DevPanel>
 
                   <DevPanel
-                    title="Core Reliability Rings"
-                    subtitle="API & match readiness"
-                    accent
+                    title="Core reliability"
+                    subtitle="API health and interval pulse"
                     className="xl:col-span-4"
                   >
-                    <div className="space-y-3">
+                    <div className="space-y-4">
                       <div className="flex items-center justify-around gap-3 pt-1">
                         <RadialRingGauge
                           pct={kpis.successRatePct ?? 100}
                           centerValue={`${kpis.successRatePct ?? 100}%`}
                           centerLabel="API OK"
                           color={DEV_COLORS.cyan}
-                          secondaryColor={DEV_COLORS.sky}
-                          size={108}
-                          strokeWidth={10}
+                          secondaryColor={DEV_COLORS.emerald}
+                          size={104}
+                          strokeWidth={8}
                           caption={`${kpis.s2xx ?? 0} healthy`}
                         />
                         <RadialRingGauge
                           pct={streamHealthPct}
                           centerValue={`${kpis.liveMatches ?? 0}/${kpis.totalMatches ?? 0}`}
-                          centerLabel="Live Matches"
+                          centerLabel="Matches"
                           color={DEV_COLORS.violet}
-                          secondaryColor={DEV_COLORS.pink}
-                          size={108}
-                          strokeWidth={10}
+                          secondaryColor={DEV_COLORS.cyan}
+                          size={104}
+                          strokeWidth={8}
                           caption={`${devices.reduce((a, b) => a + (b.count || 0), 0)} device pings`}
                         />
                       </div>
@@ -1194,6 +1258,7 @@ export default function DevDashboard() {
             statusFilter={logStatus}
             query={logQuery}
             paused={logsPaused}
+            isStreamLive={streamMode === 'live' && socketStatus === 'live'}
             onLevelChange={setLogLevel}
             onStatusChange={setLogStatus}
             onQueryChange={setLogQuery}

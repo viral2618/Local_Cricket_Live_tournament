@@ -11,6 +11,7 @@ import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
 import { invalidateStreamsCache } from './stream';
 import { invalidateHighlightsCache } from './highlights';
+import { invalidateScorersMeCache } from './myScorers';
 import { freezeMatchStreamClock, isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
 
 cloudinary.config({
@@ -41,10 +42,23 @@ async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
 const router = Router();
 
 let matchesListCache: { data: any[]; ts: number } | null = null;
-const MATCHES_CACHE_TTL_MS = 5000;
+let matchesListInFlight: Promise<any[]> | null = null;
+const MATCHES_CACHE_TTL_MS = 30_000;
+const MATCHES_STALE_MAX_MS = 5 * 60_000;
 
-export function invalidateMatchesCache() {
+const matchDetailMetaCache = new Map<string, { data: any; ts: number }>();
+const matchDetailInFlight = new Map<string, Promise<any>>();
+const MATCH_DETAIL_TTL_MS = 15_000;
+const MATCH_DETAIL_CACHE_MAX = 200;
+
+export function invalidateMatchesCache(matchId?: string) {
   matchesListCache = null;
+  if (matchId) {
+    matchDetailMetaCache.delete(matchId);
+  } else {
+    matchDetailMetaCache.clear();
+  }
+  invalidateScorersMeCache();
 }
 
 let liveScoreProvider: ((matchId: string) => any | null) | null = null;
@@ -62,23 +76,47 @@ export function setMatchDeletedHandler(fn: (matchId: string) => void) {
   matchDeletedHandler = fn;
 }
 
-// GET /api/matches — public, returns all matches (5s cached to avoid remote DB roundtrip bursts)
-router.get('/', async (_req, res) => {
-  if (matchesListCache && Date.now() - matchesListCache.ts < MATCHES_CACHE_TTL_MS) {
-    return res.json(matchesListCache.data);
+async function fetchMatchesList(): Promise<any[]> {
+  if (!matchesListInFlight) {
+    matchesListInFlight = (async () => {
+      const { data, error } = await supabase
+        .from('matches')
+        .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
+        .order('match_date', { ascending: false });
+      if (error) throw new Error(error.message);
+      const enriched = (data || []).map((m: any) => {
+        const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+        return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+      });
+      matchesListCache = { data: enriched, ts: Date.now() };
+      return enriched;
+    })().finally(() => {
+      matchesListInFlight = null;
+    });
   }
-  const { data, error } = await supabase
-    .from('matches')
-    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
-    .order('match_date', { ascending: false });
-  if (error) return res.status(500).json({ error: error.message });
-  // Parse team names from title
-  const enriched = (data || []).map((m: any) => {
-    const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-    return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
-  });
-  matchesListCache = { data: enriched, ts: Date.now() };
-  res.json(enriched);
+  return matchesListInFlight;
+}
+
+// GET /api/matches — public, 30s fresh + 5m stale-while-revalidate + in-flight dedupe
+router.get('/', async (_req, res) => {
+  const now = Date.now();
+  if (matchesListCache) {
+    const age = now - matchesListCache.ts;
+    if (age < MATCHES_CACHE_TTL_MS) {
+      return res.json(matchesListCache.data);
+    }
+    if (age < MATCHES_STALE_MAX_MS) {
+      void fetchMatchesList().catch(() => {});
+      return res.json(matchesListCache.data);
+    }
+  }
+  try {
+    const enriched = await fetchMatchesList();
+    return res.json(enriched);
+  } catch (err: any) {
+    if (matchesListCache) return res.json(matchesListCache.data);
+    return res.status(500).json({ error: err?.message || 'Failed to load matches' });
+  }
 });
 
 // GET /api/matches/mine — admin only, returns only their own matches
@@ -184,37 +222,57 @@ router.post('/captain-invite/squad', async (req, res) => {
   res.json({ success: true, side: payload.side, players: cleaned });
 });
 
-// GET /api/matches/:id
+async function fetchMatchRowCached(matchId: string): Promise<any | null> {
+  const hit = matchDetailMetaCache.get(matchId);
+  if (hit && Date.now() - hit.ts < MATCH_DETAIL_TTL_MS) {
+    return hit.data;
+  }
+  let pending = matchDetailInFlight.get(matchId);
+  if (!pending) {
+    pending = (async () => {
+      const { data, error } = await supabase
+        .from('matches')
+        .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
+        .eq('id', matchId)
+        .single();
+      if (error || !data) return null;
+      if (matchDetailMetaCache.size >= MATCH_DETAIL_CACHE_MAX) {
+        const oldest = matchDetailMetaCache.keys().next().value;
+        if (oldest) matchDetailMetaCache.delete(oldest);
+      }
+      matchDetailMetaCache.set(matchId, { data, ts: Date.now() });
+      return data;
+    })().finally(() => {
+      matchDetailInFlight.delete(matchId);
+    });
+    matchDetailInFlight.set(matchId, pending);
+  }
+  return pending;
+}
+
+// GET /api/matches/:id — metadata cached 15s + deduped; live score & sync state ALWAYS overlaid fresh
 router.get('/:id', async (req, res) => {
-  const { data, error } = await supabase
-    .from('matches')
-    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
-    .eq('id', req.params.id)
-    .single();
-  if (error) return res.status(404).json({ error: 'Match not found' });
+  const matchId = req.params.id;
+  const [data, syncInfo] = await Promise.all([
+    fetchMatchRowCached(matchId),
+    syncInfoProvider
+      ? syncInfoProvider(matchId).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (!data) return res.status(404).json({ error: 'Match not found' });
   const teams = data?.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-  const ramScore = liveScoreProvider ? liveScoreProvider(req.params.id) : null;
+  const ramScore = liveScoreProvider ? liveScoreProvider(matchId) : null;
   const dbScore = data?.live_score && typeof data.live_score === 'object' && Object.keys(data.live_score).length > 0
     ? data.live_score
     : null;
   const liveScore = ramScore || dbScore || null;
-  let syncedScore: any | null = null;
-  let syncState: any | null = null;
-  if (syncInfoProvider) {
-    try {
-      const info = await syncInfoProvider(req.params.id);
-      if (info) {
-        syncedScore = info.synced_score ?? null;
-        syncState = info.sync_state ?? null;
-      }
-    } catch {}
-  }
+  const syncState = syncInfo?.sync_state ?? null;
   res.json({
     ...data,
     live_score: liveScore,
     synced_score: liveScore,
     spoiler_delay_sec: Number(syncState?.spoilerDelaySec ?? 0),
-    sync_state: syncState ? { ...syncState, mode: 'live' } : { matchId: req.params.id, mode: 'live' },
+    sync_state: syncState ? { ...syncState, mode: 'live' } : { matchId, mode: 'live' },
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   });

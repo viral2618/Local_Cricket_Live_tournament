@@ -183,6 +183,21 @@ let lastHealthFailAt = 0;
 let lastHealthFailDetail = '';
 let normal2xxCounter = 0;
 let samplerTimer: ReturnType<typeof setInterval> | null = null;
+let fullLogCapture = false;
+let logListener: ((entry: StructuredLogEntry) => void) | null = null;
+let pageviewListener: (() => void) | null = null;
+
+export function setTelemetryEventListeners(listeners: {
+  onLog?: (entry: StructuredLogEntry) => void;
+  onPageview?: () => void;
+}) {
+  logListener = listeners.onLog || null;
+  pageviewListener = listeners.onPageview || null;
+}
+
+export function setFullLogCapture(enabled: boolean) {
+  fullLogCapture = Boolean(enabled);
+}
 
 // Record boot/deploy event automatically once at process start
 function seedBootEvent() {
@@ -444,6 +459,13 @@ export function pushLog(
   if (item.level === 'error' || (item.status && item.status >= 400)) {
     trackErrorGroup(route, method || 'SYS', item.status ?? 500, message, epochMs, entry.visitorHash);
   }
+  if (logListener) {
+    try {
+      logListener(item);
+    } catch {
+      // live listener must never affect request flow
+    }
+  }
 }
 
 // Pure O(1) in-memory request hook — zero async I/O, zero Redis calls on hot path
@@ -499,9 +521,10 @@ export function telemetryMiddleware(req: Request, res: Response, next: NextFunct
         }
       }
 
-      // Only log errors, 4xx, slow responses (>=800ms), or 1-in-10 healthy 2xx to keep CPU/RAM near 0%
+      // Stream 100% of HTTP requests when a developer console is actively attached;
+      // otherwise sample 1-in-10 healthy 2xx to keep idle RAM/CPU near 0% on t3.micro
       const isInteresting = status >= 400 || durationMs >= 800;
-      if (!isInteresting) {
+      if (!isInteresting && !fullLogCapture) {
         normal2xxCounter = (normal2xxCounter + 1) % 10;
         if (normal2xxCounter !== 0) return;
       }
@@ -577,6 +600,11 @@ export function recordPageview(input: {
 
   const isoHour = new Date(nowMs).toISOString().slice(0, 13);
   incMap(pageviews.hourlyByDay, isoHour, 48);
+  if (pageviewListener) {
+    try {
+      pageviewListener();
+    } catch {}
+  }
   return true;
 }
 
