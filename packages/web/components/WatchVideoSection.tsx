@@ -701,7 +701,7 @@ export default function WatchVideoSection(props: Props) {
           <CornerFrost corner="tr" size={58} tone="light" />
         </div>
         <div className="relative w-full max-w-[1120px] mx-auto">
-          {streamingEnabled && hasStreams && !(feedOffline && matchEnded) ? (
+          {streamingEnabled && hasStreams && !feedOffline ? (
             <div className="relative w-full">
               <VideoPlayer
                 streams={streams}
@@ -795,46 +795,11 @@ export default function WatchVideoSection(props: Props) {
             })}
           </nav>
 
-          <div className="flex items-center gap-1.5 shrink-0 pr-1 sm:pr-0">
-            <button
-              type="button"
-              onClick={() => router.push(`/match/${matchId}/highlights`)}
-              aria-label="Watch highlights"
-              className="hidden sm:inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] whitespace-nowrap transition-colors cursor-pointer"
-            >
-              <Icon name="play" size={13} />
-              <span>Highlights</span>
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const url = typeof window !== 'undefined' ? window.location.href : '';
-                const text = `Watch ${matchTitle} live on GullyCast!`;
-                try {
-                  if (navigator.share) {
-                    await navigator.share({ title: matchTitle, text, url });
-                    return;
-                  }
-                } catch {}
-                try {
-                  await navigator.clipboard.writeText(`${text} ${url}`);
-                  quickNote('Match link copied!');
-                } catch {}
-              }}
-              aria-label="Share match"
-              title="Share match"
-              className="inline-flex items-center justify-center gap-1.5 min-h-[34px] min-w-[34px] px-2 sm:px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] whitespace-nowrap transition-colors cursor-pointer"
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
-                <circle cx="18" cy="5" r="3" />
-                <circle cx="6" cy="12" r="3" />
-                <circle cx="18" cy="19" r="3" />
-                <line x1="8.6" y1="13.5" x2="15.4" y2="17.5" />
-                <line x1="15.4" y1="6.5" x2="8.6" y2="10.5" />
-              </svg>
-              <span className="hidden md:inline">Share</span>
-            </button>
-          </div>
+          {score?.tossInfo && (
+            <span className="ml-auto hidden md:inline text-[12px] text-[var(--gc-text-3)] truncate max-w-[320px] pl-4 pr-1">
+              {score.tossInfo}
+            </span>
+          )}
         </div>
       </div>
 

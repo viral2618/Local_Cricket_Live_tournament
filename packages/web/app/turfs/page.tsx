@@ -32,8 +32,8 @@ export default function TurfsPage() {
 
   return (
     <AppShell>
-      {/* fit cleanly above the solid mobile dock so map drawers/controls stay clickable */}
-      <div className="relative h-[calc(100dvh-58px-env(safe-area-inset-bottom))] lg:h-[calc(100dvh-64px)] -mt-5 lg:mt-0 -mb-[calc(74px+env(safe-area-inset-bottom))] lg:mb-0 overflow-hidden bg-[var(--gc-bg)]">
+      {/* Full-viewport globe on mobile (controls inside TurfMap float cleanly above the bottom dock) */}
+      <div className="relative h-[100dvh] lg:h-[calc(100dvh-64px)] -mt-5 lg:mt-0 -mb-[calc(74px+env(safe-area-inset-bottom))] lg:mb-0 overflow-hidden bg-[#02040a]">
         {loading ? (
           <div className="flex items-center justify-center h-full bg-[var(--gc-bg)]">
             <PitchLoader text="Finding local turfs…" sub="Locating box cricket pitches and turf grounds near you" />

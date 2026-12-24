@@ -313,6 +313,9 @@ app.post('/api/ad-break/:matchId', authMiddleware, async (req, res) => {
 
   const nextActive = Boolean(req.body?.isActive);
   const adList = nextActive ? await loadPaidActiveAdsForMatch(matchId) : [];
+  if (nextActive && adList.length === 0) {
+    return res.status(400).json({ error: 'No paid active ads ready for this match. Approve payment and activate at least one banner first.' });
+  }
   await setAdBreakState(matchId, nextActive, adList);
   io.to(`match:${matchId}`).emit('ad:break', { matchId, isActive: nextActive, ads: adList });
   return res.json({ ok: true, matchId, isActive: nextActive, count: adList.length, ads: adList });
@@ -3266,6 +3269,12 @@ io.on('connection', (socket) => {
     }
     const nextActive = Boolean(isActive);
     const adList = nextActive ? await loadPaidActiveAdsForMatch(matchId) : [];
+    if (nextActive && adList.length === 0) {
+      if (typeof ack === 'function') {
+        ack({ ok: false, error: 'No paid active ads ready for this match. Approve payment and activate at least one banner first.' });
+      }
+      return;
+    }
     await setAdBreakState(matchId, nextActive, adList);
     io.to(`match:${matchId}`).emit('ad:break', { matchId, isActive: nextActive, ads: adList });
     if (typeof ack === 'function') ack({ ok: true, isActive: nextActive, count: adList.length });

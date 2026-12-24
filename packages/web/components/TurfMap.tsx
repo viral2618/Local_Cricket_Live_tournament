@@ -58,18 +58,28 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function circlePolygon(lat: number, lng: number, radiusKm: number): [number, number][] {
+function circlePolygon(lat: number, lng: number, radiusKm: number, segments = 48): [number, number][] {
   const pts: [number, number][] = [];
   const d = radiusKm / 6371;
   const latRad = (lat * Math.PI) / 180;
-  for (let i = 0; i <= 64; i++) {
-    const br = (i * 2 * Math.PI) / 64;
+  for (let i = 0; i <= segments; i++) {
+    const br = (i * 2 * Math.PI) / segments;
     const lat2 = Math.asin(Math.sin(latRad) * Math.cos(d) + Math.cos(latRad) * Math.sin(d) * Math.cos(br));
     const lng2 =
       lng + Math.atan2(Math.sin(br) * Math.sin(d) * Math.cos(latRad), Math.cos(d) - Math.sin(latRad) * Math.sin(lat2));
     pts.push([(lng2 * 180) / Math.PI, (lat2 * 180) / Math.PI]);
   }
   return pts;
+}
+
+function detectLowEndDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
+  const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
+  const narrow = window.innerWidth < 768;
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  return mem <= 4 || cores <= 4 || reducedMotion || (narrow && mem <= 6);
 }
 
 function fmtDuration(secs: number) {
@@ -174,7 +184,7 @@ const PALETTES: Record<MapTheme, PaletteSpec> = {
   },
 };
 
-function applyAppleMapTheme(rawStyle: any, theme: MapTheme): any {
+function applyAppleMapTheme(rawStyle: any, theme: MapTheme, isLowEnd = false): any {
   const style = structuredClone ? structuredClone(rawStyle) : JSON.parse(JSON.stringify(rawStyle));
   const p = PALETTES[theme];
   style.projection = { type: 'globe' };
@@ -185,6 +195,7 @@ function applyAppleMapTheme(rawStyle: any, theme: MapTheme): any {
     const id = String(layer.id || '').toLowerCase();
     const src = String(layer['source-layer'] || '').toLowerCase();
     const paint = { ...(layer.paint || {}) };
+    const layout = { ...(layer.layout || {}) };
 
     if (layer.type === 'background') {
       paint['background-color'] = p.bg;
@@ -220,6 +231,11 @@ function applyAppleMapTheme(rawStyle: any, theme: MapTheme): any {
     }
 
     if (layer.type === 'raster') {
+      // Skip raster overlay blending on low-end phones to cut fragment shader load
+      if (isLowEnd) {
+        layout.visibility = 'none';
+        return { ...layer, layout };
+      }
       paint['raster-opacity'] = theme === 'grayscale' ? 0.14 : 0.22;
       paint['raster-brightness-max'] = 0.55;
       paint['raster-saturation'] = theme === 'grayscale' ? -1 : -0.35;
@@ -227,6 +243,11 @@ function applyAppleMapTheme(rawStyle: any, theme: MapTheme): any {
     }
 
     if (layer.type === 'fill-extrusion') {
+      // Disable 3D extruded buildings on low-end devices for smooth 60fps globe panning
+      if (isLowEnd) {
+        layout.visibility = 'none';
+        return { ...layer, layout };
+      }
       paint['fill-extrusion-color'] = p.building;
       paint['fill-extrusion-opacity'] = 0.72;
       return { ...layer, paint };
@@ -338,6 +359,10 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
   const loadedRef = useRef(false);
   const themeSeqRef = useRef(0);
   const pendingUserRef = useRef<{ lat: number; lng: number } | null>(null);
+  const isLowEndRef = useRef(false);
+  if (typeof window !== 'undefined' && !isLowEndRef.current) {
+    isLowEndRef.current = detectLowEndDevice();
+  }
 
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
   const [locState, setLocState] = useState<'locating' | 'ok' | 'denied'>('locating');
@@ -350,6 +375,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
   const [routeError, setRouteError] = useState(false);
   const [mapReady, setMapReady] = useState(0);
   const [styleError, setStyleError] = useState(false);
+  const [contextLost, setContextLost] = useState(false);
   const [booted, setBooted] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
@@ -407,7 +433,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
       const ring = {
         type: 'Feature' as const,
         properties: {},
-        geometry: { type: 'Polygon' as const, coordinates: [circlePolygon(lat, lng, radKm)] },
+        geometry: { type: 'Polygon' as const, coordinates: [circlePolygon(lat, lng, radKm, isLowEndRef.current ? 32 : 48)] },
       };
       const accent = themeRef.current === 'grayscale' ? '#aeb8c6' : '#2b8cf8';
       const src = map.getSource('radar') as maplibregl.GeoJSONSource | undefined;
@@ -473,12 +499,17 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
       if (userMarkerRef.current) userMarkerRef.current.remove();
       const el = document.createElement('div');
       el.className = 'gc-apple-user-puck';
-      el.innerHTML = `<span class="gc-apple-user-halo"></span><span class="gc-apple-user-dot"></span>`;
+      const halo = document.createElement('span');
+      halo.className = 'gc-apple-user-halo';
+      const dot = document.createElement('span');
+      dot.className = 'gc-apple-user-dot';
+      el.appendChild(halo);
+      el.appendChild(dot);
       userMarkerRef.current = new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(map);
       syncUserRadarLayer(map, lat, lng, radiusRef.current);
       if (fly) {
         setIsGlobeView(false);
-        map.flyTo({ center: [lng, lat], zoom: 12.6, duration: 950 });
+        map.flyTo({ center: [lng, lat], zoom: 12.6, duration: isLowEndRef.current ? 450 : 900 });
       }
     },
     [syncUserRadarLayer],
@@ -530,7 +561,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     try {
       const raw = await fetchRawLibertyStyle();
       if (seq !== themeSeqRef.current || mapInstanceRef.current !== map) return;
-      const themed = applyAppleMapTheme(raw, nextTheme);
+      const themed = applyAppleMapTheme(raw, nextTheme, isLowEndRef.current);
       loadedRef.current = false;
       map.once('style.load', () => {
         if (seq !== themeSeqRef.current || mapInstanceRef.current !== map) return;
@@ -559,11 +590,13 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     let destroyed = false;
     let localMap: maplibregl.Map | null = null;
     let resizeTimer: number | null = null;
+    let ro: ResizeObserver | null = null;
 
     (async () => {
       try {
+        const lowEnd = isLowEndRef.current;
         const raw = await fetchRawLibertyStyle();
-        const style = applyAppleMapTheme(raw, themeRef.current);
+        const style = applyAppleMapTheme(raw, themeRef.current, lowEnd);
         if (destroyed || !mapRef.current || mapInstanceRef.current) return;
 
         const map = new maplibregl.Map({
@@ -572,16 +605,33 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           center: [76.5, 20.5937],
           zoom: 2.4,
           minZoom: 1.4,
-          maxZoom: 18,
-          maxPitch: 60,
+          maxZoom: lowEnd ? 17 : 18,
+          maxPitch: lowEnd ? 35 : 60,
           renderWorldCopies: false,
-          pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+          pixelRatio: lowEnd ? 1 : Math.min(window.devicePixelRatio || 1, 1.5),
+          maxTileCacheSize: lowEnd ? 20 : 48,
           attributionControl: false,
           fadeDuration: 0,
+          canvasContextAttributes: {
+            antialias: !lowEnd,
+            powerPreference: lowEnd ? 'low-power' : 'default',
+            preserveDrawingBuffer: false,
+          },
         });
         localMap = map;
         mapInstanceRef.current = map;
         map.addControl(new maplibregl.AttributionControl({ compact: true }), 'top-right');
+
+        const canvasEl = map.getCanvas();
+        const onContextLost = (ev: Event) => {
+          ev.preventDefault();
+          if (!destroyed) setContextLost(true);
+        };
+        const onContextRestored = () => {
+          if (!destroyed) setContextLost(false);
+        };
+        canvasEl?.addEventListener('webglcontextlost', onContextLost);
+        canvasEl?.addEventListener('webglcontextrestored', onContextRestored);
 
         map.on('error', (e) => {
           const msg = (e as any)?.error?.message || String(e || '');
@@ -614,6 +664,13 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           }
         });
 
+        if (typeof ResizeObserver !== 'undefined' && mapRef.current) {
+          ro = new ResizeObserver(() => {
+            if (!destroyed) map.resize();
+          });
+          ro.observe(mapRef.current);
+        }
+
         resizeTimer = window.setTimeout(() => {
           if (!destroyed) map.resize();
         }, 200);
@@ -640,6 +697,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     return () => {
       destroyed = true;
       loadedRef.current = false;
+      ro?.disconnect();
       if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       pinsRef.current.forEach((p) => p.marker.remove());
       pinsRef.current = [];
@@ -659,7 +717,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
       src.setData({
         type: 'Feature',
         properties: {},
-        geometry: { type: 'Polygon', coordinates: [circlePolygon(userPos.lat, userPos.lng, radiusKm)] },
+        geometry: { type: 'Polygon', coordinates: [circlePolygon(userPos.lat, userPos.lng, radiusKm, isLowEndRef.current ? 32 : 48)] },
       });
     } catch {
       /* style transitioning */
@@ -1027,14 +1085,21 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     <>
       <style>{`
   .maplibregl-ctrl-attrib {
-    background: rgba(12, 16, 24, 0.65) !important;
-    backdrop-filter: blur(12px) !important;
-    color: rgba(255, 255, 255, 0.6) !important;
+    background: rgba(12, 16, 24, 0.82) !important;
+    color: rgba(255, 255, 255, 0.68) !important;
     border-radius: 999px !important;
     font-size: 10px !important;
     padding: 2px 8px !important;
-    border: 1px solid rgba(255, 255, 255, 0.1) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
     margin: 12px !important;
+    max-width: calc(100vw - 170px) !important;
+  }
+  @media (min-width: 1024px) {
+    .maplibregl-ctrl-attrib {
+      background: rgba(12, 16, 24, 0.65) !important;
+      backdrop-filter: blur(12px) !important;
+      max-width: 340px !important;
+    }
   }
   .maplibregl-ctrl-attrib a { color: rgba(255, 255, 255, 0.78) !important; }
 
@@ -1092,12 +1157,19 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     box-shadow: 0 0 0 4px rgba(43, 140, 248, 0.35), 0 6px 16px rgba(0, 0, 0, 0.55);
   }
 
+  /* Solid crisp panel on phones/tablets so WebGL globe stays smooth without GPU blur stalls */
   .gc-apple-glass {
-    background: rgba(16, 22, 33, 0.72);
-    backdrop-filter: blur(22px) saturate(155%);
-    -webkit-backdrop-filter: blur(22px) saturate(155%);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    background: rgba(14, 20, 32, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  }
+  @media (min-width: 1024px) {
+    .gc-apple-glass {
+      background: rgba(16, 22, 33, 0.72);
+      backdrop-filter: blur(22px) saturate(155%);
+      -webkit-backdrop-filter: blur(22px) saturate(155%);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    }
   }
 
   .turf-panel::-webkit-scrollbar { width: 4px; }
@@ -1105,7 +1177,7 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
   .turf-panel::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 4px; }
       `}</style>
 
-      <div className="relative h-full bg-[#02040a]">
+      <div className="relative h-full w-full overflow-hidden bg-[#02040a]">
         {/* Full-bleed Map / 3D Globe */}
         <div ref={mapRef} className="h-full w-full" />
 
@@ -1114,7 +1186,24 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           <div className="absolute inset-0 z-40 grid place-items-center bg-[#04070e]">
             <div className="flex flex-col items-center gap-3">
               <div className="w-8 h-8 border-2 border-white/15 border-t-[#2b8cf8] rounded-full animate-spin" />
-              <p className="text-white/60 text-xs tracking-wide">Globe taiyar ho raha hai…</p>
+              <p className="text-white/70 text-xs tracking-wide">Loading 3D globe…</p>
+            </div>
+          </div>
+        )}
+
+        {/* WebGL context lost / low-memory recovery */}
+        {contextLost && (
+          <div className="absolute inset-0 z-50 grid place-items-center bg-[#04070e]/95 px-6 text-center">
+            <div className="flex flex-col items-center gap-3 max-w-xs">
+              <p className="text-white text-sm font-semibold">Graphics paused on this device</p>
+              <p className="text-white/60 text-xs">Tap reload to restore the 3D turf globe.</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-[40px] px-5 rounded-full bg-[#2b8cf8] text-white text-xs font-bold cursor-pointer"
+              >
+                Reload Globe
+              </button>
             </div>
           </div>
         )}
@@ -1135,13 +1224,13 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           </div>
         )}
 
-        {/* ── TOP-LEFT LIQUID-GLASS STATUS PILL (inspired by Apple Maps 24° pill) ── */}
+        {/* ── TOP-LEFT STATUS PILL ── */}
         <button
           type="button"
           onClick={() => setPanelOpen((o) => !o)}
           aria-label={panelOpen ? 'Hide turf explorer' : 'Open turf explorer'}
           aria-expanded={panelOpen}
-          className="gc-apple-glass absolute top-3 left-3 sm:top-4 sm:left-4 z-30 h-10 px-3.5 rounded-full flex items-center gap-2 text-white/95 hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
+          className="gc-apple-glass absolute top-3 left-3 sm:top-4 sm:left-4 z-30 h-10 max-w-[165px] px-3 rounded-full flex items-center gap-2 text-white/95 hover:bg-white/10 active:scale-95 transition-all cursor-pointer"
         >
           <span
             className="w-2 h-2 rounded-full shrink-0"
@@ -1204,23 +1293,24 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           </div>
         </aside>
 
-        {/* ── MOBILE & TABLET SLIDE-UP LIQUID GLASS SHEET ── */}
+        {/* ── MOBILE & TABLET SLIDE-UP SHEET (sits cleanly above search bar & floating dock) ── */}
         <div
-          className={`lg:hidden absolute z-20 left-3 right-3 transition-all duration-300 ${
+          className={`lg:hidden absolute z-30 left-3 right-3 bottom-[calc(158px+env(safe-area-inset-bottom,0px))] max-h-[calc(100%-222px-env(safe-area-inset-bottom,0px))] transition-all duration-200 flex flex-col ${
             panelOpen ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'
           }`}
-          style={{ bottom: '78px', maxHeight: '54%' }}
         >
-          <div className="gc-apple-glass turf-panel rounded-[24px] h-full max-h-[54dvh] overflow-y-auto px-3 pb-3 pt-2 flex flex-col gap-2.5">
+          <div className="gc-apple-glass turf-panel rounded-[22px] max-h-full overflow-y-auto px-3 pb-3 pt-2 flex flex-col gap-2.5">
             {/* Sheet grab handle + header */}
-            <div className="flex items-center justify-between px-1 pb-1">
-              <div className="w-8" />
-              <div className="w-9 h-1 rounded-full bg-white/30" aria-hidden="true" />
+            <div className="flex items-center justify-between px-1 pb-1 sticky top-0 bg-[#0e1420]/95 z-10 -mx-1 px-2 pt-1 rounded-t-[18px]">
+              <span className="text-[12px] font-semibold text-white/80">
+                {nearbyTurfs.length} nearby {nearbyTurfs.length === 1 ? 'turf' : 'turfs'}
+              </span>
+              <div className="w-8 h-1 rounded-full bg-white/30" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => setPanelOpen(false)}
                 aria-label="Close turf list"
-                className="w-8 h-8 rounded-full grid place-items-center text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
+                className="w-8 h-8 rounded-full grid place-items-center text-white/75 hover:text-white hover:bg-white/10 cursor-pointer"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <line x1="18" y1="6" x2="6" y2="18" />
@@ -1232,10 +1322,12 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           </div>
         </div>
 
-        {/* ── BOTTOM-RIGHT APPLE LIQUID-GLASS STACKED CONTROLS ──
-             Matches exact stacked capsule in reference screenshots:
-             [Folded Map Style Toggle] / [Location Arrow] (+ desktop zoom +/-) */}
-        <div className="absolute right-3 sm:right-4 bottom-[82px] lg:bottom-6 z-30 flex flex-col items-end gap-2.5">
+        {/* ── BOTTOM-RIGHT STACKED CONTROLS (hidden on mobile when sheet is open to prevent overlap) ── */}
+        <div
+          className={`absolute right-3 sm:right-4 bottom-[calc(158px+env(safe-area-inset-bottom,0px))] lg:bottom-6 z-20 flex flex-col items-end gap-2.5 transition-opacity duration-150 ${
+            panelOpen ? 'opacity-0 pointer-events-none lg:opacity-100 lg:pointer-events-auto' : 'opacity-100'
+          }`}
+        >
           {/* Style Popover */}
           {styleMenuOpen && (
             <div className="gc-apple-glass rounded-[18px] p-2 w-[174px] flex flex-col gap-1 animate-fade-in">
@@ -1335,9 +1427,8 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
           </div>
         </div>
 
-        {/* ── MOBILE & TABLET BOTTOM LIQUID-GLASS SEARCH BAR + USER MONOGRAM PILL ──
-             Direct faithful adaptation of attached Apple Maps Mobile UI */}
-        <div className="lg:hidden absolute bottom-3 left-3 right-3 z-30">
+        {/* ── MOBILE & TABLET BOTTOM SEARCH BAR (floats cleanly above the mobile dock) ── */}
+        <div className="lg:hidden absolute bottom-[calc(90px+env(safe-area-inset-bottom,0px))] left-3 right-3 z-30">
           <div className="gc-apple-glass rounded-[30px] p-1.5 flex items-center gap-2 max-w-[560px] mx-auto">
             <div className="flex-1 h-[44px] rounded-full bg-white/[0.08] border border-white/10 px-3.5 flex items-center gap-2.5">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.62)" strokeWidth="2.2" className="shrink-0">

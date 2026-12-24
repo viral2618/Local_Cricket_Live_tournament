@@ -52,6 +52,8 @@ function WatchPageContent() {
   const [feedOffline, setFeedOffline] = useState(false);
   const feedOfflineRef = useRef(false);
   useEffect(() => { feedOfflineRef.current = feedOffline; }, [feedOffline]);
+  const streamingEnabledRef = useRef(true);
+  useEffect(() => { streamingEnabledRef.current = match?.streaming_enabled ?? true; }, [match?.streaming_enabled]);
   const [pausedFrozenSec, setPausedFrozenSec] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
   const streamReqRef = useRef(0);
@@ -336,7 +338,7 @@ function WatchPageContent() {
         if (typeof payload.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
           setPausedFrozenSec(payload.frozenSec);
         }
-      } else if (typeof payload?.epochMs === 'number') {
+      } else if (typeof payload?.epochMs === 'number' && streamingEnabledRef.current) {
         setPausedFrozenSec(null);
         setFeedOffline(false);
       }
@@ -372,10 +374,19 @@ function WatchPageContent() {
     };
   }, [id, refreshStreams]);
 
-  const handlePlayerOffline = useCallback(() => {
+  const handlePlayerOffline = useCallback((info?: { reason?: string }) => {
+    if (
+      info?.reason === 'yt_stall' ||
+      info?.reason === 'yt_unavailable' ||
+      info?.reason === 'yt_error_2' ||
+      info?.reason === 'yt_error_5'
+    ) {
+      return;
+    }
     setFeedOffline(true);
   }, []);
   const handlePlayerOnline = useCallback(() => {
+    if (!streamingEnabledRef.current) return;
     setFeedOffline(false);
     setPausedFrozenSec(null);
   }, []);

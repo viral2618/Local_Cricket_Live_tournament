@@ -516,7 +516,7 @@ export function AdminAdsTab({
             ? `Ad Break preview · LIVE on selected match (${paidActiveAds.length} active)`
             : paidActiveAds.length > 0
               ? `Ad Break preview · OFF on match (${paidActiveAds.length} ready · ${ads.length} total)`
-              : `Ad Break preview (${ads.length} uploaded — approve payment to go live)`
+              : `Ad Break preview (${ads.length} uploaded — pay unique QR to auto-activate)`
         }
       >
         <AdSliderPreview ads={ads} />
@@ -593,37 +593,116 @@ export function AdminAdsTab({
         const views = Number(ad.impressions) || 0;
         const taps = Number(ad.clicks) || 0;
         const ctr = Number(ad.ctr) || 0;
+        const adAmount = Number(ad.amount_inr) || price;
+        const activeQr = qrById[ad.id];
+        const qrErrMsg = qrErrorById[ad.id];
+        const isGenerating = qrLoadingId === ad.id;
+        const expiresText = activeQr?.close_by
+          ? new Date(activeQr.close_by * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+          : '';
         const copyRoiSummary = async () => {
-          const text = `Sponsor ROI Report — Gullycast\nSponsor: ${ad.sponsor_name || ad.title}\nCampaign: ${ad.title}\nLive Ad Break Views: ${views}\nSponsor Link Taps: ${taps} (${ctr}% CTR)\nPlacement Value: ₹${ad.amount_inr || price}`;
+          const text = `Sponsor ROI Report — Gullycast\nSponsor: ${ad.sponsor_name || ad.title}\nCampaign: ${ad.title}\nLive Ad Break Views: ${views}\nSponsor Link Taps: ${taps} (${ctr}% CTR)\nPlacement Value: ₹${adAmount}`;
           try {
             await navigator.clipboard.writeText(text);
             quickNote('Sponsor ROI summary copied');
           } catch {}
         };
+        const copyQrUrl = async () => {
+          if (!activeQr?.qr_image_url) return;
+          try {
+            await navigator.clipboard.writeText(activeQr.qr_image_url);
+            quickNote('Unique QR link copied to share with sponsor');
+          } catch {}
+        };
         return (
           <div key={ad.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3.5 flex flex-col gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-3">
               <img src={ad.image_url} alt={ad.title} className="w-16 h-10 object-cover rounded-lg flex-shrink-0 border border-[var(--gc-border)]" />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 flex-wrap"><p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p><span className={`text-[11px] font-semibold uppercase tracking-[0.05em] ${stCls}`}>{st}</span></div>
-                <p className="text-[var(--gc-text-3)] text-xs truncate tabular-nums">{ad.sponsor_name ? `${ad.sponsor_name} · ` : ''}₹{ad.amount_inr || price} · Gullycast ₹{ad.gullycast_share_inr ?? gcShare} · Sponsor ₹{ad.sponsor_share_inr ?? sponsorShare}</p>
+              <div className="flex-1 min-w-[160px]">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p>
+                  <span className={`text-[10.5px] font-bold uppercase tracking-[0.05em] ${stCls}`}>
+                    {st === 'paid' ? 'PAID · AUTO-VERIFIED' : st === 'pending' ? 'AWAITING PAYMENT' : st}
+                  </span>
+                </div>
+                <p className="text-[var(--gc-text-3)] text-xs truncate tabular-nums">
+                  {ad.sponsor_name ? `${ad.sponsor_name} · ` : ''}₹{adAmount} · Platform ₹{ad.gullycast_share_inr ?? gcShare} · Value ₹{ad.sponsor_share_inr ?? sponsorShare}
+                </p>
                 <p className="text-[11px] text-[var(--gc-text-2)] tabular-nums mt-0.5">
                   ROI: {views.toLocaleString()} views · {taps.toLocaleString()} taps · {ctr}% CTR
                 </p>
-                {ad.payment_utr && <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums">UTR: {ad.payment_utr}</p>}
+                {ad.payment_utr && (
+                  <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums break-all">
+                    Ref: {ad.payment_utr}
+                  </p>
+                )}
               </div>
-              <div className="flex items-center gap-2 flex-shrink-0">
+              <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
                 <button type="button" onClick={copyRoiSummary} className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer">Copy ROI</button>
-                <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Approve payment before going live' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
-                <button onClick={() => onDeleteAd(ad.id)} className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] flex items-center justify-center transition-all"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+                <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Complete unique QR payment to activate' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
+                <button onClick={() => onDeleteAd(ad.id)} aria-label="Delete ad" className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] flex items-center justify-center transition-all cursor-pointer"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
               </div>
             </div>
             {st !== 'paid' && (
-              <div className="grid sm:grid-cols-[1fr_1fr_auto_auto] gap-2 items-center">
-                <input value={utrById[ad.id] ?? ad.payment_utr ?? ''} onChange={e => setUtrById(p => ({ ...p, [ad.id]: e.target.value }))} placeholder="UPI UTR / reference" className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]" />
-                <input value={noteById[ad.id] ?? ad.payment_note ?? ''} onChange={e => setNoteById(p => ({ ...p, [ad.id]: e.target.value }))} placeholder="Note (optional)" className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]" />
-                <button onClick={() => onSubmitPayment(ad.id, utrById[ad.id] ?? ad.payment_utr ?? '', noteById[ad.id] ?? ad.payment_note ?? '')} className="px-3 py-2 rounded-lg border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text)] hover:bg-[var(--gc-glass-field)]">Submit UTR</button>
-                <div className="flex gap-2"><button onClick={() => onVerifyPayment(ad.id, 'approve')} className="px-3 py-2 rounded-lg bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border border-[var(--gc-green)]/25 text-xs font-semibold">Approve</button><button onClick={() => onVerifyPayment(ad.id, 'reject')} className="px-3 py-2 rounded-lg bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border border-[var(--gc-live)]/25 text-xs font-semibold">Reject</button></div>
+              <div className="pt-3 border-t border-[var(--gc-border)] flex flex-col gap-3">
+                {activeQr ? (
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+                    <div className="bg-white rounded-xl p-2 border border-[var(--gc-border)] shrink-0">
+                      <img src={activeQr.qr_image_url} alt={`Unique UPI QR for ${ad.title}`} className="w-32 h-32 object-contain" />
+                    </div>
+                    <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--gc-ochre-ink)]">
+                          <span className="w-2 h-2 rounded-full bg-[var(--gc-ochre)] animate-pulse" />
+                          Waiting for bank payment…
+                        </span>
+                        <span className="text-[11px] font-bold text-[var(--gc-text)] tabular-nums px-2 py-0.5 rounded-md bg-[var(--gc-sunken)] border border-[var(--gc-border)]">
+                          ₹{activeQr.amount_inr} locked
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[var(--gc-text-2)] leading-relaxed">
+                        Single-use QR tied strictly to this ad. The moment the sponsor scans and pays, this ad unlocks and switches ON automatically.
+                      </p>
+                      {expiresText && (
+                        <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums">Valid until {expiresText}</p>
+                      )}
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={copyQrUrl}
+                          className="px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] cursor-pointer transition-colors"
+                        >
+                          Copy QR Link
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isGenerating}
+                          onClick={() => handleGenerateUniqueQr(ad.id)}
+                          className="px-3 py-1.5 rounded-lg border border-[var(--gc-border)] text-[12px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] cursor-pointer transition-colors disabled:opacity-45"
+                        >
+                          {isGenerating ? 'Refreshing…' : 'Refresh QR'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-[12px] text-[var(--gc-text-2)]">
+                      Generate a unique single-use UPI QR code for <span className="font-semibold text-[var(--gc-text)] tabular-nums">₹{adAmount}</span>. Activates automatically once bank settlement arrives.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isGenerating}
+                      onClick={() => handleGenerateUniqueQr(ad.id)}
+                      className="px-4 py-2 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold hover:brightness-105 transition-all disabled:opacity-45 cursor-pointer shrink-0"
+                    >
+                      {isGenerating ? 'Generating QR…' : `Generate Unique QR (₹${adAmount})`}
+                    </button>
+                  </div>
+                )}
+                {qrErrMsg && (
+                  <p className="text-[12px] text-[var(--gc-live-ink)] leading-snug">{qrErrMsg}</p>
+                )}
               </div>
             )}
           </div>

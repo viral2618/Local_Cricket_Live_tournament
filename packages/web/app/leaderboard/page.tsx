@@ -1,23 +1,182 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
-import { Chip, EmptyState, PitchLoader, SectionHead } from '@/components/Ui';
+import { Chip, EmptyState, PitchLoader } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
-import { renderCareerCardDataUrl, type CareerCardPlayer } from '@/lib/careerCard';
+import {
+  renderCareerCardAsync,
+  type CareerCardPlayer,
+  type CareerCardStyle,
+} from '@/lib/careerCard';
 import { quickNote } from '@/components/Feedback';
 
 interface PlayerRow extends CareerCardPlayer {
   slug: string;
+  claimStatus?: 'unclaimed' | 'pending' | 'verified';
   recentMatches?: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
+}
+
+interface ClaimRequest {
+  userId: string;
+  email: string;
+  name: string;
+  slug: string;
+  status: string;
+  note?: string;
+  requestedAt: string;
+}
+
+const PODIUM_COLORS: Record<number, { base: string; deep: string; dot: string; inkOnBase: string }> = {
+  1: { base: '#00d2b2', deep: '#033f38', dot: 'rgba(0, 210, 178, 0.85)', inkOnBase: '#041f1b' },
+  2: { base: '#00c2d1', deep: '#063d4d', dot: 'rgba(0, 194, 209, 0.85)', inkOnBase: '#041d24' },
+  3: { base: '#e8002d', deep: '#4c0312', dot: 'rgba(232, 0, 45, 0.85)', inkOnBase: '#ffffff' },
+};
+
+const ROW_BAR_COLORS = [
+  '#ff8000', // #4
+  '#4f46e5', // #5
+  '#06b6d4', // #6
+  '#e11d48', // #7
+  '#10b981', // #8
+  '#eab308', // #9
+  '#ec4899', // #10
+  '#38bdf8', // #11+
+];
+
+function splitName(fullName: string): { first: string; last: string } {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return { first: '', last: (parts[0] || 'Player').toUpperCase() };
+  return {
+    first: parts.slice(0, -1).join(' '),
+    last: parts[parts.length - 1].toUpperCase(),
+  };
+}
+
+function getInitials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((s) => s[0].toUpperCase())
+      .join('') || 'GC'
+  );
+}
+
+function primaryStatFor(p: PlayerRow, sort: 'impact' | 'runs' | 'sixes' | 'wickets'): { label: string; value: string } {
+  if (sort === 'runs') return { label: 'RUNS', value: String(p.runs) };
+  if (sort === 'sixes') return { label: 'SIXES', value: String(p.sixes) };
+  if (sort === 'wickets') return { label: 'WKTS', value: String(p.wickets) };
+  return { label: 'IMPACT', value: String(p.impactScore) };
+}
+
+function PodiumColumn({
+  player,
+  rank,
+  sort,
+  onOpenCard,
+}: {
+  player: PlayerRow;
+  rank: 1 | 2 | 3;
+  sort: 'impact' | 'runs' | 'sixes' | 'wickets';
+  onOpenCard: (p: PlayerRow, rank: number) => void;
+}) {
+  const colors = PODIUM_COLORS[rank];
+  const { first, last } = splitName(player.name);
+  const stat = primaryStatFor(player, sort);
+  const initials = getInitials(player.name);
+  const status = player.claimStatus || (player.claimed ? 'verified' : 'unclaimed');
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenCard(player, rank)}
+      className={`group relative overflow-hidden text-left flex flex-col justify-between cursor-pointer transition-transform duration-200 hover:-translate-y-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-white rounded-t-2xl ${
+        rank === 1
+          ? 'min-h-[250px] sm:min-h-[340px] order-2'
+          : rank === 2
+            ? 'min-h-[215px] sm:min-h-[296px] order-1'
+            : 'min-h-[205px] sm:min-h-[282px] order-3'
+      }`}
+      style={{
+        background: `linear-gradient(180deg, #06090e 0%, ${colors.deep} 28%, ${colors.base} 74%, ${colors.base} 100%)`,
+      }}
+    >
+      {/* Halftone dot-matrix fade matching reference podium */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-[58%] pointer-events-none opacity-65"
+        style={{
+          backgroundImage: `radial-gradient(${colors.dot} 2.4px, transparent 2.6px)`,
+          backgroundSize: '10px 10px',
+          maskImage: 'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,1) 85%, rgba(0,0,0,0) 100%)',
+          WebkitMaskImage: 'linear-gradient(180deg, rgba(0,0,0,0.08) 0%, rgba(0,0,0,1) 85%, rgba(0,0,0,0) 100%)',
+        }}
+      />
+
+      {/* Giant rank numeral top-left */}
+      <div className="relative z-10 flex items-start justify-between px-2.5 sm:px-4 pt-2 sm:pt-3">
+        <span className="font-anton italic text-[clamp(52px,10vw,112px)] leading-[0.82] text-white select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
+          {rank}
+        </span>
+        <span
+          className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.06em] px-1.5 sm:px-2 py-0.5 rounded bg-black/45 text-white tabular-nums shrink-0"
+        >
+          {stat.value}
+        </span>
+      </div>
+
+      {/* Stylized player bust silhouette + initials */}
+      <div
+        aria-hidden="true"
+        className="relative z-10 mx-auto my-auto flex flex-col items-center justify-end pt-1"
+      >
+        <div
+          className="w-12 h-12 sm:w-[74px] sm:h-[74px] rounded-full border-2 border-white/80 bg-[#0b101b]/85 grid place-items-center shadow-lg"
+        >
+          <span className="font-anton text-[18px] sm:text-[28px] tracking-wide text-white">
+            {initials}
+          </span>
+        </div>
+        <div className="w-16 sm:w-28 h-4 sm:h-6 rounded-t-full bg-[#0b101b]/80 -mt-1 border-t-2 border-white/70" />
+      </div>
+
+      {/* Bottom bold slanted condensed LAST NAME + tiny full name */}
+      <div className="relative z-10 px-1.5 sm:px-3 pb-2.5 sm:pb-3.5 text-center w-full min-w-0">
+        <p className="font-anton italic uppercase text-white leading-[0.9] tracking-[0.01em] text-[clamp(17px,3.8vw,42px)] truncate drop-shadow-[0_2px_6px_rgba(0,0,0,0.3)]">
+          {last}
+        </p>
+        <p
+          className="text-[9px] sm:text-[11px] font-extrabold uppercase tracking-[0.04em] mt-1 truncate"
+          style={{ color: colors.inkOnBase }}
+        >
+          {first ? `${first} ` : ''}{last}
+        </p>
+        <div className="mt-1 flex items-center justify-center gap-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.05em]">
+          {status === 'verified' ? (
+            <span className="px-1.5 py-0.5 rounded bg-black/30 text-white">Verified</span>
+          ) : status === 'pending' ? (
+            <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200">Pending</span>
+          ) : (
+            <span className="opacity-80" style={{ color: colors.inkOnBase }}>
+              Tap for Card
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
 }
 
 export default function LeaderboardPage() {
   const router = useRouter();
-  const { token, isAuthenticated } = useAuthStore();
+  const { token, user, isAuthenticated } = useAuthStore();
+  const isAdmin = user?.role === 'admin';
+
   const [period, setPeriod] = useState<'week' | 'all'>('all');
   const [city, setCity] = useState<string>('all');
   const [sort, setSort] = useState<'impact' | 'runs' | 'sixes' | 'wickets'>('impact');
@@ -26,14 +185,22 @@ export default function LeaderboardPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
+  // Admin verification queue
+  const [claimRequests, setClaimRequests] = useState<ClaimRequest[]>([]);
+  const [reviewingSlug, setReviewingSlug] = useState<string | null>(null);
+
   // Career Card Modal
   const [cardPlayer, setCardPlayer] = useState<PlayerRow | null>(null);
+  const [cardRank, setCardRank] = useState<number>(1);
+  const [cardStyle, setCardStyle] = useState<CareerCardStyle>('podium');
+  const [cardPhotoUrl, setCardPhotoUrl] = useState<string | null>(null);
   const [cardDataUrl, setCardDataUrl] = useState<string>('');
+  const [renderingCard, setRenderingCard] = useState(false);
 
   // Claim flow
   const [claiming, setClaiming] = useState<string | null>(null);
 
-  useEffect(() => {
+  const fetchBoard = useCallback(() => {
     setLoading(true);
     const params = new URLSearchParams({ period, city, sort });
     apiFetch(`/api/growth/leaderboard?${params.toString()}`, { cache: 'no-store' })
@@ -48,6 +215,61 @@ export default function LeaderboardPage() {
       .finally(() => setLoading(false));
   }, [period, city, sort]);
 
+  useEffect(() => {
+    fetchBoard();
+  }, [fetchBoard]);
+
+  const fetchClaimRequests = useCallback(() => {
+    if (!isAdmin || !token) return;
+    apiFetch('/api/growth/claim-requests', { cache: 'no-store' }, token)
+      .then((res) => setClaimRequests(Array.isArray(res?.requests) ? res.requests : []))
+      .catch(() => setClaimRequests([]));
+  }, [isAdmin, token]);
+
+  useEffect(() => {
+    fetchClaimRequests();
+  }, [fetchClaimRequests]);
+
+  // Revoke object URL when modal closes or photo changes
+  useEffect(() => {
+    return () => {
+      if (cardPhotoUrl) {
+        try {
+          URL.revokeObjectURL(cardPhotoUrl);
+        } catch {}
+      }
+    };
+  }, [cardPhotoUrl]);
+
+  // Re-render card canvas whenever player, style, rank, sort, or uploaded photo changes
+  useEffect(() => {
+    if (!cardPlayer) return;
+    let cancelled = false;
+    setRenderingCard(true);
+    const stat = primaryStatFor(cardPlayer, sort);
+    const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
+    renderCareerCardAsync(cardPlayer, {
+      style: cardStyle,
+      photoUrl: cardPhotoUrl,
+      rank: cardRank,
+      statLabel: stat.label,
+      statValue: stat.value,
+      originUrl: origin,
+    })
+      .then((url) => {
+        if (!cancelled) setCardDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setCardDataUrl('');
+      })
+      .finally(() => {
+        if (!cancelled) setRenderingCard(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cardPlayer, cardStyle, cardRank, cardPhotoUrl, sort]);
+
   const visiblePlayers = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return players;
@@ -56,25 +278,44 @@ export default function LeaderboardPage() {
     );
   }, [players, search]);
 
-  function openCareerCard(p: PlayerRow) {
+  const top3 = visiblePlayers.slice(0, 3);
+  const restPlayers = visiblePlayers.slice(3);
+
+  function openCareerCard(p: PlayerRow, rank: number) {
+    setCardRank(rank);
     setCardPlayer(p);
-    try {
-      const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
-      setCardDataUrl(renderCareerCardDataUrl(p, origin));
-    } catch {
-      setCardDataUrl('');
+  }
+
+  function closeCardModal() {
+    setCardPlayer(null);
+    setCardDataUrl('');
+    setCardPhotoUrl(null);
+  }
+
+  function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      quickNote('Please select a JPG, PNG, or WebP photo.');
+      return;
     }
+    if (file.size > 6 * 1024 * 1024) {
+      quickNote('Photo must be smaller than 6 MB.');
+      return;
+    }
+    setCardPhotoUrl(URL.createObjectURL(file));
   }
 
   function downloadCareerCard() {
     if (!cardDataUrl || !cardPlayer) return;
     const a = document.createElement('a');
     a.href = cardDataUrl;
-    a.download = `gullycast-${cardPlayer.slug}-card.png`;
+    a.download = `gullycast-${cardPlayer.slug}-${cardStyle}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    quickNote('Career card saved');
+    quickNote('Player card downloaded');
   }
 
   async function claimPlayerHandle(playerName: string) {
@@ -84,24 +325,25 @@ export default function LeaderboardPage() {
     }
     setClaiming(playerName);
     try {
-      await apiFetch(
+      const res = await apiFetch(
         '/api/growth/claim-player',
         { method: 'POST', body: JSON.stringify({ playerName }) },
         token
       );
+      const nextStatus: 'verified' | 'pending' =
+        res?.claimStatus === 'verified' ? 'verified' : 'pending';
       setPlayers((prev) =>
-        prev.map((p) => (p.name === playerName ? { ...p, claimed: true } : p))
+        prev.map((p) =>
+          p.name === playerName ? { ...p, claimed: nextStatus === 'verified', claimStatus: nextStatus } : p
+        )
       );
-      setCardPlayer((cp) => {
-        if (!cp || cp.name !== playerName) return cp;
-        const updated = { ...cp, claimed: true };
-        try {
-          const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
-          setCardDataUrl(renderCareerCardDataUrl(updated, origin));
-        } catch {}
-        return updated;
-      });
-      quickNote(`Claimed player handle: ${playerName}`);
+      setCardPlayer((cp) =>
+        cp && cp.name === playerName
+          ? { ...cp, claimed: nextStatus === 'verified', claimStatus: nextStatus }
+          : cp
+      );
+      quickNote(res?.message || (nextStatus === 'verified' ? 'Player card verified' : 'Claim sent for approval'));
+      if (isAdmin) fetchClaimRequests();
     } catch (e: any) {
       quickNote(e?.message || 'Could not claim handle');
     } finally {
@@ -109,230 +351,390 @@ export default function LeaderboardPage() {
     }
   }
 
+  async function reviewClaim(slug: string, action: 'approve' | 'reject') {
+    if (!token) return;
+    setReviewingSlug(slug);
+    try {
+      await apiFetch(
+        `/api/growth/claim-requests/${encodeURIComponent(slug)}/review`,
+        { method: 'POST', body: JSON.stringify({ action }) },
+        token
+      );
+      setClaimRequests((prev) => prev.filter((r) => r.slug !== slug));
+      quickNote(action === 'approve' ? 'Claim approved & verified' : 'Claim rejected');
+      fetchBoard();
+    } catch (e: any) {
+      quickNote(e?.message || 'Could not review claim');
+    } finally {
+      setReviewingSlug(null);
+    }
+  }
+
   return (
     <AppShell onSearch={setSearch}>
-      <div className="relative">
-        <main className="relative mx-auto w-full max-w-[1180px] px-4 sm:px-5 py-7 pb-24 lg:pb-10 flex flex-col gap-6">
-          <header className="flex flex-wrap items-end justify-between gap-4">
-            <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-[var(--gc-ochre-ink)]">
-                Verified ground stats
-              </p>
-              <h1 className="font-anton text-[clamp(28px,4vw,40px)] leading-[1.05] mt-1.5">
-                City Leaderboard
-              </h1>
-              <p className="text-[13.5px] text-[var(--gc-text-2)] mt-1.5">
-                Top batters, six-hitters, and strike bowlers across local turf matches. Claim your name to download your Career Card.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Link
-                href="/profile"
-                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold inline-flex items-center justify-center"
-              >
-                My Career Card
-              </Link>
-              <Link
-                href="/turfs"
-                className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text-2)] text-[13px] font-semibold inline-flex items-center justify-center"
-              >
-                Explore Turfs
-              </Link>
-            </div>
-          </header>
+      <main className="mx-auto w-full max-w-[1080px] px-3 sm:px-5 py-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-12 flex flex-col gap-5 overflow-x-clip">
+        {/* Broadcast Header */}
+        <header className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[var(--gc-ochre-ink)]">
+              Verified Standings
+            </p>
+            <h1 className="font-anton uppercase tracking-[0.02em] text-[clamp(28px,5vw,44px)] leading-[1.0] mt-1">
+              City Leaderboard
+            </h1>
+            <p className="text-[13px] text-[var(--gc-text-2)] mt-1.5">
+              Tap any player to create and download a shareable card with your own photo.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/profile"
+              className="min-h-[40px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold inline-flex items-center justify-center"
+            >
+              My Card
+            </Link>
+            <Link
+              href="/turfs"
+              className="min-h-[40px] px-4 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text-2)] text-[13px] font-semibold inline-flex items-center justify-center"
+            >
+              3D Turf Globe
+            </Link>
+          </div>
+        </header>
 
-          {/* Filter controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)]">
-            <div className="flex flex-wrap items-center gap-2">
-              <Chip on={period === 'week'} onClick={() => setPeriod('week')}>
-                This Week
-              </Chip>
-              <Chip on={period === 'all'} onClick={() => setPeriod('all')}>
-                All Time
-              </Chip>
-              <span aria-hidden="true" className="text-[var(--gc-text-3)] px-1">·</span>
-              {(['impact', 'runs', 'sixes', 'wickets'] as const).map((s) => (
-                <Chip key={s} on={sort === s} onClick={() => setSort(s)}>
-                  {s === 'impact' ? 'Impact' : s === 'runs' ? 'Most Runs' : s === 'sixes' ? 'Sixes' : 'Wickets'}
-                </Chip>
+        {/* Admin Claim Approval Queue (blocks fake #1 claims) */}
+        {isAdmin && claimRequests.length > 0 && (
+          <section className="rounded-2xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-surface)] p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gc-ochre-ink)]">
+                  Admin Review Queue
+                </p>
+                <h2 className="text-[15px] font-bold text-[var(--gc-text)]">
+                  {claimRequests.length} Pending Player Card {claimRequests.length === 1 ? 'Claim' : 'Claims'}
+                </h2>
+              </div>
+              <span className="text-[11.5px] text-[var(--gc-text-3)]">
+                Verify identity before granting the Verified badge
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {claimRequests.map((req) => (
+                <div
+                  key={req.slug}
+                  className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-[var(--gc-text)] truncate">{req.name}</p>
+                    <p className="text-[12px] text-[var(--gc-text-3)] truncate">
+                      Requested by {req.email || 'Unknown user'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={reviewingSlug === req.slug}
+                      onClick={() => reviewClaim(req.slug, 'approve')}
+                      className="min-h-[38px] px-3.5 rounded-lg bg-[#16a34a] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingSlug === req.slug}
+                      onClick={() => reviewClaim(req.slug, 'reject')}
+                      className="min-h-[38px] px-3.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-live-ink)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
+          </section>
+        )}
 
-            <div className="flex items-center gap-2">
-              <label htmlFor="city-filter" className="text-xs text-[var(--gc-text-3)] font-medium">
-                City
-              </label>
-              <select
-                id="city-filter"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="min-h-[38px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 text-xs font-semibold text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
-              >
-                <option value="all">All Grounds</option>
-                {cities.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
+        {/* Filter Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Chip on={period === 'week'} onClick={() => setPeriod('week')}>
+              This Week
+            </Chip>
+            <Chip on={period === 'all'} onClick={() => setPeriod('all')}>
+              All Time
+            </Chip>
+            <span aria-hidden="true" className="text-[var(--gc-text-3)] px-0.5 hidden sm:inline">·</span>
+            {(['impact', 'runs', 'sixes', 'wickets'] as const).map((s) => (
+              <Chip key={s} on={sort === s} onClick={() => setSort(s)}>
+                {s === 'impact' ? 'Impact' : s === 'runs' ? 'Runs' : s === 'sixes' ? 'Sixes' : 'Wickets'}
+              </Chip>
+            ))}
           </div>
 
-          {loading ? (
-            <div className="py-12 flex justify-center">
-              <PitchLoader text="Calculating city rankings…" sub="Aggregating live & completed match scorecards" />
-            </div>
-          ) : visiblePlayers.length === 0 ? (
-            <div className="gc-card">
-              <EmptyState
-                art="ball"
-                title="No player stats recorded yet"
-                text="Score a live match on Gullycast and every batter and bowler will automatically appear in your city rankings."
-                action="View Matches"
-                onAction={() => router.push('/matches')}
-              />
-            </div>
-          ) : (
-            <section className="flex flex-col gap-3">
-              <SectionHead title={`Top ${visiblePlayers.length} players`} />
-              <div className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
-                {visiblePlayers.map((p, idx) => (
-                  <div
-                    key={p.slug}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[var(--gc-raised)]/60 transition-colors"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <span
-                        className={`w-9 h-9 rounded-xl font-anton text-[18px] grid place-items-center shrink-0 border ${
-                          idx === 0
-                            ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/45 text-[var(--gc-ochre-ink)]'
-                            : idx === 1
-                              ? 'bg-[var(--gc-slate-tint)] border-[var(--gc-slate)]/35 text-[var(--gc-text)]'
-                              : idx === 2
-                                ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/35 text-[var(--gc-green-ink)]'
-                                : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] text-[var(--gc-text-3)]'
-                        }`}
-                      >
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h2 className="text-[15.5px] font-bold text-[var(--gc-text)] truncate">
-                            {p.name}
-                          </h2>
-                          {p.claimed && (
-                            <span className="text-[10.5px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-green-ink)]">
-                              Verified
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[12.5px] text-[var(--gc-text-3)] truncate tabular-nums">
-                          {p.city} · {p.matches} {p.matches === 1 ? 'match' : 'matches'} · Impact {p.impactScore}
-                        </p>
-                      </div>
-                    </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="city-filter" className="text-xs text-[var(--gc-text-3)] font-medium">
+              City
+            </label>
+            <select
+              id="city-filter"
+              value={city}
+              onChange={(e) => setCity(e.target.value)}
+              className="min-h-[38px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 text-xs font-semibold text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
+            >
+              <option value="all">All Grounds</option>
+              {cities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
 
-                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-4">
-                      <div className="flex items-center gap-4 text-[13px] tabular-nums">
-                        <div>
-                          <span className="text-[var(--gc-text-3)] text-[11px] block">RUNS</span>
-                          <strong className="font-bold text-[var(--gc-text)]">{p.runs}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[var(--gc-text-3)] text-[11px] block">SR</span>
-                          <strong className="font-semibold text-[var(--gc-text-2)]">{p.strikeRate.toFixed(1)}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[var(--gc-text-3)] text-[11px] block">6s</span>
-                          <strong className="font-bold text-[var(--gc-ochre-ink)]">{p.sixes}</strong>
-                        </div>
-                        <div>
-                          <span className="text-[var(--gc-text-3)] text-[11px] block">WKTS</span>
-                          <strong className="font-bold text-[var(--gc-live-ink)]">{p.wickets}</strong>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => openCareerCard(p)}
-                          className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold whitespace-nowrap cursor-pointer"
-                        >
-                          Career Card
-                        </button>
-                        {!p.claimed && (
-                          <button
-                            type="button"
-                            disabled={claiming === p.name}
-                            onClick={() => claimPlayerHandle(p.name)}
-                            className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] text-xs font-semibold whitespace-nowrap cursor-pointer"
-                          >
-                            {claiming === p.name ? 'Saving…' : 'Claim'}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
+        {loading ? (
+          <div className="py-14 flex justify-center">
+            <PitchLoader text="Loading standings…" sub="Aggregating live & completed match scorecards" />
+          </div>
+        ) : visiblePlayers.length === 0 ? (
+          <div className="gc-card">
+            <EmptyState
+              art="ball"
+              title="No player stats recorded yet"
+              text="Score a live match on Gullycast and every batter and bowler will automatically appear in your city standings."
+              action="View Matches"
+              onAction={() => router.push('/matches')}
+            />
+          </div>
+        ) : (
+          <section className="rounded-3xl overflow-hidden border border-white/15 bg-[#05070c] shadow-2xl">
+            {/* ── TOP-3 PODIUM (exact replica of F1 broadcast podium reference) ── */}
+            <div className="px-2 sm:px-5 pt-5 pb-0">
+              <div className="flex items-center justify-between gap-2 px-1 pb-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2.5 h-2.5 bg-[#e8002d] inline-block shrink-0" />
+                  <span className="font-anton uppercase tracking-[0.06em] text-[15px] sm:text-[18px] text-white truncate">
+                    {city === 'all' ? 'GullyCast Top Performers' : `${city} Top Performers`}
+                  </span>
+                </div>
+                <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/60 shrink-0">
+                  {sort === 'impact' ? 'Impact' : sort === 'runs' ? 'Most Runs' : sort === 'sixes' ? 'Sixes' : 'Wickets'}
+                </span>
               </div>
-            </section>
-          )}
-        </main>
-      </div>
 
-      {/* Career Card Preview & Download Modal */}
+              <div className="grid grid-cols-3 items-end gap-1.5 sm:gap-3">
+                {top3[0] && (
+                  <PodiumColumn player={top3[0]} rank={1} sort={sort} onOpenCard={openCareerCard} />
+                )}
+                {top3[1] && (
+                  <PodiumColumn player={top3[1]} rank={2} sort={sort} onOpenCard={openCareerCard} />
+                )}
+                {top3[2] && (
+                  <PodiumColumn player={top3[2]} rank={3} sort={sort} onOpenCard={openCareerCard} />
+                )}
+              </div>
+            </div>
+
+            {/* ── RANKED ROWS 4–10+ (exact horizontal halftone dot fade into solid bar) ── */}
+            {restPlayers.length > 0 && (
+              <div className="bg-[#06090e] divide-y divide-white/[0.08] border-t border-white/15">
+                {restPlayers.map((p, i) => {
+                  const rank = i + 4;
+                  const barColor = ROW_BAR_COLORS[i % ROW_BAR_COLORS.length];
+                  const { first, last } = splitName(p.name);
+                  const stat = primaryStatFor(p, sort);
+                  const status = p.claimStatus || (p.claimed ? 'verified' : 'unclaimed');
+
+                  return (
+                    <button
+                      key={p.slug}
+                      type="button"
+                      onClick={() => openCareerCard(p, rank)}
+                      className="w-full relative overflow-hidden flex items-center justify-between gap-2 min-h-[54px] px-3 sm:px-5 text-left cursor-pointer hover:brightness-110 transition-all"
+                    >
+                      {/* Horizontal halftone gradient fading into right solid color bar */}
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-y-0 right-0 w-[56%] sm:w-[62%] pointer-events-none"
+                        style={{
+                          background: `linear-gradient(90deg, rgba(6,9,14,0) 0%, ${barColor}2e 45%, ${barColor} 78%, ${barColor} 100%)`,
+                        }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-y-0 right-[20%] w-[36%] pointer-events-none opacity-60"
+                        style={{
+                          backgroundImage: `radial-gradient(${barColor} 1.8px, transparent 2px)`,
+                          backgroundSize: '8px 8px',
+                          maskImage: 'linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 65%, rgba(0,0,0,0) 100%)',
+                          WebkitMaskImage: 'linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 65%, rgba(0,0,0,0) 100%)',
+                        }}
+                      />
+
+                      {/* Left: Rank + First BOLD LAST */}
+                      <div className="relative z-10 flex items-center gap-3 sm:gap-5 min-w-0 flex-1 pr-2">
+                        <span className="font-anton italic text-[20px] sm:text-[24px] text-white tabular-nums w-7 sm:w-8 shrink-0">
+                          {rank}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-[13.5px] sm:text-[15.5px] text-white truncate">
+                            {first && <span className="font-normal text-white/80">{first} </span>}
+                            <strong className="font-black uppercase tracking-[0.02em]">{last}</strong>
+                          </p>
+                          <p className="text-[10.5px] text-white/55 truncate">
+                            {p.city} · {p.matches}M
+                            {status === 'verified' ? ' · Verified' : status === 'pending' ? ' · Pending' : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Right: City tag + stat badge on solid color bar */}
+                      <div className="relative z-10 flex items-center gap-2 sm:gap-3.5 shrink-0 pl-2">
+                        <span className="hidden sm:inline text-[11.5px] font-black uppercase tracking-[0.08em] text-white/95 drop-shadow-sm">
+                          {p.runs}R · {p.sixes}×6 · {p.wickets}W
+                        </span>
+                        <span className="min-w-[54px] sm:min-w-[64px] text-right font-anton text-[20px] sm:text-[24px] text-white tabular-nums drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                          {stat.value}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Standings footer strip */}
+            <div className="px-4 py-2.5 bg-[#090d14] border-t border-white/10 flex items-center justify-between text-[11px] text-white/55">
+              <span>Showing {visiblePlayers.length} ranked players</span>
+              <span className="font-semibold text-white/75">Tap any row to customize card</span>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* ── PLAYER CARD STUDIO MODAL (3 exact-replica styles + Photo Upload + Protected Claim) ── */}
       {cardPlayer && (
         <div
-          className="fixed inset-0 z-[200] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setCardPlayer(null)}
+          className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-3 sm:p-4"
+          onClick={closeCardModal}
         >
           <div
-            className="w-full max-w-[440px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] overflow-hidden flex flex-col max-h-[92dvh]"
+            className="w-full max-w-[460px] rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] overflow-hidden flex flex-col max-h-[92dvh]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="px-5 py-4 border-b border-[var(--gc-border)] flex items-center justify-between gap-2">
+            {/* Header */}
+            <div className="px-4 py-3.5 border-b border-[var(--gc-border)] flex items-center justify-between gap-2 shrink-0">
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-[var(--gc-ochre-ink)]">
-                  Gullycast Player Card
+                <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[var(--gc-ochre-ink)]">
+                  Rank #{cardRank} · Player Card Studio
                 </p>
                 <h3 className="text-[16px] font-bold truncate">{cardPlayer.name}</h3>
               </div>
               <button
                 type="button"
-                onClick={() => setCardPlayer(null)}
-                className="w-9 h-9 rounded-lg border border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+                onClick={closeCardModal}
+                aria-label="Close card preview"
+                className="w-9 h-9 rounded-lg border border-[var(--gc-border)] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer shrink-0"
               >
                 ✕
               </button>
             </div>
-            <div className="p-4 flex justify-center overflow-y-auto bg-[var(--gc-bg)]/50">
+
+            {/* Style Switcher + Photo Upload */}
+            <div className="px-4 pt-3 pb-2 border-b border-[var(--gc-border)] flex flex-col gap-2.5 shrink-0 bg-[var(--gc-sunken)]/50">
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'podium', label: 'Podium' },
+                    { id: 'potm', label: 'Spotlight' },
+                    { id: 'statcard', label: 'Pro Stat' },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setCardStyle(st.id)}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                      cardStyle === st.id
+                        ? 'bg-[var(--gc-ochre)] border-[var(--gc-ochre)] text-[#0d111f]'
+                        : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 cursor-pointer">
+                  <span>{cardPhotoUrl ? 'Change Photo' : 'Add Your Photo'}</span>
+                  <input type="file" accept="image/*" className="hidden" onChange={handlePhotoPick} />
+                </label>
+                {cardPhotoUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => setCardPhotoUrl(null)}
+                    className="text-xs font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer"
+                  >
+                    Remove photo
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-[var(--gc-text-3)]">
+                    Photo stays private on your device
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Live Card Preview */}
+            <div className="p-4 flex justify-center items-center overflow-y-auto bg-[#06090e] min-h-[280px]">
               {cardDataUrl ? (
                 <img
                   src={cardDataUrl}
-                  alt={`${cardPlayer.name} career stat card`}
-                  className="w-full max-w-[320px] rounded-xl border border-[var(--gc-border)] shadow-xl"
+                  alt={`${cardPlayer.name} ${cardStyle} player card`}
+                  className={`w-full max-w-[300px] rounded-xl border border-white/15 shadow-2xl transition-opacity ${
+                    renderingCard ? 'opacity-65' : 'opacity-100'
+                  }`}
                 />
               ) : (
-                <p className="text-sm text-[var(--gc-text-3)] py-10">Could not render card.</p>
+                <p className="text-sm text-white/60 py-10">Rendering card…</p>
               )}
             </div>
-            <div className="px-5 py-4 border-t border-[var(--gc-border)] flex items-center justify-between gap-2">
-              {!cardPlayer.claimed ? (
-                <button
-                  type="button"
-                  onClick={() => claimPlayerHandle(cardPlayer.name)}
-                  className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text)] cursor-pointer"
-                >
-                  Claim Handle
-                </button>
-              ) : (
-                <span className="text-xs font-semibold text-[var(--gc-green-ink)]">Verified Player</span>
-              )}
+
+            {/* Footer Actions */}
+            <div className="px-4 py-3.5 border-t border-[var(--gc-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+              {(() => {
+                const status = cardPlayer.claimStatus || (cardPlayer.claimed ? 'verified' : 'unclaimed');
+                if (status === 'verified') {
+                  return (
+                    <span className="text-xs font-bold text-[var(--gc-green-ink)]">
+                      Verified Player
+                    </span>
+                  );
+                }
+                if (status === 'pending') {
+                  return (
+                    <span className="text-xs font-semibold text-[var(--gc-ochre-ink)]">
+                      Pending Admin Approval
+                    </span>
+                  );
+                }
+                return (
+                  <button
+                    type="button"
+                    disabled={claiming === cardPlayer.name}
+                    onClick={() => claimPlayerHandle(cardPlayer.name)}
+                    className="min-h-[42px] px-3.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] text-xs font-semibold text-[var(--gc-text)] cursor-pointer disabled:opacity-50"
+                  >
+                    {claiming === cardPlayer.name ? 'Requesting…' : 'Request Verification'}
+                  </button>
+                );
+              })()}
+
               <button
                 type="button"
                 onClick={downloadCareerCard}
-                disabled={!cardDataUrl}
-                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer"
+                disabled={!cardDataUrl || renderingCard}
+                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 Download PNG
               </button>
