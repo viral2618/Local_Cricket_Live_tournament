@@ -101,8 +101,7 @@ export default function SettingsPage() {
       await apiFetch('/api/admin/settings', {
         method: 'PATCH',
         body: JSON.stringify({
-          brand, default_format: defaultFormat, upi_id: upiId,
-          upi_payee_name: upiPayee, ad_price_inr: adPrice, gullycast_cut_percent: gcCut,
+          brand, default_format: defaultFormat,
         }),
       }, token || undefined);
       setMsg('Settings saved.');
@@ -213,21 +212,21 @@ export default function SettingsPage() {
               </label>
             </div>
             <div className="border-t border-[var(--gc-border)] pt-4">
-              <p className="text-[13px] font-semibold text-[var(--gc-text)] mb-3">Sponsor ad payment (UPI QR)</p>
-              <div className="grid sm:grid-cols-2 gap-3">
-                <label className="flex flex-col gap-1.5"><span className="text-[12px] text-[var(--gc-text-3)]">UPI ID</span><input className={inputCls} value={upiId} onChange={e => setUpiId(e.target.value)} placeholder="yourname@upi" /></label>
-                <label className="flex flex-col gap-1.5"><span className="text-[12px] text-[var(--gc-text-3)]">Payee name</span><input className={inputCls} value={upiPayee} onChange={e => setUpiPayee(e.target.value)} placeholder="Gullycast" /></label>
-                <label className="flex flex-col gap-1.5"><span className="text-[12px] text-[var(--gc-text-3)]">Ad price (₹)</span><input className={inputCls} type="number" min={49} max={9999} value={adPrice} onChange={e => setAdPrice(Number(e.target.value || 199))} /></label>
-                <label className="flex flex-col gap-1.5"><span className="text-[12px] text-[var(--gc-text-3)]">Gullycast cut (%)</span><input className={inputCls} type="number" min={0} max={100} value={gcCut} onChange={e => setGcCut(Number(e.target.value || 50))} /></label>
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-4">
-                {upiQrUrl ? <img src={upiQrUrl} alt="UPI QR" className="w-28 h-28 rounded-xl border border-[var(--gc-border)] bg-white object-contain p-2" /> : <div className="w-28 h-28 rounded-xl border border-dashed border-[var(--gc-border)] grid place-items-center text-[11px] text-[var(--gc-text-3)]">No QR</div>}
-                <div className="flex flex-col gap-2">
-                  <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[13px] cursor-pointer hover:bg-[var(--gc-raised)]">
-                    <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) uploadQr(f); e.currentTarget.value=''; }} />
-                    {qrUploading ? 'Uploading...' : 'Upload UPI QR'}
-                  </label>
-                  <p className="text-[12px] text-[var(--gc-text-3)] tabular-nums">Per ad: Gullycast ₹{Math.round(adPrice * gcCut / 100)} · Sponsor ₹{sponsorShare}. Keep price low for local tournaments.</p>
+              <p className="text-[13px] font-semibold text-[var(--gc-text)] mb-2">Sponsor ad payment (UPI QR)</p>
+              <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+                {upiQrUrl ? (
+                  <img src={upiQrUrl} alt="UPI QR" className="w-24 h-24 rounded-xl border border-[var(--gc-border)] bg-white object-contain p-1.5 shrink-0" />
+                ) : (
+                  <div className="w-24 h-24 rounded-xl border border-dashed border-[var(--gc-border)] grid place-items-center text-[11px] text-[var(--gc-text-3)] shrink-0">No QR</div>
+                )}
+                <div className="space-y-1 text-[12.5px] text-[var(--gc-text-2)]">
+                  <p className="font-semibold text-[var(--gc-text)]">Managed exclusively by Developer</p>
+                  <p className="text-[var(--gc-text-3)]">
+                    For security, UPI ID, scanner QR image, and ad pricing can only be changed from the private Developer Console.
+                  </p>
+                  <p className="text-[12px] text-[var(--gc-text-3)] tabular-nums pt-0.5">
+                    Current UPI: <span className="text-[var(--gc-text)] font-medium">{upiId || 'Not configured'}</span> · Payee: {upiPayee || 'Gullycast'} · Per ad: ₹{adPrice} (Gullycast ₹{Math.round(adPrice * gcCut / 100)} · Sponsor ₹{sponsorShare})
+                  </p>
                 </div>
               </div>
             </div>

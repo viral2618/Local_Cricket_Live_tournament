@@ -73,7 +73,9 @@ import {
 } from './services/drs';
 import { spawnSync } from 'child_process';
 import { initApiSentry, captureApiError } from './services/sentry';
-import { startWatchdog, recordServerError } from './services/watchdog';
+import { startWatchdog, recordServerError, getWatchdogSnapshot } from './services/watchdog';
+import { telemetryMiddleware, pushLog, startTelemetrySampler, recordLiveScoreActivity, recordHealthCheckResult } from './services/telemetry';
+import { devConsoleRouter, telemetryBeaconRouter, setDevSocketStatsProvider } from './routes/devConsole';
 
 initApiSentry();
 initFirebase();
@@ -169,6 +171,7 @@ app.use(express.json({
     }
   },
 }));
+app.use('/api/advertisements/dev-approval', express.urlencoded({ extended: false, limit: '8kb' }));
 
 // Security headers (preserve cross-origin media & iframe preview compatibility)
 app.use(
@@ -194,6 +197,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
+app.use(telemetryMiddleware);
 
 // Tiered global rate limits (zero-cost DDoS/spam shield; generous for shared Indian mobile NAT)
 const apiLimiter = rateLimit({
@@ -218,7 +222,25 @@ const heavyProxyLimiter = rateLimit({
   message: { error: 'Too many stream/reel requests. Please retry shortly.' },
 });
 
+const devApprovalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many approval attempts. Please wait a few minutes.' },
+});
+
+const telemetryBeaconLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 90,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Rate limit exceeded' },
+});
+
 app.use('/api/auth', authLimiter);
+app.use('/api/advertisements/dev-approval', devApprovalLimiter);
+app.use('/api/telemetry', telemetryBeaconLimiter);
 app.use('/api/streams/yt-proxy', heavyProxyLimiter);
 app.use('/api/streams/proxy', heavyProxyLimiter);
 app.use('/api/reel', heavyProxyLimiter);
@@ -230,6 +252,8 @@ app.use((req, res, next) => {
     req.path.startsWith('/api/auth') ||
     req.path.startsWith('/api/youtube') ||
     req.path.startsWith('/api/admin') ||
+    req.path.startsWith('/api/dev') ||
+    req.path.startsWith('/api/telemetry') ||
     req.path.startsWith('/api/scorers') ||
     req.path.startsWith('/api/notifications') ||
     req.path.startsWith('/api/matches') ||
@@ -266,11 +290,15 @@ app.use('/api/admin/reports', reportRoutes);
 app.use('/api/admin/moderation', moderationRoutes);
 app.use('/api/admin/audit-logs', auditLogRoutes);
 app.use('/api/admin/settings', adminSettingsRoutes);
+app.use('/api/dev', devConsoleRouter);
+app.use('/api/telemetry', telemetryBeaconRouter);
 
 app.get('/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({
-    status: 'ok',
+  const ok = !supabaseConfigIssue;
+  recordHealthCheckResult(ok, supabaseConfigIssue || undefined);
+  res.status(ok ? 200 : 503).json({
+    status: ok ? 'ok' : 'degraded',
     dbConfigured: isSupabaseConfigured,
     redisConfigured: isRedisConfigured(),
     redisConnected: isRedisConnected(),
@@ -1603,6 +1631,7 @@ io.on('connection', (socket) => {
       });
       return;
     }
+    recordLiveScoreActivity(matchId);
     // Under Admin No-Spoiler mode, block rapid extra deliveries while the current ball is still held
     const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
     const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
@@ -3672,6 +3701,14 @@ app.use((err: any, req: express.Request, res: express.Response, _next: express.N
   if (status >= 500) {
     captureApiError(err, { method: req.method, url: req.originalUrl });
     recordServerError(err, `${req.method} ${req.originalUrl}`);
+    pushLog({
+      level: 'error',
+      source: 'error',
+      method: req.method,
+      route: req.originalUrl,
+      status,
+      message: err?.message || 'Unhandled route error',
+    });
   }
   if (res.headersSent) return res.end();
   res.status(status).json({ error: err?.message || 'Internal server error' });
@@ -3682,12 +3719,26 @@ process.on('unhandledRejection', (reason) => {
   console.error('[unhandledRejection]', reason);
   captureApiError(reason, { extra: { type: 'unhandledRejection' } });
   recordServerError(reason, 'unhandledRejection');
+  pushLog({
+    level: 'error',
+    source: 'error',
+    route: '/process/unhandledRejection',
+    status: 500,
+    message: reason instanceof Error ? reason.message : String(reason || 'Unhandled rejection'),
+  });
 });
 // uncaughtException — yahi day ka surface hai: keep-alive for event-testing day
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err?.stack || err);
   captureApiError(err, { extra: { type: 'uncaughtException' } });
   recordServerError(err, 'uncaughtException');
+  pushLog({
+    level: 'error',
+    source: 'error',
+    route: '/process/uncaughtException',
+    status: 500,
+    message: err?.message || 'Uncaught exception',
+  });
 });
 
 
@@ -3695,6 +3746,30 @@ export function startApiRuntime() {
   seedLiveScoresFromDb();
   startStreamHealthChecker();
   startWatchdog(() => io.engine?.clientsCount ?? 0);
+  setDevSocketStatsProvider({
+    getConnectedClients: () => io.engine?.clientsCount ?? 0,
+    getMatchViewerMap: () => {
+      const out: Record<string, number> = {};
+      for (const [mid, byViewer] of matchViewers.entries()) {
+        out[mid] = byViewer.size;
+      }
+      return out;
+    },
+    getLiveMatchMeta: () => {
+      const out: Array<{ matchId: string; title?: string; viewers: number }> = [];
+      for (const [mid, byViewer] of matchViewers.entries()) {
+        if (byViewer.size > 0) {
+          out.push({ matchId: mid, viewers: byViewer.size });
+        }
+      }
+      return out;
+    },
+  });
+  startTelemetrySampler(() => {
+    const clients = io.engine?.clientsCount ?? 0;
+    const snap = getWatchdogSnapshot(clients);
+    return { connectedClients: clients, ramPct: snap.memory.usedPct };
+  });
 
   // Edge case #8 â€” deployment check: yt-dlp must be on PATH for reel compile
   try {

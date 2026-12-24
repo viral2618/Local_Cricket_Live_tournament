@@ -226,6 +226,8 @@ interface AdPaymentConfig {
   upi_payee_name: string;
   auto_qr_configured?: boolean;
   auto_qr_api_ready?: boolean;
+  dev_approval_configured?: boolean;
+  developer_approval_required?: boolean;
 }
 interface UniqueAdQr {
   ad_id: string;
@@ -258,14 +260,22 @@ export function AdminAdsTab({
   const [qrById, setQrById] = useState<Record<string, UniqueAdQr>>({});
   const [qrLoadingId, setQrLoadingId] = useState<string | null>(null);
   const [qrErrorById, setQrErrorById] = useState<Record<string, string>>({});
+  const [utrById, setUtrById] = useState<Record<string, string>>({});
+  const [noteById, setNoteById] = useState<Record<string, string>>({});
+  const [utrBusyId, setUtrBusyId] = useState<string | null>(null);
+  const [utrErrById, setUtrErrById] = useState<Record<string, string>>({});
+  const [utrOkById, setUtrOkById] = useState<Record<string, string>>({});
   const price = payment?.ad_price_inr ?? 199;
   const cut = payment?.gullycast_cut_percent ?? 50;
   const gcShare = payment?.gullycast_share_inr ?? Math.round(price * cut / 100);
   const sponsorShare = payment?.sponsor_share_inr ?? Math.max(0, price - gcShare);
-  const autoQrReady = Boolean(payment?.auto_qr_configured);
+  const devApprovalReady = Boolean(payment?.dev_approval_configured);
+  const upiId = String(payment?.upi_id || '').trim();
+  const upiQrUrl = String(payment?.upi_qr_url || '').trim();
+  const upiPayee = String(payment?.upi_payee_name || 'Gullycast').trim();
   const API = process.env.NEXT_PUBLIC_API_URL || '';
 
-  // Real-time webhook verification listener via Socket.IO
+  // Real-time developer email approval / rejection listener via Socket.IO
   useEffect(() => {
     if (!socket) return;
     const onVerified = (payload: { adId?: string }) => {
@@ -277,19 +287,26 @@ export function AdminAdsTab({
           delete next[verifiedId];
           return next;
         });
-        setQrErrorById((prev) => {
-          if (!prev[verifiedId]) return prev;
-          const next = { ...prev };
-          delete next[verifiedId];
-          return next;
-        });
+        setUtrErrById((prev) => ({ ...prev, [verifiedId]: '' }));
+        setUtrOkById((prev) => ({ ...prev, [verifiedId]: 'Approved by developer! Ad is now LIVE.' }));
       }
-      quickNote('Payment verified! Ad is now active.');
+      quickNote('Developer approved payment! Ad is now active.');
+      onAdsChanged?.();
+    };
+    const onRejected = (payload: { adId?: string }) => {
+      const rejId = String(payload?.adId || '');
+      if (rejId) {
+        setUtrOkById((prev) => ({ ...prev, [rejId]: '' }));
+        setUtrErrById((prev) => ({ ...prev, [rejId]: 'Payment rejected by developer. Please verify and resubmit the correct UTR.' }));
+      }
+      quickNote('Payment rejected by developer.');
       onAdsChanged?.();
     };
     socket.on('ad:payment-verified', onVerified);
+    socket.on('ad:payment-rejected', onRejected);
     return () => {
       socket.off('ad:payment-verified', onVerified);
+      socket.off('ad:payment-rejected', onRejected);
     };
   }, [socket, onAdsChanged]);
 
@@ -363,27 +380,46 @@ export function AdminAdsTab({
     return () => window.clearInterval(timer);
   }, [qrById, ads, token, API, onAdsChanged]);
 
-  async function handleGenerateUniqueQr(adId: string) {
+  async function handleSubmitUtr(adId: string) {
     if (!token) return;
-    setQrLoadingId(adId);
-    setQrErrorById((prev) => ({ ...prev, [adId]: '' }));
+    const utr = (utrById[adId] || '').trim();
+    const note = (noteById[adId] || '').trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{7,39}$/.test(utr)) {
+      setUtrErrById((prev) => ({ ...prev, [adId]: 'Enter a valid 8–40 character UPI UTR (letters, numbers, hyphen only).' }));
+      return;
+    }
+    setUtrBusyId(adId);
+    setUtrErrById((prev) => ({ ...prev, [adId]: '' }));
+    setUtrOkById((prev) => ({ ...prev, [adId]: '' }));
     try {
-      const res = await fetch(`${API}/api/advertisements/${adId}/create-qr`, {
+      const res = await fetch(`${API}/api/advertisements/${adId}/payment-submitted`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ payment_utr: utr, payment_note: note }),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json?.qr_image_url) {
-        throw new Error(json?.error || 'Could not generate unique payment QR');
+      if (!res.ok) {
+        throw new Error(json?.error || 'Could not submit UTR for approval');
       }
-      setQrById((prev) => ({ ...prev, [adId]: json }));
-      quickNote('Unique single-use QR ready for sponsor payment.');
+      setUtrOkById((prev) => ({ ...prev, [adId]: 'Sent to developer email! Ad will turn ON automatically once approved.' }));
+      quickNote('UTR sent to developer for secure email approval.');
       onAdsChanged?.();
     } catch (e: any) {
-      setQrErrorById((prev) => ({ ...prev, [adId]: e?.message || 'Could not generate QR' }));
+      setUtrErrById((prev) => ({ ...prev, [adId]: e?.message || 'Submission failed' }));
     } finally {
-      setQrLoadingId(null);
+      setUtrBusyId(null);
     }
+  }
+
+  async function copyUpiId() {
+    if (!upiId) return;
+    try {
+      await navigator.clipboard.writeText(upiId);
+      quickNote('UPI ID copied');
+    } catch {}
   }
 
   async function handleDesignerUpload(file: File, meta: { sponsor: string; title: string; link: string }) {
@@ -417,7 +453,7 @@ export function AdminAdsTab({
     if (!saveRes.ok) {
       throw new Error(saveJson.error || 'Could not save banner ad');
     }
-    quickNote('Banner saved! Generate its unique QR to pay & auto-activate.');
+    quickNote('Banner saved! Pay via UPI QR and submit the UTR for developer approval.');
     onAdsChanged?.();
   }
 
@@ -427,8 +463,8 @@ export function AdminAdsTab({
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
       {[
         { n: '1', t: 'Create or Upload Banner', d: 'Pick a template or upload artwork', done: ads.length > 0 },
-        { n: '2', t: 'Scan Unique QR to Pay', d: `Single-use fixed QR (₹${price})`, done: paidActiveAds.length > 0 || ads.some((a:any) => a.payment_status === 'paid') },
-        { n: '3', t: 'Auto-Activates Live', d: 'Unlocks automatically on payment', done: sliderActive },
+        { n: '2', t: 'Pay Direct UPI (0% Fee)', d: `Scan UPI QR (₹${price}) & enter UTR`, done: ads.some((a:any) => a.payment_status === 'pending' || a.payment_status === 'paid') },
+        { n: '3', t: 'Developer Approves Live', d: 'Single-use secure email approval', done: paidActiveAds.length > 0 || ads.some((a:any) => a.payment_status === 'paid') },
       ].map((s) => (
         <div
           key={s.n}
@@ -453,23 +489,23 @@ export function AdminAdsTab({
       ))}
     </div>
 
-    <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-3">
+    <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-[11px] uppercase tracking-[.08em] text-[var(--gc-text-3)] font-semibold">Automatic sponsor billing</p>
+            <p className="text-[11px] uppercase tracking-[.08em] text-[var(--gc-text-3)] font-semibold">Direct UPI billing · 0% gateway fee</p>
             <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-[0.05em] ${
-              autoQrReady
+              devApprovalReady
                 ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/40 text-[var(--gc-green-ink)]'
                 : 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/40 text-[var(--gc-ochre-ink)]'
             }`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${autoQrReady ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-ochre)]'}`} />
-              {autoQrReady ? 'Auto QR Ready' : 'Gateway Setup Needed'}
+              <span className={`w-1.5 h-1.5 rounded-full ${devApprovalReady ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-ochre)]'}`} />
+              {devApprovalReady ? 'Email Approval Ready' : 'Email Setup Needed'}
             </span>
           </div>
-          <h3 className="text-[18px] font-semibold text-[var(--gc-text)] mt-1">Unique bank-settled UPI QR per ad</h3>
+          <h3 className="text-[18px] font-semibold text-[var(--gc-text)] mt-1">Pay via UPI QR, verified by Developer Email</h3>
           <p className="text-[13px] text-[var(--gc-text-2)] mt-1 max-w-2xl leading-relaxed">
-            Every ad gets its own locked, single-use UPI QR code wired straight to your bank account. Once paid, the ad activates automatically with zero manual approval.
+            Admins cannot self-approve ads. After paying on the official UPI QR below, submit the UTR/reference number — the platform developer receives a secure single-use email link to verify and turn the ad live.
           </p>
         </div>
         <div className="text-right tabular-nums shrink-0">
@@ -481,19 +517,43 @@ export function AdminAdsTab({
       <div className="grid sm:grid-cols-3 gap-4 py-3 border-y border-[var(--gc-border)] text-[13px] tabular-nums">
         <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Platform share</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{gcShare} ({cut}%)</p></div>
         <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Placement value</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{sponsorShare} sponsor slot</p></div>
-        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Approval mode</p><p className="font-semibold text-[var(--gc-green-ink)] mt-0.5">Automatic · Bank Webhook</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Approval mode</p><p className="font-semibold text-[var(--gc-green-ink)] mt-0.5">Developer Email · Single-Use</p></div>
       </div>
 
-      {!autoQrReady && (
+      {(upiQrUrl || upiId) && (
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-1">
+          {upiQrUrl && (
+            <div className="bg-white rounded-xl p-2 border border-[var(--gc-border)] shrink-0">
+              <img src={upiQrUrl} alt="Official Gullycast UPI QR" className="w-28 h-28 object-contain" />
+            </div>
+          )}
+          <div className="flex flex-col gap-2 min-w-0">
+            <p className="text-[12px] text-[var(--gc-text-2)]">Payee: <strong className="text-[var(--gc-text)]">{upiPayee}</strong></p>
+            {upiId && (
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="px-2.5 py-1.5 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] font-mono text-[12px] text-[var(--gc-text)] break-all">{upiId}</code>
+                <button
+                  type="button"
+                  onClick={copyUpiId}
+                  className="px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] hover:border-[var(--gc-ochre)] cursor-pointer transition-colors"
+                >
+                  Copy UPI ID
+                </button>
+              </div>
+            )}
+            <p className="text-[11px] text-[var(--gc-text-3)]">Save the 12-digit UPI UTR / Reference number after payment and submit it on your ad card below.</p>
+          </div>
+        </div>
+      )}
+
+      {!devApprovalReady && (
         <div className="rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] px-3.5 py-3 text-[12px] text-[var(--gc-text-2)] leading-relaxed">
-          <p className="font-bold text-[var(--gc-ochre-ink)]">Server environment setup required to activate automatic QR</p>
+          <p className="font-bold text-[var(--gc-ochre-ink)]">Backend email setup required for developer approval</p>
           <p className="mt-1">
-            Add <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_KEY_ID</code>,{' '}
-            <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_KEY_SECRET</code>, and{' '}
-            <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_WEBHOOK_SECRET</code> on your backend server, then point Razorpay webhooks for{' '}
-            <span className="font-semibold text-[var(--gc-text)]">qr_code.credited</span> and{' '}
-            <span className="font-semibold text-[var(--gc-text)]">payment.captured</span> to{' '}
-            <code className="font-mono text-[11px] text-[var(--gc-text)] break-all">/api/advertisements/webhook/razorpay</code>.
+            Add <code className="font-mono text-[11px] text-[var(--gc-text)]">DEVELOPER_EMAIL</code>,{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)]">BREVO_API_KEY</code>,{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)]">EMAIL_FROM</code>, and{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)]">API_URL</code> to your backend server <code className="font-mono text-[11px] text-[var(--gc-text)]">.env</code>.
           </p>
         </div>
       )}
@@ -703,7 +763,7 @@ export function AdminAdsTab({
                 <div className="flex items-center gap-2 flex-wrap">
                   <p className="text-[var(--gc-text)] text-sm font-medium truncate">{ad.title}</p>
                   <span className={`text-[10.5px] font-bold uppercase tracking-[0.05em] ${stCls}`}>
-                    {st === 'paid' ? 'PAID · AUTO-VERIFIED' : st === 'pending' ? 'AWAITING PAYMENT' : st}
+                    {st === 'paid' ? 'PAID · DEV APPROVED' : st === 'pending' ? 'AWAITING DEV APPROVAL' : st === 'rejected' ? 'REJECTED · RESUBMIT' : st}
                   </span>
                 </div>
                 <p className="text-[var(--gc-text-3)] text-xs truncate tabular-nums">
@@ -714,75 +774,58 @@ export function AdminAdsTab({
                 </p>
                 {ad.payment_utr && (
                   <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums break-all">
-                    Ref: {ad.payment_utr}
+                    UTR: {ad.payment_utr}
                   </p>
                 )}
               </div>
               <div className="flex items-center gap-2 flex-shrink-0 ml-auto">
                 <button type="button" onClick={copyRoiSummary} className="text-[11px] font-semibold px-2.5 py-1 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer">Copy ROI</button>
-                <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Complete unique QR payment to activate' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
+                <button onClick={() => onToggleAd(ad.id, ad.is_active)} disabled={st !== 'paid'} title={st !== 'paid' ? 'Developer email approval required to activate' : (ad.is_active ? 'Turn off' : 'Turn on')} className={`text-xs px-2.5 py-1 rounded-lg border transition-all disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer ${ad.is_active ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/30 text-[var(--gc-green-ink)]' : 'bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)]'}`}>{ad.is_active ? 'ON' : 'OFF'}</button>
                 <button onClick={() => onDeleteAd(ad.id)} aria-label="Delete ad" className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] flex items-center justify-center transition-all cursor-pointer"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
               </div>
             </div>
             {st !== 'paid' && (
-              <div className="pt-3 border-t border-[var(--gc-border)] flex flex-col gap-3">
-                {activeQr ? (
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                    <div className="bg-white rounded-xl p-2 border border-[var(--gc-border)] shrink-0">
-                      <img src={activeQr.qr_image_url} alt={`Unique UPI QR for ${ad.title}`} className="w-32 h-32 object-contain" />
-                    </div>
-                    <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--gc-ochre-ink)]">
-                          <span className="w-2 h-2 rounded-full bg-[var(--gc-ochre)] animate-pulse" />
-                          Waiting for bank payment…
-                        </span>
-                        <span className="text-[11px] font-bold text-[var(--gc-text)] tabular-nums px-2 py-0.5 rounded-md bg-[var(--gc-sunken)] border border-[var(--gc-border)]">
-                          ₹{activeQr.amount_inr} locked
-                        </span>
-                      </div>
-                      <p className="text-[12px] text-[var(--gc-text-2)] leading-relaxed">
-                        Single-use QR tied strictly to this ad. The moment the sponsor scans and pays, this ad unlocks and switches ON automatically.
-                      </p>
-                      {expiresText && (
-                        <p className="text-[11px] text-[var(--gc-text-3)] tabular-nums">Valid until {expiresText}</p>
-                      )}
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={copyQrUrl}
-                          className="px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] cursor-pointer transition-colors"
-                        >
-                          Copy QR Link
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isGenerating}
-                          onClick={() => handleGenerateUniqueQr(ad.id)}
-                          className="px-3 py-1.5 rounded-lg border border-[var(--gc-border)] text-[12px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] cursor-pointer transition-colors disabled:opacity-45"
-                        >
-                          {isGenerating ? 'Refreshing…' : 'Refresh QR'}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-[12px] text-[var(--gc-text-2)]">
-                      Generate a unique single-use UPI QR code for <span className="font-semibold text-[var(--gc-text)] tabular-nums">₹{adAmount}</span>. Activates automatically once bank settlement arrives.
-                    </p>
-                    <button
-                      type="button"
-                      disabled={isGenerating}
-                      onClick={() => handleGenerateUniqueQr(ad.id)}
-                      className="px-4 py-2 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold hover:brightness-105 transition-all disabled:opacity-45 cursor-pointer shrink-0"
-                    >
-                      {isGenerating ? 'Generating QR…' : `Generate Unique QR (₹${adAmount})`}
-                    </button>
-                  </div>
+              <div className="pt-3 border-t border-[var(--gc-border)] flex flex-col gap-2.5">
+                {st === 'pending' && (
+                  <p className="text-[12px] text-[var(--gc-ochre-ink)] font-medium">
+                    Sent to developer email for verification (UTR: <span className="font-mono">{ad.payment_utr}</span>). You can update it below only if you entered a wrong UTR.
+                  </p>
                 )}
-                {qrErrMsg && (
-                  <p className="text-[12px] text-[var(--gc-live-ink)] leading-snug">{qrErrMsg}</p>
+                <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2">
+                  <input
+                    placeholder="UPI UTR / Ref (e.g. 432189012345)"
+                    value={utrById[ad.id] ?? ''}
+                    onChange={(e) => setUtrById((prev) => ({ ...prev, [ad.id]: e.target.value }))}
+                    className="min-h-[40px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] min-w-0 font-mono"
+                  />
+                  <input
+                    placeholder="Optional note (payer name)"
+                    value={noteById[ad.id] ?? ''}
+                    onChange={(e) => setNoteById((prev) => ({ ...prev, [ad.id]: e.target.value }))}
+                    className="min-h-[40px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-2 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] min-w-0"
+                  />
+                  <button
+                    type="button"
+                    disabled={utrBusyId === ad.id}
+                    onClick={() => handleSubmitUtr(ad.id)}
+                    className="min-h-[40px] px-4 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold hover:brightness-105 transition-all disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {utrBusyId === ad.id ? 'Sending…' : st === 'pending' ? 'Resend UTR' : `Submit UTR (₹${adAmount})`}
+                  </button>
+                </div>
+                {upiId && (
+                  <a
+                    href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(upiPayee)}&am=${encodeURIComponent(String(adAmount))}&cu=INR&tn=${encodeURIComponent(`Gullycast Ad ${ad.id.slice(0, 8)}`)}`}
+                    className="inline-flex items-center justify-center w-fit px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[11.5px] font-semibold text-[var(--gc-text)] hover:border-[var(--gc-ochre)] transition-colors"
+                  >
+                    Open UPI App (₹{adAmount}) →
+                  </a>
+                )}
+                {utrErrById[ad.id] && (
+                  <p className="text-[12px] text-[var(--gc-live-ink)] leading-snug">{utrErrById[ad.id]}</p>
+                )}
+                {utrOkById[ad.id] && (
+                  <p className="text-[12px] text-[var(--gc-green-ink)] leading-snug">{utrOkById[ad.id]}</p>
                 )}
               </div>
             )}

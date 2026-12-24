@@ -63,15 +63,18 @@ router.get('/', authMiddleware, adminOnly, async (_req, res) => {
   res.json({ ...row, splash_theme: resolvedTheme });
 });
 
-// PATCH /api/admin/settings
+// PATCH /api/admin/settings — payment fields (UPI ID, QR, pricing) are developer-only
 router.patch('/', authMiddleware, adminOnly, async (req, res) => {
+  const forbiddenPaymentFields = ['upi_id', 'upi_payee_name', 'upi_qr_url', 'ad_price_inr', 'gullycast_cut_percent'];
+  if (forbiddenPaymentFields.some((f) => req.body && Object.prototype.hasOwnProperty.call(req.body, f))) {
+    return res.status(403).json({
+      error: 'UPI ID, scanner image, and ad pricing can only be changed by the developer from the private console.',
+    });
+  }
+
   const updates: any = { id: 'app', updated_at: new Date().toISOString() };
   if (typeof req.body.brand === 'string') updates.brand = req.body.brand.trim().slice(0, 100);
   if (typeof req.body.default_format === 'string') updates.default_format = req.body.default_format.trim().slice(0, 40);
-  if (typeof req.body.upi_id === 'string') updates.upi_id = req.body.upi_id.trim().slice(0, 120);
-  if (typeof req.body.upi_payee_name === 'string') updates.upi_payee_name = req.body.upi_payee_name.trim().slice(0, 80) || 'Gullycast';
-  if (req.body.ad_price_inr !== undefined) updates.ad_price_inr = Math.max(49, Math.min(9999, Math.round(Number(req.body.ad_price_inr) || 199)));
-  if (req.body.gullycast_cut_percent !== undefined) updates.gullycast_cut_percent = Math.max(0, Math.min(100, Math.round(Number(req.body.gullycast_cut_percent) || 50)));
 
   const incomingSplash = normalizeSplashTheme(req.body.splash_theme);
   if (incomingSplash) {
@@ -80,8 +83,6 @@ router.patch('/', authMiddleware, adminOnly, async (req, res) => {
   }
 
   let { data, error } = await supabase.from('settings').upsert(updates).select().single();
-  // If the Supabase table does not have the splash_theme column yet, retry without it
-  // and keep memorySplashTheme synced so the toggle still works immediately.
   if (error && incomingSplash && /splash_theme/i.test(error.message || '')) {
     const { splash_theme: _ignored, ...safeUpdates } = updates;
     const retry = await supabase.from('settings').upsert(safeUpdates).select().single();
@@ -92,19 +93,11 @@ router.patch('/', authMiddleware, adminOnly, async (req, res) => {
   res.json({ ...data, splash_theme: incomingSplash || normalizeSplashTheme((data as any)?.splash_theme) || memorySplashTheme });
 });
 
-// POST /api/admin/settings/upi-qr
-router.post('/upi-qr', authMiddleware, adminOnly, upload.single('qr'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'QR image required' });
-  try {
-    const uploaded = await uploadQr(req.file.buffer);
-    const { data, error } = await supabase.from('settings').upsert({
-      id: 'app', upi_qr_url: uploaded.url, updated_at: new Date().toISOString(),
-    }).select().single();
-    if (error) return res.status(400).json({ error: error.message });
-    res.json(data);
-  } catch (e: any) {
-    res.status(500).json({ error: e.message });
-  }
+// POST /api/admin/settings/upi-qr — locked to Developer Console only
+router.post('/upi-qr', authMiddleware, adminOnly, async (_req, res) => {
+  return res.status(403).json({
+    error: 'Payment QR scanner image can only be uploaded by the developer from the private console.',
+  });
 });
 
 export default router;

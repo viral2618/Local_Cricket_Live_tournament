@@ -37,7 +37,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let lastErrorSample = '';
 
 function getAlertRecipient(): string {
-  return (process.env.ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
+  return (process.env.DEVELOPER_EMAIL || process.env.ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
 }
 
 function getThresholds() {
@@ -174,6 +174,10 @@ export function getWatchdogSnapshot(connectedClients = 0): WatchdogSnapshot {
     alertsEnabled: isEmailConfigured() || Boolean(process.env.RESEND_API_KEY?.trim()),
     lastAlertAt,
   };
+}
+
+export function getLastErrorSample(): string {
+  return lastErrorSample;
 }
 
 export function startWatchdog(getConnectedClients: () => number): void {

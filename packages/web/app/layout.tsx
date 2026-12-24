@@ -9,6 +9,7 @@ import PinchGuard from '../components/PinchGuard';
 import OfflineIndicator from '../components/OfflineIndicator';
 import SentryBootstrap from '../components/SentryBootstrap';
 import AutoPushPrompt from '../components/AutoPushPrompt';
+import TelemetryTracker from '../components/TelemetryTracker';
 import type { Viewport } from "next";
 import { gcDisplay, gcBody, geistMono, gcAnton, gclDisplay, gclBody, landingSans, gcSerif } from "./fonts/fonts";
 import Script from "next/script";
@@ -113,7 +114,7 @@ export default function RootLayout({
         {/* apply the saved theme and frost preference before first paint — every page, no flash */}
         <script
           dangerouslySetInnerHTML={{
-            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var lowEnd=(navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on';var sp=localStorage.getItem('gc-splash-theme')==='daylight'?'daylight':'dusk';var p=location.pathname||'/';var skip=p.indexOf('/auth/')===0||p.indexOf('/admin')===0||/\\/score\\/?$/.test(p);var force=/(?:[?&])splash=1(?:&|$)/.test(location.search||'');var mob=window.matchMedia&&(window.matchMedia('(max-width: 1024px)').matches||window.matchMedia('(display-mode: standalone)').matches);if(force||(!skip&&mob)){document.documentElement.dataset.gcSplashBoot=sp;setTimeout(function(){delete document.documentElement.dataset.gcSplashBoot},4000)}}catch(e){}",
+            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var lowEnd=(navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on';var sp=localStorage.getItem('gc-splash-theme')==='daylight'?'daylight':'dusk';var p=location.pathname||'/';var skip=p.indexOf('/auth/')===0||p.indexOf('/admin')===0||p.indexOf('/dev')===0||/\\/score\\/?$/.test(p);var force=/(?:[?&])splash=1(?:&|$)/.test(location.search||'');var mob=window.matchMedia&&(window.matchMedia('(max-width: 1024px)').matches||window.matchMedia('(display-mode: standalone)').matches);if(force||(!skip&&mob)){document.documentElement.dataset.gcSplashBoot=sp;setTimeout(function(){delete document.documentElement.dataset.gcSplashBoot},4000)}}catch(e){}",
           }}
         />
         {/* <head>'s viewport and manifest links come from Next.js typed exports */}
@@ -139,6 +140,7 @@ export default function RootLayout({
         <NotificationToast />
         <AutoPushPrompt />
         <SentryBootstrap />
+        <TelemetryTracker />
         <OfflineIndicator />
         <Feedback />
         <SpeedInsights />
