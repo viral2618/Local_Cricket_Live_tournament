@@ -484,8 +484,40 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [spoilerSaving, setSpoilerSaving] = useState(false);
   const [spoilerNowMs, setSpoilerNowMs] = useState(() => Date.now());
   const spoilerAutoKey = `gc:spoiler-auto:${matchId}`;
+  const spoilerHoldKey = `gc:spoiler-hold:${matchId}`;
+  const spoilerDelayRef = useRef(0);
+  const spoilerHoldUntilRef = useRef(0);
   const getAutoSpoilerSec = (raw: number) =>
     Math.max(5, Math.min(45, Math.round(Number.isFinite(raw) && raw >= 5 ? raw : 15)));
+
+  const setSpoilerDelaySynced = (nextSec: number) => {
+    const safe = Math.max(0, Math.round(Number(nextSec) || 0));
+    spoilerDelayRef.current = safe;
+    setSpoilerDelaySec(safe);
+  };
+
+  const applySpoilerHoldUntil = (untilMs: number | null) => {
+    const now = Date.now();
+    if (untilMs !== null && untilMs > now) {
+      spoilerHoldUntilRef.current = untilMs;
+      setSpoilerNowMs(now);
+      setSpoilerHoldUntilMs(untilMs);
+      try {
+        localStorage.setItem(spoilerHoldKey, String(untilMs));
+      } catch {}
+    } else {
+      spoilerHoldUntilRef.current = 0;
+      setSpoilerHoldUntilMs(null);
+      try {
+        localStorage.removeItem(spoilerHoldKey);
+      } catch {}
+    }
+  };
+
+  const getSpoilerHoldRemainingMs = () => {
+    if (spoilerDelayRef.current <= 0) return 0;
+    return Math.max(0, spoilerHoldUntilRef.current - Date.now());
+  };
 
   const spoilerHoldRemSec =
     spoilerDelaySec > 0 && spoilerHoldUntilMs !== null
@@ -496,58 +528,92 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   useEffect(() => {
     try {
       setSpoilerAutoMode(localStorage.getItem(spoilerAutoKey) === '1');
-    } catch {
-      setSpoilerAutoMode(false);
-    }
-    setSpoilerMeasureNote('');
-    setSpoilerHoldUntilMs(null);
-  }, [spoilerAutoKey]);
-
-  useEffect(() => {
-    const socket = socketRef.current;
-    if (!socket) return;
-    const onSpoilerState = (payload: { matchId?: string; delaySec?: number }) => {
-      if (payload?.matchId && payload.matchId !== matchId) return;
-      if (typeof payload?.delaySec === 'number' && Number.isFinite(payload.delaySec)) {
-        setSpoilerDelaySec(payload.delaySec);
-        setSpoilerHydrated(true);
-        if (payload.delaySec === 0) {
-          setSpoilerAutoMode(false);
-          setSpoilerHoldUntilMs(null);
-          try {
-            localStorage.removeItem(spoilerAutoKey);
-          } catch {}
-        }
-      }
-    };
-    const onSpoilerHold = (payload: { matchId?: string; untilMs?: number }) => {
-      if (payload?.matchId && payload.matchId !== matchId) return;
-      const until = Number(payload?.untilMs ?? 0);
-      if (until > Date.now()) {
+      const savedHold = Number(localStorage.getItem(spoilerHoldKey) || 0);
+      if (Number.isFinite(savedHold) && savedHold > Date.now()) {
+        spoilerHoldUntilRef.current = savedHold;
         setSpoilerNowMs(Date.now());
-        setSpoilerHoldUntilMs(until);
+        setSpoilerHoldUntilMs(savedHold);
       } else {
+        spoilerHoldUntilRef.current = 0;
         setSpoilerHoldUntilMs(null);
       }
+    } catch {
+      setSpoilerAutoMode(false);
+      spoilerHoldUntilRef.current = 0;
+      setSpoilerHoldUntilMs(null);
+    }
+    setSpoilerMeasureNote('');
+  }, [spoilerAutoKey, spoilerHoldKey]);
+
+  useEffect(() => {
+    let cleanup: (() => void) | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const bind = () => {
+      if (cancelled) return;
+      const socket = socketRef.current;
+      if (!socket) {
+        retryTimer = setTimeout(bind, 50);
+        return;
+      }
+      const onSpoilerState = (payload: { matchId?: string; delaySec?: number }) => {
+        if (payload?.matchId && payload.matchId !== matchId) return;
+        if (typeof payload?.delaySec === 'number' && Number.isFinite(payload.delaySec)) {
+          setSpoilerDelaySynced(payload.delaySec);
+          setSpoilerHydrated(true);
+          if (payload.delaySec === 0) {
+            setSpoilerAutoMode(false);
+            applySpoilerHoldUntil(null);
+            try {
+              localStorage.removeItem(spoilerAutoKey);
+            } catch {}
+          }
+        }
+      };
+      const onSpoilerHold = (payload: { matchId?: string; untilMs?: number; remainingMs?: number }) => {
+        if (payload?.matchId && payload.matchId !== matchId) return;
+        // Prefer relative remainingMs to avoid phone/laptop clock skew unlocking early
+        const hasRel = typeof payload?.remainingMs === 'number' && Number.isFinite(payload.remainingMs);
+        const relMs = hasRel ? payload.remainingMs! : Number(payload?.untilMs ?? 0) - Date.now();
+        if (relMs > 0) {
+          applySpoilerHoldUntil(Date.now() + relMs);
+        } else {
+          applySpoilerHoldUntil(null);
+        }
+      };
+      const onHoldBlocked = (payload: { matchId?: string; remainingSec?: number; remainingMs?: number }) => {
+        if (payload?.matchId && payload.matchId !== matchId) return;
+        const remMs =
+          typeof payload?.remainingMs === 'number' && payload.remainingMs > 0
+            ? payload.remainingMs
+            : Math.max(1, Number(payload?.remainingSec ?? 1)) * 1000;
+        const remSec = Math.max(1, Math.ceil(remMs / 1000));
+        applySpoilerHoldUntil(Date.now() + remMs);
+        setLastActionNote(`No-Spoiler hold active — wait ${remSec}s before next ball.`);
+      };
+      const onSpoilerConnect = () => socket.emit('spoiler:get', { matchId });
+      socket.on('spoiler:state', onSpoilerState);
+      socket.on('spoiler:hold', onSpoilerHold);
+      socket.on('score:hold:blocked', onHoldBlocked);
+      socket.on('connect', onSpoilerConnect);
+      if (socket.connected) socket.emit('spoiler:get', { matchId });
+      cleanup = () => {
+        socket.off('spoiler:state', onSpoilerState);
+        socket.off('spoiler:hold', onSpoilerHold);
+        socket.off('score:hold:blocked', onHoldBlocked);
+        socket.off('connect', onSpoilerConnect);
+      };
     };
-    const onHoldBlocked = (payload: { matchId?: string; remainingSec?: number }) => {
-      if (payload?.matchId && payload.matchId !== matchId) return;
-      const rem = Math.max(1, Number(payload?.remainingSec ?? 1));
-      setLastActionNote(`No-Spoiler hold active — wait ${rem}s before next ball.`);
-    };
-    const onSpoilerConnect = () => socket.emit('spoiler:get', { matchId });
-    socket.on('spoiler:state', onSpoilerState);
-    socket.on('spoiler:hold', onSpoilerHold);
-    socket.on('score:hold:blocked', onHoldBlocked);
-    socket.on('connect', onSpoilerConnect);
-    if (socket.connected) socket.emit('spoiler:get', { matchId });
+
+    bind();
     return () => {
-      socket.off('spoiler:state', onSpoilerState);
-      socket.off('spoiler:hold', onSpoilerHold);
-      socket.off('score:hold:blocked', onHoldBlocked);
-      socket.off('connect', onSpoilerConnect);
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      cleanup?.();
     };
-  }, [socketRef.current, matchId, spoilerAutoKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchId, spoilerAutoKey, spoilerHoldKey]);
 
   useEffect(() => {
     const ballEndMs = lastBallScoredAtMs !== null ? lastBallScoredAtMs + Math.max(60, spoilerDelaySec) * 1000 : 0;
@@ -558,10 +624,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     const id = setInterval(() => {
       const now = Date.now();
       setSpoilerNowMs(now);
-      if (holdEndMs > 0 && now >= holdEndMs) setSpoilerHoldUntilMs(null);
+      if (holdEndMs > 0 && now >= holdEndMs) applySpoilerHoldUntil(null);
       if (now >= stopAtMs) clearInterval(id);
     }, 250);
     return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spoilerDelaySec, lastBallScoredAtMs, spoilerHoldUntilMs]);
 
   const applySpoilerDelay = (
@@ -575,10 +642,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     socket.emit('spoiler:set', { matchId, delaySec: nextSec }, (res: { ok?: boolean; delaySec?: number }) => {
       setSpoilerSaving(false);
       if (res?.ok && typeof res.delaySec === 'number') {
-        setSpoilerDelaySec(res.delaySec);
+        setSpoilerDelaySynced(res.delaySec);
         setSpoilerHydrated(true);
         setSpoilerAutoMode(isAuto);
-        if (res.delaySec === 0) setSpoilerHoldUntilMs(null);
+        if (res.delaySec === 0) applySpoilerHoldUntil(null);
         else setCustomSpoilerInput(String(res.delaySec));
         try {
           if (isAuto) localStorage.setItem(spoilerAutoKey, '1');
@@ -931,7 +998,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setDismissedBatterLabel('');
     setLastBallWasWicket(false);
     setMatchOver(false);
-    setSpoilerHoldUntilMs(null);
+    applySpoilerHoldUntil(null);
     setLastActionNote(customNote || 'Undid last ball');
     writeScorerCachedScore(matchId, entry.score);
     socketRef.current?.emit('score:update', { matchId, score: { ...entry.score, isUndo: true } });
@@ -1016,18 +1083,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   function recordDelivery(input: DeliveryInput) {
     if (!score || matchOver) return;
     if (batterPrompt || bowlerPrompt) return;
-    if (scoringLockedBySpoiler) {
-      setLastActionNote(`No-Spoiler hold active — wait ${spoilerHoldRemSec}s before scoring the next ball.`);
+    const remMs = getSpoilerHoldRemainingMs();
+    if (remMs > 0) {
+      setLastActionNote(`No-Spoiler hold active — wait ${Math.max(1, Math.ceil(remMs / 1000))}s before scoring the next ball.`);
       return;
     }
 
     const prev = structuredClone(score);
     const outcome = applyDelivery(score, input);
 
-    if (spoilerDelaySec > 0) {
-      const nowMs = Date.now();
-      setSpoilerNowMs(nowMs);
-      setSpoilerHoldUntilMs(nowMs + spoilerDelaySec * 1000);
+    if (spoilerDelayRef.current > 0) {
+      applySpoilerHoldUntil(Date.now() + spoilerDelayRef.current * 1000);
     }
     push(outcome.updated, prev, { isDelivery: true });
     setFreeHit(outcome.freeHitNext);
@@ -1108,6 +1174,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     nbCode = 'NB',
   ) {
     if (matchOver || batterPrompt || bowlerPrompt) return;
+    const remMs = getSpoilerHoldRemainingMs();
+    if (remMs > 0) {
+      setLastActionNote(`No-Spoiler hold active — wait ${Math.max(1, Math.ceil(remMs / 1000))}s before next ball.`);
+      return;
+    }
     setExtrasModalKind(null);
     setWicketInitKind(freeHit && kind === 'caught' ? 'run_out' : kind);
     setWicketInitDelivery(delivery);
@@ -1164,6 +1235,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
 
   function swapStrike() {
     if (!score) return;
+    const remMs = getSpoilerHoldRemainingMs();
+    if (remMs > 0) {
+      setLastActionNote(`No-Spoiler hold active — wait ${Math.max(1, Math.ceil(remMs / 1000))}s.`);
+      return;
+    }
     push(
       {
         ...score,
@@ -2246,7 +2322,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               <button
                 type="button"
                 onClick={swapStrike}
-                className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] whitespace-nowrap"
+                disabled={scoringLockedBySpoiler}
+                className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] disabled:opacity-30 disabled:cursor-not-allowed whitespace-nowrap"
               >
                 Swap strike
               </button>
@@ -2256,7 +2333,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   setBowlerPrompt(true);
                   setBatterPrompt(false);
                 }}
-                className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] whitespace-nowrap"
+                disabled={scoringLockedBySpoiler}
+                className="min-h-[40px] px-3.5 rounded-xl text-[13px] font-semibold border border-[var(--gc-border)] bg-[var(--gc-raised)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] disabled:opacity-30 disabled:cursor-not-allowed whitespace-nowrap"
               >
                 End over
               </button>

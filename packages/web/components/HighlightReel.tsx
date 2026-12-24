@@ -6,10 +6,10 @@ import {
   getHighlightWindow,
   formatTime,
   formatClipRange,
-  getYtThumbUrl,
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
 } from '@/lib/highlightClip';
+import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import { useAuthStore } from '@/store/authStore';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 
@@ -668,38 +668,24 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           </div>
         </div>
 
-        {/* Thumbnail Strip */}
-        <div className="flex gap-2 overflow-x-auto pb-0.5" style={{ scrollbarWidth: 'none' }}>
+        {/* Capsule Strip */}
+        <div className="flex gap-2 overflow-x-auto py-1" style={{ scrollbarWidth: 'none' }}>
           {clips.map((h, i) => {
-            const c = getCfg(h.type);
             const active = i === currentIdx;
             const win = getHighlightWindow(h, paddingMode);
             return (
               <button
                 key={h.id}
                 onClick={() => loadClip(i)}
-                className={`relative flex-shrink-0 w-28 rounded-lg overflow-hidden border transition-all ${
-                  active ? 'opacity-100 scale-[1.02]' : 'opacity-50 hover:opacity-85 border-white/15'
-                }`}
-                style={{ aspectRatio: '16/9', borderColor: active ? c.solid : undefined }}
+                aria-label={`${h.label} (${formatTime(win.durationSec)})`}
+                className="flex-shrink-0 w-[118px] rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               >
-                <img
-                  src={getYtThumbUrl(h.ytVideoId, 'mqdefault')}
-                  alt={h.label}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover"
-                  loading="lazy"
+                <HighlightCapsuleCard
+                  type={h.type}
+                  durationSec={win.durationSec}
+                  variant="mini"
+                  active={active}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/20" />
-                <span
-                  className="absolute top-1 left-1 px-1.5 py-0.5 rounded-[3px] text-[9px] font-bold"
-                  style={{ background: 'rgba(10,12,16,0.85)', color: c.ink }}
-                >
-                  {c.label}
-                </span>
-                <span className="absolute bottom-1 right-1 text-[9px] font-semibold text-white/90 tabular-nums">
-                  {formatTime(win.durationSec)}
-                </span>
               </button>
             );
           })}

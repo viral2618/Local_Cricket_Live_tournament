@@ -16,11 +16,29 @@ concurrency:
 
 jobs:
   deploy-api:
-    name: Build & Restart gullycast-api on EC2
+    name: Build in CI & Deploy dist/ to EC2
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Deploy over SSH
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build packages/api on GitHub runner
+        working-directory: packages/api
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npm run build
+          tar -czf /tmp/api-dist.tar.gz -C .. api/dist
+          sha256sum package.json | awk '{print $1}' > /tmp/api-pkg.sha256
+          ls -lh /tmp/api-dist.tar.gz
+
+      - name: Upload dist/ & reload gullycast-api on EC2
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
           EC2_USER: ${{ secrets.EC2_USER }}
@@ -34,30 +52,58 @@ jobs:
           chmod 600 ~/.ssh/id_ec2
           ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts 2>/dev/null
 
+          SSH_TARGET="${EC2_USER:-ubuntu}@${EC2_HOST}"
           APP_DIR="${EC2_APP_DIR:-~/Local_Cricket_Live_tournament}"
-          ssh -i ~/.ssh/id_ec2 -o StrictHostKeyChecking=yes "${EC2_USER:-ubuntu}@${EC2_HOST}" bash -s -- "$APP_DIR" <<'EOF'
+          PKG_HASH="$(cat /tmp/api-pkg.sha256)"
+
+          # Upload prebuilt dist/ tarball so EC2 never runs tsc or heavy npm install
+          scp -i ~/.ssh/id_ec2 -o StrictHostKeyChecking=yes /tmp/api-dist.tar.gz "${SSH_TARGET}:/tmp/api-dist.tar.gz"
+
+          ssh -i ~/.ssh/id_ec2 -o StrictHostKeyChecking=yes "$SSH_TARGET" bash -s -- "$APP_DIR" "$PKG_HASH" <<'EOF'
             set -euo pipefail
+            trap 'rm -f /tmp/api-dist.tar.gz' EXIT
             APP_DIR="$1"
             APP_DIR="${APP_DIR/#\~/$HOME}"
+            NEW_PKG_HASH="$2"
             cd "$APP_DIR"
 
-            echo "==> Pulling latest code"
+            echo "==> Syncing latest source metadata"
             git fetch origin main
             git reset --hard origin/main
 
-            echo "==> Installing API dependencies"
-            cd packages/api
-            npm install --no-audit --no-fund
+            echo "==> Checking API production dependencies"
+            cd "$APP_DIR/packages/api"
+            HASH_FILE=".deployed-pkg.sha256"
+            OLD_PKG_HASH="$(cat "$HASH_FILE" 2>/dev/null || true)"
+            if [ "$NEW_PKG_HASH" != "$OLD_PKG_HASH" ] || [ ! -d node_modules ]; then
+              echo "==> package.json changed (or node_modules missing) — installing prod deps with low RAM cap"
+              NODE_OPTIONS="--max-old-space-size=384" npm install --omit=dev --no-audit --no-fund --prefer-offline --maxsockets=2
+              echo "$NEW_PKG_HASH" > "$HASH_FILE"
+            else
+              echo "==> Dependencies unchanged — skipping npm install (0 RAM spike)"
+            fi
 
-            echo "==> Building API"
-            NODE_OPTIONS="--max-old-space-size=768" npm run build
+            echo "==> Atomically swapping prebuilt dist/"
+            rm -rf dist.next dist.old
+            mkdir -p dist.next
+            tar -xzf /tmp/api-dist.tar.gz -C dist.next --strip-components=2
+            if [ ! -f dist.next/index.js ]; then
+              echo "ERROR: dist.next/index.js missing after extract!"
+              rm -rf dist.next
+              exit 1
+            fi
+            if [ -d dist ]; then
+              mv dist dist.old
+            fi
+            mv dist.next dist
+            rm -rf dist.old
 
-            echo "==> Restarting PM2 process"
-            pm2 restart gullycast-api --update-env
+            echo "==> Reloading PM2 process"
+            pm2 reload gullycast-api --update-env || pm2 restart gullycast-api --update-env
             pm2 save
 
             echo "==> Health check"
-            for i in 1 2 3 4 5 6; do
+            for i in 1 2 3 4 5 6 7 8; do
               if curl -sf http://127.0.0.1:4000/health > /dev/null; then
                 echo "API healthy!"
                 exit 0

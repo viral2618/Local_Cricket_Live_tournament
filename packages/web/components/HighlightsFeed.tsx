@@ -5,10 +5,10 @@ import {
   getHighlightWindow,
   formatTime,
   formatClipRange,
-  getYtThumbUrl,
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
 } from '@/lib/highlightClip';
+import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import { useAuthStore } from '@/store/authStore';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 
@@ -620,7 +620,7 @@ function ClipPlayerModal({
   );
 }
 
-// ── Broadcast Card Thumbnail ──────────────────────────────────────────
+// ── Capsule Highlight Card (replaces YouTube thumbnail card) ──────────
 function HighlightCard({
   h,
   orderNumber,
@@ -632,135 +632,33 @@ function HighlightCard({
   index: number;
   onPlay: () => void;
 }) {
-  const [imgOk, setImgOk] = useState(true);
-  const cfg = getCfg(h.type);
   const win = getHighlightWindow(h);
   const playable = Boolean(h.ytVideoId);
+  const clockLabel = h.created_at
+    ? new Date(h.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : formatTime(h.ytSeconds);
 
   return (
     <button
       type="button"
       disabled={!playable}
       onClick={onPlay}
-      className={`group text-left rounded-2xl overflow-hidden border border-[var(--gc-border)] bg-[var(--gc-surface)] flex flex-col transition-all duration-200 opacity-0 animate-float-up ${
-        playable
-          ? 'cursor-pointer hover:border-[var(--gc-border-strong)] hover:-translate-y-0.5 hover:shadow-xl hover:shadow-black/25'
-          : 'cursor-default opacity-80'
+      aria-label={`${h.label}${h.batter ? ` by ${h.batter}` : ''}`}
+      className={`text-left w-full rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)] opacity-0 animate-float-up ${
+        playable ? 'cursor-pointer' : 'cursor-default'
       }`}
       style={{ animationDelay: `${Math.min(index * 40, 320)}ms`, animationFillMode: 'forwards' }}
     >
-      {/* 16:9 Broadcast Thumbnail Frame */}
-      <div className="relative w-full overflow-hidden bg-[var(--gc-sunken)]" style={{ aspectRatio: '16/9' }}>
-        {playable && imgOk ? (
-          <img
-            src={getYtThumbUrl(h.ytVideoId, 'hqdefault')}
-            alt={h.label}
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
-            onError={(e) => {
-              const img = e.currentTarget;
-              if (!img.dataset.fb) {
-                img.dataset.fb = '1';
-                img.src = getYtThumbUrl(h.ytVideoId, 'mqdefault');
-              } else {
-                setImgOk(false);
-              }
-            }}
-          />
-        ) : (
-          <div
-            className="absolute inset-0 flex items-center justify-center"
-            style={{ background: cfg.bg }}
-          >
-            <span
-              className="text-5xl opacity-30 tracking-wider"
-              style={{
-                color: cfg.text,
-                fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                fontWeight: 800,
-              }}
-            >
-              {cfg.label}
-            </span>
-          </div>
-        )}
-
-        {/* Scrim */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/20" />
-
-        {/* Top-left Broadcast Event Bug */}
-        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-          <span
-            className="px-2 py-0.5 rounded-[4px] text-[10px] tracking-[0.1em] border shadow-sm"
-            style={{
-              background: 'rgba(10,12,16,0.82)',
-              color: cfg.text,
-              borderColor: cfg.border,
-              fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-              fontWeight: 700,
-            }}
-          >
-            {cfg.label}
-          </span>
-        </div>
-
-        {/* Top-right Sequence Index */}
-        <span className="absolute top-2.5 right-2.5 text-[10px] font-bold text-white/85 bg-black/65 px-1.5 py-0.5 rounded tabular-nums">
-          #{String(orderNumber).padStart(2, '0')}
-        </span>
-
-        {/* Center Play Trigger */}
-        {playable && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="w-11 h-11 rounded-full bg-black/65 border border-white/30 group-hover:scale-110 group-hover:bg-white/95 flex items-center justify-center transition-all duration-200 shadow-lg">
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                className="text-white group-hover:text-black ml-0.5 transition-colors"
-              >
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
-            </div>
-          </div>
-        )}
-
-        {/* Bottom-left Window Tag + Bottom-right Duration Badge */}
-        <div className="absolute inset-x-2.5 bottom-2 flex items-center justify-between gap-2">
-          <span className="text-[10px] font-semibold text-white/90 tabular-nums truncate">
-            {playable ? formatClipRange(win.startSec, win.endSec) : 'No video link'}
-          </span>
-          <span className="text-[10px] font-bold text-white bg-black/80 border border-white/15 px-1.5 py-0.5 rounded tabular-nums flex-shrink-0">
-            {formatTime(win.durationSec)}
-          </span>
-        </div>
-      </div>
-
-      {/* Clean Card Footer */}
-      <div className="px-3.5 py-3 flex items-center justify-between gap-3">
-        <div className="flex flex-col gap-0.5 min-w-0">
-          <span className="text-[var(--gc-text)] text-sm font-semibold leading-snug truncate">
-            {h.label}
-          </span>
-          <div className="flex items-center gap-1.5 text-xs text-[var(--gc-text-3)] min-w-0">
-            {h.batter && <span className="truncate">{h.batter}</span>}
-            {h.batter && h.created_at && <span>·</span>}
-            {h.created_at && (
-              <span className="tabular-nums flex-shrink-0">
-                {new Date(h.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-              </span>
-            )}
-          </div>
-        </div>
-        <span
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-xs font-black border flex-shrink-0"
-          style={{ background: cfg.bg, color: cfg.text, borderColor: cfg.border }}
-        >
-          {cfg.short}
-        </span>
-      </div>
+      <HighlightCapsuleCard
+        type={h.type}
+        label={h.label}
+        batter={h.batter}
+        ytSeconds={h.ytSeconds}
+        durationSec={win.durationSec}
+        timeLabel={clockLabel}
+        orderNumber={orderNumber}
+        playable={playable}
+      />
     </button>
   );
 }
@@ -871,8 +769,8 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
             </p>
           </div>
         ) : (
-          /* Broadcast 16:9 Card Grid */
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          /* Hardware OLED Capsule Stack / 2-Col Grid */
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
             {displayList.map((h, i) => {
               const orderNumber = sortOrder === 'match' ? i + 1 : displayList.length - i;
               const qIdx = h.ytVideoId ? playableQueue.findIndex((p) => p.id === h.id) : -1;

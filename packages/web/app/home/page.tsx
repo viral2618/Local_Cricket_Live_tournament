@@ -20,6 +20,7 @@ import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
 import { teamPair, toMatchCard } from '@/lib/matchDisplay';
 import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
+import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 
 interface Match {
   id: string;
@@ -371,48 +372,38 @@ function FixtureList({ soon, reminded, onRemind }: {
 }
 
 /* -------------------------------------------------------------- highlights */
-/* Real reel clips recorded off the streams — 4 / 6 / W moments. No clips,
-   no section. The tile pools in a deep colour keyed to the ball. */
-const CLIP_BG: Record<string, string> = {
-  '6': 'var(--gc-bold-purple)',
-  '4': 'var(--gc-bold-blue)',
-  'W': 'var(--gc-bold-red)',
+/* Real reel clips recorded off the streams — rendered as sleek OLED display
+   capsules without relying on YouTube thumbnail images. */
+type Clip = {
+  ytVideoId: string;
+  ytSeconds: number;
+  type: string;
+  label: string;
+  batter: string;
+  matchId: string;
+  matchTitle?: string;
 };
 
-type Clip = { ytVideoId: string; ytSeconds: number; type: string; label: string; batter: string; matchId: string };
-
 function HighlightTile({ clip, i }: { clip: Clip; i: number }) {
-  const [imgOk, setImgOk] = useState(true);
   return (
     <Link
       href={`/match/${clip.matchId}/highlights`}
       aria-label={`${clip.type} from ${clip.batter}: ${clip.label}`}
-      className="gch-clip gch-lift opacity-0 animate-float-up"
+      className="block rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)] opacity-0 animate-float-up"
       style={{
         animationDelay: `${i * 60}ms`,
         animationFillMode: 'forwards',
-        background: CLIP_BG[clip.type] || 'var(--gc-surface)',
       }}
     >
-      {clip.ytVideoId && imgOk && (
-        <img
-          src={`https://img.youtube.com/vi/${clip.ytVideoId}/hqdefault.jpg`}
-          alt=""
-          loading="lazy"
-          className="absolute inset-0 w-full h-full object-cover"
-          onError={(e) => {
-            const img = e.currentTarget;
-            if (!img.dataset.fallback) {
-              img.dataset.fallback = '1';
-              img.src = `https://img.youtube.com/vi/${clip.ytVideoId}/mqdefault.jpg`;
-            } else {
-              setImgOk(false);
-            }
-          }}
-        />
-      )}
-      <span className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" aria-hidden="true" />
-      <span className="gc-truncate relative z-[1]">{clip.label}</span>
+      <HighlightCapsuleCard
+        type={clip.type}
+        label={clip.label}
+        batter={clip.batter}
+        ytSeconds={clip.ytSeconds}
+        matchTitle={clip.matchTitle}
+        orderNumber={i + 1}
+        playable={Boolean(clip.ytVideoId)}
+      />
     </Link>
   );
 }
@@ -423,8 +414,10 @@ function HighlightsGrid({ clips }: { clips: Clip[] }) {
   return (
     <section data-tour="highlights">
       <HomeSectionHead title="Latest highlights" action="All matches" href="/matches" />
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-        {clips.slice(0, 4).map((c, i) => <HighlightTile key={`${c.matchId}-${c.ytVideoId}-${c.ytSeconds}`} clip={c} i={i} />)}
+      <div className="flex flex-col gap-3">
+        {clips.slice(0, 5).map((c, i) => (
+          <HighlightTile key={`${c.matchId}-${c.ytVideoId}-${c.ytSeconds}-${i}`} clip={c} i={i} />
+        ))}
       </div>
     </section>
   );
@@ -535,7 +528,7 @@ export default function Home() {
   /* real highlights: only show finalized clips after a match completes */
   const clips: Clip[] = matches
     .filter((m) => m.status === 'completed' && Array.isArray(m.reel_clips) && m.reel_clips.length > 0)
-    .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id })));
+    .flatMap((m) => (m.reel_clips || []).slice(0, 2).map((c) => ({ ...c, matchId: m.id, matchTitle: m.title })));
 
   const watch = (id: string) => router.push(`/match/${id}/watch`);
   const summary = (id: string) => router.push(`/match/${id}/watch?tab=history`);

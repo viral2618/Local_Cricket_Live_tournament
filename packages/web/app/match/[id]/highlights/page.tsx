@@ -10,11 +10,11 @@ import HighlightsFeed from '@/components/HighlightsFeed';
 import HighlightReel from '@/components/HighlightReel';
 import IgReelStudio from '@/components/IgReelStudio';
 import Watermark from '@/components/Watermark';
+import { HighlightHeroAtmosphere } from '@/components/HighlightCapsuleCard';
 import {
   Highlight,
   HighlightPackage,
   formatDuration,
-  getYtThumbUrl,
   getHighlightWindow,
 } from '@/lib/highlightClip';
 
@@ -106,7 +106,6 @@ export default function HighlightsPage() {
     ? reelClips.reduce((sum, h) => sum + getHighlightWindow(h).durationSec, 0)
     : (pkg?.counts.totalDurationSec ?? 0);
   const totalCaptured = matchEnded ? highlights.length : (pkg?.totalCaptured ?? 0);
-  const heroThumb = reelClips[0]?.ytVideoId ? getYtThumbUrl(reelClips[0].ytVideoId, 'hqdefault') : null;
 
   return (
     <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
@@ -255,18 +254,8 @@ export default function HighlightsPage() {
           {mounted && !loadingPkg && matchEnded && (
             <>
               <section className="relative overflow-hidden rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)]">
-                {/* Real Thumbnail Backdrop */}
-                {heroThumb && (
-                  <>
-                    <img
-                      src={heroThumb}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      className="absolute inset-0 w-full h-full object-cover opacity-30"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[var(--gc-surface)] via-[var(--gc-surface)]/85 to-[var(--gc-surface)]/45" />
-                  </>
-                )}
+                {/* Atmospheric OLED Capsule Backdrop */}
+                <HighlightHeroAtmosphere type={reelClips[0]?.type || highlights[0]?.type} />
 
                 <div className="relative p-5 sm:p-7 flex flex-col gap-5">
                   <div className="flex items-start justify-between gap-4 flex-wrap">

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, useAdminGuard } from '@/components/AdminShared';
+import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 
 interface HighlightClip { id: string; match_id: string; match_title?: string; type: string; label: string; ytVideoId?: string; ytSeconds?: number; batter?: string; pinned: boolean; created_at: string; }
 
@@ -71,37 +72,32 @@ export default function HighlightsLibraryPage() {
           ) : clips.length === 0 ? (
             <div className="text-center py-12 text-[var(--gc-text-3)] text-sm">No clips yet. Record highlights from the Score tab first.</div>
           ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {clips.map((c) => {
-                const typeCfg: Record<string, { color: string; label: string }> = {
-                  '4': { color: 'var(--gc-green-ink)', label: 'FOUR' },
-                  '6': { color: 'var(--gc-ochre-ink)', label: 'SIX' },
-                  'W': { color: 'var(--gc-live-ink)', label: 'WICKET' },
-                  'NB': { color: 'var(--gc-maroon-ink)', label: 'NO-BALL' },
-                  'WD': { color: 'var(--gc-text-2)', label: 'WIDE' },
-                };
-                const cfg = typeCfg[c.type] || { color: 'var(--gc-text-2)', label: c.type };
-                const labelText = c.batter ? c.batter + ' • ' + cfg.label : cfg.label;
                 const ytUrl = c.ytVideoId ? 'https://www.youtube.com/watch?v=' + c.ytVideoId + '&t=' + String(c.ytSeconds ?? 0) : '';
                 const confirming = confirmId === c.id;
                 return (
-                  <div key={c.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-2">
-                        <span className={c.pinned ? 'w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black border bg-[var(--gc-ochre)] border-transparent text-[var(--gc-bg)] shrink-0' : 'w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black border bg-[var(--gc-glass-field)] border-[var(--gc-border)] text-[var(--gc-text-3)] shrink-0'}>{c.type}</span>
-                        <span className="text-xs font-semibold text-[var(--gc-text)] truncate max-w-[120px]">{c.label}</span>
-                        {c.pinned && <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--gc-green-ink)]">Pinned</span>}
+                  <div key={c.id} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-3.5 flex flex-col gap-3">
+                    <HighlightCapsuleCard
+                      type={c.type}
+                      label={c.label}
+                      batter={c.batter}
+                      ytSeconds={c.ytSeconds}
+                      matchTitle={c.match_title}
+                      playable={Boolean(c.ytVideoId)}
+                    />
+                    <div className="flex items-center justify-between gap-3 px-1">
+                      <div className="flex flex-col gap-0.5 min-w-0">
+                        <p className="text-[var(--gc-text)] text-xs font-semibold truncate">{c.label}</p>
+                        <p className="text-[var(--gc-text-3)] text-xs truncate">
+                          {c.match_title || 'Match'} · {fmtTime(c.ytSeconds)}{c.pinned ? ' · Pinned' : ''}
+                        </p>
                       </div>
-                      <button onClick={() => togglePin(c.id, c.pinned)} title={c.pinned ? 'Unpin clip' : 'Pin clip'} className="min-w-[36px] min-h-[36px] rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-3)] hover:text-[var(--gc-ochre-ink)] flex items-center justify-center transition-colors shrink-0">
+                      <button onClick={() => togglePin(c.id, c.pinned)} title={c.pinned ? 'Unpin clip' : 'Pin clip'} className={`min-w-[36px] min-h-[36px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${c.pinned ? 'border-[var(--gc-ochre)]/50 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)]' : 'border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-3)] hover:text-[var(--gc-ochre-ink)]'}`}>
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
                       </button>
                     </div>
-                    <div className="flex flex-col gap-1">
-                      <p className="text-[var(--gc-text-2)] text-sm font-medium">{labelText}</p>
-                      <p className="text-[var(--gc-text-3)] text-xs truncate">{c.match_title || 'Match'}</p>
-                      <p className="text-[var(--gc-text-3)] text-xs tabular-nums">{fmtTime(c.ytSeconds)}</p>
-                    </div>
-                    <div className="mt-auto pt-2 flex gap-2">
+                    <div className="mt-auto pt-1 flex gap-2">
                       {c.ytVideoId && (
                         <a href={ytUrl} target="_blank" rel="noreferrer" className="flex-1 min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] text-xs text-center transition-all hover:bg-[var(--gc-raised)]">Open on YouTube</a>
                       )}

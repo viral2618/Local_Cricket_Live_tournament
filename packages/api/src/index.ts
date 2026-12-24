@@ -91,6 +91,11 @@ import {
   verifyDevSocketAccess,
   buildDevLiveIssuesPayload,
 } from './routes/devConsole';
+import sharp from 'sharp';
+
+// Keep libvips off-heap memory tightly bounded on 1 GB t3.micro EC2 instances
+sharp.cache(false);
+sharp.concurrency(1);
 
 initApiSentry();
 initFirebase();
@@ -1608,7 +1613,14 @@ io.on('connection', (socket) => {
       : hydratedScore;
     socket.emit('spoiler:state', { matchId, delaySec: spoilerDelaySec });
     if (isScorer && holdUntilMs > Date.now()) {
-      socket.emit('spoiler:hold', { matchId, untilMs: holdUntilMs, delaySec: spoilerDelaySec });
+      const serverNowMs = Date.now();
+      socket.emit('spoiler:hold', {
+        matchId,
+        untilMs: holdUntilMs,
+        remainingMs: Math.max(0, holdUntilMs - serverNowMs),
+        serverNowMs,
+        delaySec: spoilerDelaySec,
+      });
     }
     socket.emit('score', currentScore);
     const currentAdBreak = await getAdBreakState(matchId);
@@ -1749,10 +1761,18 @@ io.on('connection', (socket) => {
     const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
     const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
     if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > nowScoreTs + 150) {
-      socket.emit('spoiler:hold', { matchId, untilMs: activeHoldUntil, delaySec: activeSpoilerDelay });
+      const remainingMs = Math.max(0, activeHoldUntil - nowScoreTs);
+      socket.emit('spoiler:hold', {
+        matchId,
+        untilMs: activeHoldUntil,
+        remainingMs,
+        serverNowMs: nowScoreTs,
+        delaySec: activeSpoilerDelay,
+      });
       socket.emit('score:hold:blocked', {
         matchId,
-        remainingSec: Math.max(1, Math.ceil((activeHoldUntil - nowScoreTs) / 1000)),
+        remainingSec: Math.max(1, Math.ceil(remainingMs / 1000)),
+        remainingMs,
       });
       return;
     }
@@ -1985,7 +2005,13 @@ io.on('connection', (socket) => {
         matchPublicHoldUntil.set(matchId, holdUntilMs);
         if (shouldResetHoldWindow) {
           matchPendingBallCount.set(matchId, 1);
-          socket.emit('spoiler:hold', { matchId, untilMs: holdUntilMs, delaySec: spoilerDelaySec });
+          socket.emit('spoiler:hold', {
+            matchId,
+            untilMs: holdUntilMs,
+            remainingMs: Math.max(0, holdUntilMs - scoreScoredAtMs),
+            serverNowMs: scoreScoredAtMs,
+            delaySec: spoilerDelaySec,
+          });
         }
         const snapshotScore = { ...updated };
         const snapshotBaseline = baselineEvent ? { ...baselineEvent } : null;
@@ -3449,6 +3475,17 @@ io.on('connection', (socket) => {
     if (!matchId || typeof matchId !== 'string') return;
     const delaySec = await getSpoilerDelaySec(matchId);
     socket.emit('spoiler:state', { matchId, delaySec });
+    const holdUntilMs = matchPublicHoldUntil.get(matchId) ?? 0;
+    const nowMs = Date.now();
+    if (delaySec > 0 && holdUntilMs > nowMs && (await canScoreMatch(matchId))) {
+      socket.emit('spoiler:hold', {
+        matchId,
+        untilMs: holdUntilMs,
+        remainingMs: Math.max(0, holdUntilMs - nowMs),
+        serverNowMs: nowMs,
+        delaySec,
+      });
+    }
   });
 
   socket.on('spoiler:set', async (payload: { matchId?: string; delaySec?: number }, ack?: (res: any) => void) => {
