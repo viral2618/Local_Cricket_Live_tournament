@@ -23,18 +23,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
-      - name: Build packages/api on GitHub runner
-        working-directory: packages/api
+      - name: Build packages/api on GitHub runner (isolated from root workspace)
         run: |
           set -euo pipefail
-          npm install --no-audit --no-fund
+          rm -rf /tmp/api-build /tmp/api-dist.tar.gz /tmp/api-pkg.sha256
+          mkdir -p /tmp/api-build
+          cp packages/api/package.json packages/api/tsconfig.json /tmp/api-build/
+          cp -r packages/api/src /tmp/api-build/src
+          cd /tmp/api-build
+          npm install --no-audit --no-fund --legacy-peer-deps
           npm run build
-          tar -czf /tmp/api-dist.tar.gz -C .. api/dist
+          tar -czf /tmp/api-dist.tar.gz -C /tmp/api-build dist
           sha256sum package.json | awk '{print $1}' > /tmp/api-pkg.sha256
           ls -lh /tmp/api-dist.tar.gz
 
@@ -77,7 +81,7 @@ jobs:
             OLD_PKG_HASH="$(cat "$HASH_FILE" 2>/dev/null || true)"
             if [ "$NEW_PKG_HASH" != "$OLD_PKG_HASH" ] || [ ! -d node_modules ]; then
               echo "==> package.json changed (or node_modules missing) — installing prod deps with low RAM cap"
-              NODE_OPTIONS="--max-old-space-size=384" npm install --omit=dev --no-audit --no-fund --prefer-offline --maxsockets=2
+              NODE_OPTIONS="--max-old-space-size=384" npm install --workspaces=false --omit=dev --no-audit --no-fund --legacy-peer-deps --prefer-offline --maxsockets=2
               echo "$NEW_PKG_HASH" > "$HASH_FILE"
             else
               echo "==> Dependencies unchanged — skipping npm install (0 RAM spike)"
@@ -86,7 +90,7 @@ jobs:
             echo "==> Atomically swapping prebuilt dist/"
             rm -rf dist.next dist.old
             mkdir -p dist.next
-            tar -xzf /tmp/api-dist.tar.gz -C dist.next --strip-components=2
+            tar -xzf /tmp/api-dist.tar.gz -C dist.next --strip-components=1
             if [ ! -f dist.next/index.js ]; then
               echo "ERROR: dist.next/index.js missing after extract!"
               rm -rf dist.next
