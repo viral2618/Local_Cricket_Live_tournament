@@ -11,6 +11,11 @@ export function emitToMatch(matchId: string, event: string, ...args: any[]) {
   io.to(`match:${matchId}`).emit(event, ...args);
 }
 
+export function emitToAdmin(adminId: string, event: string, ...args: any[]) {
+  if (!io || !adminId) return;
+  io.to(`admin:${adminId}`).emit(event, ...args);
+}
+
 export type StreamChangeReason = 'created' | 'updated' | 'deleted' | 'health';
 
 const streamUrlInvalidators = new Set<(matchId: string) => void>();

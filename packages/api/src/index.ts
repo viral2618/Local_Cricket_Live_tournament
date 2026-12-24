@@ -161,7 +161,14 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json({ limit: '50kb' }));
+app.use(express.json({
+  limit: '50kb',
+  verify: (req: any, _res, buf) => {
+    if (req.originalUrl && String(req.originalUrl).startsWith('/api/advertisements/webhook/razorpay')) {
+      req.rawBody = Buffer.from(buf);
+    }
+  },
+}));
 
 // Security headers (preserve cross-origin media & iframe preview compatibility)
 app.use(
@@ -1297,6 +1304,11 @@ async function getActiveStreamUrl(matchId: string): Promise<string> {
 
 io.on('connection', (socket) => {
   if (process.env.NODE_ENV !== 'production') console.log('Client connected:', slog(socket.id));
+
+  // Private room for authenticated admin real-time alerts (e.g. Razorpay ad verification)
+  if (isAdmin(socket) && socket.data.user?.id) {
+    socket.join(`admin:${socket.data.user.id}`);
+  }
 
   // Track which match this socket is viewing
   let currentMatchId: string | null = null;
