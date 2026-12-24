@@ -233,8 +233,8 @@ export default function HighlightsPage() {
 
                   <p className="text-[var(--gc-text-3)] text-xs">
                     {totalCaptured > 0
-                      ? `${totalCaptured} moment${totalCaptured === 1 ? '' : 's'} already locked in the match vault — full video kabhi play nahi hoga, sirf har event ka clipped part.`
-                      : 'Match shuru hote hi scoring ke saath key moments automatically vault me save honge.'}
+                      ? `${totalCaptured} moment${totalCaptured === 1 ? '' : 's'} already saved in the match vault — only the exact clipped highlights will play.`
+                      : 'Key moments are saved automatically as the live score is updated.'}
                   </p>
                 </div>
               </section>

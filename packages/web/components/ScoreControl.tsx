@@ -693,6 +693,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   useEffect(() => {
     if (!epochHydrated || !probeVideoId || streamEpochManual || streamCalibrated || streamPaused) return;
     const tryProbe = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       const now = Date.now();
       if (now - lastProbeAtRef.current < 16000) return;
       lastProbeAtRef.current = now;

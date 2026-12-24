@@ -378,6 +378,51 @@ export default function AdminPage() {
           </div>
         </header>
 
+        <div
+          aria-label="Matchday quick steps"
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+        >
+          {[
+            { num: '1', label: 'Create Match', desc: matches.length ? `${matches.length} ready` : 'Add teams & time', target: 'matches' as Tab, done: matches.length > 0 },
+            { num: '2', label: 'Connect Video', desc: activeStreamCount ? `${activeStreamCount} active` : 'Paste YouTube / HLS URL', target: 'streams' as Tab, done: activeStreamCount > 0 },
+            { num: '3', label: 'Score & Ads', desc: 'Ball-by-ball & banners', target: 'score' as Tab, done: liveCount > 0 },
+          ].map((step) => {
+            const isCurrent = tab === step.target || (step.target === 'score' && tab === 'advertise');
+            return (
+              <button
+                key={step.num}
+                type="button"
+                onClick={() => setTab(step.target)}
+                className={`min-w-0 rounded-2xl border px-3.5 py-3 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                  isCurrent
+                    ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]'
+                    : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)]'
+                }`}
+              >
+                <span
+                  className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+                    step.done && !isCurrent
+                      ? 'bg-[var(--gc-green)] text-black'
+                      : isCurrent
+                        ? 'bg-[var(--gc-ochre)] text-[#0d111f]'
+                        : 'bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] text-[var(--gc-text)]'
+                  }`}
+                >
+                  {step.done && !isCurrent ? '✓' : step.num}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">
+                    {step.label}
+                  </span>
+                  <span className="block text-[11.5px] text-[var(--gc-text-3)] leading-tight truncate mt-0.5">
+                    {step.desc}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         <AdminSubNav
           active={tab}
           onChange={t => setTab(t as Tab)}
@@ -419,8 +464,8 @@ export default function AdminPage() {
                   onStreamCreated={loadAll}
                 />
               )}
-              {tab === 'score' && <AdminScoreTab matches={matches} selected={selectedMatchForScore} onSelect={setSelectedMatchForScore} />}
-              {tab === 'setup' && <AdminSetupTab onGoToStreams={() => setTab('streams')} />}
+              {tab === 'score' && <AdminScoreTab matches={matches} selected={selectedMatchForScore} onSelect={setSelectedMatchForScore} socket={adminSocket} />}
+              {tab === 'setup' && <AdminSetupTab onGoToStreams={() => setTab('streams')} onSwitchTab={(t) => setTab(t)} />}
               {tab === 'advertise' && (
                 <AdminAdsTab
                   ads={ads} adSlots={adSlots} adSaving={adSaving}
@@ -436,6 +481,7 @@ export default function AdminPage() {
                   onSubmitPayment={submitAdPayment}
                   onVerifyPayment={verifyAdPayment}
                   onQrUploaded={(url) => setAdPayment((prev) => prev ? { ...prev, upi_qr_url: url } : prev)}
+                  onAdsChanged={loadAds}
                   setAdSlots={setAdSlots}
                 />
               )}

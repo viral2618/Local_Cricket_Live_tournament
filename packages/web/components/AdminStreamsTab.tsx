@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
 import { PitchLoader } from './Ui';
 import YouTubeGoLivePanel from './YouTubeGoLivePanel';
@@ -142,6 +143,19 @@ export default function AdminStreamsTab({
 }: Props) {
   return (
     <div className="flex flex-col gap-6">
+      {/* Direct jump to dedicated Live Studio (PRISM/OBS 2-step + phone backup) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-4 py-3">
+        <p className="text-xs text-[var(--gc-text-2)] leading-relaxed">
+          Going live from phone or PRISM/OBS? Use the dedicated 2-step Live Studio.
+        </p>
+        <Link
+          href={sMatchId ? `/admin/live?matchId=${encodeURIComponent(sMatchId)}` : '/admin/live'}
+          className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-semibold hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+        >
+          Open Live Studio →
+        </Link>
+      </div>
+
       {/* One-click YouTube OAuth + Go Live */}
       <YouTubeGoLivePanel
         matches={matches}
@@ -153,7 +167,7 @@ export default function AdminStreamsTab({
       {/* Add stream form */}
       <AdminCard title="Add Stream to Match">
         <form onSubmit={onCreateStream} className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <p className="md:col-span-2 text-[var(--gc-text-3)] text-xs leading-relaxed">YouTube Live or HLS URL paste karo — viewers isi feed ko dekhenge.</p>
+          <p className="md:col-span-2 text-[var(--gc-text-3)] text-xs leading-relaxed">Paste a YouTube Live or HLS stream URL — viewers will watch this feed.</p>
           <select className={selectCls} value={sMatchId} onChange={e => setSMatchId(e.target.value)} required>
             <option value="">-- Select Match --</option>
             {matches.map(m => <option key={m.id} value={m.id}>{m.title}</option>)}

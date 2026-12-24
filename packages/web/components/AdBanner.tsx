@@ -4,6 +4,16 @@ import { apiFetch } from '@/lib/api';
 
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; }
 
+function safeHref(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
   const [idx, setIdx] = useState(0);
   const [dismissed, setDismissed] = useState(false);
@@ -44,7 +54,7 @@ export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
   const inner = (
     <div className="flex items-center gap-2.5 min-w-0">
       <div className="w-14 h-9 sm:w-16 sm:h-10 rounded-lg overflow-hidden bg-black/70 border border-white/15 shrink-0 flex items-center justify-center">
-        <img src={activeAd.image_url} alt={activeAd.title} className="w-full h-full object-cover" />
+        <img src={activeAd.image_url} alt={activeAd.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
       </div>
       <div className="min-w-0 flex-1 pr-1">
         <div className="flex items-center gap-1.5">
@@ -60,13 +70,15 @@ export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
     </div>
   );
 
+  const activeHref = safeHref(activeAd.link_url);
+
   return (
     <div className="absolute top-2.5 right-2.5 sm:top-[64px] sm:right-3 z-20 max-w-[210px] sm:max-w-[250px] rounded-xl border border-white/15 bg-[#070b16]/88 backdrop-blur-md shadow-xl p-1.5 pr-7 transition-opacity duration-300">
-      {activeAd.link_url ? (
+      {activeHref ? (
         <a
-          href={activeAd.link_url}
+          href={activeHref}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           onClick={() => trackClick(activeAd.id)}
           className="block hover:opacity-95 transition-opacity"
         >
@@ -177,10 +189,12 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
         {/* Creative Stage */}
         {ads.map((a, i) => {
           const isCurrent = i === safeIdx;
+          const adHref = safeHref(a.link_url);
           const creative = (
             <img
               src={a.image_url}
               alt={a.title}
+              referrerPolicy="no-referrer"
               className="relative z-10 max-w-[92%] max-h-[78%] sm:max-h-[82%] object-contain rounded-lg shadow-[0_24px_64px_rgba(0,0,0,0.75)] ring-1 ring-white/15"
               style={{
                 animation: isCurrent ? 'gcAdKenBurns 8s ease-out forwards' : undefined,
@@ -197,6 +211,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
                 src={a.image_url}
                 alt=""
                 aria-hidden
+                referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover scale-125 opacity-50"
                 style={{ filter: 'blur(36px) saturate(1.2)' }}
               />
@@ -216,11 +231,11 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
                   animation: 'adShimmer 4s linear infinite',
                 }}
               />
-              {a.link_url ? (
+              {adHref ? (
                 <a
-                  href={a.link_url}
+                  href={adHref}
                   target="_blank"
-                  rel="noreferrer"
+                  rel="noopener noreferrer"
                   onClick={() => trackClick(a.id)}
                   className="relative z-10 w-full h-full flex items-center justify-center cursor-pointer"
                 >
@@ -283,21 +298,25 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
               </p>
             </div>
 
-            {ad.link_url && (
-              <a
-                href={ad.link_url}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => trackClick(ad.id)}
-                className="shrink-0 inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[38px] px-3 sm:px-4 rounded-lg bg-[var(--gc-ochre)] hover:brightness-110 text-[#0d111f] text-[11.5px] sm:text-xs font-bold transition-all shadow-lg"
-              >
-                <span>Visit Sponsor</span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <path d="M7 17 17 7" />
-                  <path d="M8 7h9v9" />
-                </svg>
-              </a>
-            )}
+            {(() => {
+              const lowerHref = safeHref(ad.link_url);
+              if (!lowerHref) return null;
+              return (
+                <a
+                  href={lowerHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackClick(ad.id)}
+                  className="shrink-0 inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[38px] px-3 sm:px-4 rounded-lg bg-[var(--gc-ochre)] hover:brightness-110 text-[#0d111f] text-[11.5px] sm:text-xs font-bold transition-all shadow-lg"
+                >
+                  <span>Visit Sponsor</span>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                    <path d="M7 17 17 7" />
+                    <path d="M8 7h9v9" />
+                  </svg>
+                </a>
+              );
+            })()}
           </div>
         </div>
 

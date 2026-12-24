@@ -514,7 +514,7 @@ export default function IgReelStudio({
     } catch (err: any) {
       if (err?.name !== 'AbortError') {
         setExportError(
-          'Is browser me direct video recording support nahi hua. Chrome / Safari latest me try karein ya exact clips open karein.'
+          'Direct video recording is not supported in this browser. Please try the latest Chrome or Safari, or open the individual clips.'
         );
       }
     } finally {
@@ -1206,7 +1206,7 @@ export default function IgReelStudio({
 
                   {serverClipperReady === false && (
                     <p className="text-[11px] text-[var(--gc-text-3)]">
-                      Note: Server-side raw YouTube MP4 slicing (`yt-dlp`) yahan enabled nahi hai, isliye studio direct browser me animated 9:16 match reel export karta hai (YouTube frames + graphics + beat audio).
+                      Note: Server-side YouTube MP4 slicing (`yt-dlp`) is not enabled here, so the studio exports an animated 9:16 match reel directly in your browser.
                     </p>
                   )}
                 </div>

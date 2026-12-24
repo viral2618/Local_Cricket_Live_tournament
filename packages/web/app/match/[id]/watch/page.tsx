@@ -50,6 +50,8 @@ function WatchPageContent() {
   const [chatReady, setChatReady] = useState(false);
   const [streamReloadKey, setStreamReloadKey] = useState(0);
   const [feedOffline, setFeedOffline] = useState(false);
+  const feedOfflineRef = useRef(false);
+  useEffect(() => { feedOfflineRef.current = feedOffline; }, [feedOffline]);
   const [pausedFrozenSec, setPausedFrozenSec] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<WatchTab>(() => parseTab(searchParams.get('tab')));
   const streamReqRef = useRef(0);
@@ -302,8 +304,16 @@ function WatchPageContent() {
       queueRefresh();
       setStreamReloadKey(k => k + 1);
     };
-    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null }) => {
+    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null; reason?: string }) => {
       if (payload?.matchId && payload.matchId !== id) return;
+      if (
+        payload?.reason === 'yt_stall' ||
+        payload?.reason === 'yt_unavailable' ||
+        payload?.reason === 'yt_error_2' ||
+        payload?.reason === 'yt_error_5'
+      ) {
+        return;
+      }
       setFeedOffline(true);
       if (typeof payload?.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
         setPausedFrozenSec(payload.frozenSec);
@@ -311,10 +321,13 @@ function WatchPageContent() {
     };
     const onFeedOnline = (payload: { matchId?: string }) => {
       if (payload?.matchId && payload.matchId !== id) return;
+      const wasOffline = feedOfflineRef.current;
       setFeedOffline(false);
       setPausedFrozenSec(null);
-      queueRefresh();
-      setStreamReloadKey((k) => k + 1);
+      if (wasOffline) {
+        queueRefresh();
+        setStreamReloadKey((k) => k + 1);
+      }
     };
     const onClockPayload = (payload: { matchId?: string; paused?: boolean; frozenSec?: number | null; epochMs?: number | null }) => {
       if (payload?.matchId && payload.matchId !== id) return;

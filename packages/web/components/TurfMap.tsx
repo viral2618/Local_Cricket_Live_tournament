@@ -673,7 +673,12 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
     pinsRef.current = [];
     turfs.forEach((turf) => {
       const el = document.createElement('div');
-      el.innerHTML = `<div class="gc-apple-pin"><i>${(turf.name || 'T').trim().charAt(0).toUpperCase()}</i></div>`;
+      const pin = document.createElement('div');
+      pin.className = 'gc-apple-pin';
+      const label = document.createElement('i');
+      label.textContent = (turf.name || 'T').trim().charAt(0).toUpperCase();
+      pin.appendChild(label);
+      el.appendChild(pin);
       el.addEventListener('click', () => {
         setSelected(turf);
         setPanelOpen(true);

@@ -9,6 +9,8 @@ import {
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
 } from '@/lib/highlightClip';
+import { useAuthStore } from '@/store/authStore';
+import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 
 /* Broadcast bug palette aligned with GullyCast tokens */
 const TYPE_CFG: Record<
@@ -193,7 +195,7 @@ function ClipPlayerModal({
             },
             onError: () => {
               if (cancelled) return;
-              setPlayerError('YouTube ne is clip ko embed play karne ki permission nahi di.');
+              setPlayerError('YouTube did not allow embedded playback for this clip.');
               setUseIframeFallback(true);
             },
             onStateChange: (e: any) => {
@@ -302,9 +304,13 @@ function ClipPlayerModal({
     const API = process.env.NEXT_PUBLIC_API_URL || '';
     const fallbackWatch = `https://www.youtube.com/watch?v=${h.ytVideoId}&t=${win.startSec}s`;
     try {
+      const token = useAuthStore.getState().token;
       const res = await fetch(`${API}/api/reel/compile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           clips: [
             {
@@ -547,12 +553,48 @@ function ClipPlayerModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {h.batter && (
               <span className="text-xs text-[var(--gc-text-2)] font-medium hidden md:inline truncate max-w-[140px]">
                 {h.batter}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => openWhatsAppShare({
+                label: h.label,
+                batter: h.batter,
+                type: h.type,
+                ytVideoId: h.ytVideoId,
+                startSec: win.startSec,
+                endSec: win.endSec,
+              })}
+              aria-label="Share on WhatsApp"
+              className="h-8 flex items-center gap-1.5 text-xs font-semibold bg-[#25D366]/15 hover:bg-[#25D366]/25 text-[#16a34a] dark:text-[#86efac] border border-[#25D366]/40 px-2.5 rounded-lg transition-colors cursor-pointer"
+            >
+              WhatsApp
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await shareHighlightNative({
+                  label: h.label,
+                  batter: h.batter,
+                  type: h.type,
+                  ytVideoId: h.ytVideoId,
+                  startSec: win.startSec,
+                  endSec: win.endSec,
+                });
+                if (res === 'copied') {
+                  setClipNotice('Share caption & link copied!');
+                  window.setTimeout(() => setClipNotice(''), 3000);
+                }
+              }}
+              aria-label="Share clip"
+              className="h-8 flex items-center gap-1 text-[var(--gc-text)] text-xs font-semibold bg-[var(--gc-raised)] hover:bg-[var(--gc-sunken)] border border-[var(--gc-border)] px-2.5 rounded-lg transition-colors cursor-pointer"
+            >
+              Share
+            </button>
             <button
               onClick={downloadClip}
               disabled={downloading}
@@ -824,8 +866,8 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
             </div>
             <p className="text-[var(--gc-text-2)] text-sm font-medium">
               {highlights.length === 0
-                ? 'Is match ke liye koi YouTube moment clip record nahi hua.'
-                : 'Is filter me koi highlight clip nahi hai.'}
+                ? 'No YouTube highlight clips were recorded for this match yet.'
+                : 'No highlight clips match this filter.'}
             </p>
           </div>
         ) : (

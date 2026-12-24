@@ -363,6 +363,15 @@ router.get('/:matchId', async (req, res) => {
   res.json(enriched);
 });
 
+function isSafeStreamUrl(raw: unknown): boolean {
+  try {
+    const parsed = new URL(String(raw ?? '').trim());
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 // POST /api/streams  — admin only
 router.post('/', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
@@ -373,6 +382,9 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!(await ownsMatch(String(match_id), (req as any).user?.id))) return res.status(403).json({ error: 'Forbidden' });
   if (String(hls_url).trim().toLowerCase() === 'webrtc') {
     return res.status(400).json({ error: 'WebRTC streaming is no longer supported. Use a YouTube/HLS stream URL.' });
+  }
+  if (!isSafeStreamUrl(hls_url)) {
+    return res.status(400).json({ error: 'Stream URL must be a valid http:// or https:// URL.' });
   }
   const key = rtmp_key || camera_name.toLowerCase().replace(/\s+/g, '_');
   const { data, error } = await supabase
@@ -421,6 +433,9 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   const { is_active, hls_url, camera_name } = req.body;
   if (hls_url !== undefined && String(hls_url).trim().toLowerCase() === 'webrtc') {
     return res.status(400).json({ error: 'WebRTC streaming is no longer supported. Use a YouTube/HLS stream URL.' });
+  }
+  if (hls_url !== undefined && !isSafeStreamUrl(hls_url)) {
+    return res.status(400).json({ error: 'Stream URL must be a valid http:// or https:// URL.' });
   }
   const updates: Record<string, unknown> = {};
   if (is_active !== undefined) updates.is_active = is_active;

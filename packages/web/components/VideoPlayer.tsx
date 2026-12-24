@@ -89,6 +89,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
   const pausedRef = useRef(false);
   const [ytPaused, setYtPaused] = useState(false);
   const ytPausedRef = useRef(false);
+  const [ytIframeLoaded, setYtIframeLoaded] = useState(false);
   const [ytMuted, setYtMuted] = useState(true);
   const ytMutedRef = useRef(true);
   const [ytBehindSec, setYtBehindSec] = useState(0);
@@ -147,11 +148,11 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     if (!streams.some((s) => s.key === activeCam)) setActiveCam(streams[0].key);
   }, [streams, activeCam]);
 
-  const emitFeedOffline = useCallback((reason: string) => {
-    // Immediately mask the iframe/video on frame 0 so PRISM's last frame or YouTube's
-    // end-screen recommendations never flash before the parent swaps to StreamOffScreen.
-    setStreamEnded(true);
-    if (!localOfflineEmittedRef.current) {
+  const emitFeedOffline = useCallback((reason: string, opts?: { broadcast?: boolean; maskPlayer?: boolean }) => {
+    const shouldMask = opts?.maskPlayer ?? true;
+    const shouldBroadcast = opts?.broadcast ?? true;
+    if (shouldMask) setStreamEnded(true);
+    if (shouldBroadcast && !localOfflineEmittedRef.current) {
       localOfflineEmittedRef.current = true;
       if (matchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
         try {
@@ -161,16 +162,18 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         } catch {}
       }
     }
-    onStreamOfflineRef.current?.({ reason });
+    if (shouldMask) {
+      onStreamOfflineRef.current?.({ reason });
+    }
   }, [matchId, activeUrl]);
 
-  const emitFeedOnline = useCallback((rawPlayerSec?: number) => {
+  const emitFeedOnline = useCallback((rawPlayerSec?: number, opts?: { force?: boolean }) => {
     hlsFailsRef.current = 0;
     mjpegFailsRef.current = 0;
     setStreamEnded(false);
     const wasOffline = localOfflineEmittedRef.current;
     localOfflineEmittedRef.current = false;
-    if (wasOffline && matchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
+    if ((wasOffline || opts?.force) && matchId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
       try {
         const s = acquireMatchSocket(matchId);
         s.emit('stream:feed:online', { matchId, url: activeUrl, rawPlayerSec });
@@ -647,6 +650,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     ytQualityAppliedRef.current = false;
     localOfflineEmittedRef.current = false;
     setStreamEnded(false);
+    setYtIframeLoaded(false);
     setYtBehindSec(0);
     setYtSyncingLive(false);
 
@@ -654,6 +658,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     let lastProgressAtMs = mountedAtMs;
     let lastProgressVal: number | null = null;
     let nudgedAtMs = 0;
+    let ytEndedConfirmTimer: ReturnType<typeof setTimeout> | null = null;
+    let sentPlayingOnlinePulse = false;
+
+    const clearEndedConfirm = () => {
+      if (ytEndedConfirmTimer) {
+        clearTimeout(ytEndedConfirmTimer);
+        ytEndedConfirmTimer = null;
+      }
+    };
 
     const onMsg = (e: MessageEvent) => {
       if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
@@ -661,7 +674,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       if (typeof d === 'string') { try { d = JSON.parse(d); } catch { return; } }
       if (!d || typeof d !== 'object') return;
       if (d.event === 'onError') {
-        emitFeedOffline(`yt_error_${String(d.info ?? '')}`);
+        const code = String(d.info ?? '');
+        // Codes 2 (invalid param/transient reload) and 5 (HTML5 playback hiccup) are often transient on live embeds;
+        // do not lock the whole room into "Stream Ended" for them.
+        if (code === '2' || code === '5') {
+          postYtCommand('playVideo', []);
+          return;
+        }
+        // Hard embed errors (100/101/150) only mask THIS player locally without freezing other viewers.
+        emitFeedOffline(`yt_error_${code}`, { broadcast: false, maskPlayer: true });
         return;
       }
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
@@ -684,13 +705,23 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         ytPlayerStateRef.current = pState;
         gotInfo = true;
         if (pState === 0) {
-          // YouTube stream ended / PRISM feed stopped
-          emitFeedOffline('yt_ended');
+          // Confirm YouTube genuinely stayed in ENDED state (not a brief live DVR/PRISM reconnect blip)
+          if (!ytEndedConfirmTimer) {
+            postYtCommand('getPlayerState', []);
+            ytEndedConfirmTimer = setTimeout(() => {
+              ytEndedConfirmTimer = null;
+              if (ytPlayerStateRef.current === 0) {
+                emitFeedOffline('yt_ended', { broadcast: true, maskPlayer: true });
+              }
+            }, 3500);
+          }
           return;
         } else if (pState === 1) {
+          clearEndedConfirm();
           lastProgressAtMs = Date.now();
-          if (localOfflineEmittedRef.current) {
-            emitFeedOnline(ytTimeRef.current ?? undefined);
+          if (localOfflineEmittedRef.current || !sentPlayingOnlinePulse) {
+            sentPlayingOnlinePulse = true;
+            emitFeedOnline(ytTimeRef.current ?? undefined, { force: true });
           }
           if (!userPausedYtRef.current) {
             ytPausedRef.current = false;
@@ -717,11 +748,17 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
             }
           }
         } else if (pState === 2) {
+          clearEndedConfirm();
           ytPausedRef.current = true;
           setYtPaused(true);
           setYtPlaybackState(matchId, { paused: true, buffering: false, source: 'yt' });
-        } else if (pState === 3) {
-          setYtPlaybackState(matchId, { buffering: true, source: 'yt' });
+        } else if (pState === 3 || pState === -1) {
+          // Buffering / unstarted — treat as alive so the live player never flashes "Stream Ended"
+          clearEndedConfirm();
+          lastProgressAtMs = Date.now();
+          if (pState === 3) {
+            setYtPlaybackState(matchId, { buffering: true, source: 'yt' });
+          }
         }
       }
 
@@ -730,10 +767,11 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         ytTimeRef.current = rawTime;
         lastTimeTickAtRef.current = Date.now();
         if (lastProgressVal === null || Math.abs(rawTime - lastProgressVal) >= 0.1) {
+          clearEndedConfirm();
           lastProgressVal = rawTime;
           lastProgressAtMs = Date.now();
           if (localOfflineEmittedRef.current && ytPlayerStateRef.current !== 2) {
-            emitFeedOnline(rawTime);
+            emitFeedOnline(rawTime, { force: true });
           }
         }
         // Convert per-camera raw seconds to unified match timeline seconds
@@ -819,24 +857,27 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
 
     const checkWatchdog = () => {
       if (document.visibilityState !== 'visible') return;
-      if (userPausedYtRef.current || ytPausedRef.current || drsReplayRef.current.active) {
+      if (
+        userPausedYtRef.current ||
+        ytPausedRef.current ||
+        ytPlayerStateRef.current === 3 ||
+        ytPlayerStateRef.current === -1 ||
+        drsReplayRef.current.active
+      ) {
         lastProgressAtMs = Date.now();
         return;
       }
       const nowMs = Date.now();
       const idleMs = nowMs - lastProgressAtMs;
-      if (lastProgressVal !== null) {
-        if (idleMs >= 6000 && nowMs - nudgedAtMs >= 5000) {
-          nudgedAtMs = nowMs;
-          postYtCommand('getCurrentTime', []);
-          postYtCommand('getPlayerState', []);
+      // Gently nudge stalled YouTube embeds back into playback — NEVER mask the live player
+      // or freeze the room clock just because iframe postMessage is slow or buffering.
+      if (lastProgressVal !== null && idleMs >= 10000 && nowMs - nudgedAtMs >= 8000) {
+        nudgedAtMs = nowMs;
+        postYtCommand('getCurrentTime', []);
+        postYtCommand('getPlayerState', []);
+        if (ytPlayerStateRef.current !== 0) {
           postYtCommand('playVideo', []);
         }
-        if (idleMs >= 9500) {
-          emitFeedOffline('yt_stall');
-        }
-      } else if (nowMs - mountedAtMs >= 12000 && ytPlayerStateRef.current !== 1 && ytPlayerStateRef.current !== 2) {
-        emitFeedOffline('yt_unavailable');
       }
     };
 
@@ -873,6 +914,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       window.removeEventListener('online', onVisibleOrOnline);
       clearTimeout(t1);
       clearTimeout(t2);
+      clearEndedConfirm();
       if (liveSeekTimerRef.current) clearTimeout(liveSeekTimerRef.current);
       if (liveRetryTimerRef.current) clearTimeout(liveRetryTimerRef.current);
       clearInterval(poll);
@@ -900,6 +942,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     let lastSentTime = -1;
     const report = () => {
       try {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
         if (ytPlayerStateRef.current !== 1 || userPausedYtRef.current || drsReplayRef.current.active) return;
         const rawT = ytTimeRef.current;
         if (rawT === null || !isFinite(rawT) || rawT < 0.5 || rawT > 86400) return;
@@ -1314,13 +1357,39 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
     {/* YouTube iframe — rendered cleanly with all YouTube chrome masked */}
     {isYT && (
       <>
+        {/* Instant branded backdrop while iframe connects so stream start never flashes blank black */}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#090d1a] transition-opacity duration-300 ${
+            ytIframeLoaded ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+          style={{ zIndex: 0 }}
+        >
+          <img
+            src="/splash/stadium-dusk-wide.webp"
+            alt=""
+            className="absolute inset-0 w-full h-full object-cover opacity-30"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#060912]/90 via-[#090d1a]/65 to-[#060912]/80" />
+          <div className="relative flex flex-col items-center gap-2">
+            <div className="w-7 h-7 rounded-full border-2 border-white/20 border-t-[#f3c53a] animate-spin" />
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">
+              Connecting live stream…
+            </span>
+          </div>
+        </div>
         {ytEmbedUrl && (
           <iframe
             ref={iframeRef}
             key={`${activeCam}-${ytReloadNonce}`}
             src={ytEmbedUrl}
-            onLoad={sendYtHandshake}
-            className="absolute inset-0 w-full h-full"
+            onLoad={() => {
+              setYtIframeLoaded(true);
+              sendYtHandshake();
+            }}
+            className={`absolute inset-0 w-full h-full transition-opacity duration-300 ${
+              ytIframeLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
             allowFullScreen
             tabIndex={-1}
@@ -1333,13 +1402,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
           className="absolute inset-0 cursor-pointer"
           style={{ zIndex: 2 }}
         >
-          {ytPaused && (
-            <div className="absolute inset-0 flex items-center justify-center bg-black/35">
-              <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/65 border border-white/20 flex items-center justify-center">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              </div>
+          <div
+            className={`absolute inset-0 flex items-center justify-center bg-black/35 transition-opacity duration-200 ${
+              ytPaused && !streamEnded ? 'opacity-100' : 'opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-black/65 border border-white/20 flex items-center justify-center">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"/></svg>
             </div>
-          )}
+          </div>
         </div>
         {/* Top mask: hides YouTube title/channel chrome */}
         <div className="absolute top-0 left-0 right-0 h-14 sm:h-16 bg-gradient-to-b from-black via-black/95 to-transparent" style={{ zIndex: 3, pointerEvents: 'none' }} />
@@ -1488,9 +1559,15 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       </div>
     )}
 
-    {/* Stream ended — branded GullyCast end slate */}
-    {streamEnded && (
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090d1a] z-10 overflow-hidden px-4 text-center">
+    {/* Stream ended / paused — branded GullyCast slate with smooth fade */}
+    <div
+      className={`absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#090d1a] z-10 overflow-hidden px-4 text-center transition-opacity duration-300 ${
+        streamEnded ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
+      }`}
+      aria-hidden={!streamEnded}
+    >
+      {streamEnded && (
+        <>
         <img
           src="/splash/stadium-dusk-wide.webp"
           alt=""
@@ -1507,8 +1584,14 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
           className="relative h-9 sm:h-11 w-auto drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)]"
         />
         <div className="relative flex flex-col gap-1">
-          <p className="text-white font-bold uppercase tracking-[0.06em] text-base sm:text-lg">Stream Ended</p>
-          <p className="text-white/70 text-xs max-w-[300px]">Thanks for watching on GullyCast. Broadcast ended by organizer.</p>
+          <p className="text-white font-bold uppercase tracking-[0.06em] text-base sm:text-lg">
+            {isYT ? 'Broadcast Paused' : 'Stream Ended'}
+          </p>
+          <p className="text-white/70 text-xs max-w-[300px]">
+            {isYT
+              ? 'Live feed paused or reconnecting. Tap Retry or wait — it will resume automatically.'
+              : 'Thanks for watching on GullyCast. Broadcast ended by organizer.'}
+          </p>
         </div>
         <button
           type="button"
@@ -1516,6 +1599,7 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
             e.stopPropagation();
             if (isYT) {
               setStreamEnded(false);
+              setYtIframeLoaded(false);
               localOfflineEmittedRef.current = false;
               const src = iframeRef.current?.src;
               if (iframeRef.current && src) {
@@ -1530,8 +1614,9 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         >
           Retry
         </button>
-      </div>
-    )}
+        </>
+      )}
+    </div>
 
     {/* Score overlay — always render, independent of stream status; nudge below Exit button in fullscreen */}
     {scoreOverlay && (

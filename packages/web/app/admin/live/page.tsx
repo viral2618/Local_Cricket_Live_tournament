@@ -95,10 +95,10 @@ function LiveStudioInner() {
             </Link>
           )}
           <Link
-            href="/admin"
+            href="/admin?tab=streams"
             className="min-h-[42px] inline-flex items-center px-3 rounded-xl border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
           >
-            ← Admin
+            ← Streams
           </Link>
         </div>
       </div>

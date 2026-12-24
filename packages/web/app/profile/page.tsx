@@ -400,7 +400,7 @@ export default function ProfilePage() {
                 })}
               </div>
               <p className="gc-hint mt-3">
-                Live match me yehi commentator overlay me aayega — har kiradaar ka apna voice hai. Isi device pe saved rehta hai.
+                This commentator appears in the live match overlay with a dedicated voice. Saved on this device.
               </p>
             </div>
           </section>
@@ -409,15 +409,16 @@ export default function ProfilePage() {
             <section className="gc-card overflow-hidden divide-y divide-[var(--gc-border)]">
               <p className="gc-label px-4 pt-4 pb-2 text-[var(--gc-text-3)]">Account</p>
               {ready && isAdmin() && (
-                <Row icon="shield" title="Organiser Mode" sub="Create matches, run the score console" onClick={() => router.push('/admin')} />
+                <Row icon="shield" title="Admin Desk" sub="Create matches, run live score, manage banners" onClick={() => router.push('/admin')} />
               )}
+              <Row icon="bell" title="Notifications & Alerts" sub="Match starts, wickets, and reminders" onClick={() => router.push('/alerts')} />
               {verified === false && (
                 <Row icon="alert" title="Email not verified" sub="Check your inbox for the verification link" danger end={null} />
               )}
               <Row
                 icon="sparkle"
                 title="App tour & guide"
-                sub="Interactive step-by-step walkthrough dekho"
+                sub="View a quick step-by-step walkthrough"
                 onClick={() => {
                   try { sessionStorage.setItem('gc_user_tour_force', '1'); } catch {}
                   router.push('/home');

@@ -1,12 +1,12 @@
 'use client';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
 import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
-import { Socket } from 'socket.io-client';
-import { appSocket } from '@/lib/appSocket';
+import type { Socket } from 'socket.io-client';
 import { quickNote } from './Feedback';
+import SponsorBannerDesigner from './SponsorBannerDesigner';
 import Link from 'next/link';
 
 interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
@@ -17,55 +17,46 @@ interface ScoreProps {
   matches: Match[];
   selected: string;
   onSelect: (id: string) => void;
+  socket?: Socket | null;
 }
-export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
+export function AdminScoreTab({ matches, selected, onSelect, socket }: ScoreProps) {
   const selectedMatch = matches.find(m => m.id === selected);
   const [commentaryOn, setCommentaryOn] = useState(false);
   const [showMatchList, setShowMatchList] = useState(!selected);
-  const socketRef = useRef<Socket | null>(null);
-
-  useEffect(() => {
-  const API = process.env.NEXT_PUBLIC_API_URL || '';
-  socketRef.current = appSocket(API);
-  return () => { socketRef.current?.disconnect(); };
-  }, []);
 
   function toggleCommentary(val: boolean) {
-  if (!selected) return;
-  setCommentaryOn(val);
-  if (!socketRef.current) return;
-  socketRef.current.emit('join:match', selected);
-  setTimeout(() => {
-  socketRef.current?.emit('commentary:toggle', { matchId: selected, enabled: val });
-  }, 100);
+    if (!selected) return;
+    setCommentaryOn(val);
+    if (!socket) return;
+    socket.emit('join:match', selected);
+    socket.emit('commentary:toggle', { matchId: selected, enabled: val });
   }
 
   function handleSelect(id: string) {
-  onSelect(id);
-  setShowMatchList(false);
+    onSelect(id);
+    setShowMatchList(false);
   }
 
   // Sync commentary toggle from server whenever match changes or socket reconnects
   useEffect(() => {
-  const s = socketRef.current;
-  if (!s || !selected) {
-    setCommentaryOn(false);
-    return;
-  }
-  const onState = (payload: { enabled?: boolean }) => {
-    setCommentaryOn(Boolean(payload?.enabled));
-  };
-  const fetchState = () => {
-    s.emit('commentary:state:get', { matchId: selected });
-  };
-  s.on('commentary:state', onState);
-  s.on('connect', fetchState);
-  if (s.connected) fetchState();
-  return () => {
-    s.off('commentary:state', onState);
-    s.off('connect', fetchState);
-  };
-  }, [selected]);
+    if (!socket || !selected) {
+      setCommentaryOn(false);
+      return;
+    }
+    const onState = (payload: { enabled?: boolean }) => {
+      setCommentaryOn(Boolean(payload?.enabled));
+    };
+    const fetchState = () => {
+      socket.emit('commentary:state:get', { matchId: selected });
+    };
+    socket.on('commentary:state', onState);
+    socket.on('connect', fetchState);
+    if (socket.connected) fetchState();
+    return () => {
+      socket.off('commentary:state', onState);
+      socket.off('connect', fetchState);
+    };
+  }, [socket, selected]);
 
   // Show list when no match selected
   useEffect(() => { if (!selected) setShowMatchList(true); }, [selected]);
@@ -156,7 +147,7 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
   <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-[var(--gc-green-ink)]">Active</span>
   )}
   </p>
-  <p className="text-[var(--gc-text-3)] text-xs mt-0.5">Har ball pe AI commentary + voice generate hogi</p>
+  <p className="text-[var(--gc-text-3)] text-xs mt-0.5">Generates ball-by-ball commentary and voice automatically.</p>
   </div>
   <button
   onClick={() => toggleCommentary(!commentaryOn)}
@@ -180,28 +171,47 @@ export function AdminScoreTab({ matches, selected, onSelect }: ScoreProps) {
 }
 
 // ── Setup Tab ──────────────────────────────────────────────
-interface SetupProps { onGoToStreams: () => void; }
-export function AdminSetupTab({ onGoToStreams }: SetupProps) {
+interface SetupProps { onGoToStreams: () => void; onSwitchTab?: (t: 'matches' | 'streams' | 'score' | 'advertise') => void; }
+export function AdminSetupTab({ onGoToStreams, onSwitchTab }: SetupProps) {
+  const steps = [
+    { num: '1', title: 'Create a Match', desc: 'Add both team names, venue, and start time.', btn: 'Open Matches', action: () => onSwitchTab ? onSwitchTab('matches') : onGoToStreams() },
+    { num: '2', title: 'Connect Live Video', desc: 'Paste a YouTube Live URL or go live straight from your phone.', btn: 'Open Streams', action: onGoToStreams },
+    { num: '3', title: 'Run Live Score', desc: 'Score ball by ball by tap or voice — highlights clip automatically.', btn: 'Open Score', action: () => onSwitchTab ? onSwitchTab('score') : onGoToStreams() },
+    { num: '4', title: 'Add Sponsor Banner', desc: 'Pick a template, enter sponsor details, and show it on over breaks.', btn: 'Open Ads', action: () => onSwitchTab ? onSwitchTab('advertise') : onGoToStreams() },
+  ];
   return (
-  <div className="flex flex-col gap-4">
-  <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-col gap-3">
-  <div className="flex items-center gap-2.5">
-  <span className="w-6 h-6 rounded-full bg-[var(--gc-ochre)] text-black text-xs font-black flex items-center justify-center flex-shrink-0">1</span>
-  <p className="text-[var(--gc-text)] font-semibold text-sm">YouTube Live URL se stream dikhao</p>
-  </div>
-  <div className="pl-8 flex flex-col gap-2">
-  <p className="text-[var(--gc-text-3)] text-xs">YouTube live stream ka URL copy karo. URL aisa dikhta hai:</p>
-  {['https://www.youtube.com/watch?v=XXXXXXXXXXX', 'https://www.youtube.com/live/XXXXXXXXXXX'].map(url => (
-  <span key={url} className="font-mono text-xs text-[var(--gc-green-ink)] bg-[var(--gc-green-tint)] border border-[var(--gc-green)]/20 px-3 py-1.5 rounded-lg select-all">{url}</span>
-  ))}
-  <p className="text-[var(--gc-text-2)] text-xs">Phir Streams tab mein "Add Stream" karke yeh URL paste kar do.</p>
-  <button onClick={onGoToStreams}
-  className="bg-[var(--gc-ochre)] hover:opacity-85 text-black text-xs font-bold px-4 py-2 rounded-xl w-fit transition-all">
-  Streams Tab pe Jao
-  </button>
-  </div>
-  </div>
-  </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+      {steps.map((s) => (
+        <div key={s.num} className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0">
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-full bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-black flex items-center justify-center shrink-0">{s.num}</span>
+              <p className="text-[var(--gc-text)] font-bold text-sm sm:text-base leading-tight">{s.title}</p>
+            </div>
+            <p className="text-[var(--gc-text-2)] text-xs sm:text-[13px] leading-relaxed">{s.desc}</p>
+          </div>
+          <button
+            type="button"
+            onClick={s.action}
+            className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-ochre)]/40 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold w-fit hover:brightness-110 transition-all cursor-pointer"
+          >
+            {s.btn} →
+          </button>
+        </div>
+      ))}
+      <div className="sm:col-span-2 bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-[var(--gc-text)]">Streaming directly from your phone or PRISM Live?</p>
+          <p className="text-xs text-[var(--gc-text-3)] mt-0.5">Open the 2-step Live Studio — no complicated setup required.</p>
+        </div>
+        <Link
+          href="/admin/live"
+          className="inline-flex items-center min-h-[42px] px-4 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold hover:brightness-110 transition-all whitespace-nowrap shrink-0"
+        >
+          Open Live Studio →
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -214,16 +224,18 @@ interface AdsProps {
   onToggleAd:(id:string,current:boolean)=>void; onDeleteAd:(id:string)=>void;
   onSubmitPayment:(id:string,utr:string,note:string)=>void; onVerifyPayment:(id:string,action:'approve'|'reject')=>void;
   onQrUploaded?:(url:string)=>void;
+  onAdsChanged?:()=>void;
   setAdSlots:any;
 }
 export function AdminAdsTab({
   ads, adSlots, adSaving, sliderActive, adBreakSaving = false, activeAdMatchIds = [], token,
   matches, adMatchId, setAdMatchId, payment,
   onToggleAdBreak, onAdFilesSelected, onUploadAllSlots, onSaveAllAds,
-  onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, onQrUploaded, setAdSlots,
+  onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, onQrUploaded, onAdsChanged, setAdSlots,
 }: AdsProps) {
   const paidActiveAds = ads.filter((a:any)=>a.is_active && a.payment_status === 'paid');
   const otherActiveMatches = matches.filter((m:any) => activeAdMatchIds.includes(m.id) && m.id !== adMatchId);
+  const [adCreateMode, setAdCreateMode] = useState<'designer' | 'upload'>('designer');
   const [utrById, setUtrById] = useState<Record<string,string>>({});
   const [noteById, setNoteById] = useState<Record<string,string>>({});
   const [qrUploading, setQrUploading] = useState(false);
@@ -233,6 +245,42 @@ export function AdminAdsTab({
   const cut = payment?.gullycast_cut_percent ?? 50;
   const gcShare = payment?.gullycast_share_inr ?? Math.round(price * cut / 100);
   const sponsorShare = payment?.sponsor_share_inr ?? Math.max(0, price - gcShare);
+
+  async function handleDesignerUpload(file: File, meta: { sponsor: string; title: string; link: string }) {
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
+    const form = new FormData();
+    form.append('image', file);
+    const upRes = await fetch(`${API}/api/advertisements/upload-temp`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    const upJson = await upRes.json().catch(() => ({}));
+    if (!upRes.ok || !upJson.temp_public_id) {
+      throw new Error(upJson.error || 'Banner image upload failed');
+    }
+    const saveRes = await fetch(`${API}/api/advertisements`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        temp_public_id: upJson.temp_public_id,
+        title: meta.title,
+        sponsor_name: meta.sponsor,
+        link_url: meta.link || null,
+        match_id: adMatchId || null,
+        display_order: ads.length,
+      }),
+    });
+    const saveJson = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) {
+      throw new Error(saveJson.error || 'Could not save banner ad');
+    }
+    quickNote('Banner saved! Approve payment to go live.');
+    onAdsChanged?.();
+  }
 
   async function handleInlineQrUpload(file: File) {
     if (!file.type.startsWith('image/')) {
@@ -269,6 +317,36 @@ export function AdminAdsTab({
 
   return (
   <div className="flex flex-col gap-5">
+    {/* Super-clear 3-step visual flow for non-technical organisers */}
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      {[
+        { n: '1', t: 'Create or Upload Banner', d: 'Pick a style and add sponsor details', done: ads.length > 0 },
+        { n: '2', t: 'Approve Payment', d: `Enter UPI UTR and approve (₹${price})`, done: paidActiveAds.length > 0 || ads.some((a:any) => a.payment_status === 'paid') },
+        { n: '3', t: 'Turn Ad Break On', d: 'Displays live during over breaks', done: sliderActive },
+      ].map((s) => (
+        <div
+          key={s.n}
+          className={`rounded-2xl border px-3.5 py-3 flex items-center gap-3 ${
+            s.done
+              ? 'border-[var(--gc-green)]/40 bg-[var(--gc-green-tint)]'
+              : 'border-[var(--gc-border)] bg-[var(--gc-surface)]'
+          }`}
+        >
+          <span
+            className={`w-7 h-7 rounded-full text-xs font-black flex items-center justify-center shrink-0 ${
+              s.done ? 'bg-[var(--gc-green)] text-black' : 'bg-[var(--gc-ochre)] text-[#0d111f]'
+            }`}
+          >
+            {s.done ? '✓' : s.n}
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-[var(--gc-text)] leading-tight">{s.t}</p>
+            <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">{s.d}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+
     <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -445,28 +523,64 @@ export function AdminAdsTab({
       </AdminCard>
     )}
 
-    <AdminCard title={`Upload sponsor ad (${ads.length}/10)`}>
-      {adSlots.length === 0 ? (
-        <label className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl h-28 transition-all cursor-pointer ${ads.length >= 10 ? 'border-[var(--gc-border)] opacity-40 cursor-not-allowed' : 'border-[var(--gc-border)] hover:border-[var(--gc-ochre)]'}`}>
-          <div className="flex flex-col items-center gap-2 text-[var(--gc-text-3)]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span className="text-xs">{ads.length >= 10 ? 'Maximum 10 ads reached' : `Select images (up to ${10 - ads.length})`}</span></div>
+    <AdminCard
+      title={`Create or Upload Banner (${ads.length}/10)`}
+      action={
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)]">
+          <button
+            type="button"
+            onClick={() => setAdCreateMode('designer')}
+            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              adCreateMode === 'designer'
+                ? 'bg-[var(--gc-ochre)] text-[#0d111f]'
+                : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+            }`}
+          >
+            Banner Designer
+          </button>
+          <button
+            type="button"
+            onClick={() => setAdCreateMode('upload')}
+            className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              adCreateMode === 'upload'
+                ? 'bg-[var(--gc-ochre)] text-[#0d111f]'
+                : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+            }`}
+          >
+            Upload Image
+          </button>
+        </div>
+      }
+    >
+      {adCreateMode === 'designer' ? (
+        <SponsorBannerDesigner
+          onUseBanner={handleDesignerUpload}
+          disabled={ads.length >= 10}
+        />
+      ) : adSlots.length === 0 ? (
+        <label className={`flex flex-col items-center justify-center border-2 border-dashed rounded-xl h-32 transition-all cursor-pointer ${ads.length >= 10 ? 'border-[var(--gc-border)] opacity-40 cursor-not-allowed' : 'border-[var(--gc-border)] hover:border-[var(--gc-ochre)]'}`}>
+          <div className="flex flex-col items-center gap-2 text-[var(--gc-text-3)]"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg><span className="text-xs font-medium">{ads.length >= 10 ? 'Maximum 10 ads reached' : `Tap to pick banner image (up to ${10 - ads.length})`}</span></div>
           <input type="file" accept="image/*" multiple className="hidden" disabled={ads.length >= 10} onChange={e => e.target.files && onAdFilesSelected(e.target.files)} />
         </label>
       ) : (
         <div className="flex flex-col gap-3">
-          {adSlots.some((s:any)=>!s.tempId && !s.saved) && <button onClick={onUploadAllSlots} disabled={adSlots.some((s:any)=>s.uploading)} className="w-full py-2 rounded-xl bg-[var(--gc-glass-lens)] border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold transition-all disabled:opacity-40">{adSlots.some((s:any)=>s.uploading) ? 'Uploading...' : `Upload ${adSlots.filter((s:any)=>!s.tempId).length} image(s)`}</button>}
+          {adSlots.some((s:any)=>!s.tempId && !s.saved) && <button onClick={onUploadAllSlots} disabled={adSlots.some((s:any)=>s.uploading)} className="w-full min-h-[42px] py-2 rounded-xl bg-[var(--gc-glass-lens)] border border-[var(--gc-border)] text-[var(--gc-text)] text-xs font-semibold transition-all disabled:opacity-40 cursor-pointer">{adSlots.some((s:any)=>s.uploading) ? 'Uploading...' : `Upload ${adSlots.filter((s:any)=>!s.tempId).length} image(s)`}</button>}
           {adSlots.map((slot:any, i:number) => (
-            <div key={i} className="flex gap-3 bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3">
-              <div className="relative w-20 h-14 rounded-lg overflow-hidden flex-shrink-0"><img src={slot.preview} alt="" className="w-full h-full object-cover" />{slot.uploading && <div className="absolute inset-0 bg-black/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></div>}{slot.saved && <div className="absolute inset-0 bg-[var(--gc-green)]/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg></div>}</div>
-              <div className="grid sm:grid-cols-2 gap-2 flex-1 min-w-0">
-                <input placeholder="Sponsor name" value={slot.sponsor} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,sponsor:e.target.value}:s))} className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40" />
-                <input placeholder="Ad title *" value={slot.title} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,title:e.target.value}:s))} className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40" />
-                <select value={slot.matchId} disabled={slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,matchId:e.target.value}:s))} className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40"><option value="">All matches</option>{matches.map((m:any)=> <option key={m.id} value={m.id}>{m.title}</option>)}</select>
-                <input placeholder="Click URL (optional)" value={slot.link} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,link:e.target.value}:s))} className="bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40" />
+            <div key={i} className="flex flex-col sm:flex-row gap-3 bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3">
+              <div className="flex items-start justify-between gap-2 sm:block shrink-0">
+                <div className="relative w-24 h-16 sm:w-20 sm:h-14 rounded-lg overflow-hidden flex-shrink-0"><img src={slot.preview} alt="" className="w-full h-full object-cover" />{slot.uploading && <div className="absolute inset-0 bg-black/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></div>}{slot.saved && <div className="absolute inset-0 bg-[var(--gc-green)]/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg></div>}</div>
+                <button onClick={() => setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i))} aria-label="Remove banner" className="sm:hidden w-8 h-8 rounded-lg grid place-items-center text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
               </div>
-              <button onClick={() => setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i))} className="text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] transition-colors flex-shrink-0 self-start mt-1"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+              <div className="grid sm:grid-cols-2 gap-2 flex-1 min-w-0">
+                <input placeholder="Sponsor name" value={slot.sponsor} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,sponsor:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0" />
+                <input placeholder="Ad title *" value={slot.title} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,title:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0" />
+                <select value={slot.matchId} disabled={slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,matchId:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0"><option value="">All matches</option>{matches.map((m:any)=> <option key={m.id} value={m.id}>{m.title}</option>)}</select>
+                <input placeholder="Click URL (optional)" value={slot.link} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,link:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0" />
+              </div>
+              <button onClick={() => setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i))} aria-label="Remove banner" className="hidden sm:block text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] transition-colors flex-shrink-0 self-start mt-1 cursor-pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
           ))}
-          {adSlots.some((s:any)=>s.tempId && !s.saved) && <button onClick={onSaveAllAds} disabled={adSaving || adSlots.filter((s:any)=>s.tempId && !s.saved).every((s:any)=>!s.title.trim())} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-black font-bold text-sm transition-all disabled:opacity-40">{adSaving ? 'Saving...' : `Save ${adSlots.filter((s:any)=>s.tempId && s.title.trim() && !s.saved).length} ad(s)`}</button>}
+          {adSlots.some((s:any)=>s.tempId && !s.saved) && <button onClick={onSaveAllAds} disabled={adSaving || adSlots.filter((s:any)=>s.tempId && !s.saved).every((s:any)=>!s.title.trim())} className="w-full min-h-[44px] py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-black font-bold text-sm transition-all disabled:opacity-40 cursor-pointer">{adSaving ? 'Saving...' : `Save ${adSlots.filter((s:any)=>s.tempId && s.title.trim() && !s.saved).length} ad(s)`}</button>}
         </div>
       )}
     </AdminCard>

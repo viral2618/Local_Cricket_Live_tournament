@@ -116,7 +116,7 @@ export const btnGhost =
 function AdminPagesMenu({
   email,
   onHelp,
-  label = 'Pages',
+  label = 'More Tools',
 }: {
   email?: string;
   onHelp?: () => void;
@@ -231,7 +231,7 @@ function AdminPagesMenu({
             className="fixed overflow-y-auto rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] shadow-2xl p-4 flex flex-col gap-4 z-[9999]"
           >
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--gc-border)] sm:hidden">
-              <span className="text-[13px] font-semibold text-[var(--gc-text)]">Organiser Pages</span>
+              <span className="text-[13px] font-semibold text-[var(--gc-text)]">More Admin Tools</span>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
@@ -333,10 +333,10 @@ export function AdminSubNav({
   liveCount?: number;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-[var(--gc-border)]">
+    <div className="flex items-center justify-between gap-2 sm:gap-4 border-b border-[var(--gc-border)]">
       <nav
-        aria-label="Organiser sections"
-        className="flex items-center gap-5 sm:gap-7 overflow-x-auto no-scrollbar min-w-0"
+        aria-label="Admin sections"
+        className="flex items-center gap-4 sm:gap-7 overflow-x-auto no-scrollbar min-w-0 flex-1"
       >
         {TABS.map((t) => {
           const on = active === t.key;
@@ -411,7 +411,7 @@ export function AdminSubHeader({
       </div>
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         {action}
-        <AdminPagesMenu label="Pages" />
+        <AdminPagesMenu label="More Tools" />
         <Link href="/admin" className={btnGhost}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="m15 18-6-6 6-6" />

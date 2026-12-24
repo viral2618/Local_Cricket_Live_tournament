@@ -2,11 +2,50 @@ import { Router, Request, Response } from 'express';
 import { execFile, spawn } from 'child_process';
 import crypto from 'crypto';
 import os from 'os';
+import jwt from 'jsonwebtoken';
 import { computeClipWindow } from '../utils/highlightClip';
+import { getJwtSecret } from '../services/jwtSecret';
 
 const router = Router();
 
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const STREAM_SIG_TTL_MS = 10 * 60 * 1000;
+
+function hasValidReelAuth(req: Request): boolean {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return false;
+  const token = auth.slice(7).trim();
+  if (!token) return false;
+  try {
+    jwt.verify(token, getJwtSecret());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function makeClipSignature(ytVideoId: string, startSec: number, endSec: number, exp: number): string | null {
+  try {
+    const secret = getJwtSecret();
+    const payload = `${ytVideoId}:${startSec}:${endSec}:${exp}`;
+    return crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function hasValidClipSignature(req: Request, ytVideoId: string, startSec: number, endSec: number): boolean {
+  const expRaw = Number(req.query.exp);
+  const sigRaw = typeof req.query.sig === 'string' ? req.query.sig.trim() : '';
+  if (!Number.isFinite(expRaw) || !sigRaw || Date.now() > expRaw) return false;
+  const expected = makeClipSignature(ytVideoId, startSec, endSec, expRaw);
+  if (!expected || expected.length !== sigRaw.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sigRaw));
+  } catch {
+    return false;
+  }
+}
 
 // Simple in-memory per-IP rate limiter for expensive yt-dlp/ffmpeg routes
 const reelHits = new Map<string, { count: number; resetAt: number }>();
@@ -213,14 +252,34 @@ router.post('/compile', async (req: Request, res: Response) => {
     });
   }
 
+  // Only signed-in users may trigger server-side yt-dlp/ffmpeg extraction; guests keep exact timestamped YouTube playback
+  if (!hasValidReelAuth(req)) {
+    return res.json({
+      ...buildEmbedFallback(id, startSec, endSec),
+      reason: 'auth_required_for_mp4',
+      cacheKey,
+    });
+  }
+
   try {
-    // Confirm the direct URL can actually be resolved before returning the stream download endpoint
+    // Confirm the direct URL can actually be resolved before returning the signed stream download endpoint
     await getDirectUrlCached(id);
+    const exp = Date.now() + STREAM_SIG_TTL_MS;
+    const sig = makeClipSignature(id, startSec, endSec, exp);
+    if (!sig) {
+      return res.json({
+        ...buildEmbedFallback(id, startSec, endSec),
+        reason: 'signing_unavailable',
+        cacheKey,
+      });
+    }
     const params = new URLSearchParams({
       start: String(startSec),
       end: String(endSec),
       type,
       label,
+      exp: String(exp),
+      sig,
     });
     const streamPath = `/api/reel/stream/${encodeURIComponent(id)}?${params.toString()}`;
     return res.json({
@@ -272,6 +331,11 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
   const mode = getClipperMode();
   const tools = await getTools();
   if (mode === 'off' || !tools.ytDlp || !tools.ffmpeg) {
+    return res.redirect(embedFallbackUrl);
+  }
+
+  // Require either a valid signed stream URL (issued by /compile or /montage) or Bearer JWT
+  if (!hasValidClipSignature(req, ytVideoId, win.startSec, win.endSec) && !hasValidReelAuth(req)) {
     return res.redirect(embedFallbackUrl);
   }
 
@@ -471,14 +535,29 @@ router.post('/montage', async (req: Request, res: Response) => {
     });
   }
 
-  // When yt-dlp + ffmpeg exist on the host, return exact per-clip trimmed MP4 stream URLs
-  // (fast stream-copy per clip) so the client can download individual source clips cleanly.
+  if (!hasValidReelAuth(req)) {
+    return res.json({
+      fallback: true,
+      reason: 'auth_required_for_mp4',
+      preset,
+      targetDurationSec,
+      clips: sanitized,
+    });
+  }
+
+  // When yt-dlp + ffmpeg exist on the host, return signed per-clip trimmed MP4 stream URLs
+  // (fast stream-copy per clip) so the client can download individual source clips safely.
+  const exp = Date.now() + STREAM_SIG_TTL_MS;
   const clipStreams = sanitized.map((c) => {
+    const sig = makeClipSignature(c.ytVideoId, c.startSec, c.endSec, exp);
+    if (!sig) return c;
     const params = new URLSearchParams({
       start: String(c.startSec),
       end: String(c.endSec),
       type: c.type,
       label: c.label,
+      exp: String(exp),
+      sig,
     });
     return {
       ...c,

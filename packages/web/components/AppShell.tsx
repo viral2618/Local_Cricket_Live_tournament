@@ -25,15 +25,14 @@ type SearchHit = {
 /* The same five destinations as the mobile tab bar, plus the organiser
    workspace, which only appears for admins. */
 const NAV: NavItem[] = [
-  { key: 'home',    label: 'Home',    href: '/home',   icon: 'home' },
+  { key: 'home',    label: 'Home',    href: '/home',    icon: 'home' },
   { key: 'matches', label: 'Matches', href: '/matches', icon: 'trophy', badge: 'live' },
-  { key: 'nearby',  label: 'Nearby',  href: '/turfs',  icon: 'pin' },
-  { key: 'alerts',  label: 'Alerts',  href: '/alerts',  icon: 'bell', badge: 'count' },
+  { key: 'turfs',   label: 'Turfs',   href: '/turfs',   icon: 'pin' },
   { key: 'profile', label: 'Profile', href: '/profile', icon: 'user' },
 ];
 
 const ADMIN_NAV: NavItem[] = [
-  { key: 'admin', label: 'Organiser', href: '/admin', icon: 'shield' },
+  { key: 'admin', label: 'Admin', href: '/admin', icon: 'shield' },
 ];
 
 /* A tiny local index for the spotlight search: teams, venue, turf names.
@@ -48,7 +47,7 @@ const pairOf = (m: Record<string, unknown>): [string, string] => {
 
 export default function AppShell({
   liveCount = 0,
-  unreadCount = 3,
+  unreadCount = 0,
   onSearch,
   className = '',
   children,
@@ -340,6 +339,23 @@ export default function AppShell({
         </div>
 
         <Link
+          href="/alerts"
+          aria-label={unreadCount > 0 ? `Alerts (${unreadCount} unread)` : 'Alerts'}
+          title="Alerts"
+          className="relative shrink-0 grid place-items-center w-[34px] h-[34px] rounded-full border border-[var(--gc-glass-line)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-glass-pill)] transition-colors"
+        >
+          <Icon name="bell" size={16} />
+          {unreadCount > 0 && (
+            <span
+              className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 grid place-items-center rounded-full text-[9.5px] font-bold text-[#f2f6ff]"
+              style={{ background: 'var(--gc-live)' }}
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
+        </Link>
+
+        <Link
           href="/profile"
           aria-label="Your profile"
           data-tour="profile"
@@ -402,7 +418,7 @@ export default function AppShell({
         <SantaDockRider />
         <SnowCap variant="dock" icicles drips />
         <div className="gc-linkrow">
-          {NAV.map((item) => {
+          {nav.map((item) => {
             const on = item.key === activeKey;
             const pending = pendingKey === item.key;
             return (
@@ -418,9 +434,9 @@ export default function AppShell({
                 <span className="relative">
                   <Icon name={item.icon} size={22} strokeWidth={2} />
                   {item.badge === 'live' && liveCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
-                  {item.badge === 'count' && unreadCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
+                  {item.key === 'profile' && unreadCount > 0 && <i className="gc-dock__dot" aria-hidden="true" />}
                 </span>
-                <span className="whitespace-nowrap">{item.label}</span>
+                <span className="whitespace-nowrap truncate max-w-full">{item.label}</span>
               </Link>
             );
           })}

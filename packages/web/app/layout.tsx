@@ -115,9 +115,15 @@ export default function RootLayout({
           }}
         />
         {/* <head>'s viewport and manifest links come from Next.js typed exports */}
-        {/* warm the TLS handshake for the map tiles while other assets load */}
+        {/* warm the TLS handshake for the map tiles and live video embeds while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
         <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
+        <link rel="preconnect" href="https://www.youtube-nocookie.com" crossOrigin="" />
+        <link rel="dns-prefetch" href="https://www.youtube-nocookie.com" />
+        <link rel="preconnect" href="https://www.youtube.com" crossOrigin="" />
+        <link rel="dns-prefetch" href="https://www.youtube.com" />
+        <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="" />
+        <link rel="dns-prefetch" href="https://i.ytimg.com" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

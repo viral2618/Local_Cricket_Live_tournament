@@ -2611,9 +2611,47 @@ io.on('connection', (socket) => {
     if (!url || !isYouTubeUrl(url)) return;
     if ((await isManualStreamEpoch(url)) && !force) return;
 
-    // Never silently unpause/advance a frozen match clock from stale telemetry; wait for explicit feed-online or stream switch
+    // If a trusted admin/co-streamer player is actively sending valid live telemetry for a live match
+    // whose streaming_enabled is NOT false, auto-heal any stale clock.paused state (e.g. after a 1-hr pause/restart).
     const clock = await getMatchClockState(matchId);
-    if (clock?.paused && !force) return;
+    if (clock?.paused && !force) {
+      if (!trusted) return;
+      const { data: matchRow } = await supabase
+        .from('matches')
+        .select('streaming_enabled, status')
+        .eq('id', matchId)
+        .maybeSingle();
+      if (matchRow && ((matchRow as any).streaming_enabled === false || (matchRow as any).status === 'completed')) {
+        return;
+      }
+      const resumed = await resumeMatchStreamClock(matchId, url);
+      const nowHeal = Date.now();
+      lastHealthyLiveEdgeByMatch.set(matchId, nowHeal);
+      io.to(`match:${matchId}`).emit('stream:epoch', {
+        epochMs: resumed.epochMs,
+        serverNowMs: nowHeal,
+        url,
+        delaySec: resumed.delaySec,
+        paused: false,
+        frozenSec: resumed.resumedFromSec,
+        epochSeconds: Math.floor(resumed.resumedFromSec),
+      });
+      io.to(`match:${matchId}`).emit('sync:state', {
+        matchId,
+        mode: isYouTubeUrl(url) ? 'yt' : 'hls',
+        serverNowMs: nowHeal,
+        epochMs: resumed.epochMs,
+        delaySec: resumed.delaySec,
+        targetVideoSec: resumed.resumedFromSec,
+        paused: false,
+        frozenSec: resumed.resumedFromSec,
+      });
+      io.to(`match:${matchId}`).emit('stream:feed:online', {
+        matchId,
+        url,
+        resumedFromSec: resumed.resumedFromSec,
+      });
+    }
     lastHealthyLiveEdgeByMatch.set(matchId, Date.now());
 
     const validCurrent = typeof ytSeconds === 'number' && Number.isFinite(ytSeconds) && ytSeconds >= 0 && ytSeconds <= 86400;
@@ -2781,13 +2819,25 @@ io.on('connection', (socket) => {
   socket.on('stream:feed:offline', async ({ matchId, reason, url: clientUrl }: { matchId: string; reason?: string; url?: string }) => {
     try {
       if (!matchId || !VIEWER_UUID_RE.test(matchId)) return;
+      // Ignore transient client-side buffering / postMessage / HTML5 hiccups — never pause the room for those!
+      if (
+        reason === 'yt_stall' ||
+        reason === 'yt_unavailable' ||
+        reason === 'yt_error_2' ||
+        reason === 'yt_error_5'
+      ) {
+        return;
+      }
       const role = socket.data?.user?.role;
       const trusted = role === 'co-streamer' || (await canScoreMatch(matchId));
+      // NEVER let an unauthenticated guest browser freeze the entire match room into paused/ended
+      // (a single viewer's YouTube hiccup/VOD/ad blocker would kick every live viewer to Stream Ended).
+      if (!trusted) return;
+
       const lastHealthy = lastHealthyLiveEdgeByMatch.get(matchId) || 0;
-      const noRecentViewerPulse = Date.now() - lastHealthy > 8500;
-      const terminalSignal = reason === 'yt_ended' || reason === 'hls_ended';
-      // Protect against a single viewer on bad Wi-Fi falsely pausing the room while other viewers play cleanly
-      if (!trusted && !noRecentViewerPulse && !terminalSignal) return;
+      const recentlyHealthy = Date.now() - lastHealthy < 45000;
+      const hardEnd = reason === 'yt_ended' || reason === 'hls_ended';
+      if (recentlyHealthy && !hardEnd) return;
 
       const activeUrl = (await getActiveStreamUrl(matchId)) || (typeof clientUrl === 'string' ? clientUrl.slice(0, 300) : '');
       const frozen = await freezeMatchStreamClock(matchId, activeUrl);
@@ -2834,7 +2884,7 @@ io.on('connection', (socket) => {
 
       const role = socket.data?.user?.role;
       const trusted = role === 'co-streamer' || (await canScoreMatch(matchId));
-      // Never let a guest browser opening a finished YouTube VOD resurrect a paused/ended stream for the whole room
+      // Only trusted scorer/admin/co-streamer sockets can unpause a genuinely paused room clock
       if (!trusted) return;
 
       // Never auto-resume if admin explicitly switched streaming off or the match is completed

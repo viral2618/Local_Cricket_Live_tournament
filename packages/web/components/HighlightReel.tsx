@@ -10,6 +10,8 @@ import {
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
 } from '@/lib/highlightClip';
+import { useAuthStore } from '@/store/authStore';
+import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 
 interface Props {
   highlights: Highlight[];
@@ -300,9 +302,13 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     const win = getHighlightWindow(currentClip, paddingMode);
     const fallbackWatch = `https://www.youtube.com/watch?v=${currentClip.ytVideoId}&t=${win.startSec}s`;
     try {
+      const token = useAuthStore.getState().token;
       const res = await fetch(`${API}/api/reel/compile`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           clips: [
             {
@@ -356,7 +362,7 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>
           </div>
-          <p className="text-white/75 text-sm">Is match ke highlights ke liye koi playable YouTube clip link nahi mila.</p>
+          <p className="text-white/75 text-sm">No playable YouTube highlight clips were found for this match yet.</p>
           <button onClick={onClose} className="text-white bg-white/15 hover:bg-white/25 px-5 py-2 rounded-lg text-sm font-semibold">
             Close
           </button>
@@ -370,11 +376,11 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   return (
     <div className="fixed inset-0 z-[200] bg-[#050608] flex flex-col select-none">
       {/* Top Broadcast Bar */}
-      <div className="relative z-20 flex items-center justify-between px-4 sm:px-6 h-14 bg-gradient-to-b from-black/90 to-transparent flex-shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="relative z-20 flex items-center justify-between gap-2 px-3 sm:px-6 h-14 bg-gradient-to-b from-black/90 to-transparent flex-shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           {cfg && (
             <span
-              className="px-2 py-0.5 rounded-[4px] text-[10px] tracking-[0.12em] border flex-shrink-0"
+              className="hidden sm:inline-block px-2 py-0.5 rounded-[4px] text-[10px] tracking-[0.12em] border flex-shrink-0"
               style={{
                 background: 'rgba(10,12,16,0.85)',
                 color: cfg.ink,
@@ -388,13 +394,66 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           )}
           <div className="flex flex-col min-w-0">
             <span className="text-white font-semibold text-sm truncate">{matchTitle}</span>
-            <span className="text-white/55 text-[11px] tabular-nums">
-              Clip {currentIdx + 1} of {clips.length} · {formatClipRange(activeWindow.startSec, activeWindow.endSec)}
+            <span className="text-white/55 text-[11px] tabular-nums truncate">
+              Clip {currentIdx + 1}/{clips.length} · {formatClipRange(activeWindow.startSec, activeWindow.endSec)}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+          {currentClip && (
+            <>
+              <button
+                type="button"
+                onClick={() => openWhatsAppShare({
+                  label: currentClip.label,
+                  matchTitle,
+                  batter: currentClip.batter,
+                  type: currentClip.type,
+                  ytVideoId: currentClip.ytVideoId,
+                  startSec: activeWindow.startSec,
+                  endSec: activeWindow.endSec,
+                })}
+                title="Share clip on WhatsApp"
+                aria-label="Share clip on WhatsApp"
+                className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#25D366]/20 hover:bg-[#25D366]/30 border border-[#25D366]/45 flex items-center gap-1.5 text-[#86efac] text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm5.6 14.1c-.2.6-1.3 1.2-1.9 1.3-.5.1-1.1.1-1.8-.1-.4-.1-1-.3-1.7-.6-3-1.3-4.9-4.3-5.1-4.5-.2-.2-1.2-1.6-1.2-3.1s.8-2.2 1.1-2.5c.3-.3.6-.4.8-.4h.6c.2 0 .4 0 .6.5.2.5.8 1.9.8 2s.1.3 0 .5-.2.3-.3.5l-.4.5c-.1.1-.3.3-.1.6.2.3.8 1.4 1.8 2.2 1.2 1.1 2.2 1.4 2.6 1.6.3.1.5.1.7-.1s.8-.9 1-1.2c.2-.3.4-.3.7-.2s1.8.8 2.1 1 .5.2.6.4c.1.1.1.8-.1 1.4Z" />
+                </svg>
+                <span className="hidden sm:inline">WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await shareHighlightNative({
+                    label: currentClip.label,
+                    matchTitle,
+                    batter: currentClip.batter,
+                    type: currentClip.type,
+                    ytVideoId: currentClip.ytVideoId,
+                    startSec: activeWindow.startSec,
+                    endSec: activeWindow.endSec,
+                  });
+                  if (res === 'copied') {
+                    setClipNotice('Share caption & link copied — paste on Instagram / WhatsApp!');
+                    window.setTimeout(() => setClipNotice(''), 3500);
+                  }
+                }}
+                title="Share clip"
+                aria-label="Share clip"
+                className="h-9 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/15 flex items-center gap-1.5 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.6" y1="13.5" x2="15.4" y2="17.5" />
+                  <line x1="15.4" y1="6.5" x2="8.6" y2="10.5" />
+                </svg>
+              </button>
+            </>
+          )}
           <button
             onClick={downloadCurrentClip}
             disabled={downloading}

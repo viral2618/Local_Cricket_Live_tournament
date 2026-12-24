@@ -993,7 +993,6 @@ export default function MobilePwaSplash() {
       role="dialog"
       aria-modal="true"
       aria-label="Gullycast launch screen"
-      onClick={dismiss}
     >
       <canvas ref={canvasRef} className="gc-sp-canvas" aria-hidden="true" />
       {phase === 'play' && (

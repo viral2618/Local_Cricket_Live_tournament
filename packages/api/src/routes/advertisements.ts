@@ -14,10 +14,35 @@ cloudinary.config({
 
 const router = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
+const TEMP_PUBLIC_ID_RE = /^cricket-live\/advertisements\/temp\/[a-zA-Z0-9_-]+$/;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_IMAGE_TYPES.has(file.mimetype)) cb(null, true);
+    else cb(new Error('Only JPEG, PNG, WebP, or GIF images are allowed'));
+  },
+});
 let publicAdsCache: { data: any[]; ts: number } | null = null;
 const ADS_CACHE_TTL_MS = 15_000;
 const invalidateAdsCache = () => { publicAdsCache = null; };
+
+function sanitizeAdLinkUrl(raw: unknown): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (raw === null || raw === undefined) return { ok: true, value: null };
+  const s = String(raw).trim();
+  if (!s) return { ok: true, value: null };
+  if (s.length > 500) return { ok: false, error: 'Link URL must be 500 characters or fewer' };
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Link URL must start with http:// or https://' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: 'Link URL must be a valid http:// or https:// address' };
+  }
+}
 
 function adminOnly(req: any, res: any) {
   if (req.user?.role !== 'admin') { res.status(403).json({ error: 'Forbidden' }); return false; }
@@ -83,15 +108,21 @@ router.post('/', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
   const { temp_public_id, title, link_url, display_order, sponsor_name, match_id, tournament_id } = req.body;
   if (!temp_public_id || !title) return res.status(400).json({ error: 'temp_public_id and title required' });
+  const tempId = String(temp_public_id).trim();
+  if (!TEMP_PUBLIC_ID_RE.test(tempId)) {
+    return res.status(400).json({ error: 'Invalid uploaded image reference' });
+  }
+  const safeLink = sanitizeAdLinkUrl(link_url);
+  if (!safeLink.ok) return res.status(400).json({ error: safeLink.error });
   try {
     const settings = await getAdSettings();
-    const fileName = temp_public_id.split('/').pop();
-    const moveResult = await cloudinary.uploader.rename(temp_public_id, `cricket-live/advertisements/${fileName}`, { overwrite: true });
+    const fileName = tempId.split('/').pop();
+    const moveResult = await cloudinary.uploader.rename(tempId, `cricket-live/advertisements/${fileName}`, { overwrite: true });
     const { data, error } = await supabase.from('advertisements').insert({
       title: String(title).slice(0, 120),
       image_url: moveResult.secure_url,
       cloudinary_public_id: moveResult.public_id,
-      link_url: link_url ? String(link_url).slice(0, 500) : null,
+      link_url: safeLink.value,
       display_order: display_order ?? 0,
       created_by: (req as any).user.id,
       sponsor_name: sponsor_name ? String(sponsor_name).slice(0, 120) : '',
@@ -233,7 +264,11 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   }
   const updates: Record<string, unknown> = {};
   if (title !== undefined) updates.title = String(title).slice(0, 120);
-  if (link_url !== undefined) updates.link_url = link_url ? String(link_url).slice(0, 500) : null;
+  if (link_url !== undefined) {
+    const safeLink = sanitizeAdLinkUrl(link_url);
+    if (!safeLink.ok) return res.status(400).json({ error: safeLink.error });
+    updates.link_url = safeLink.value;
+  }
   if (is_active !== undefined) updates.is_active = !!is_active;
   if (display_order !== undefined) updates.display_order = Number(display_order) || 0;
   if (sponsor_name !== undefined) updates.sponsor_name = String(sponsor_name).slice(0, 120);

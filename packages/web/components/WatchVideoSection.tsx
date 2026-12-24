@@ -701,7 +701,7 @@ export default function WatchVideoSection(props: Props) {
           <CornerFrost corner="tr" size={58} tone="light" />
         </div>
         <div className="relative w-full max-w-[1120px] mx-auto">
-          {streamingEnabled && hasStreams && !feedOffline ? (
+          {streamingEnabled && hasStreams && !(feedOffline && matchEnded) ? (
             <div className="relative w-full">
               <VideoPlayer
                 streams={streams}
@@ -728,7 +728,7 @@ export default function WatchVideoSection(props: Props) {
               streamingEnabled={streamingEnabled}
               feedOffline={feedOffline}
               pausedSec={pausedFrozenSec}
-              mode={feedOffline ? 'ended' : streamingEnabled ? 'intro' : 'paused'}
+              mode={matchEnded ? 'ended' : (feedOffline || !streamingEnabled) ? 'paused' : 'intro'}
               onRetry={onRetryStream}
             />
           ) : (
@@ -756,49 +756,86 @@ export default function WatchVideoSection(props: Props) {
 
       {/* ── Editorial Underline Tab Bar ── */}
       <div className="gc-ice-rim-glow sticky top-0 z-20 bg-[var(--gc-bg)]/96 backdrop-blur-md border-b border-[var(--gc-border)]">
-        <nav
-          aria-label="Match sections"
-          className="mx-auto w-full max-w-[1200px] px-2 sm:px-6 flex items-center gap-1 overflow-x-auto no-scrollbar"
-        >
-          {TABS.map((t) => {
-            const on = activeTab === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => onTabChange(t.key)}
-                aria-current={on ? 'page' : undefined}
-                className={`relative shrink-0 inline-flex items-center gap-2 min-h-[46px] px-3.5 sm:px-4 text-[13.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                  t.key === 'chat' ? 'lg:hidden ' : ''
-                }${
-                  on
-                    ? 'text-[var(--gc-text)]'
-                    : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
-                }`}
-              >
-                <Icon name={t.icon} size={15} />
-                <span>{t.label}</span>
-                {t.key === 'chat' && chatMessages.length > 0 && (
-                  <span className="text-[12px] font-medium text-[var(--gc-text-3)] tabular-nums">
-                    {chatMessages.length}
-                  </span>
-                )}
-                {on && (
-                  <span
-                    className="absolute left-3 right-3 bottom-0 h-[2px]"
-                    style={{ background: 'var(--gc-brand)' }}
-                  />
-                )}
-              </button>
-            );
-          })}
+        <div className="mx-auto w-full max-w-[1200px] px-2 sm:px-6 flex items-center justify-between gap-2">
+          <nav
+            aria-label="Match sections"
+            className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar min-w-0 flex-1"
+          >
+            {TABS.map((t) => {
+              const on = activeTab === t.key;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  onClick={() => onTabChange(t.key)}
+                  aria-current={on ? 'page' : undefined}
+                  className={`relative shrink-0 inline-flex items-center gap-1.5 sm:gap-2 min-h-[46px] px-2.5 sm:px-4 text-[13px] sm:text-[13.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    t.key === 'chat' ? 'lg:hidden ' : ''
+                  }${
+                    on
+                      ? 'text-[var(--gc-text)]'
+                      : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text-2)]'
+                  }`}
+                >
+                  <Icon name={t.icon} size={15} />
+                  <span>{t.label}</span>
+                  {t.key === 'chat' && chatMessages.length > 0 && (
+                    <span className="text-[11.5px] font-medium text-[var(--gc-text-3)] tabular-nums">
+                      {chatMessages.length}
+                    </span>
+                  )}
+                  {on && (
+                    <span
+                      className="absolute left-2.5 right-2.5 sm:left-3 sm:right-3 bottom-0 h-[2px]"
+                      style={{ background: 'var(--gc-brand)' }}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-          {score?.tossInfo && (
-            <span className="ml-auto hidden md:inline text-[12px] text-[var(--gc-text-3)] truncate max-w-[320px] pl-4">
-              {score.tossInfo}
-            </span>
-          )}
-        </nav>
+          <div className="flex items-center gap-1.5 shrink-0 pr-1 sm:pr-0">
+            <button
+              type="button"
+              onClick={() => router.push(`/match/${matchId}/highlights`)}
+              aria-label="Watch highlights"
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <Icon name="play" size={13} />
+              <span>Highlights</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const url = typeof window !== 'undefined' ? window.location.href : '';
+                const text = `Watch ${matchTitle} live on GullyCast!`;
+                try {
+                  if (navigator.share) {
+                    await navigator.share({ title: matchTitle, text, url });
+                    return;
+                  }
+                } catch {}
+                try {
+                  await navigator.clipboard.writeText(`${text} ${url}`);
+                  quickNote('Match link copied!');
+                } catch {}
+              }}
+              aria-label="Share match"
+              title="Share match"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[34px] min-w-[34px] px-2 sm:px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] whitespace-nowrap transition-colors cursor-pointer"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1">
+                <circle cx="18" cy="5" r="3" />
+                <circle cx="6" cy="12" r="3" />
+                <circle cx="18" cy="19" r="3" />
+                <line x1="8.6" y1="13.5" x2="15.4" y2="17.5" />
+                <line x1="15.4" y1="6.5" x2="8.6" y2="10.5" />
+              </svg>
+              <span className="hidden md:inline">Share</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* ── Main Content Workspace (Whitespace & hairlines — subtle ambient winter drift) ── */}

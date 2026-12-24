@@ -5,12 +5,12 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import {
   Chip, EmptyState, MatchCard, PitchLoader, SectionHead, SkeletonCard,
-  type MatchCardData, type Status,
+  type Status,
 } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
-import type { MatchScore } from '@/lib/scoring';
+import { matchStatusOf, toMatchCard } from '@/lib/matchDisplay';
 
 interface Match {
   id: string;
@@ -32,84 +32,6 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'upcoming', label: 'Upcoming' },
   { key: 'done', label: 'Completed' },
 ];
-
-/* Split "A vs B" into two team names. */
-function splitTitle(title: string): [string, string] {
-  const m = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-  return m ? [m[1].trim(), m[2].trim()] : [title, 'Guests'];
-}
-
-function pairOf(m: Match): [string, string] {
-  return m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
-}
-
-function statusOf(m: Match): Status {
-  return m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
-}
-
-/* The chase line: "Need 36 off 20 balls" once the second innings is on */
-function chaseOf(score: MatchScore | null): string | undefined {
-  if (!score || score.inning !== 2 || score.target == null) return undefined;
-  const need = score.target - score.runs;
-  if (need <= 0) return undefined;
-  const ballsLeft = score.totalOvers != null
-    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
-    : undefined;
-  return ballsLeft != null ? `Need ${need} off ${ballsLeft} balls` : undefined;
-}
-
-/* "Yesterday" / "2 days ago" for finished cards, as the ref does */
-function agoNote(dateStr: string): string | undefined {
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return undefined;
-  const midnight0 = new Date(); midnight0.setHours(0, 0, 0, 0);
-  const days = Math.floor((midnight0.getTime() - new Date(d).setHours(12, 0, 0, 0)) / 864e5);
-  if (days < 0) return 'Today';
-  if (days === 0) return 'Yesterday';
-  return days === 1 ? '2 days ago' : `${days + 1} days ago`;
-}
-
-function toCard(m: Match, score: MatchScore | null): MatchCardData {
-  const [home, away] = pairOf(m);
-  const st = statusOf(m);
-
-  const d = new Date(m.match_date);
-  const ok = !Number.isNaN(d.getTime());
-  const now = new Date();
-  const isToday = ok && d.toDateString() === now.toDateString();
-  const isTmrw = ok && d.toDateString() === new Date(now.getTime() + 864e5).toDateString();
-  const time = ok ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : 'TBA';
-
-  const batting: 'home' | 'away' | undefined = score
-    ? score.battingTeam === away ? 'away' : 'home'
-    : undefined;
-
-  return {
-    id: m.id,
-    home,
-    away,
-    homeLogo: m.team_logo_home || null,
-    awayLogo: m.team_logo_away || null,
-    status: st,
-    venue: m.venue || 'Venue TBA',
-    batting,
-    chasing: st === 'live' ? score?.inning === 2 : undefined,
-    overTag: score ? `over ${score.overs}` : undefined,
-    homeScore: batting === 'home' && score ? `${score.runs}/${score.wickets}` : undefined,
-    homeOvers: batting === 'home' && score ? `${score.overs} overs` : undefined,
-    awayScore: batting === 'away' && score ? `${score.runs}/${score.wickets}` : undefined,
-    awayOvers: batting === 'away' && score ? `${score.overs} overs` : undefined,
-    lastBalls: score?.lastBalls,
-    chase: chaseOf(score),
-    doneNote: st === 'done' ? agoNote(m.match_date) : undefined,
-    starts: st === 'upcoming' && ok
-      ? `${d.toLocaleDateString(undefined, { weekday: 'short' })}, ${time}`
-      : undefined,
-    startsNote: st === 'upcoming' && ok
-      ? isToday ? 'Today' : isTmrw ? 'Tomorrow' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-      : undefined,
-  };
-}
 
 export default function MatchesPage() {
   const { token } = useAuthStore();
@@ -144,7 +66,7 @@ export default function MatchesPage() {
   const visible = useMemo(() => {
     const term = q.trim().toLowerCase();
     return matches.filter((m) => {
-      if (filter !== 'all' && statusOf(m) !== filter) return false;
+      if (filter !== 'all' && matchStatusOf(m) !== filter) return false;
       if (!term) return true;
       return [m.title, m.venue, m.team_home, m.team_away]
         .filter(Boolean)
@@ -152,18 +74,18 @@ export default function MatchesPage() {
     });
   }, [matches, filter, q]);
 
-  const card = (m: Match) => toCard(m, scores[m.id] ?? null);
+  const card = (m: Match) => toMatchCard(m, scores[m.id] ?? null, { includeStartsNote: true });
   const hrefFor = (m: Match) => {
-    const st = statusOf(m);
+    const st = matchStatusOf(m);
     return st === 'live' ? `/match/${m.id}/watch`
       : st === 'done' ? `/match/${m.id}/watch?tab=report`
       : `/match/${m.id}`;
   };
   const toggleRemind = (id: string) => setReminded((r) => ({ ...r, [id]: !r[id] }));
 
-  const liveRows = visible.filter((m) => statusOf(m) === 'live');
-  const soonRows = visible.filter((m) => statusOf(m) === 'upcoming');
-  const doneRows = visible.filter((m) => statusOf(m) === 'done');
+  const liveRows = visible.filter((m) => matchStatusOf(m) === 'live');
+  const soonRows = visible.filter((m) => matchStatusOf(m) === 'upcoming');
+  const doneRows = visible.filter((m) => matchStatusOf(m) === 'done');
 
   return (
     <AppShell liveCount={counts.live} onSearch={setQ}>

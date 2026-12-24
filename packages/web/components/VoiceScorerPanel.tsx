@@ -74,10 +74,9 @@ function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
 
 const MAX_LOGS = 6;
 const QUICK_COMMANDS: { group: string; examples: string }[] = [
-  { group: 'Runs', examples: '"Dot", "One", "Two", "Three", "Four", "Six"' },
-  { group: 'Hindi', examples: '"Ek", "Do", "Chauka", "Chakka", "Khali"' },
+  { group: 'Runs', examples: '"0/Dot/Khali", "1/Ek", "2/Do", "3/Teen", "4/Chauka", "6/Chakka" (Hindi + English)' },
   { group: 'Extras', examples: '"Wide", "Wide 2", "No Ball", "No Ball 4", "Bye", "Leg Bye"' },
-  { group: 'Wickets', examples: '"Out", "Bowled", "LBW", "Run Out", "Stumped", "Catch Out"' },
+  { group: 'Wickets', examples: '"Out", "Wicket", "Bowled", "LBW", "Run Out", "Stumped" (opens Wicket panel)' },
   { group: 'Control', examples: '"Undo", "Galti", "Swap", "Skip", or Player Name' },
 ];
 
@@ -90,7 +89,7 @@ export default function VoiceScorerPanel(props: Props) {
   const [lang, setLang] = useState<'en-IN' | 'hi-IN'>('en-IN');
   const [speakBack, setSpeakBack] = useState(true);
   const [beeps, setBeeps] = useState(true);
-  const [quickOut, setQuickOut] = useState(true);
+  const [quickOut, setQuickOut] = useState(false);
   const [wakeLocked, setWakeLocked] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [lastAction, setLastAction] = useState('');
@@ -311,9 +310,12 @@ export default function VoiceScorerPanel(props: Props) {
         freeHit: p.freeHit,
       };
 
+      const formatLabel = (lbl: string) =>
+        'autoCorrected' in cmd && cmd.autoCorrected ? `${lbl} (auto)` : lbl;
+
       if (cmd.type === 'run') {
         p.onRecordDelivery({ ...baseFlags, delivery: 'legal', batRuns: cmd.runs });
-        addLog(transcript, cmd.label, true);
+        addLog(transcript, formatLabel(cmd.label), true);
         feedback(
           cmd.runs === 6 ? 'Six' : cmd.runs === 4 ? 'Four' : cmd.runs === 0 ? 'Dot' : String(cmd.runs),
           cmd.runs >= 4 ? 'boundary' : 'ok',
@@ -331,7 +333,7 @@ export default function VoiceScorerPanel(props: Props) {
             ? { dismissal: { kind: cmd.dismissal, outSlot: 'striker' } }
             : {}),
         });
-        addLog(transcript, cmd.label, true);
+        addLog(transcript, formatLabel(cmd.label), true);
         feedback(cmd.label, allowDismissal ? 'wicket' : 'ok');
         return;
       }
@@ -347,21 +349,21 @@ export default function VoiceScorerPanel(props: Props) {
             ? { dismissal: { kind: cmd.dismissal, outSlot: 'striker' } }
             : {}),
         });
-        addLog(transcript, cmd.label, true);
+        addLog(transcript, formatLabel(cmd.label), true);
         feedback(cmd.label, allowDismissal ? 'wicket' : cmd.batRuns >= 4 ? 'boundary' : 'ok');
         return;
       }
 
       if (cmd.type === 'bye') {
         p.onRecordDelivery({ ...baseFlags, delivery: 'bye', extraRuns: cmd.extraRuns });
-        addLog(transcript, cmd.label, true);
+        addLog(transcript, formatLabel(cmd.label), true);
         feedback(cmd.label, 'ok');
         return;
       }
 
       if (cmd.type === 'legbye') {
         p.onRecordDelivery({ ...baseFlags, delivery: 'legbye', extraRuns: cmd.extraRuns });
-        addLog(transcript, cmd.label, true);
+        addLog(transcript, formatLabel(cmd.label), true);
         feedback(cmd.label, 'ok');
         return;
       }
@@ -380,11 +382,13 @@ export default function VoiceScorerPanel(props: Props) {
             batRuns: 0,
             dismissal: { kind: cmd.kind, outSlot: 'striker' },
           });
-          addLog(transcript, cmd.label, true);
+          addLog(transcript, formatLabel(cmd.label), true);
           feedback(cmd.label, 'wicket');
         } else {
+          // Close the Voice Scoring bottom sheet (z-210) so the WicketModal (z-200) is always visible on top
+          setOpen(false);
           p.onOpenWicketModal(cmd.kind);
-          addLog(transcript, `Opening ${cmd.label} modal`, true);
+          addLog(transcript, `Opening ${formatLabel(cmd.label)} panel`, true);
           feedback(cmd.label, 'wicket');
         }
       }
@@ -416,7 +420,7 @@ export default function VoiceScorerPanel(props: Props) {
       rec.lang = langRef.current;
       rec.continuous = !isPtt;
       rec.interimResults = true;
-      rec.maxAlternatives = 3;
+      rec.maxAlternatives = 5;
 
       rec.onstart = () => {
         setListening(true);
@@ -775,7 +779,7 @@ export default function VoiceScorerPanel(props: Props) {
                   onClick={() => setQuickOut((v) => !v)}
                   className="rounded-xl border border-white/12 bg-white/6 px-3 py-2 font-semibold text-left hover:bg-white/10 cursor-pointer"
                 >
-                  Direct Out: <span className={quickOut ? 'text-emerald-300' : 'text-white/45'}>{quickOut ? 'ON' : 'Modal'}</span>
+                  Wicket: <span className={!quickOut ? 'text-emerald-300' : 'text-amber-300'}>{quickOut ? 'Direct Out' : 'Open Panel'}</span>
                 </button>
               </div>
 

@@ -85,12 +85,14 @@ export default function StreamOffScreen({
       ? 'Stream Ended'
       : resolvedMode === 'intro'
         ? 'Live Soon'
-        : 'Waiting for Stream';
+        : feedOffline
+          ? 'Broadcast Paused'
+          : 'Waiting for Stream';
 
   const badgeColor =
     resolvedMode === 'ended'
       ? '#f87171'
-      : resolvedMode === 'intro'
+      : resolvedMode === 'intro' || feedOffline
         ? '#f3c53a'
         : '#94a3b8';
 
@@ -99,14 +101,18 @@ export default function StreamOffScreen({
       ? 'Thanks for Watching'
       : resolvedMode === 'intro'
         ? 'GullyCast Broadcast'
-        : 'Wait for Stream Setup';
+        : feedOffline
+          ? 'Stream Paused'
+          : 'Wait for Stream Setup';
 
   const subline =
     resolvedMode === 'ended'
       ? 'Live broadcast has ended. Scoreboard & highlights remain available below.'
       : resolvedMode === 'intro'
         ? 'Connecting your live feed — stay tuned, broadcast begins shortly.'
-        : 'Admin has not started the live stream yet. Video will start automatically.';
+        : feedOffline
+          ? 'Broadcast is paused or reconnecting. Live video will resume automatically.'
+          : 'Admin has not started the live stream yet. Video will start automatically.';
 
   return (
     <div className="relative w-full aspect-video rounded-2xl overflow-hidden border border-white/10 bg-[#090d1a] flex flex-col items-center justify-center select-none">

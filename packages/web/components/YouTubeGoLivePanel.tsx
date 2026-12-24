@@ -196,6 +196,7 @@ export default function YouTubeGoLivePanel({
     if (!liveSession) return;
     let active = true;
     const check = async () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
         const res = await fetch(
           `/api/youtube/stream-status/${encodeURIComponent(liveSession.streamId)}?broadcastId=${encodeURIComponent(liveSession.broadcastId)}`,
@@ -211,11 +212,16 @@ export default function YouTubeGoLivePanel({
         }
       } catch {}
     };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check();
+    };
     check();
     const id = setInterval(check, 5000);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       active = false;
       clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [liveSession]);
 

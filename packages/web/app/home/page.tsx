@@ -11,7 +11,6 @@ import { Photo, photoFor } from '@/components/Photo';
 import { Icon } from '@/components/Icon';
 import {
   Button, EmptyState, MatchCard, PitchLoader, Skeleton, SkeletonCard, Stitch,
-  type MatchCardData, type Status,
 } from '@/components/Ui';
 import { CornerFrost, SnowCap } from '@/components/WinterFrost';
 import type { MatchScore } from '@/hooks/useLiveScore';
@@ -19,6 +18,7 @@ import { useAuthStore } from '@/store/authStore';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
 import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
+import { teamPair, toMatchCard } from '@/lib/matchDisplay';
 import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
 
 interface Match {
@@ -42,68 +42,6 @@ interface Turf {
   lat: number; lng: number;
   opening_time?: string; closing_time?: string;
   amenities?: string[];
-}
-
-/* Split "A vs B" into two team names. The API also returns them, but the title
-   is the source of truth when the match was created by hand. */
-function splitTitle(title: string): [string, string] {
-  const m = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-\u2013\u2014?"|,]|$)/i);
-  return m ? [m[1].trim(), m[2].trim()] : [title, 'Guests'];
-}
-
-/* "Yesterday" / "2 days ago" for finished cards, as the ref does */
-function agoNote(dateStr: string): string | undefined {
-  const d = new Date(dateStr);
-  if (Number.isNaN(d.getTime())) return undefined;
-  const midnight0 = new Date(); midnight0.setHours(0, 0, 0, 0);
-  const days = Math.floor((midnight0.getTime() - new Date(d).setHours(12, 0, 0, 0)) / 864e5);
-  if (days < 0) return 'Today';
-  if (days === 0) return 'Yesterday';
-  return days === 1 ? '2 days ago' : `${days + 1} days ago`;
-}
-
-function toCard(m: Match, score: MatchScore | null): MatchCardData {
-  const [home, away] = m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
-  const status: Status =
-    m.status === 'live' ? 'live' : m.status === 'completed' ? 'done' : 'upcoming';
-  const batting: 'home' | 'away' | undefined =
-    score ? (score.battingTeam === away ? 'away' : 'home') : undefined;
-
-  const chasing = !!score && score.target != null && score.inning === 2;
-  const need = chasing && score && score.target != null ? score.target - score.runs : null;
-  const ballsLeft = chasing && score?.totalOvers != null
-    ? Math.max(1, Math.round((score.totalOvers - score.overs) * 6))
-    : null;
-  const chaseLive = chasing && need != null && need > 0;
-
-  return {
-    id: m.id,
-    home,
-    away,
-    homeLogo: m.team_logo_home || null,
-    awayLogo: m.team_logo_away || null,
-    status,
-    venue: m.venue,
-    batting,
-    chasing: chaseLive,
-    overTag: score ? `over ${score.overs}` : undefined,
-    homeScore: batting === 'home' && score ? `${score.runs}/${score.wickets}` : undefined,
-    homeOvers: batting === 'home' && score ? `${score.overs} overs` : undefined,
-    awayScore: batting === 'away' && score ? `${score.runs}/${score.wickets}` : undefined,
-    awayOvers: batting === 'away' && score ? `${score.overs} overs` : undefined,
-    lastBalls: score?.lastBalls,
-    chase: chaseLive && ballsLeft != null && need != null
-      ? `Need ${need} off ${ballsLeft} balls`
-      : undefined,
-    doneNote: status === 'done' ? agoNote(m.match_date) : undefined,
-    starts: m.status === 'upcoming'
-      ? new Date(m.match_date).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })
-      : undefined,
-  };
-}
-
-function teamPair(m: Match): [string, string] {
-  return m.team_home && m.team_away ? [m.team_home, m.team_away] : splitTitle(m.title);
 }
 
 /* Over chip tone: plain ring, tape four, turf six, ball-tinted wicket —
@@ -667,7 +605,7 @@ export default function Home() {
                           style={{ animationDelay: `${40 + i * 60}ms`, animationFillMode: 'forwards' }}
                         >
                           <MatchCard
-                            match={toCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
+                            match={toMatchCard(m, m.status === 'live' ? scores[m.id] ?? null : null)}
                             href={m.status === 'completed' ? `/match/${m.id}/watch?tab=report`
                               : m.status === 'live' ? `/match/${m.id}/watch`
                               : `/match/${m.id}`}
@@ -794,7 +732,7 @@ export default function Home() {
                             style={{ animationDelay: `${60 + i * 60}ms`, animationFillMode: 'forwards' }}
                           >
                             <MatchCard
-                              match={toCard(m, null)}
+                              match={toMatchCard(m, null)}
                               href={`/match/${m.id}/watch?tab=report`}
                               action="Scorecard"
                             />
