@@ -216,38 +216,177 @@ export function AdminSetupTab({ onGoToStreams, onSwitchTab }: SetupProps) {
 }
 
 // ── Ads Tab ─────────────────────────────────────────────────
-interface AdPaymentConfig { ad_price_inr:number; gullycast_cut_percent:number; gullycast_share_inr:number; sponsor_share_inr:number; upi_id:string; upi_qr_url:string; upi_payee_name:string; }
+interface AdPaymentConfig {
+  ad_price_inr: number;
+  gullycast_cut_percent: number;
+  gullycast_share_inr: number;
+  sponsor_share_inr: number;
+  upi_id: string;
+  upi_qr_url: string;
+  upi_payee_name: string;
+  auto_qr_configured?: boolean;
+  auto_qr_api_ready?: boolean;
+}
+interface UniqueAdQr {
+  ad_id: string;
+  qr_id: string;
+  qr_image_url: string;
+  amount_inr: number;
+  close_by: number;
+  payment_status?: string;
+}
 interface AdsProps {
   ads:any[]; adSlots:any[]; adSaving:boolean; sliderActive:boolean; adBreakSaving?:boolean; activeAdMatchIds?:string[]; token:string|null;
   matches:any[]; adMatchId:string; setAdMatchId:(v:string)=>void; payment:AdPaymentConfig|null;
+  socket?: Socket | null;
   onToggleAdBreak:(v:boolean, matchId?:string)=>void; onAdFilesSelected:(files:FileList)=>void; onUploadAllSlots:()=>void; onSaveAllAds:()=>void;
   onToggleAd:(id:string,current:boolean)=>void; onDeleteAd:(id:string)=>void;
-  onSubmitPayment:(id:string,utr:string,note:string)=>void; onVerifyPayment:(id:string,action:'approve'|'reject')=>void;
+  onSubmitPayment?:(id:string,utr:string,note:string)=>void; onVerifyPayment?:(id:string,action:'approve'|'reject')=>void;
   onQrUploaded?:(url:string)=>void;
   onAdsChanged?:()=>void;
   setAdSlots:any;
 }
 export function AdminAdsTab({
   ads, adSlots, adSaving, sliderActive, adBreakSaving = false, activeAdMatchIds = [], token,
-  matches, adMatchId, setAdMatchId, payment,
+  matches, adMatchId, setAdMatchId, payment, socket,
   onToggleAdBreak, onAdFilesSelected, onUploadAllSlots, onSaveAllAds,
-  onToggleAd, onDeleteAd, onSubmitPayment, onVerifyPayment, onQrUploaded, onAdsChanged, setAdSlots,
+  onToggleAd, onDeleteAd, onAdsChanged, setAdSlots,
 }: AdsProps) {
   const paidActiveAds = ads.filter((a:any)=>a.is_active && a.payment_status === 'paid');
   const otherActiveMatches = matches.filter((m:any) => activeAdMatchIds.includes(m.id) && m.id !== adMatchId);
   const [adCreateMode, setAdCreateMode] = useState<'designer' | 'upload'>('designer');
-  const [utrById, setUtrById] = useState<Record<string,string>>({});
-  const [noteById, setNoteById] = useState<Record<string,string>>({});
-  const [qrUploading, setQrUploading] = useState(false);
-  const [qrErr, setQrErr] = useState('');
-  const [qrMsg, setQrMsg] = useState('');
+  const [qrById, setQrById] = useState<Record<string, UniqueAdQr>>({});
+  const [qrLoadingId, setQrLoadingId] = useState<string | null>(null);
+  const [qrErrorById, setQrErrorById] = useState<Record<string, string>>({});
   const price = payment?.ad_price_inr ?? 199;
   const cut = payment?.gullycast_cut_percent ?? 50;
   const gcShare = payment?.gullycast_share_inr ?? Math.round(price * cut / 100);
   const sponsorShare = payment?.sponsor_share_inr ?? Math.max(0, price - gcShare);
+  const autoQrReady = Boolean(payment?.auto_qr_configured);
+  const API = process.env.NEXT_PUBLIC_API_URL || '';
+
+  // Real-time webhook verification listener via Socket.IO
+  useEffect(() => {
+    if (!socket) return;
+    const onVerified = (payload: { adId?: string }) => {
+      const verifiedId = String(payload?.adId || '');
+      if (verifiedId) {
+        setQrById((prev) => {
+          if (!prev[verifiedId]) return prev;
+          const next = { ...prev };
+          delete next[verifiedId];
+          return next;
+        });
+        setQrErrorById((prev) => {
+          if (!prev[verifiedId]) return prev;
+          const next = { ...prev };
+          delete next[verifiedId];
+          return next;
+        });
+      }
+      quickNote('Payment verified! Ad is now active.');
+      onAdsChanged?.();
+    };
+    socket.on('ad:payment-verified', onVerified);
+    return () => {
+      socket.off('ad:payment-verified', onVerified);
+    };
+  }, [socket, onAdsChanged]);
+
+  // Hydrate cached active QRs for pending unpaid ads on load
+  useEffect(() => {
+    if (!token) return;
+    const pendingAds = ads.filter((a: any) => a.payment_status === 'pending');
+    if (!pendingAds.length) return;
+    let cancelled = false;
+    pendingAds.forEach(async (ad: any) => {
+      if (qrById[ad.id]) return;
+      try {
+        const res = await fetch(`${API}/api/advertisements/${ad.id}/qr-status`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const json = await res.json();
+        if (cancelled) return;
+        if (json?.payment_status === 'paid') {
+          onAdsChanged?.();
+          return;
+        }
+        if (json?.qr_id && json?.qr_image_url) {
+          setQrById((prev) => ({
+            ...prev,
+            [ad.id]: {
+              ad_id: ad.id,
+              qr_id: json.qr_id,
+              qr_image_url: json.qr_image_url,
+              amount_inr: Number(json.amount_inr) || price,
+              close_by: Number(json.close_by) || 0,
+              payment_status: json.payment_status,
+            },
+          }));
+        }
+      } catch {}
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ads, token]);
+
+  // Fallback polling every 6s for any open unique QR waiting for bank confirmation
+  useEffect(() => {
+    const waitingIds = Object.keys(qrById).filter((id) => {
+      const ad = ads.find((a: any) => a.id === id);
+      return ad && ad.payment_status !== 'paid';
+    });
+    if (!waitingIds.length || !token) return;
+    const timer = window.setInterval(() => {
+      waitingIds.forEach(async (adId) => {
+        try {
+          const res = await fetch(`${API}/api/advertisements/${adId}/qr-status`, {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          });
+          if (!res.ok) return;
+          const json = await res.json();
+          if (json?.payment_status === 'paid') {
+            setQrById((prev) => {
+              const next = { ...prev };
+              delete next[adId];
+              return next;
+            });
+            quickNote('Payment verified! Ad is now active.');
+            onAdsChanged?.();
+          }
+        } catch {}
+      });
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [qrById, ads, token, API, onAdsChanged]);
+
+  async function handleGenerateUniqueQr(adId: string) {
+    if (!token) return;
+    setQrLoadingId(adId);
+    setQrErrorById((prev) => ({ ...prev, [adId]: '' }));
+    try {
+      const res = await fetch(`${API}/api/advertisements/${adId}/create-qr`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.qr_image_url) {
+        throw new Error(json?.error || 'Could not generate unique payment QR');
+      }
+      setQrById((prev) => ({ ...prev, [adId]: json }));
+      quickNote('Unique single-use QR ready for sponsor payment.');
+      onAdsChanged?.();
+    } catch (e: any) {
+      setQrErrorById((prev) => ({ ...prev, [adId]: e?.message || 'Could not generate QR' }));
+    } finally {
+      setQrLoadingId(null);
+    }
+  }
 
   async function handleDesignerUpload(file: File, meta: { sponsor: string; title: string; link: string }) {
-    const API = process.env.NEXT_PUBLIC_API_URL || '';
     const form = new FormData();
     form.append('image', file);
     const upRes = await fetch(`${API}/api/advertisements/upload-temp`, {
@@ -278,51 +417,18 @@ export function AdminAdsTab({
     if (!saveRes.ok) {
       throw new Error(saveJson.error || 'Could not save banner ad');
     }
-    quickNote('Banner saved! Approve payment to go live.');
+    quickNote('Banner saved! Generate its unique QR to pay & auto-activate.');
     onAdsChanged?.();
-  }
-
-  async function handleInlineQrUpload(file: File) {
-    if (!file.type.startsWith('image/')) {
-      setQrErr('Please select a valid image file (PNG, JPG, WebP).');
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setQrErr('QR image must be under 5 MB.');
-      return;
-    }
-    setQrUploading(true);
-    setQrErr('');
-    setQrMsg('');
-    try {
-      const fd = new FormData();
-      fd.append('qr', file);
-      const API = process.env.NEXT_PUBLIC_API_URL || '';
-      const res = await fetch(`${API}/api/admin/settings/upi-qr`, {
-        method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        body: fd,
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error || 'QR upload failed');
-      if (json.upi_qr_url) onQrUploaded?.(json.upi_qr_url);
-      setQrMsg('UPI QR updated successfully.');
-      quickNote('UPI QR uploaded');
-    } catch (e: any) {
-      setQrErr(e?.message || 'Could not upload UPI QR.');
-    } finally {
-      setQrUploading(false);
-    }
   }
 
   return (
   <div className="flex flex-col gap-5">
-    {/* Super-clear 3-step visual flow for non-technical organisers */}
+    {/* Super-clear 3-step visual flow */}
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
       {[
-        { n: '1', t: 'Create or Upload Banner', d: 'Pick a style and add sponsor details', done: ads.length > 0 },
-        { n: '2', t: 'Approve Payment', d: `Enter UPI UTR and approve (₹${price})`, done: paidActiveAds.length > 0 || ads.some((a:any) => a.payment_status === 'paid') },
-        { n: '3', t: 'Turn Ad Break On', d: 'Displays live during over breaks', done: sliderActive },
+        { n: '1', t: 'Create or Upload Banner', d: 'Pick a template or upload artwork', done: ads.length > 0 },
+        { n: '2', t: 'Scan Unique QR to Pay', d: `Single-use fixed QR (₹${price})`, done: paidActiveAds.length > 0 || ads.some((a:any) => a.payment_status === 'paid') },
+        { n: '3', t: 'Auto-Activates Live', d: 'Unlocks automatically on payment', done: sliderActive },
       ].map((s) => (
         <div
           key={s.n}
@@ -349,73 +455,48 @@ export function AdminAdsTab({
 
     <div className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-5 flex flex-col gap-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-[11px] uppercase tracking-[.08em] text-[var(--gc-text-3)] font-semibold">Sponsor payment</p>
-          <h3 className="text-[18px] font-semibold text-[var(--gc-text)] mt-1">Pay by UPI, then run the ad</h3>
-          <p className="text-[13px] text-[var(--gc-text-2)] mt-1 max-w-2xl">Price kept low for local matches. After sponsor pays, add UTR and approve it. Only paid ads go live.</p>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <p className="text-[11px] uppercase tracking-[.08em] text-[var(--gc-text-3)] font-semibold">Automatic sponsor billing</p>
+            <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase tracking-[0.05em] ${
+              autoQrReady
+                ? 'bg-[var(--gc-green-tint)] border-[var(--gc-green)]/40 text-[var(--gc-green-ink)]'
+                : 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/40 text-[var(--gc-ochre-ink)]'
+            }`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${autoQrReady ? 'bg-[var(--gc-green)]' : 'bg-[var(--gc-ochre)]'}`} />
+              {autoQrReady ? 'Auto QR Ready' : 'Gateway Setup Needed'}
+            </span>
+          </div>
+          <h3 className="text-[18px] font-semibold text-[var(--gc-text)] mt-1">Unique bank-settled UPI QR per ad</h3>
+          <p className="text-[13px] text-[var(--gc-text-2)] mt-1 max-w-2xl leading-relaxed">
+            Every ad gets its own locked, single-use UPI QR code wired straight to your bank account. Once paid, the ad activates automatically with zero manual approval.
+          </p>
         </div>
-        <div className="text-right tabular-nums">
+        <div className="text-right tabular-nums shrink-0">
           <p className="text-[24px] font-bold text-[var(--gc-ochre-ink)]">₹{price}</p>
           <p className="text-[11px] text-[var(--gc-text-3)]">per ad campaign</p>
         </div>
       </div>
+
       <div className="grid sm:grid-cols-3 gap-4 py-3 border-y border-[var(--gc-border)] text-[13px] tabular-nums">
-        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Gullycast</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{gcShare} ({cut}%)</p></div>
-        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Sponsor value</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{sponsorShare} placement value</p></div>
-        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">UPI ID</p><p className="font-semibold text-[var(--gc-text)] mt-0.5 break-all">{payment?.upi_id || 'Set in Settings'}</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Platform share</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{gcShare} ({cut}%)</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Placement value</p><p className="font-semibold text-[var(--gc-text)] mt-0.5">₹{sponsorShare} sponsor slot</p></div>
+        <div><p className="text-[var(--gc-text-3)] text-[11px] uppercase tracking-[0.05em]">Approval mode</p><p className="font-semibold text-[var(--gc-green-ink)] mt-0.5">Automatic · Bank Webhook</p></div>
       </div>
-      <div className="flex flex-wrap items-center gap-4">
-        <label className="relative group w-28 h-28 rounded-xl border border-dashed border-[var(--gc-border)] hover:border-[var(--gc-ochre)] transition-colors cursor-pointer overflow-hidden shrink-0 grid place-items-center bg-[var(--gc-glass-field)]">
-          {payment?.upi_qr_url ? (
-            <img src={payment.upi_qr_url} alt="Gullycast UPI QR" className="w-full h-full bg-white object-contain p-2" />
-          ) : (
-            <div className="flex flex-col items-center gap-1 px-2 text-center text-[11px] text-[var(--gc-text-3)] group-hover:text-[var(--gc-ochre-ink)]">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-              <span>{qrUploading ? 'Uploading…' : 'Upload QR'}</span>
-            </div>
-          )}
-          <input
-            type="file"
-            accept="image/*"
-            disabled={qrUploading}
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void handleInlineQrUpload(f);
-              e.currentTarget.value = '';
-            }}
-          />
-        </label>
-        <div className="text-[12.5px] text-[var(--gc-text-2)] flex flex-col gap-1.5 min-w-0">
-          <p><span className="text-[var(--gc-text-3)]">Payee:</span> {payment?.upi_payee_name || 'Gullycast'}</p>
-          <p><span className="text-[var(--gc-text-3)]">After payment:</span> add UTR below, then approve.</p>
-          <p><span className="text-[var(--gc-text-3)]">Rule:</span> unpaid ads stay off the live stream.</p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-glass-field)] hover:bg-[var(--gc-raised)] text-[12px] font-semibold text-[var(--gc-text)] cursor-pointer transition-colors">
-              <input
-                type="file"
-                accept="image/*"
-                disabled={qrUploading}
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleInlineQrUpload(f);
-                  e.currentTarget.value = '';
-                }}
-              />
-              {qrUploading ? 'Uploading…' : payment?.upi_qr_url ? 'Replace UPI QR' : 'Upload UPI QR'}
-            </label>
-            <Link
-              href="/admin/settings"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--gc-border)] text-[12px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors"
-            >
-              Open Settings
-            </Link>
-          </div>
-          {qrErr && <p className="text-[12px] text-[var(--gc-live-ink)]">{qrErr}</p>}
-          {qrMsg && <p className="text-[12px] text-[var(--gc-green-ink)]">{qrMsg}</p>}
+
+      {!autoQrReady && (
+        <div className="rounded-xl border border-[var(--gc-ochre)]/35 bg-[var(--gc-ochre-tint)] px-3.5 py-3 text-[12px] text-[var(--gc-text-2)] leading-relaxed">
+          <p className="font-bold text-[var(--gc-ochre-ink)]">Server environment setup required to activate automatic QR</p>
+          <p className="mt-1">
+            Add <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_KEY_ID</code>,{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_KEY_SECRET</code>, and{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)]">RAZORPAY_WEBHOOK_SECRET</code> on your backend server, then point Razorpay webhooks for{' '}
+            <span className="font-semibold text-[var(--gc-text)]">qr_code.credited</span> and{' '}
+            <span className="font-semibold text-[var(--gc-text)]">payment.captured</span> to{' '}
+            <code className="font-mono text-[11px] text-[var(--gc-text)] break-all">/api/advertisements/webhook/razorpay</code>.
+          </p>
         </div>
-      </div>
+      )}
     </div>
 
     {otherActiveMatches.length > 0 && (
