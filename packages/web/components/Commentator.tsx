@@ -1,6 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { CAST, CommentatorBust, type CastId } from '@/components/CommentatorCast';
+import {
+  CAST,
+  MeteonetsToon,
+  TOONS,
+  normalizeCastId,
+  normalizeToonId,
+  type CastId,
+  type ToonId,
+} from '@/components/CommentatorCast';
 
 type Reaction = 'talk' | 'celebrate' | 'big' | 'shock';
 
@@ -9,88 +17,118 @@ interface Props {
   text: string;
   speaking: boolean;
   charId?: string;
+  toonId?: ToonId;
+  momentTag?: string;
 }
 
-function detectReaction(text: string): Reaction {
-  if (/\bwicket|out |caught|bowled|lbw|stumped|review|appeal/i.test(text)) return 'shock';
-  if (/\bsix|maximum|over the ropes|massive|cleared/i.test(text)) return 'big';
-  if (/\bfour|boundary|cracks|pierces/i.test(text)) return 'celebrate';
+function detectReaction(text: string, momentTag?: string): Reaction {
+  const tag = String(momentTag || '').toUpperCase();
+  if (tag === 'WICKET' || tag === 'HAT-TRICK' || tag === 'TWIST') return 'shock';
+  if (tag === 'SIX' || tag === 'STREAK' || tag === 'CLUTCH') return 'big';
+  if (tag === 'FOUR' || tag === 'FREE HIT') return 'celebrate';
+  if (/\bwicket|out |caught|bowled|lbw|stumped|hat-trick|gilli/i.test(text)) return 'shock';
+  if (/\bsix|chhakka|maximum|over the ropes|massive|gallery/i.test(text)) return 'big';
+  if (/\bfour|chauka|boundary|free hit|cracks/i.test(text)) return 'celebrate';
   return 'talk';
 }
 
 const MOMENT_BADGE: Record<Exclude<Reaction, 'talk'>, { label: string; bg: string; fg: string }> = {
-  big:       { label: '6!', bg: 'var(--gc-live)',  fg: '#ffffff' },
-  celebrate: { label: '4!', bg: 'var(--gc-brand)', fg: '#1a2140' },
-  shock:     { label: 'W!', bg: 'var(--gc-ochre)', fg: '#1a2140' },
+  big:       { label: '6!', bg: '#ef4444', fg: '#ffffff' },
+  celebrate: { label: '4!', bg: '#22ff88', fg: '#041a10' },
+  shock:     { label: 'W!', bg: '#fbbf24', fg: '#1a1202' },
 };
 
-/* Sleek, zero-JS-loop 2D broadcast badge floating cleanly above the ticker.
-   Uses pure CSS compositor animations driven by audio playback state. */
-export default function Commentator({ visible, text, speaking, charId = 'virat' }: Props) {
-  const c = CAST[(charId as CastId)] ?? CAST.virat;
+/* Floating Meteonets 3D vinyl toon standing above the Watch page commentary ticker */
+export default function Commentator({ visible, text, speaking, charId = 'kabir', toonId = 'wrestler', momentTag }: Props) {
+  const resolvedVoice: CastId = normalizeCastId(charId);
+  const resolvedToon: ToonId = normalizeToonId(toonId);
+  const voiceEntry = CAST[resolvedVoice];
+  const toonEntry = TOONS[resolvedToon];
   const [reaction, setReaction] = useState<Reaction>('talk');
 
   useEffect(() => {
-    if (!text) { setReaction('talk'); return; }
-    const r = detectReaction(text);
+    if (!text) {
+      setReaction('talk');
+      return;
+    }
+    const r = detectReaction(text, momentTag);
     setReaction(r);
     if (r === 'talk') return;
-    const t = setTimeout(() => setReaction('talk'), r === 'big' ? 2200 : 1500);
+    const t = setTimeout(() => setReaction('talk'), r === 'big' ? 2800 : 1900);
     return () => clearTimeout(t);
-  }, [text]);
+  }, [text, momentTag]);
 
   const badge = reaction !== 'talk' ? MOMENT_BADGE[reaction] : null;
+  const tagLabel =
+    momentTag && ['HAT-TRICK', 'STREAK', 'CLUTCH', 'TWIST', 'FREE HIT'].includes(momentTag.toUpperCase())
+      ? momentTag.toUpperCase()
+      : badge?.label;
 
   return (
     <div
       aria-hidden="true"
-      className={`fixed z-[45] bottom-[56px] left-2 sm:left-4 pointer-events-none select-none transition-all duration-200 ${
-        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-3'
+      className={`fixed z-[45] bottom-[54px] sm:bottom-[58px] left-2 sm:left-4 max-w-[calc(100vw-16px)] pointer-events-none select-none transition-all duration-200 ${
+        visible ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-4 scale-95'
       }`}
     >
-      <div className="relative inline-flex items-center gap-2.5 rounded-[14px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] px-2.5 py-2 shadow-lg">
-        <div className="relative">
-          <CommentatorBust id={c.id} size={42} speaking={speaking && visible} />
-          {speaking && visible && (
+      <div className="relative flex items-end gap-2 sm:gap-2.5">
+        {/* Poster-style corner-bracket stage matched to Gullycast palette */}
+        <div
+          className="relative w-[68px] h-[68px] sm:w-[92px] sm:h-[92px] shrink-0 grid place-items-center bg-[var(--gc-sunken)]/90 backdrop-blur-md rounded-xl meteo-brackets transition-shadow duration-200 p-1"
+          style={{
+            color: speaking && visible ? toonEntry.accent : 'var(--gc-border-strong)',
+            boxShadow: speaking && visible
+              ? `0 16px 36px rgba(0,0,0,0.52), 0 0 24px ${toonEntry.glow}`
+              : '0 12px 26px rgba(0,0,0,0.42)',
+          }}
+        >
+          <MeteonetsToon
+            id={resolvedToon}
+            size={80}
+            speaking={speaking && visible}
+            mood={reaction}
+            idle={visible && !speaking}
+            className="w-full h-full -mt-1 sm:-mt-2"
+          />
+          {tagLabel && (
             <span
-              className="cmt-pulse-ring"
-              style={{ borderColor: c.accent }}
-            />
+              className="cmt-badge-pop absolute -top-2 -right-2 px-1.5 sm:px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-black tracking-[0.04em] leading-none shadow-lg whitespace-nowrap"
+              style={{
+                background: badge?.bg || toonEntry.accent,
+                color: badge?.fg || '#051018',
+                fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
+              }}
+            >
+              {tagLabel}
+            </span>
           )}
         </div>
 
-        <div className="min-w-0 pr-1">
-          <div className="flex items-center gap-1.5">
+        {/* Compact readout tucked right beside the toon */}
+        <div className="mb-1 sm:mb-1.5 min-w-0 max-w-[160px] sm:max-w-none rounded-lg bg-[var(--gc-sunken)]/92 backdrop-blur-md border border-[var(--gc-border-strong)] px-2 sm:px-2.5 py-1.5 shadow-[0_10px_24px_rgba(0,0,0,0.42)]">
+          <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className="text-[12px] font-bold tracking-[0.04em] uppercase text-[var(--gc-text)] leading-none"
+              className="text-[12px] sm:text-[12.5px] font-bold tracking-[0.03em] text-[var(--gc-text)] leading-none truncate"
               style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif' }}
             >
-              {c.name}
+              {toonEntry.name}
             </span>
-            <span className="text-[10px] text-[var(--gc-text-3)] leading-none">· {c.role}</span>
+            <span className="text-[10px] sm:text-[10.5px] text-[var(--gc-text-3)] leading-none shrink-0">
+              · {voiceEntry.name}
+            </span>
           </div>
-
-          {/* 4-bar lightweight CSS equalizer */}
-          <div className={`cmt-eq mt-1.5 ${speaking && visible ? 'is-on' : ''}`}>
-            <i style={{ background: c.accent }} />
-            <i style={{ background: c.accent }} />
-            <i style={{ background: c.accent }} />
-            <i style={{ background: c.accent }} />
+          <div className="flex items-center gap-1.5 mt-1">
+            <div className={`cmt-eq ${speaking && visible ? 'is-on' : ''}`}>
+              <i style={{ background: toonEntry.accent }} />
+              <i style={{ background: toonEntry.accent }} />
+              <i style={{ background: toonEntry.accent }} />
+              <i style={{ background: toonEntry.accent }} />
+            </div>
+            <span className="text-[10px] text-[var(--gc-text-2)] leading-none truncate">
+              {speaking ? 'Speaking' : voiceEntry.role}
+            </span>
           </div>
         </div>
-
-        {badge && (
-          <span
-            className="cmt-badge-pop ml-0.5 px-2 py-0.5 rounded-md text-[12px] font-black leading-none"
-            style={{
-              background: badge.bg,
-              color: badge.fg,
-              fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-            }}
-          >
-            {badge.label}
-          </span>
-        )}
       </div>
     </div>
   );

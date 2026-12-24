@@ -1,11 +1,116 @@
 import { Router } from 'express';
+import multer from 'multer';
+import sharp from 'sharp';
+import { v2 as cloudinary } from 'cloudinary';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
 import { authMiddleware } from '../middleware/auth';
 
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
 const router = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_SOURCES = new Set(['wa', 'qr', 'reel', 'captain', 'direct']);
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
+
+const photoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (ALLOWED_IMAGE_TYPES.has(file.mimetype)) cb(null, true);
+    else cb(new Error('Only JPG, PNG, WebP, GIF, or AVIF images are allowed'));
+  },
+});
+
+const PHOTO_HASH_KEY = 'gc:player:photos';
+const PHOTO_PUBID_HASH_KEY = 'gc:player:photo_ids';
+const USER_PHOTO_PREFIX = 'gc:user:photo:';
+const USER_PHOTO_PUBID_PREFIX = 'gc:user:photo_id:';
+
+const memoryPlayerPhotos = new Map<string, string>();
+const memoryUserPhotos = new Map<string, string>();
+
+function isCloudinaryConfigured(): boolean {
+  return Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  );
+}
+
+async function compressAndUploadWebp(
+  buffer: Buffer,
+  folder: string,
+  publicId: string,
+  square = false
+): Promise<{ url: string; publicId: string; bytes: number }> {
+  if (!isCloudinaryConfigured()) {
+    throw new Error('Cloudinary is not configured on the server');
+  }
+  const pipeline = sharp(buffer).rotate();
+  const webpBuffer = square
+    ? await pipeline
+        .resize({ width: 512, height: 512, fit: 'cover', position: 'attention', withoutEnlargement: true })
+        .webp({ quality: 80 })
+        .toBuffer()
+    : await pipeline
+        .resize({ width: 640, height: 800, fit: 'inside', withoutEnlargement: true })
+        .webp({ quality: 80 })
+        .toBuffer();
+
+  const uploaded = await new Promise<{ url: string; publicId: string }>((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      {
+        folder,
+        public_id: publicId,
+        resource_type: 'image',
+        format: 'webp',
+        overwrite: true,
+        invalidate: true,
+      },
+      (err, result) => {
+        if (err || !result?.secure_url) return reject(err || new Error('Cloudinary upload failed'));
+        resolve({ url: result.secure_url, publicId: result.public_id });
+      }
+    );
+    stream.end(webpBuffer);
+  });
+
+  return { ...uploaded, bytes: webpBuffer.length };
+}
+
+async function getJsonMap(key: string): Promise<Record<string, string>> {
+  try {
+    const raw = await getRedis().get(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed as Record<string, string>;
+    }
+  } catch {}
+  return {};
+}
+
+async function getAllPlayerPhotos(): Promise<Map<string, string>> {
+  const out = new Map<string, string>(memoryPlayerPhotos);
+  const raw = await getJsonMap(PHOTO_HASH_KEY);
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' && v.startsWith('http')) out.set(k, v);
+  }
+  return out;
+}
+
+async function getUserPhotoUrl(userId: string): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    const v = await getRedis().get(`${USER_PHOTO_PREFIX}${userId}`);
+    if (v && v.startsWith('http')) return v;
+  } catch {}
+  return memoryUserPhotos.get(userId) || null;
+}
 
 const KNOWN_CITIES = [
   'Mumbai', 'Navi Mumbai', 'Thane', 'Pune', 'Surat', 'Ahmedabad', 'Vadodara',
@@ -54,6 +159,7 @@ export interface PlayerAgg {
   impactScore: number;
   claimed: boolean;
   claimStatus: 'unclaimed' | 'pending' | 'verified';
+  photoUrl?: string | null;
   recentMatches: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
 }
 
@@ -107,7 +213,10 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
 
   const now = Date.now();
   const weekCutoff = now - 7 * 24 * 60 * 60 * 1000;
-  const { verified: claimedSet, pending: pendingSet } = await getClaimSets();
+  const [{ verified: claimedSet, pending: pendingSet }, photoMap] = await Promise.all([
+    getClaimSets(),
+    getAllPlayerPhotos(),
+  ]);
 
   const map = new Map<string, PlayerAgg & { _matchSet: Set<string>; _cityCounts: Map<string, number> }>();
   const allCities = new Set<string>();
@@ -141,6 +250,7 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
         impactScore: 0,
         claimed: claimStatus === 'verified',
         claimStatus,
+        photoUrl: photoMap.get(slug) || null,
         recentMatches: [],
         _matchSet: new Set(),
         _cityCounts: new Map(),
@@ -295,6 +405,7 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
         impactScore,
         claimed: entry.claimed,
         claimStatus: entry.claimStatus,
+        photoUrl: entry.photoUrl || null,
         recentMatches: entry.recentMatches,
       };
     })
@@ -392,21 +503,178 @@ router.get('/player', async (req, res) => {
   res.json({ player: found });
 });
 
-// GET /api/growth/my-claimed — signed-in user's claimed handle + stats + status
+// GET /api/growth/my-claimed — signed-in user's claimed handle + stats + status + profile photo
 router.get('/my-claimed', authMiddleware, async (req, res) => {
   const userId = String((req as any).user?.id || '');
   if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  const profilePhotoUrl = await getUserPhotoUrl(userId);
   try {
     const raw = await getRedis().get(`gc:claimed:user:${userId}`);
-    if (!raw) return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null });
+    if (!raw) return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null, profilePhotoUrl });
     const parsed = JSON.parse(raw);
     const slug = parsed.slug || nameSlug(parsed.name || '');
     const status = parsed.status === 'pending' ? 'pending' : 'verified';
     const base = await computeAggregates('all');
     const player = base.players.find((p) => p.slug === slug) || null;
-    return res.json({ claimedName: parsed.name || null, claimStatus: status, player });
+    return res.json({
+      claimedName: parsed.name || null,
+      claimStatus: status,
+      player,
+      profilePhotoUrl: profilePhotoUrl || player?.photoUrl || null,
+    });
   } catch {
-    return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null });
+    return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null, profilePhotoUrl });
+  }
+});
+
+// POST /api/growth/player-photo — compress to lightweight WebP & save permanently to Cloudinary + Redis
+router.post('/player-photo', authMiddleware, (req, res, next) => {
+  photoUpload.single('photo')(req, res, (err: any) => {
+    if (err) return res.status(400).json({ error: err.message || 'Invalid photo file' });
+    next();
+  });
+}, async (req, res) => {
+  const user = (req as any).user;
+  const userId = String(user?.id || '');
+  const isAdminUser = user?.role === 'admin';
+  if (!userId) return res.status(401).json({ error: 'Sign in required to upload a player photo' });
+  if (!req.file?.buffer) return res.status(400).json({ error: 'Photo file is required' });
+
+  const rawTarget = normName(req.body?.slug || req.body?.playerName || '');
+  const slug = nameSlug(rawTarget);
+  if (!slug || slug.length < 2) return res.status(400).json({ error: 'Valid player name or slug is required' });
+
+  try {
+    const client = getRedis();
+    // Protect verified/pending player cards from being overwritten by another user
+    if (!isAdminUser) {
+      const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
+      if (ownerRaw) {
+        const owner = JSON.parse(ownerRaw);
+        if (owner?.userId && owner.userId !== userId) {
+          return res.status(403).json({ error: 'Only the card owner or an admin can update this player photo.' });
+        }
+      }
+    }
+
+    const uploaded = await compressAndUploadWebp(req.file.buffer, 'cricket-live/players', `player-${slug}`, false);
+    memoryPlayerPhotos.set(slug, uploaded.url);
+    const [photoMap, pubIdMap] = await Promise.all([
+      getJsonMap(PHOTO_HASH_KEY),
+      getJsonMap(PHOTO_PUBID_HASH_KEY),
+    ]);
+    photoMap[slug] = uploaded.url;
+    pubIdMap[slug] = uploaded.publicId;
+    const LONG_TTL = 60 * 60 * 24 * 365;
+    await Promise.allSettled([
+      client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', LONG_TTL),
+      client.set(PHOTO_PUBID_HASH_KEY, JSON.stringify(pubIdMap), 'EX', LONG_TTL),
+    ]);
+    leaderboardCache.clear();
+
+    return res.json({
+      ok: true,
+      slug,
+      photoUrl: uploaded.url,
+      sizeKb: Math.max(1, Math.round(uploaded.bytes / 1024)),
+      format: 'webp',
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Failed to upload player photo' });
+  }
+});
+
+// DELETE /api/growth/player-photo/:slug — remove persistent player photo from Cloudinary + Redis
+router.delete('/player-photo/:slug', authMiddleware, async (req, res) => {
+  const user = (req as any).user;
+  const userId = String(user?.id || '');
+  const isAdminUser = user?.role === 'admin';
+  const slug = nameSlug(req.params.slug);
+  if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!slug) return res.status(400).json({ error: 'Invalid player slug' });
+
+  try {
+    const client = getRedis();
+    if (!isAdminUser) {
+      const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
+      if (ownerRaw) {
+        const owner = JSON.parse(ownerRaw);
+        if (owner?.userId && owner.userId !== userId) {
+          return res.status(403).json({ error: 'Only the card owner or an admin can remove this photo.' });
+        }
+      }
+    }
+
+    const [photoMap, pubIdMap] = await Promise.all([
+      getJsonMap(PHOTO_HASH_KEY),
+      getJsonMap(PHOTO_PUBID_HASH_KEY),
+    ]);
+    const pubId = pubIdMap[slug] || null;
+    if (pubId && isCloudinaryConfigured()) {
+      await cloudinary.uploader.destroy(pubId, { invalidate: true }).catch(() => {});
+    }
+    delete photoMap[slug];
+    delete pubIdMap[slug];
+    memoryPlayerPhotos.delete(slug);
+    const LONG_TTL = 60 * 60 * 24 * 365;
+    await Promise.allSettled([
+      client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', LONG_TTL),
+      client.set(PHOTO_PUBID_HASH_KEY, JSON.stringify(pubIdMap), 'EX', LONG_TTL),
+    ]);
+    leaderboardCache.clear();
+    return res.json({ ok: true, slug });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Failed to remove player photo' });
+  }
+});
+
+// POST /api/growth/my-photo — upload signed-in user's own profile avatar (512x512 WebP on Cloudinary)
+router.post('/my-photo', authMiddleware, (req, res, next) => {
+  photoUpload.single('photo')(req, res, (err: any) => {
+    if (err) return res.status(400).json({ error: err.message || 'Invalid photo file' });
+    next();
+  });
+}, async (req, res) => {
+  const userId = String((req as any).user?.id || '');
+  if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!req.file?.buffer) return res.status(400).json({ error: 'Photo file is required' });
+
+  try {
+    const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const uploaded = await compressAndUploadWebp(req.file.buffer, 'cricket-live/profiles', `user-${safeUserId}`, true);
+    memoryUserPhotos.set(userId, uploaded.url);
+    const client = getRedis();
+    await Promise.allSettled([
+      client.set(`${USER_PHOTO_PREFIX}${userId}`, uploaded.url),
+      client.set(`${USER_PHOTO_PUBID_PREFIX}${userId}`, uploaded.publicId),
+    ]);
+
+    // If user owns a claimed player handle, also mirror the photo onto their leaderboard card if none exists yet
+    try {
+      const claimRaw = await client.get(`gc:claimed:user:${userId}`);
+      if (claimRaw) {
+        const claim = JSON.parse(claimRaw);
+        const slug = claim?.slug;
+        if (slug) {
+          const photoMap = await getJsonMap(PHOTO_HASH_KEY);
+          if (!photoMap[slug]) {
+            photoMap[slug] = uploaded.url;
+            memoryPlayerPhotos.set(slug, uploaded.url);
+            await client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', 60 * 60 * 24 * 365);
+            leaderboardCache.clear();
+          }
+        }
+      }
+    } catch {}
+
+    return res.json({
+      ok: true,
+      photoUrl: uploaded.url,
+      sizeKb: Math.max(1, Math.round(uploaded.bytes / 1024)),
+      format: 'webp',
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Failed to upload profile photo' });
   }
 });
 

@@ -17,6 +17,7 @@ import { quickNote } from '@/components/Feedback';
 interface PlayerRow extends CareerCardPlayer {
   slug: string;
   claimStatus?: 'unclaimed' | 'pending' | 'verified';
+  photoUrl?: string | null;
   recentMatches?: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
 }
 
@@ -130,19 +131,30 @@ function PodiumColumn({
         </span>
       </div>
 
-      {/* Stylized player bust silhouette + initials */}
+      {/* Player portrait (persistent Cloudinary WebP) with silhouette + initials fallback */}
       <div
         aria-hidden="true"
         className="relative z-10 mx-auto my-auto flex flex-col items-center justify-end pt-1"
       >
-        <div
-          className="w-12 h-12 sm:w-[74px] sm:h-[74px] rounded-full border-2 border-white/80 bg-[#0b101b]/85 grid place-items-center shadow-lg"
-        >
-          <span className="font-anton text-[18px] sm:text-[28px] tracking-wide text-white">
-            {initials}
-          </span>
-        </div>
-        <div className="w-16 sm:w-28 h-4 sm:h-6 rounded-t-full bg-[#0b101b]/80 -mt-1 border-t-2 border-white/70" />
+        {player.photoUrl ? (
+          <div className="w-16 h-16 sm:w-[96px] sm:h-[96px] rounded-full border-2 border-white/85 bg-[#0b101b] overflow-hidden shadow-[0_10px_28px_rgba(0,0,0,0.45)] ring-2 ring-black/25">
+            <img
+              src={player.photoUrl}
+              alt={player.name}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-top"
+            />
+          </div>
+        ) : (
+          <>
+            <div className="w-12 h-12 sm:w-[74px] sm:h-[74px] rounded-full border-2 border-white/80 bg-[#0b101b]/85 grid place-items-center shadow-lg">
+              <span className="font-anton text-[18px] sm:text-[28px] tracking-wide text-white">
+                {initials}
+              </span>
+            </div>
+            <div className="w-16 sm:w-28 h-4 sm:h-6 rounded-t-full bg-[#0b101b]/80 -mt-1 border-t-2 border-white/70" />
+          </>
+        )}
       </div>
 
       {/* Bottom bold slanted condensed LAST NAME + tiny full name */}
@@ -194,6 +206,8 @@ export default function LeaderboardPage() {
   const [cardRank, setCardRank] = useState<number>(1);
   const [cardStyle, setCardStyle] = useState<CareerCardStyle>('podium');
   const [cardPhotoUrl, setCardPhotoUrl] = useState<string | null>(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoSavedNote, setPhotoSavedNote] = useState<string>('');
   const [cardDataUrl, setCardDataUrl] = useState<string>('');
   const [renderingCard, setRenderingCard] = useState(false);
 
@@ -230,10 +244,10 @@ export default function LeaderboardPage() {
     fetchClaimRequests();
   }, [fetchClaimRequests]);
 
-  // Revoke object URL when modal closes or photo changes
+  // Revoke only temporary blob object URLs when modal closes or photo changes
   useEffect(() => {
     return () => {
-      if (cardPhotoUrl) {
+      if (cardPhotoUrl && cardPhotoUrl.startsWith('blob:')) {
         try {
           URL.revokeObjectURL(cardPhotoUrl);
         } catch {}
@@ -284,27 +298,102 @@ export default function LeaderboardPage() {
   function openCareerCard(p: PlayerRow, rank: number) {
     setCardRank(rank);
     setCardPlayer(p);
+    setCardPhotoUrl(p.photoUrl || null);
+    setPhotoSavedNote(p.photoUrl ? 'Saved publicly in cloud' : '');
   }
 
   function closeCardModal() {
     setCardPlayer(null);
     setCardDataUrl('');
     setCardPhotoUrl(null);
+    setPhotoSavedNote('');
+    setPhotoUploading(false);
   }
 
-  function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.currentTarget.value = '';
-    if (!file) return;
+    if (!file || !cardPlayer) return;
     if (!file.type.startsWith('image/')) {
       quickNote('Please select a JPG, PNG, or WebP photo.');
       return;
     }
-    if (file.size > 6 * 1024 * 1024) {
-      quickNote('Photo must be smaller than 6 MB.');
+    if (file.size > 8 * 1024 * 1024) {
+      quickNote('Photo must be smaller than 8 MB.');
       return;
     }
-    setCardPhotoUrl(URL.createObjectURL(file));
+
+    const previewBlobUrl = URL.createObjectURL(file);
+    setCardPhotoUrl(previewBlobUrl);
+
+    if (!isAuthenticated() || !token) {
+      setPhotoSavedNote('Preview only — sign in to save publicly');
+      quickNote('Preview ready. Sign in to save this photo permanently.');
+      return;
+    }
+
+    setPhotoUploading(true);
+    setPhotoSavedNote('Compressing to WebP & saving…');
+    try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+      const fd = new FormData();
+      fd.append('photo', file);
+      fd.append('slug', cardPlayer.slug);
+      fd.append('playerName', cardPlayer.name);
+
+      const res = await fetch(`${apiBase}/api/growth/player-photo`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.photoUrl) {
+        throw new Error(json?.error || 'Could not upload photo');
+      }
+
+      const savedUrl: string = json.photoUrl;
+      const sizeText = json.sizeKb ? ` (${json.sizeKb} KB WebP)` : '';
+      setCardPhotoUrl(savedUrl);
+      setPhotoSavedNote(`Saved globally${sizeText}`);
+      setPlayers((prev) =>
+        prev.map((p) => (p.slug === cardPlayer.slug ? { ...p, photoUrl: savedUrl } : p))
+      );
+      setCardPlayer((cp) => (cp && cp.slug === cardPlayer.slug ? { ...cp, photoUrl: savedUrl } : cp));
+      quickNote(`Player photo saved${sizeText}`);
+    } catch (err: any) {
+      setPhotoSavedNote('Save failed — preview only');
+      quickNote(err?.message || 'Could not save player photo');
+    } finally {
+      setPhotoUploading(false);
+    }
+  }
+
+  async function handleRemovePhoto() {
+    if (!cardPlayer) return;
+    const hadCloudPhoto = Boolean(cardPlayer.photoUrl);
+    if (hadCloudPhoto && isAuthenticated() && token) {
+      setPhotoUploading(true);
+      try {
+        await apiFetch(
+          `/api/growth/player-photo/${encodeURIComponent(cardPlayer.slug)}`,
+          { method: 'DELETE' },
+          token
+        );
+        setPlayers((prev) =>
+          prev.map((p) => (p.slug === cardPlayer.slug ? { ...p, photoUrl: null } : p))
+        );
+        setCardPlayer((cp) => (cp && cp.slug === cardPlayer.slug ? { ...cp, photoUrl: null } : cp));
+        quickNote('Player photo removed');
+      } catch (err: any) {
+        quickNote(err?.message || 'Could not remove photo');
+        setPhotoUploading(false);
+        return;
+      } finally {
+        setPhotoUploading(false);
+      }
+    }
+    setCardPhotoUrl(null);
+    setPhotoSavedNote('');
   }
 
   function downloadCareerCard() {
@@ -570,11 +659,26 @@ export default function LeaderboardPage() {
                         }}
                       />
 
-                      {/* Left: Rank + First BOLD LAST */}
-                      <div className="relative z-10 flex items-center gap-3 sm:gap-5 min-w-0 flex-1 pr-2">
-                        <span className="font-anton italic text-[20px] sm:text-[24px] text-white tabular-nums w-7 sm:w-8 shrink-0">
+                      {/* Left: Rank + Photo Avatar + First BOLD LAST */}
+                      <div className="relative z-10 flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1 pr-2">
+                        <span className="font-anton italic text-[20px] sm:text-[24px] text-white tabular-nums w-6 sm:w-8 shrink-0">
                           {rank}
                         </span>
+                        {p.photoUrl ? (
+                          <img
+                            src={p.photoUrl}
+                            alt={p.name}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-full object-cover object-top border border-white/30 shrink-0 bg-[#0b101b]"
+                          />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="w-9 h-9 rounded-full border border-white/20 bg-white/[0.08] grid place-items-center text-[11px] font-bold text-white/85 shrink-0"
+                          >
+                            {getInitials(p.name)}
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <p className="text-[13.5px] sm:text-[15.5px] text-white truncate">
                             {first && <span className="font-normal text-white/80">{first} </span>}
@@ -665,23 +769,27 @@ export default function LeaderboardPage() {
               </div>
 
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 cursor-pointer">
-                  <span>{cardPhotoUrl ? 'Change Photo' : 'Add Your Photo'}</span>
-                  <input type="file" accept="image/*" className="hidden" onChange={handlePhotoPick} />
+                <label className={`min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 ${photoUploading ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}>
+                  <span>{photoUploading ? 'Uploading WebP…' : cardPhotoUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                  <input type="file" accept="image/*" className="hidden" disabled={photoUploading} onChange={handlePhotoPick} />
                 </label>
-                {cardPhotoUrl ? (
-                  <button
-                    type="button"
-                    onClick={() => setCardPhotoUrl(null)}
-                    className="text-xs font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer"
-                  >
-                    Remove photo
-                  </button>
-                ) : (
-                  <span className="text-[11px] text-[var(--gc-text-3)]">
-                    Photo stays private on your device
-                  </span>
-                )}
+                <div className="flex items-center gap-2">
+                  {photoSavedNote && (
+                    <span className="text-[11px] text-[var(--gc-text-3)]">
+                      {photoSavedNote}
+                    </span>
+                  )}
+                  {cardPhotoUrl && (
+                    <button
+                      type="button"
+                      disabled={photoUploading}
+                      onClick={handleRemovePhoto}
+                      className="text-xs font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer disabled:opacity-50"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 

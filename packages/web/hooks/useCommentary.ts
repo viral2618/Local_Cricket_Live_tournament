@@ -23,6 +23,9 @@ export interface CommentaryEvent {
   matchId: string;
   ytSeconds?: number | null;
   scoredAt?: number;
+  momentTag?: string;
+  excitement?: string;
+  voice?: string;
 }
 
 export interface TtsVoice {
@@ -34,7 +37,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
   const syncToVideo = opts?.syncToVideo === true;
   const [latest, setLatest] = useState<CommentaryEvent | null>(null);
   const [enabled, setEnabled] = useState(false);
-  const [voice, setVoiceState] = useState('Puck');
+  const [voice, setVoiceState] = useState('kabir');
   const [voices, setVoices] = useState<Record<string, TtsVoice>>({});
   const socketRef = useRef<any>(null);
 

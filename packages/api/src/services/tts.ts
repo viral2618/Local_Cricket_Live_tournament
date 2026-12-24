@@ -1,176 +1,156 @@
-import { spawn } from 'child_process';
 import { v2 as cloudinary } from 'cloudinary';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-import { getGeminiAudioClient } from './gemini';
 import { stripSpeechTags } from './commentary';
 
+export type TtsExcitement = 'calm' | 'lively' | 'hype' | 'drama';
+
 export interface TtsVoiceMeta {
+  key: 'kabir' | 'meera';
   label: string;
+  shortName: string;
+  gender: 'male' | 'female';
   lang: string;
-  style: string;
-  edgeFallback: string;
+  role: string;
+  tagline: string;
+  edgeVoice: string;
+  baseRate: string;
+  basePitch: string;
+  freeProvider: 'edge-neural';
 }
 
+// ONLY 2 100% FREE Microsoft Edge Neural Hindi/Hinglish broadcast voices (no paid TTS API).
 export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
-  Puck: {
-    label: 'Puck (Comedy Desi Boy)',
+  kabir: {
+    key: 'kabir',
+    label: 'Kabir (Male · Desi Josh)',
+    shortName: 'Kabir',
+    gender: 'male',
     lang: 'hi-IN',
-    style:
-      'Energetic, hilarious Indian street-cricket commentator speaking natural Hinglish with big excitement, playful comic timing, and genuine human laughter like a live Hindi stadium comedy box.',
-    edgeFallback: 'hi-IN-MadhurNeural',
+    role: 'Match Caller',
+    tagline: 'Full josh, punchy comedy aur desi swag',
+    edgeVoice: 'hi-IN-MadhurNeural',
+    baseRate: '+8%',
+    basePitch: '+2Hz',
+    freeProvider: 'edge-neural',
   },
-  Fenrir: {
-    label: 'Fenrir (Joshi Stadium Hype)',
+  meera: {
+    key: 'meera',
+    label: 'Meera (Female · Mirchi Vibes)',
+    shortName: 'Meera',
+    gender: 'female',
     lang: 'hi-IN',
-    style:
-      'Booming, hyper-energetic Indian Hindi cricket commentator bursting with drama, passion, rising pitch on boundaries and wickets, speaking natural Hinglish like a packed stadium broadcast.',
-    edgeFallback: 'hi-IN-MadhurNeural',
-  },
-  Charon: {
-    label: 'Charon (Thanda Comedy Ustaad)',
-    lang: 'hi-IN',
-    style:
-      'Calm, witty senior Indian cricket commentator delivering deadpan Hindi-Hinglish humor, cheeky roasting, and warm chuckles with relaxed broadcast confidence.',
-    edgeFallback: 'hi-IN-MadhurNeural',
-  },
-  Kore: {
-    label: 'Kore (Mirchi Field Desk)',
-    lang: 'hi-IN',
-    style:
-      'Lively, bright, funny Indian female cricket commentator speaking expressive Hinglish with crisp energy, teasing wit, and natural smile in her voice.',
-    edgeFallback: 'hi-IN-SwaraNeural',
-  },
-  Zephyr: {
-    label: 'Zephyr (Prime-Time Fun Host)',
-    lang: 'hi-IN',
-    style:
-      'Warm, playful, charismatic Indian female broadcast anchor speaking fluent Hinglish with lively conversational rhythm and expressive reactions.',
-    edgeFallback: 'hi-IN-SwaraNeural',
+    role: 'Field Desk',
+    tagline: 'Crisp Hinglish, witty punches aur full energy',
+    edgeVoice: 'hi-IN-SwaraNeural',
+    baseRate: '+6%',
+    basePitch: '+3Hz',
+    freeProvider: 'edge-neural',
   },
 };
 
-export const DEFAULT_VOICE = 'Puck';
+export const DEFAULT_VOICE: 'kabir' | 'meera' = 'kabir';
+
+const LEGACY_VOICE_MAP: Record<string, 'kabir' | 'meera'> = {
+  kabir: 'kabir',
+  madhur: 'kabir',
+  puck: 'kabir',
+  fenrir: 'kabir',
+  charon: 'kabir',
+  virat: 'kabir',
+  dhoni: 'kabir',
+  harsha: 'kabir',
+  meera: 'meera',
+  swara: 'meera',
+  kore: 'meera',
+  zephyr: 'meera',
+  radhika: 'meera',
+  maya: 'meera',
+};
+
+export function resolveVoiceKey(voice?: string | null): 'kabir' | 'meera' {
+  const clean = String(voice || '').trim().toLowerCase();
+  if (clean && LEGACY_VOICE_MAP[clean]) return LEGACY_VOICE_MAP[clean];
+  return DEFAULT_VOICE;
+}
 
 export interface TtsAudioResult {
   buffer: Buffer;
   mimeType: string;
-  provider: 'gemini' | 'edge' | 'google';
+  provider: 'edge' | 'google';
 }
 
-function resolveVoiceMeta(voice: string): { key: string; meta: TtsVoiceMeta } {
-  if (TTS_VOICES[voice]) return { key: voice, meta: TTS_VOICES[voice] };
-  return { key: DEFAULT_VOICE, meta: TTS_VOICES[DEFAULT_VOICE] };
+function resolveVoiceMeta(voice: string): { key: 'kabir' | 'meera'; meta: TtsVoiceMeta } {
+  const key = resolveVoiceKey(voice);
+  return { key, meta: TTS_VOICES[key] };
 }
 
-// ── Primary: Google Gemini 3.8 TTS (Flash w/ expressive bursts -> Flash-Lite fallback) ──
-async function geminiTTS(text: string, voiceKey: string, meta: TtsVoiceMeta): Promise<TtsAudioResult> {
-  const audioAi = getGeminiAudioClient();
-  if (!audioAi) throw new Error('GEMINI_API_KEY not configured');
-
-  // 1) Flagship gemini-3.8-flash-tts (supports <laugh>, <gasp>, <breath> + Voice Design speakers config)
-  try {
-    const speakerName = 'Commentator';
-    const flashRes = await audioAi.interactions.create({
-      model: 'gemini-3.8-flash-tts',
-      input: [
-        {
-          type: 'text',
-          text: `${speakerName}: ${text}`,
-          annotations: [
-            {
-              type: 'speech_metadata',
-              speaker: speakerName,
-              style: `${meta.style} Natural Indian Hinglish pronunciation.`,
-            },
-          ],
-        },
-      ],
-      response_format: { type: 'audio' },
-      generation_config: {
-        speech_config: {
-          speakers: [
-            {
-              speaker: speakerName,
-              voice: voiceKey,
-            },
-          ],
-        },
-      },
-      store: false,
-    } as any);
-
-    const flashAudio = flashRes.output_audio;
-    if (flashAudio?.data) {
-      const buffer = Buffer.from(flashAudio.data, 'base64');
-      console.log(`[TTS] Gemini gemini-3.8-flash-tts voice=${voiceKey} bytes=${buffer.length}`);
-      return {
-        buffer,
-        mimeType: flashAudio.mime_type || 'audio/wav',
-        provider: 'gemini',
-      };
-    }
-  } catch (flashErr: any) {
-    console.warn(`[TTS] gemini-3.8-flash-tts failed (${flashErr?.message || flashErr}) — trying gemini-3.8-flash-lite-tts`);
+function getProsodyForExcitement(meta: TtsVoiceMeta, excitement: TtsExcitement): { rate: string; pitch: string; volume: string } {
+  if (excitement === 'hype') {
+    return {
+      rate: meta.gender === 'male' ? '+16%' : '+14%',
+      pitch: meta.gender === 'male' ? '+9Hz' : '+8Hz',
+      volume: '+12%',
+    };
   }
-
-  // 2) Cost/latency-optimized gemini-3.8-flash-lite-tts (array speech_config with explicit hi-IN language)
-  const cleanText = stripSpeechTags(text);
-  const liteRes = await audioAi.interactions.create({
-    model: 'gemini-3.8-flash-lite-tts',
-    input: [
-      {
-        type: 'text',
-        text: cleanText,
-        annotations: [
-          {
-            type: 'speech_metadata',
-            style: `${meta.style} Natural Indian Hinglish pronunciation.`,
-          },
-        ],
-      },
-    ],
-    response_format: { type: 'audio' },
-    generation_config: {
-      speech_config: [
-        {
-          language: meta.lang,
-          voice: voiceKey,
-        },
-      ],
-    },
-    store: false,
-  } as any);
-
-  const liteAudio = liteRes.output_audio;
-  if (!liteAudio?.data) throw new Error('Gemini TTS returned no audio data');
-
-  const buffer = Buffer.from(liteAudio.data, 'base64');
-  console.log(`[TTS] Gemini gemini-3.8-flash-lite-tts voice=${voiceKey} bytes=${buffer.length}`);
+  if (excitement === 'drama') {
+    return {
+      rate: meta.gender === 'male' ? '+10%' : '+9%',
+      pitch: meta.gender === 'male' ? '+6Hz' : '+5Hz',
+      volume: '+10%',
+    };
+  }
+  if (excitement === 'lively') {
+    return {
+      rate: meta.gender === 'male' ? '+11%' : '+10%',
+      pitch: meta.gender === 'male' ? '+4Hz' : '+4Hz',
+      volume: '+6%',
+    };
+  }
   return {
-    buffer,
-    mimeType: liteAudio.mime_type || 'audio/wav',
-    provider: 'gemini',
+    rate: meta.baseRate,
+    pitch: meta.basePitch,
+    volume: '+0%',
   };
 }
 
-// ── Fallback 1: Edge Hindi Neural TTS (plain text without tags) ──
-async function edgeTTS(text: string, edgeVoice: string): Promise<TtsAudioResult> {
+// ── Primary: 100% Free Microsoft Edge Hindi/Hinglish Neural TTS with dynamic prosody ──
+async function edgeTTS(text: string, meta: TtsVoiceMeta, excitement: TtsExcitement): Promise<TtsAudioResult> {
   const tts = new MsEdgeTTS();
-  await tts.setMetadata(edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+  await tts.setMetadata(meta.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
-  const clean = stripSpeechTags(text);
-  const { audioStream } = tts.toStream(clean);
+  const clean = stripSpeechTags(text)
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) throw new Error('Empty commentary text');
+
+  const prosody = getProsodyForExcitement(meta, excitement);
+  const { audioStream } = tts.toStream(clean, {
+    rate: prosody.rate,
+    pitch: prosody.pitch,
+    volume: prosody.volume,
+  });
 
   const buffer = await new Promise<Buffer>((resolve, reject) => {
     const chunks: Buffer[] = [];
+    const timer = setTimeout(() => reject(new Error('Edge TTS timeout')), 12000);
     audioStream.on('data', (chunk: Buffer) => chunks.push(chunk));
-    audioStream.on('end', () => resolve(Buffer.concat(chunks)));
-    audioStream.on('error', reject);
+    audioStream.on('end', () => {
+      clearTimeout(timer);
+      resolve(Buffer.concat(chunks));
+    });
+    audioStream.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
   });
+
+  if (!buffer.length) throw new Error('Edge TTS returned empty audio');
+  console.log(`[TTS] Free Edge Neural voice=${meta.key} (${meta.edgeVoice}) mood=${excitement} bytes=${buffer.length}`);
   return { buffer, mimeType: 'audio/mpeg', provider: 'edge' };
 }
 
-// ── Fallback 2: Google Translate Hindi TTS (plain HTTPS) ──
+// ── Fallback: 100% Free Google Translate Hindi TTS (plain HTTPS) ──
 const GT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
@@ -208,62 +188,6 @@ async function googleTTS(text: string): Promise<TtsAudioResult> {
   return { buffer: Buffer.concat(buffers), mimeType: 'audio/mpeg', provider: 'google' };
 }
 
-// ── Zero-cost bandwidth optimization: transcode bulky WAV (~400 KB) to 32kbps mono MP3 (~40 KB) ──
-let ffmpegAvailable: boolean | null = null;
-function compressAudioBuffer(buffer: Buffer, mimeType: string): Promise<{ buffer: Buffer; mimeType: string }> {
-  if (ffmpegAvailable === false) return Promise.resolve({ buffer, mimeType });
-  if (!/wav|pcm|x-wav/i.test(mimeType) || buffer.length < 80_000) {
-    return Promise.resolve({ buffer, mimeType });
-  }
-  return new Promise((resolve) => {
-    const outChunks: Buffer[] = [];
-    let settled = false;
-    const finish = (res: { buffer: Buffer; mimeType: string }) => {
-      if (settled) return;
-      settled = true;
-      resolve(res);
-    };
-    const ff = spawn(
-      'ffmpeg',
-      [
-        '-loglevel', 'error',
-        '-i', 'pipe:0',
-        '-vn',
-        '-ar', '24000',
-        '-ac', '1',
-        '-b:a', '32k',
-        '-f', 'mp3',
-        'pipe:1',
-      ],
-      { stdio: ['pipe', 'pipe', 'ignore'] }
-    );
-    const timer = setTimeout(() => {
-      try { ff.kill('SIGKILL'); } catch {}
-      finish({ buffer, mimeType });
-    }, 6000);
-    ff.stdout.on('data', (c: Buffer) => outChunks.push(c));
-    ff.on('error', () => {
-      clearTimeout(timer);
-      ffmpegAvailable = false;
-      finish({ buffer, mimeType });
-    });
-    ff.on('close', (code) => {
-      clearTimeout(timer);
-      if (code === 0 && outChunks.length > 0) {
-        ffmpegAvailable = true;
-        const mp3 = Buffer.concat(outChunks);
-        if (mp3.length > 0 && mp3.length < buffer.length) {
-          console.log(`[TTS] Compressed WAV ${buffer.length}B -> MP3 ${mp3.length}B (${Math.round((mp3.length / buffer.length) * 100)}%)`);
-          return finish({ buffer: mp3, mimeType: 'audio/mpeg' });
-        }
-      }
-      finish({ buffer, mimeType });
-    });
-    ff.stdin.on('error', () => {});
-    ff.stdin.end(buffer);
-  });
-}
-
 function isCloudinaryReady(): boolean {
   if (process.env.TTS_CDN_UPLOAD === 'false') return false;
   return Boolean(
@@ -274,9 +198,8 @@ function isCloudinaryReady(): boolean {
 }
 
 /**
- * Uploads one commentary audio clip to Cloudinary's free CDN so 2,000+ viewers
- * download audio from CDN edge servers instead of draining Node server bandwidth.
- * Returns null cleanly when Cloudinary is not configured or upload fails.
+ * Uploads one commentary audio clip to Cloudinary's free CDN so viewers
+ * stream MP3 directly from CDN edge servers instead of draining Node bandwidth.
  */
 export async function uploadCommentaryAudioToCdn(
   buffer: Buffer,
@@ -315,23 +238,19 @@ export async function uploadCommentaryAudioToCdn(
   }
 }
 
-// Primary = Gemini 3.8 Flash TTS (expressive Hinglish comedy + vocal bursts).
-// Falls back to Hindi Edge neural voice -> Hindi Google TTS if key missing or transient error.
-// Automatically compresses bulky WAV outputs to crisp 32kbps mono MP3 when ffmpeg is present.
-export async function textToSpeech(text: string, voice = DEFAULT_VOICE): Promise<TtsAudioResult> {
-  const { key, meta } = resolveVoiceMeta(voice);
-  let result: TtsAudioResult;
+// 100% Free TTS pipeline ONLY:
+// Primary = Microsoft Edge Hindi/Hinglish Neural (Kabir = hi-IN-MadhurNeural, Meera = hi-IN-SwaraNeural)
+// Fallback = Free Google Translate Hindi TTS. Zero paid TTS API calls.
+export async function textToSpeech(
+  text: string,
+  voice = DEFAULT_VOICE,
+  excitement: TtsExcitement = 'lively'
+): Promise<TtsAudioResult> {
+  const { meta } = resolveVoiceMeta(voice);
   try {
-    result = await geminiTTS(text, key, meta);
+    return await edgeTTS(text, meta, excitement);
   } catch (e: any) {
-    console.warn(`[TTS] Gemini failed (${e?.message || e}) — falling back to Edge Hindi neural TTS`);
-    try {
-      result = await edgeTTS(text, meta.edgeFallback);
-    } catch (e2: any) {
-      console.warn(`[TTS] Edge failed (${e2?.message || e2}) — falling back to Google Hindi TTS`);
-      result = await googleTTS(text);
-    }
+    console.warn(`[TTS] Free Edge TTS failed (${e?.message || e}) — falling back to free Google Hindi TTS`);
+    return await googleTTS(text);
   }
-  const compact = await compressAudioBuffer(result.buffer, result.mimeType);
-  return { ...result, buffer: compact.buffer, mimeType: compact.mimeType };
 }

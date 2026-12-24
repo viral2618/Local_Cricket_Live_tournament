@@ -44,7 +44,7 @@ const P = {
   video: 'M3 6.5h12v11H3zM15 11l6-3v8l-6-3',
   radio: 'M12 9.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8ZM8.4 8.4a5 5 0 0 0 0 7.2M15.6 15.6a5 5 0 0 0 0-7.2M5.7 5.7a9 9 0 0 0 0 12.6M18.3 18.3a9 9 0 0 0 0-12.6',
   activity: 'M3.5 12h4l2.5-6.5 4 13L16.5 12h4',
-  download: 'M12 4v11m-4.5-4.5L12 15l4.5-4.5M4.5 19.5h15',
+  download: 'M12 4v10.5m-4-4 4 4 4-4M4.5 16.5v1.75a1.75 1.75 0 0 0 1.75 1.75h11.5a1.75 1.75 0 0 0 1.75-1.75V16.5',
   share: 'M12 15V4m-4 3.5L12 3l4 4.5M5 13v6a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-6',
   phone: 'M6.5 3.5h3l1.5 4-2 1.5a11 11 0 0 0 6 6l1.5-2 4 1.5v3a1.5 1.5 0 0 1-1.7 1.5A17 17 0 0 1 5 5.2 1.5 1.5 0 0 1 6.5 3.5Z',
   nav: 'M20.5 3.5 3.5 10.8l7 2.9 2.9 7 7.1-17.2Z',
@@ -121,7 +121,7 @@ export function Icon({ name, size = 20, label, className = '', strokeWidth, ...r
       strokeWidth={strokeWidth ?? 1.75}
       strokeLinecap="round"
       strokeLinejoin="round"
-      className={className}
+      className={`shrink-0 ${className}`}
       role={label ? 'img' : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}

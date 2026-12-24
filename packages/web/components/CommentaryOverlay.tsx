@@ -3,7 +3,20 @@ import { useEffect, useRef, useState } from 'react';
 import { useCommentary } from '@/hooks/useCommentary';
 import { isPlaybackFrozen, subscribeYtSync } from '@/lib/ytSync';
 import Commentator from '@/components/Commentator';
-import { CAST, readCommentatorId, type CastId } from '@/components/CommentatorCast';
+import {
+  CAST,
+  CAST_IDS,
+  MeteonetsToon,
+  TOONS,
+  TOON_IDS,
+  normalizeCastId,
+  readCommentatorId,
+  readToonId,
+  saveCommentatorId,
+  saveToonId,
+  type CastId,
+  type ToonId,
+} from '@/components/CommentatorCast';
 
 interface Props { matchId: string; hasRightRail?: boolean; syncToVideo?: boolean; }
 
@@ -12,7 +25,9 @@ const SILENCE_MP3 = 'data:audio/mpeg;base64,SUQzBAAAAAAAI1RTU0UAAAAPAAADTGF2ZjU4
 
 export default function CommentaryOverlay({ matchId, hasRightRail = false, syncToVideo = false }: Props) {
   const { latest, enabled, voice, voices, setVoice } = useCommentary(matchId, { syncToVideo });
-  const [charId, setCharId] = useState<CastId>('virat');
+  const [charId, setCharId] = useState<CastId>('kabir');
+  const [toonId, setToonId] = useState<ToonId>('wrestler');
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [visible, setVisible] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [text, setText] = useState('');
@@ -28,7 +43,20 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const unlockedRef = useRef<boolean>(false);
   useEffect(() => { unlockedRef.current = unlocked; }, [unlocked]);
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
-  const cast = CAST[charId] ?? CAST.virat;
+  const cast = CAST[normalizeCastId(charId)];
+  const activeToon = TOONS[toonId];
+
+  const switchVoice = (nextId: CastId) => {
+    setCharId(nextId);
+    setVoice(nextId);
+    saveCommentatorId(nextId);
+  };
+
+  const switchToon = (nextToon: ToonId) => {
+    setToonId(nextToon);
+    saveToonId(nextToon);
+    setPickerOpen(false);
+  };
 
   const isExternalCdnUrl = (rawUrl: string) =>
     /^https?:\/\//i.test(rawUrl) && !rawUrl.includes('/commentary/') && (!API || !rawUrl.startsWith(API));
@@ -51,12 +79,18 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
 
   useEffect(() => {
     const syncChar = () => setCharId(readCommentatorId());
+    const syncToon = () => setToonId(readToonId());
     syncChar();
+    syncToon();
     window.addEventListener('storage', syncChar);
+    window.addEventListener('storage', syncToon);
     window.addEventListener('gc-commentator-change', syncChar);
+    window.addEventListener('gc-toon-change', syncToon);
     return () => {
       window.removeEventListener('storage', syncChar);
+      window.removeEventListener('storage', syncToon);
       window.removeEventListener('gc-commentator-change', syncChar);
+      window.removeEventListener('gc-toon-change', syncToon);
     };
   }, []);
 
@@ -115,7 +149,6 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     setText(latest.text);
     setVisible(true);
     if (timerRef.current) clearTimeout(timerRef.current);
-    // 15s safety ceiling so long clips aren't cut off mid-sentence; onEnded hides sooner.
     timerRef.current = setTimeout(() => {
       setVisible(false);
       setSpeaking(false);
@@ -141,7 +174,6 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latest, enabled, matchId, syncToVideo]);
 
-  // Pause commentary audio automatically when viewer pauses/buffers video, and resume on play
   useEffect(() => {
     if (!syncToVideo || !matchId) return;
     const syncFreeze = () => {
@@ -221,7 +253,63 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
         }}
       />
 
-      <Commentator visible={visible} text={text} speaking={speaking} charId={charId} />
+      <Commentator
+        visible={visible}
+        text={text}
+        speaking={speaking}
+        charId={charId}
+        toonId={toonId}
+        momentTag={latest?.momentTag}
+      />
+
+      {/* Popover grid to pick any of the 18 Meteonets Watch screen toons live */}
+      {pickerOpen && (
+        <div
+          className={`fixed bottom-[54px] sm:bottom-[58px] left-2 right-2 sm:left-auto ${
+            hasRightRail ? 'lg:right-[348px] xl:right-[380px]' : 'sm:right-2'
+          } z-[60] sm:w-[390px] max-h-[58dvh] overflow-y-auto rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)]/95 backdrop-blur-xl p-3 shadow-[0_24px_60px_rgba(0,0,0,0.58)]`}
+          role="dialog"
+          aria-label="Choose Watch screen character"
+        >
+          <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[var(--gc-border)]">
+            <div className="min-w-0">
+              <p className="text-[12.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Watch Screen Toon</p>
+              <p className="text-[11px] text-[var(--gc-text-3)] truncate">Meteonets · 18 characters</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              className="min-h-[36px] px-3 rounded-lg text-[11.5px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] cursor-pointer shrink-0"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-3 min-[380px]:grid-cols-4 sm:grid-cols-6 gap-1.5">
+            {TOON_IDS.map((id) => {
+              const entry = TOONS[id];
+              const active = toonId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => switchToon(id)}
+                  aria-pressed={active}
+                  title={entry.name}
+                  className={`flex flex-col items-center gap-1 p-1.5 rounded-lg bg-[var(--gc-sunken)] meteo-brackets transition-colors cursor-pointer ${
+                    active ? 'ring-1 ring-[var(--gc-brand)]/40' : 'hover:bg-[var(--gc-raised)]'
+                  }`}
+                  style={{ color: active ? entry.accent : 'var(--gc-border-strong)' }}
+                >
+                  <MeteonetsToon id={id} size={42} idle={active} />
+                  <span className={`text-[10px] leading-none truncate max-w-full ${active ? 'text-[var(--gc-text)] font-semibold' : 'text-[var(--gc-text-2)]'}`}>
+                    {entry.name}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {!unlocked && (
         <div
@@ -232,15 +320,15 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
           <button
             type="button"
             onClick={unlockAudio}
-            className="pointer-events-auto flex items-center gap-2 bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] active:scale-95 text-[var(--gc-bg)] text-xs font-bold px-4 min-h-[40px] rounded-full border border-black/15 transition-transform whitespace-nowrap"
+            className="pointer-events-auto flex items-center gap-2 bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] active:scale-95 text-[var(--gc-brand-on)] text-xs font-bold px-4 min-h-[40px] rounded-full border border-black/15 transition-transform whitespace-nowrap"
             style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', letterSpacing: '.04em' }}
           >
-            Tap to enable AI commentary
+            Tap to enable commentary
           </button>
         </div>
       )}
 
-      {/* Sleek broadcast lower-third ticker — pinned to bottom, clear of right chat rail on desktop */}
+      {/* Broadcast lower-third ticker — voice pair (2) + Meteonets character picker (18) */}
       <div
         className={`fixed bottom-0 left-0 ${
           hasRightRail ? 'right-0 lg:right-[340px] xl:right-[372px]' : 'right-0'
@@ -250,41 +338,62 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
           transition: 'transform 220ms cubic-bezier(0.16, 1, 0.3, 1)',
         }}
       >
-        <div className="bg-[var(--gc-sunken)] border-t border-[var(--gc-border-strong)]">
-          <div className="flex items-center max-w-full overflow-hidden min-h-[46px]">
-            {/* Broadcast bug */}
-            <div className="flex-shrink-0 flex items-center gap-1.5 bg-[var(--gc-brand)] text-[var(--gc-bg)] px-3 sm:px-3.5 py-3 self-stretch">
+        <div className="bg-[var(--gc-sunken)]/95 border-t border-[var(--gc-border-strong)] backdrop-blur-md">
+          <div className="flex items-center max-w-full overflow-hidden min-h-[48px]">
+            {/* Voice bug */}
+            <div className="flex-shrink-0 flex items-center bg-[var(--gc-brand)] text-[var(--gc-brand-on)] px-2 sm:px-3.5 py-2.5 self-stretch">
               <span
-                className="text-[11px] uppercase tracking-[.06em] leading-none font-bold whitespace-nowrap"
+                className="text-[10.5px] sm:text-[11px] uppercase tracking-[.05em] leading-none font-bold whitespace-nowrap"
                 style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif' }}
               >
                 {cast.bug}
               </span>
-              <span className="hidden sm:inline text-[10px] font-bold opacity-75 leading-none">AI</span>
             </div>
 
-            {/* Scrolling / clipped commentary text */}
-            <div className="flex-1 overflow-hidden px-3 sm:px-4 py-2 flex items-center min-w-0">
-              <p className="text-[var(--gc-text)] text-xs sm:text-[13.5px] font-medium leading-snug line-clamp-2 sm:line-clamp-1">
+            {/* Commentary text */}
+            <div className="flex-1 overflow-hidden px-2 sm:px-4 py-2 flex items-center min-w-0">
+              <p className="text-[var(--gc-text)] text-[11.5px] sm:text-[13.5px] font-medium leading-snug line-clamp-2 sm:line-clamp-1">
                 {text}
               </p>
             </div>
 
-            {/* Right — voice picker + live speaking dot */}
-            <div className="flex-shrink-0 flex items-center gap-2 px-2.5 sm:px-3 self-stretch pointer-events-auto">
-              {unlocked && Object.keys(voices).length > 0 && (
-                <select
-                  aria-label="Commentary voice"
-                  value={voice}
-                  onChange={(e) => setVoice(e.target.value)}
-                  className="bg-[var(--gc-raised)] border border-[var(--gc-border-strong)] text-[var(--gc-text-2)] text-[11px] font-semibold rounded-md px-2 py-1 outline-none cursor-pointer max-w-[105px] sm:max-w-[130px]"
-                >
-                  {Object.entries(voices).map(([key, v]) => (
-                    <option key={key} value={key}>{v.label}</option>
-                  ))}
-                </select>
-              )}
-              <span className="gc-live-dot flex-shrink-0" aria-hidden="true" />
+            {/* Right controls: 2 voices + 18-toon picker trigger */}
+            <div className="flex-shrink-0 flex items-center gap-1 px-1.5 sm:px-3 self-stretch pointer-events-auto">
+              <div className="flex items-center bg-[var(--gc-surface)] rounded-md p-0.5 border border-[var(--gc-border)]">
+                {CAST_IDS.map((id) => {
+                  const entry = CAST[id];
+                  const active = charId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => switchVoice(id)}
+                      aria-pressed={active}
+                      title={`Voice: ${entry.name} (${entry.voiceLabel})`}
+                      className={`px-1.5 sm:px-2 min-h-[28px] rounded text-[10.5px] sm:text-[11px] font-semibold leading-none transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                          : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                      }`}
+                    >
+                      {entry.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPickerOpen((o) => !o)}
+                aria-expanded={pickerOpen}
+                title={`Change Watch character (${activeToon.name})`}
+                className="inline-flex items-center gap-1 px-1 sm:pl-1 sm:pr-2 min-h-[34px] rounded-md border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer shrink-0"
+              >
+                <MeteonetsToon id={toonId} size={26} speaking={speaking} />
+                <span className="hidden md:inline text-[11px] font-medium text-[var(--gc-text)] whitespace-nowrap">
+                  {activeToon.name}
+                </span>
+              </button>
             </div>
           </div>
         </div>

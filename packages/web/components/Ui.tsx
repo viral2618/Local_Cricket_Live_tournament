@@ -153,7 +153,7 @@ export function Button({
       {...rest}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      className={`gc-btn gc-btn--${variant} ${pad} ${className}`}
+      className={`gc-btn gc-btn--${variant} ${pad} ${block ? 'w-full' : ''} ${className}`}
     >
       {loading ? <span className="gc-spin" aria-hidden="true" /> : icon ? <Icon name={icon} size={ico} /> : null}
       <span>{children}</span>

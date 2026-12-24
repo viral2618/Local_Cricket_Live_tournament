@@ -10,8 +10,8 @@ import jwt from 'jsonwebtoken';
 import helmet from 'helmet';
 import compression from 'compression';
 import rateLimit from 'express-rate-limit';
-import { generateCommentary, stripSpeechTags } from './services/commentary';
-import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE } from './services/tts';
+import { generateCommentaryWithMeta, resolvePersonaFromVoice, stripSpeechTags } from './services/commentary';
+import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE, resolveVoiceKey } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -344,8 +344,10 @@ function sendCachedAudio(
 app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
   const matchId = req.params.matchId;
   const clipId = typeof req.query.clip === 'string' && req.query.clip.length <= 80 ? req.query.clip : '';
-  const requestedVoice = typeof req.query.voice === 'string' && TTS_VOICES[req.query.voice] ? req.query.voice : null;
-  const serverVoice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+  const requestedVoice = typeof req.query.voice === 'string' && req.query.voice.trim()
+    ? resolveVoiceKey(req.query.voice)
+    : null;
+  const serverVoice = resolveVoiceKey(commentaryVoice.get(matchId) ?? DEFAULT_VOICE);
   const targetVoice = requestedVoice ?? serverVoice;
 
   const matchClips = commentaryClipCache.get(matchId);
@@ -1966,14 +1968,15 @@ io.on('connection', (socket) => {
           } else {
             const runCommentaryJob = async (currentJob: { newBall: string; snap: MatchScore; cYtSeconds: number | null }) => {
               commentaryBusy.set(matchId, true);
-              const voice = commentaryVoice.get(matchId) ?? DEFAULT_VOICE;
+              const voice = resolveVoiceKey(commentaryVoice.get(matchId) ?? DEFAULT_VOICE);
+              const persona = resolvePersonaFromVoice(voice);
               try {
-                console.log(`[CMT] generating text for ball=${slog(currentJob.newBall)}...`);
+                console.log(`[CMT] generating text for ball=${slog(currentJob.newBall)} persona=${persona}...`);
                 const meta = await getMatchMeta(matchId).catch(() => null);
                 const rawTitle = meta?.title || '';
                 const dashIdx = rawTitle.indexOf(' - ');
                 const tournamentName = dashIdx > 0 ? rawTitle.slice(dashIdx + 3).trim() : undefined;
-                const text = await generateCommentary({
+                const generated = await generateCommentaryWithMeta({
                   ball: currentJob.newBall,
                   batter: currentJob.snap.batter1Name || 'Batter',
                   bowler: currentJob.snap.bowlerName || 'Bowler',
@@ -1984,12 +1987,16 @@ io.on('connection', (socket) => {
                   crr: currentJob.snap.crr, rrr: currentJob.snap.rrr, lastBalls: currentJob.snap.lastBalls,
                   matchTitle: rawTitle || undefined,
                   tournamentName,
+                  persona,
                 });
-                console.log(`[CMT] text: "${slog(text?.slice(0, 80))}"`);
+                const text = generated.text;
+                const momentTag = generated.moment.tag;
+                const excitement = generated.moment.excitement;
+                console.log(`[CMT] text (${momentTag}/${excitement}): "${slog(text?.slice(0, 80))}"`);
                 if (text) {
                   const displayText = stripSpeechTags(text);
-                  const rendered = await textToSpeech(text, voice);
-                  console.log(`[CMT] audio provider=${rendered.provider} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
+                  const rendered = await textToSpeech(text, voice, excitement);
+                  console.log(`[CMT] audio provider=${rendered.provider} voice=${voice} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
                   const clipId = `${Date.now()}-${currentJob.snap.seq}`;
                   const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
                   const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
@@ -2042,6 +2049,9 @@ io.on('connection', (socket) => {
                       ytSeconds: cYtSeconds,
                       scoredAt,
                       serverNowMs: Date.now(),
+                      momentTag,
+                      excitement,
+                      voice,
                     });
                     console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
                   };
@@ -2158,10 +2168,10 @@ io.on('connection', (socket) => {
       console.warn('commentary:voice:set rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
-    if (!TTS_VOICES[voice]) return;
-    commentaryVoice.set(matchId, voice);
-    console.log(`[CMT] voice set matchId=${slog(matchId)} voice=${slog(voice)}`);
-    io.to(`match:${matchId}`).emit('commentary:state', { enabled: commentaryEnabled.get(matchId) ?? false, voice, voices: TTS_VOICES });
+    const nextVoice = resolveVoiceKey(voice);
+    commentaryVoice.set(matchId, nextVoice);
+    console.log(`[CMT] voice set matchId=${slog(matchId)} voice=${slog(nextVoice)}`);
+    io.to(`match:${matchId}`).emit('commentary:state', { enabled: commentaryEnabled.get(matchId) ?? false, voice: nextVoice, voices: TTS_VOICES });
   });
 
   // Admin â€” add highlight (save to DB + broadcast; role + ownership required)

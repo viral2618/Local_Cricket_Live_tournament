@@ -18,7 +18,10 @@ function shouldSkipAutoSplash(pathname: string): boolean {
 
 function isMobileOrTabletViewport(): boolean {
   if (typeof window === 'undefined') return false;
-  return window.matchMedia('(max-width: 1024px)').matches;
+  return (
+    window.matchMedia('(max-width: 1024px)').matches ||
+    window.matchMedia('(display-mode: standalone)').matches
+  );
 }
 
 /**
