@@ -9,8 +9,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "lint": "tsc --noEmit",
-    "seed:demo": "tsx seed_demo.ts",
-    "seed:demo:clean": "tsx seed_demo.ts --clean"
+    "seed:demo": "npx -y tsx seed_demo.ts",
+    "seed:demo:clean": "npx -y tsx seed_demo.ts --clean"
   },
   "dependencies": {
     "@distube/ytdl-core": "^4.16.12",
