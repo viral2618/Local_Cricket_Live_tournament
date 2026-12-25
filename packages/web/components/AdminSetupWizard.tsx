@@ -668,7 +668,7 @@ export default function AdminSetupWizard({
             </div>
           </div>
 
-          <div className="grid sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input
               className={inputCls}
               placeholder={
@@ -685,21 +685,27 @@ export default function AdminSetupWizard({
               value={matchVenue}
               onChange={(e) => setMatchVenue(e.target.value)}
             />
-            <input
-              type="datetime-local"
-              className={inputCls}
-              value={matchDate}
-              onChange={(e) => setMatchDate(e.target.value)}
-            />
-            <select
-              className={selectCls}
-              value={matchStatus}
-              onChange={(e) => setMatchStatus(e.target.value as any)}
-            >
-              <option value="upcoming">Upcoming</option>
-              <option value="live">Live</option>
-              <option value="completed">Completed</option>
-            </select>
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Date &amp; Time</span>
+              <input
+                type="datetime-local"
+                className={`${inputCls} gc-datetime-input`}
+                value={matchDate}
+                onChange={(e) => setMatchDate(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1 min-w-0">
+              <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Status</span>
+              <select
+                className={selectCls}
+                value={matchStatus}
+                onChange={(e) => setMatchStatus(e.target.value as any)}
+              >
+                <option value="upcoming">Upcoming</option>
+                <option value="live">Live</option>
+                <option value="completed">Completed</option>
+              </select>
+            </label>
           </div>
 
           <div className="flex items-center justify-between gap-3">

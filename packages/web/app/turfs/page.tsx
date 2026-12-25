@@ -17,6 +17,7 @@ const TurfMap = dynamic(() => import('@/components/TurfMap'), {
 
 export default function TurfsPage() {
   const [turfs, setTurfs] = useState<Record<string, unknown>[]>([]);
+  const [turfKings, setTurfKings] = useState<{ venue: string; venueKey: string; kingTeam: string; wins: number }[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
@@ -27,6 +28,9 @@ export default function TurfsPage() {
       .then(setTurfs)
       .catch(() => setError(true))
       .finally(() => setLoading(false));
+    apiFetch('/api/growth/turf-kings')
+      .then((r) => setTurfKings(Array.isArray(r?.kings) ? r.kings : []))
+      .catch(() => setTurfKings([]));
   };
   useEffect(load, []);
 
@@ -52,7 +56,7 @@ export default function TurfsPage() {
             </button>
           </div>
         ) : (
-          <TurfMap turfs={turfs as never} />
+          <TurfMap turfs={turfs as never} turfKings={turfKings} />
         )}
       </div>
     </AppShell>

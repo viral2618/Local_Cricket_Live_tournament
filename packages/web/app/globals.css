@@ -6398,6 +6398,37 @@ html[data-gc-splash-boot="daylight"]::before {
   background: #ffffff;
 }
 
+/* ── Cross-browser responsive datetime-local picker (fixes mobile overflow & icon contrast) ── */
+input[type="datetime-local"],
+.gc-datetime-input {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+  color-scheme: dark;
+  line-height: 1.35;
+}
+html[data-theme="daylight"] input[type="datetime-local"],
+html[data-theme="daylight"] .gc-datetime-input {
+  color-scheme: light;
+}
+input[type="datetime-local"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.35em;
+}
+input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.8;
+  padding: 2px;
+  border-radius: 6px;
+}
+input[type="datetime-local"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
 .gc-sp {
   position: fixed;
   inset: 0;

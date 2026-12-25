@@ -20,6 +20,7 @@ import {
   YT_CALLBACK_PATH,
   YT_SESSION_COOKIE_NAME,
   YT_STATE_COOKIE_NAME,
+  buildReturnToRedirectUrl,
   consumeOAuthStateWithPkce,
   createOAuthStateWithPkce,
   createSessionId,
@@ -29,6 +30,7 @@ import {
   getYouTubeSession,
   isAllowedRequestOrigin,
   parseCookieHeader,
+  peekOAuthStateMeta,
   renderOAuthCallbackHtml,
   saveYouTubeSession,
   type YouTubeSession,
@@ -241,8 +243,8 @@ router.get('/config-status', (_req, res) => {
   });
 });
 
-// GET /api/youtube/auth/url — returns Google OAuth URL for popup (admin only)
-router.get('/auth/url', authMiddleware, adminOnly, (_req, res) => {
+// GET /api/youtube/auth/url — returns Google OAuth URL for popup or PWA same-tab redirect (admin only)
+router.get('/auth/url', authMiddleware, adminOnly, (req, res) => {
   const creds = getGoogleOAuthCredentials();
   if (!creds) {
     return res.status(400).json({
@@ -252,7 +254,9 @@ router.get('/auth/url', authMiddleware, adminOnly, (_req, res) => {
     });
   }
 
-  const { state, nonce, codeChallenge } = createOAuthStateWithPkce();
+  const mode = req.query.mode === 'redirect' ? 'redirect' : 'popup';
+  const returnTo = typeof req.query.returnTo === 'string' ? req.query.returnTo : '/admin/live';
+  const { state, nonce, codeChallenge } = createOAuthStateWithPkce({ mode, returnTo });
   setStateCookie(res, nonce);
 
   const params = new URLSearchParams({
@@ -268,7 +272,7 @@ router.get('/auth/url', authMiddleware, adminOnly, (_req, res) => {
     code_challenge_method: 'S256',
   });
 
-  res.json({ url: `${GOOGLE_AUTH_URL}?${params.toString()}` });
+  res.json({ url: `${GOOGLE_AUTH_URL}?${params.toString()}`, mode });
 });
 
 // GET /api/youtube/callback (handles both /callback and /callback/)
@@ -276,28 +280,45 @@ async function handleCallback(req: Request, res: Response) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
 
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  const stateMeta = peekOAuthStateMeta(state);
+
   const creds = getGoogleOAuthCredentials();
   if (!creds) {
     clearStateCookie(res);
-    return res.status(400).send(renderOAuthCallbackHtml(false, 'Google OAuth is not configured on the server.'));
+    return res
+      .status(400)
+      .send(renderOAuthCallbackHtml(false, 'Google OAuth is not configured on the server.', stateMeta || undefined));
   }
 
   const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
   if (oauthErr) {
     clearStateCookie(res);
-    return res.status(400).send(renderOAuthCallbackHtml(false, oauthErr));
+    if (stateMeta?.mode === 'redirect') {
+      return res.redirect(302, buildReturnToRedirectUrl(stateMeta.returnTo, false, oauthErr));
+    }
+    return res.status(400).send(renderOAuthCallbackHtml(false, oauthErr, stateMeta || undefined));
   }
 
   const code = typeof req.query.code === 'string' ? req.query.code : '';
-  const state = typeof req.query.state === 'string' ? req.query.state : '';
   const cookies = parseCookieHeader(req.headers.cookie);
   const nonce = cookies[YT_STATE_COOKIE_NAME];
   clearStateCookie(res);
 
   const check = consumeOAuthStateWithPkce(state, nonce);
   if (!code || !check.valid) {
-    return res.status(400).send(renderOAuthCallbackHtml(false, 'Invalid or expired OAuth state. Please try again.'));
+    if (stateMeta?.mode === 'redirect') {
+      return res.redirect(
+        302,
+        buildReturnToRedirectUrl(stateMeta.returnTo, false, 'Invalid or expired OAuth state. Please try again.')
+      );
+    }
+    return res
+      .status(400)
+      .send(renderOAuthCallbackHtml(false, 'Invalid or expired OAuth state. Please try again.', stateMeta || undefined));
   }
+
+  const flowOpts = { mode: check.mode, returnTo: check.returnTo };
 
   try {
     const tokenBody = new URLSearchParams({
@@ -325,7 +346,10 @@ async function handleCallback(req: Request, res: Response) {
 
     if (!tokenResp.ok || !tokenJson?.access_token) {
       const msg = tokenJson?.error_description || tokenJson?.error || 'Token exchange failed';
-      return res.status(400).send(renderOAuthCallbackHtml(false, msg));
+      if (check.mode === 'redirect') {
+        return res.redirect(302, buildReturnToRedirectUrl(check.returnTo, false, msg));
+      }
+      return res.status(400).send(renderOAuthCallbackHtml(false, msg, flowOpts));
     }
 
     let channelId: string | undefined;
@@ -354,11 +378,16 @@ async function handleCallback(req: Request, res: Response) {
     });
 
     setSessionCookie(res, sessionId);
-    return res.status(200).send(renderOAuthCallbackHtml(true));
+    if (check.mode === 'redirect') {
+      return res.redirect(302, buildReturnToRedirectUrl(check.returnTo, true));
+    }
+    return res.status(200).send(renderOAuthCallbackHtml(true, undefined, flowOpts));
   } catch (err: any) {
-    return res
-      .status(500)
-      .send(renderOAuthCallbackHtml(false, err?.message || 'Unexpected OAuth callback error'));
+    const msg = err?.message || 'Unexpected OAuth callback error';
+    if (check.mode === 'redirect') {
+      return res.redirect(302, buildReturnToRedirectUrl(check.returnTo, false, msg));
+    }
+    return res.status(500).send(renderOAuthCallbackHtml(false, msg, flowOpts));
   }
 }
 

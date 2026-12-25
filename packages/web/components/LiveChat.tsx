@@ -3,6 +3,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthStore } from '@/store/authStore';
 import { Icon } from '@/components/Icon';
+import NextBallPredict from '@/components/NextBallPredict';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 
 /* Muted stable palette for user avatars */
@@ -42,9 +43,19 @@ const ChatBubble = memo(function ChatBubble({ msg, isMe, showAvatar }: BubblePro
 
       <div className={`flex flex-col gap-0.5 max-w-[80%] min-w-0 ${isMe ? 'items-end' : 'items-start'}`}>
         {showAvatar && (
-          <span className="text-[11px] font-semibold px-0.5 truncate max-w-[180px]" style={{ color }}>
-            {isMe ? 'You' : msg.username}
-          </span>
+          <div className={`flex items-center gap-1.5 px-0.5 max-w-[220px] ${isMe ? 'flex-row-reverse' : ''}`}>
+            <span className="text-[11px] font-semibold truncate" style={{ color }}>
+              {isMe ? 'You' : msg.username}
+            </span>
+            {typeof msg.streak === 'number' && msg.streak >= 2 && (
+              <span
+                className="text-[10px] font-bold text-[var(--gc-ochre-ink)] tabular-nums shrink-0 whitespace-nowrap"
+                title={`${msg.streak} correct next-ball calls in a row`}
+              >
+                🔥 {msg.streak}x
+              </span>
+            )}
+          </div>
         )}
         <div
           className={`px-3 py-1.5 text-[13.5px] leading-[1.42] break-words border ${
@@ -70,6 +81,9 @@ interface Props {
   breakLabel?: string | null;
   teamA?: string;
   teamB?: string;
+  /** Enables the live 1-tap next-ball prediction strip */
+  matchId?: string;
+  showPredict?: boolean;
 }
 
 const LIVE_CHANTS = ['SIX!', 'OUT!', 'What a ball!', 'Need boundary', 'DRS?'];
@@ -83,6 +97,8 @@ function LiveChatInner({
   breakLabel = null,
   teamA = 'Team A',
   teamB = 'Team B',
+  matchId,
+  showPredict = false,
 }: Props) {
   const user = useAuthStore((s) => s.user);
   const [input, setInput] = useState('');
@@ -222,6 +238,11 @@ function LiveChatInner({
         })}
         <div ref={bottomRef} />
       </div>
+
+      {/* Live 1-tap next-ball prediction widget */}
+      {matchId && showPredict && (
+        <NextBallPredict matchId={matchId} />
+      )}
 
       {/* 1-tap quick chants strip */}
       <div className="px-3 pt-2 pb-1 border-t border-[var(--gc-border)] bg-[var(--gc-bg)]/35 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">

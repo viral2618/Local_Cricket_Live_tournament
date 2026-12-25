@@ -66,6 +66,7 @@ interface Props {
   onStreamOffline?: (info?: { reason?: string }) => void;
   onStreamOnline?: () => void;
   onRetryStream?: () => void;
+  h2h?: { teamAWins: number; teamBWins: number; ties: number; total: number } | null;
 }
 
 const TABS: { key: WatchTab; label: string; icon: IconName }[] = [
@@ -514,6 +515,7 @@ export default function WatchVideoSection(props: Props) {
     onStreamOffline,
     onStreamOnline,
     onRetryStream,
+    h2h = null,
   } = props;
 
   const router = useRouter();
@@ -642,6 +644,17 @@ export default function WatchVideoSection(props: Props) {
                   <>
                     <span aria-hidden="true" className="hidden sm:inline shrink-0">·</span>
                     <span className="hidden sm:inline truncate">{matchVenue}</span>
+                  </>
+                )}
+                {h2h && h2h.total > 0 && (
+                  <>
+                    <span aria-hidden="true" className="hidden md:inline shrink-0">·</span>
+                    <span
+                      className="hidden md:inline font-semibold text-[var(--gc-ochre-ink)] tabular-nums shrink-0 whitespace-nowrap"
+                      title={`Head-to-head across ${h2h.total} completed match${h2h.total === 1 ? '' : 'es'}`}
+                    >
+                      Badla H2H {h2h.teamAWins}–{h2h.teamBWins}
+                    </span>
                   </>
                 )}
               </div>
@@ -927,6 +940,8 @@ export default function WatchVideoSection(props: Props) {
                 }
                 teamA={teamA}
                 teamB={teamB}
+                matchId={matchId}
+                showPredict={!matchEnded && !adBreak && !score?.isInningOver}
               />
             </div>
           </div>

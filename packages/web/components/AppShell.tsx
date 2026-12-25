@@ -27,6 +27,7 @@ type SearchHit = {
 const NAV: NavItem[] = [
   { key: 'home',    label: 'Home',    href: '/home',    icon: 'home' },
   { key: 'matches', label: 'Matches', href: '/matches', icon: 'trophy', badge: 'live' },
+  { key: 'reels',   label: 'Reels',   href: '/reels',   icon: 'play' },
   { key: 'turfs',   label: 'Turfs',   href: '/turfs',   icon: 'pin' },
   { key: 'profile', label: 'Profile', href: '/profile', icon: 'user' },
 ];

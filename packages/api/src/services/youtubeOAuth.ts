@@ -9,10 +9,49 @@ export const YT_STATE_COOKIE_NAME = 'yt_oauth_state_nonce';
 export const YT_SESSION_COOKIE_NAME = 'yt_oauth_session';
 export const YT_CALLBACK_PATH = '/api/youtube/callback';
 
+export type OAuthFlowMode = 'popup' | 'redirect';
+
 interface PendingStateEntry {
   nonceHash: string;
   codeVerifier: string;
   expiresAt: number;
+  mode: OAuthFlowMode;
+  returnTo: string;
+}
+
+export function sanitizeReturnTo(raw: unknown): string {
+  if (typeof raw !== 'string') return '/admin/live';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
+    return '/admin/live';
+  }
+  if (trimmed.startsWith('/api/') || /[\r\n]/.test(trimmed)) {
+    return '/admin/live';
+  }
+  try {
+    const parsed = new URL(trimmed, 'http://localhost');
+    if (parsed.origin !== 'http://localhost') return '/admin/live';
+    parsed.searchParams.delete('yt_oauth');
+    parsed.searchParams.delete('yt_error');
+    const clean = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    return clean.startsWith('/') && !clean.startsWith('//') ? clean : '/admin/live';
+  } catch {
+    return '/admin/live';
+  }
+}
+
+export function buildReturnToRedirectUrl(
+  returnTo: string,
+  success: boolean,
+  errorMessage?: string
+): string {
+  const safeBase = sanitizeReturnTo(returnTo);
+  const parsed = new URL(safeBase, 'http://localhost');
+  parsed.searchParams.set('yt_oauth', success ? 'success' : 'error');
+  if (!success && errorMessage) {
+    parsed.searchParams.set('yt_error', errorMessage.slice(0, 180));
+  }
+  return `${parsed.pathname}${parsed.search}${parsed.hash}`;
 }
 
 export interface YouTubeSession {
@@ -98,7 +137,10 @@ function base64Url(buf: Buffer): string {
   return buf.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-export function createOAuthStateWithPkce(): {
+export function createOAuthStateWithPkce(options?: {
+  mode?: OAuthFlowMode;
+  returnTo?: unknown;
+}): {
   state: string;
   nonce: string;
   codeChallenge: string;
@@ -122,6 +164,8 @@ export function createOAuthStateWithPkce(): {
     nonceHash: sha256Hex(nonce),
     codeVerifier,
     expiresAt: now + STATE_TTL_MS,
+    mode: options?.mode === 'redirect' ? 'redirect' : 'popup',
+    returnTo: sanitizeReturnTo(options?.returnTo),
   });
 
   return { state, nonce, codeChallenge };
@@ -130,7 +174,9 @@ export function createOAuthStateWithPkce(): {
 export function consumeOAuthStateWithPkce(
   incomingState: string | undefined,
   cookieNonce: string | undefined
-): { valid: true; codeVerifier: string } | { valid: false } {
+):
+  | { valid: true; codeVerifier: string; mode: OAuthFlowMode; returnTo: string }
+  | { valid: false; mode?: OAuthFlowMode; returnTo?: string } {
   if (!incomingState || !cookieNonce) return { valid: false };
   const entry = pendingStates.get(incomingState);
   if (!entry) return { valid: false };
@@ -142,7 +188,21 @@ export function consumeOAuthStateWithPkce(
   if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
     return { valid: false };
   }
-  return { valid: true, codeVerifier: entry.codeVerifier };
+  return {
+    valid: true,
+    codeVerifier: entry.codeVerifier,
+    mode: entry.mode,
+    returnTo: entry.returnTo,
+  };
+}
+
+export function peekOAuthStateMeta(
+  incomingState: string | undefined
+): { mode: OAuthFlowMode; returnTo: string } | null {
+  if (!incomingState) return null;
+  const entry = pendingStates.get(incomingState);
+  if (!entry || entry.expiresAt <= Date.now()) return null;
+  return { mode: entry.mode, returnTo: entry.returnTo };
 }
 
 export function createSessionId(): string {
@@ -177,30 +237,45 @@ export function deleteYouTubeSession(sessionId: string | undefined): void {
   if (sessionId) sessions.delete(sessionId);
 }
 
-export function renderOAuthCallbackHtml(success: boolean, errorMessage?: string): string {
+export function renderOAuthCallbackHtml(
+  success: boolean,
+  errorMessage?: string,
+  options?: { mode?: OAuthFlowMode; returnTo?: string }
+): string {
   const payload = success
     ? { type: 'OAUTH_AUTH_SUCCESS' }
     : { type: 'OAUTH_AUTH_ERROR', error: errorMessage || 'YouTube authentication failed' };
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
+  const redirectTarget = buildReturnToRedirectUrl(
+    options?.returnTo || '/admin/live',
+    success,
+    errorMessage
+  );
+  const safeRedirect = JSON.stringify(redirectTarget).replace(/</g, '\\u003c');
+  const preferRedirect = options?.mode === 'redirect';
   const statusText = success
-    ? 'YouTube connected! This window will close automatically.'
-    : 'YouTube connection failed. You can close this window and try again.';
+    ? 'YouTube connected! Returning to Studio…'
+    : 'YouTube connection failed. Returning to Studio…';
 
   return `<!doctype html>
 <html>
   <head><meta charset="utf-8" /><title>GullyCast YouTube Connect</title></head>
-  <body style="font-family:system-ui,-apple-system,sans-serif;background:#141210;color:#f4efe6;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
+  <body style="font-family:system-ui,-apple-system,sans-serif;background:#0a0b0e;color:#f4efe6;display:grid;place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center;">
     <script>
       (function () {
         var msg = ${safeJson};
-        try {
-          if (window.opener) {
-            window.opener.postMessage(msg, window.location.origin);
-            window.close();
-            return;
-          }
-        } catch (e) {}
-        setTimeout(function () { window.location.href = '/admin'; }, 800);
+        var nextUrl = ${safeRedirect};
+        var preferRedirect = ${preferRedirect ? 'true' : 'false'};
+        if (!preferRedirect) {
+          try {
+            if (window.opener && !window.opener.closed) {
+              window.opener.postMessage(msg, window.location.origin);
+              window.close();
+              return;
+            }
+          } catch (e) {}
+        }
+        window.location.replace(nextUrl);
       })();
     </script>
     <p>${statusText}</p>

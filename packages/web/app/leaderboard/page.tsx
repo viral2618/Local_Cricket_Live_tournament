@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
@@ -8,7 +8,9 @@ import { Chip, EmptyState, PitchLoader } from '@/components/Ui';
 import { apiFetch } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import {
+  CARD_TEMPLATES,
   renderCareerCardAsync,
+  renderCareerCardToCanvasAsync,
   type CareerCardPlayer,
   type CareerCardStyle,
 } from '@/lib/careerCard';
@@ -29,6 +31,26 @@ interface ClaimRequest {
   status: string;
   note?: string;
   requestedAt: string;
+}
+
+interface CardUnlockRequest {
+  id: string;
+  userId: string;
+  email: string;
+  playerName: string;
+  slug: string;
+  cardStyle: string;
+  amountInr: number;
+  utr: string;
+  status: string;
+  requestedAt: string;
+}
+
+interface CardPaymentConfig {
+  upi_id: string;
+  upi_qr_url: string;
+  upi_payee_name: string;
+  prices: Record<string, number>;
 }
 
 const PODIUM_COLORS: Record<number, { base: string; deep: string; dot: string; inkOnBase: string }> = {
@@ -197,9 +219,11 @@ export default function LeaderboardPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
 
-  // Admin verification queue
+  // Admin verification queues
   const [claimRequests, setClaimRequests] = useState<ClaimRequest[]>([]);
   const [reviewingSlug, setReviewingSlug] = useState<string | null>(null);
+  const [unlockRequests, setUnlockRequests] = useState<CardUnlockRequest[]>([]);
+  const [reviewingUnlockId, setReviewingUnlockId] = useState<string | null>(null);
 
   // Career Card Modal
   const [cardPlayer, setCardPlayer] = useState<PlayerRow | null>(null);
@@ -210,6 +234,18 @@ export default function LeaderboardPage() {
   const [photoSavedNote, setPhotoSavedNote] = useState<string>('');
   const [cardDataUrl, setCardDataUrl] = useState<string>('');
   const [renderingCard, setRenderingCard] = useState(false);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customQuote, setCustomQuote] = useState('');
+  const lockedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  // Premium card unlock state (One Of A Kind ₹20, Notorious ₹50)
+  const [paymentConfig, setPaymentConfig] = useState<CardPaymentConfig | null>(null);
+  const [unlockedStyles, setUnlockedStyles] = useState<string[]>([]);
+  const [pendingStyles, setPendingStyles] = useState<string[]>([]);
+  const [rejectedStyles, setRejectedStyles] = useState<Record<string, string>>({});
+  const [payOpen, setPayOpen] = useState(false);
+  const [utrInput, setUtrInput] = useState('');
+  const [submittingUtr, setSubmittingUtr] = useState(false);
 
   // Claim flow
   const [claiming, setClaiming] = useState<string | null>(null);
@@ -240,9 +276,43 @@ export default function LeaderboardPage() {
       .catch(() => setClaimRequests([]));
   }, [isAdmin, token]);
 
+  const fetchUnlockRequests = useCallback(() => {
+    if (!isAdmin || !token) return;
+    apiFetch('/api/growth/card-unlock-requests', { cache: 'no-store' }, token)
+      .then((res) => setUnlockRequests(Array.isArray(res?.requests) ? res.requests : []))
+      .catch(() => setUnlockRequests([]));
+  }, [isAdmin, token]);
+
   useEffect(() => {
     fetchClaimRequests();
-  }, [fetchClaimRequests]);
+    fetchUnlockRequests();
+  }, [fetchClaimRequests, fetchUnlockRequests]);
+
+  const fetchCardUnlocks = useCallback((slug: string) => {
+    if (!token || !slug) {
+      setUnlockedStyles([]);
+      setPendingStyles([]);
+      setRejectedStyles({});
+      return;
+    }
+    apiFetch(`/api/growth/card-unlocks?slug=${encodeURIComponent(slug)}`, { cache: 'no-store' }, token)
+      .then((res) => {
+        setUnlockedStyles(Array.isArray(res?.unlockedStyles) ? res.unlockedStyles : []);
+        setPendingStyles(Array.isArray(res?.pendingStyles) ? res.pendingStyles : []);
+        setRejectedStyles(res?.rejectedStyles && typeof res.rejectedStyles === 'object' ? res.rejectedStyles : {});
+      })
+      .catch(() => {});
+  }, [token]);
+
+  useEffect(() => {
+    if (!cardPlayer) return;
+    apiFetch('/api/growth/card-payment-config', { cache: 'no-store' })
+      .then((res) => {
+        if (res && typeof res === 'object') setPaymentConfig(res as CardPaymentConfig);
+      })
+      .catch(() => {});
+    fetchCardUnlocks(cardPlayer.slug);
+  }, [cardPlayer, fetchCardUnlocks]);
 
   // Revoke only temporary blob object URLs when modal closes or photo changes
   useEffect(() => {
@@ -255,21 +325,60 @@ export default function LeaderboardPage() {
     };
   }, [cardPhotoUrl]);
 
-  // Re-render card canvas whenever player, style, rank, sort, or uploaded photo changes
+  const activeTemplate = useMemo(
+    () => CARD_TEMPLATES.find((t) => t.id === cardStyle) || CARD_TEMPLATES[0],
+    [cardStyle]
+  );
+  const isPremiumStyle = activeTemplate.premium;
+  const isStyleUnlocked = !isPremiumStyle || unlockedStyles.includes(cardStyle);
+  const isStylePending = isPremiumStyle && pendingStyles.includes(cardStyle);
+  const stylePrice = paymentConfig?.prices?.[cardStyle] ?? activeTemplate.priceInr;
+  const styleRejectedReason = rejectedStyles[cardStyle] || '';
+
+  // Re-render card preview (clean PNG data URL when unlocked; protected watermarked DOM canvas when locked)
   useEffect(() => {
     if (!cardPlayer) return;
     let cancelled = false;
     setRenderingCard(true);
     const stat = primaryStatFor(cardPlayer, sort);
     const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
-    renderCareerCardAsync(cardPlayer, {
+    const opts = {
       style: cardStyle,
       photoUrl: cardPhotoUrl,
       rank: cardRank,
       statLabel: stat.label,
       statValue: stat.value,
       originUrl: origin,
-    })
+      customTitle: customTitle.trim() || undefined,
+      customQuote: customQuote.trim() || undefined,
+      lockedPreview: !isStyleUnlocked,
+      priceInr: stylePrice,
+    };
+
+    if (!isStyleUnlocked) {
+      setCardDataUrl('');
+      if (payOpen) {
+        setRenderingCard(false);
+        return () => {
+          cancelled = true;
+        };
+      }
+      const canvas = lockedCanvasRef.current;
+      if (canvas) {
+        renderCareerCardToCanvasAsync(canvas, cardPlayer, opts)
+          .catch(() => {})
+          .finally(() => {
+            if (!cancelled) setRenderingCard(false);
+          });
+      } else {
+        setRenderingCard(false);
+      }
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    renderCareerCardAsync(cardPlayer, opts)
       .then((url) => {
         if (!cancelled) setCardDataUrl(url);
       })
@@ -282,7 +391,7 @@ export default function LeaderboardPage() {
     return () => {
       cancelled = true;
     };
-  }, [cardPlayer, cardStyle, cardRank, cardPhotoUrl, sort]);
+  }, [cardPlayer, cardStyle, cardRank, cardPhotoUrl, sort, customTitle, customQuote, isStyleUnlocked, stylePrice, payOpen]);
 
   const visiblePlayers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -300,6 +409,10 @@ export default function LeaderboardPage() {
     setCardPlayer(p);
     setCardPhotoUrl(p.photoUrl || null);
     setPhotoSavedNote(p.photoUrl ? 'Saved publicly in cloud' : '');
+    setPayOpen(false);
+    setUtrInput('');
+    setCustomTitle('');
+    setCustomQuote('');
   }
 
   function closeCardModal() {
@@ -308,6 +421,8 @@ export default function LeaderboardPage() {
     setCardPhotoUrl(null);
     setPhotoSavedNote('');
     setPhotoUploading(false);
+    setPayOpen(false);
+    setUtrInput('');
   }
 
   async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
@@ -459,6 +574,73 @@ export default function LeaderboardPage() {
     }
   }
 
+  async function submitCardUnlockUtr(e: React.FormEvent) {
+    e.preventDefault();
+    if (!cardPlayer) return;
+    if (!isAuthenticated() || !token) {
+      router.push('/login');
+      return;
+    }
+    const cleanUtr = utrInput.trim();
+    if (cleanUtr.length < 6) {
+      quickNote('Enter a valid 6–40 character UPI UTR number.');
+      return;
+    }
+    setSubmittingUtr(true);
+    try {
+      const res = await apiFetch(
+        '/api/growth/card-unlocks/submit',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            playerName: cardPlayer.name,
+            slug: cardPlayer.slug,
+            cardStyle,
+            utr: cleanUtr,
+          }),
+        },
+        token
+      );
+      if (res?.status === 'unlocked') {
+        setUnlockedStyles((prev) => Array.from(new Set([...prev, cardStyle])));
+      } else {
+        setPendingStyles((prev) => Array.from(new Set([...prev, cardStyle])));
+        setRejectedStyles((prev) => {
+          const next = { ...prev };
+          delete next[cardStyle];
+          return next;
+        });
+      }
+      setUtrInput('');
+      setPayOpen(false);
+      quickNote(res?.message || 'Payment submitted for admin verification');
+      if (isAdmin) fetchUnlockRequests();
+    } catch (err: any) {
+      quickNote(err?.message || 'Could not submit payment');
+    } finally {
+      setSubmittingUtr(false);
+    }
+  }
+
+  async function reviewCardUnlock(id: string, action: 'approve' | 'reject') {
+    if (!token) return;
+    setReviewingUnlockId(id);
+    try {
+      await apiFetch(
+        '/api/growth/card-unlock-requests/review',
+        { method: 'POST', body: JSON.stringify({ id, action }) },
+        token
+      );
+      setUnlockRequests((prev) => prev.filter((r) => r.id !== id));
+      quickNote(action === 'approve' ? 'Card unlocked for user' : 'Unlock payment rejected');
+      if (cardPlayer) fetchCardUnlocks(cardPlayer.slug);
+    } catch (err: any) {
+      quickNote(err?.message || 'Could not review card unlock');
+    } finally {
+      setReviewingUnlockId(null);
+    }
+  }
+
   return (
     <AppShell onSearch={setSearch}>
       <main className="mx-auto w-full max-w-[1080px] px-3 sm:px-5 py-6 pb-[calc(96px+env(safe-area-inset-bottom))] lg:pb-12 flex flex-col gap-5 overflow-x-clip">
@@ -532,6 +714,60 @@ export default function LeaderboardPage() {
                       type="button"
                       disabled={reviewingSlug === req.slug}
                       onClick={() => reviewClaim(req.slug, 'reject')}
+                      className="min-h-[38px] px-3.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-live-ink)] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Admin Premium Card Unlock Queue (₹20 One Of A Kind, ₹50 Notorious) */}
+        {isAdmin && unlockRequests.length > 0 && (
+          <section className="rounded-2xl border border-[var(--gc-brand)]/40 bg-[var(--gc-surface)] p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gc-brand)]">
+                  Premium Card Payments
+                </p>
+                <h2 className="text-[15px] font-bold text-[var(--gc-text)]">
+                  {unlockRequests.length} Pending Unlock {unlockRequests.length === 1 ? 'Request' : 'Requests'}
+                </h2>
+              </div>
+              <span className="text-[11.5px] text-[var(--gc-text-3)]">
+                Match UTR before unlocking clean PNG download
+              </span>
+            </div>
+            <div className="flex flex-col gap-2">
+              {unlockRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[14px] font-bold text-[var(--gc-text)] truncate">
+                      {req.playerName} · {req.cardStyle === 'notorious' ? 'Notorious' : 'One Of A Kind'} (₹{req.amountInr})
+                    </p>
+                    <p className="text-[12px] text-[var(--gc-text-3)] truncate tabular-nums">
+                      UTR: {req.utr} · {req.email || 'User'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={reviewingUnlockId === req.id}
+                      onClick={() => reviewCardUnlock(req.id, 'approve')}
+                      className="min-h-[38px] px-3.5 rounded-lg bg-[#16a34a] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={reviewingUnlockId === req.id}
+                      onClick={() => reviewCardUnlock(req.id, 'reject')}
                       className="min-h-[38px] px-3.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-live-ink)] text-xs font-semibold cursor-pointer disabled:opacity-50"
                     >
                       Reject
@@ -715,14 +951,14 @@ export default function LeaderboardPage() {
         )}
       </main>
 
-      {/* ── PLAYER CARD STUDIO MODAL (3 exact-replica styles + Photo Upload + Protected Claim) ── */}
+      {/* ── PLAYER CARD STUDIO MODAL (3 free + 2 premium collector styles + UPI unlock) ── */}
       {cardPlayer && (
         <div
           className="fixed inset-0 z-[200] bg-black/80 flex items-center justify-center p-3 sm:p-4"
           onClick={closeCardModal}
         >
           <div
-            className="w-full max-w-[460px] rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] overflow-hidden flex flex-col max-h-[92dvh]"
+            className="w-full max-w-[480px] rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] overflow-hidden flex flex-col max-h-[92dvh]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Header */}
@@ -743,30 +979,60 @@ export default function LeaderboardPage() {
               </button>
             </div>
 
-            {/* Style Switcher + Photo Upload */}
-            <div className="px-4 pt-3 pb-2 border-b border-[var(--gc-border)] flex flex-col gap-2.5 shrink-0 bg-[var(--gc-sunken)]/50">
-              <div className="grid grid-cols-3 gap-1.5">
-                {(
-                  [
-                    { id: 'podium', label: 'Podium' },
-                    { id: 'potm', label: 'Spotlight' },
-                    { id: 'statcard', label: 'Pro Stat' },
-                  ] as const
-                ).map((st) => (
-                  <button
-                    key={st.id}
-                    type="button"
-                    onClick={() => setCardStyle(st.id)}
-                    className={`min-h-[38px] rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                      cardStyle === st.id
-                        ? 'bg-[var(--gc-ochre)] border-[var(--gc-ochre)] text-[#0d111f]'
-                        : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
+            {/* Style Switcher (Free + 2 Special Collector Cards) + Photo Upload */}
+            <div className="px-4 pt-3 pb-2.5 border-b border-[var(--gc-border)] flex flex-col gap-2.5 shrink-0 bg-[var(--gc-sunken)]/50">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {CARD_TEMPLATES.map((st) => {
+                  const unlocked = !st.premium || unlockedStyles.includes(st.id);
+                  const pending = st.premium && pendingStyles.includes(st.id);
+                  const active = cardStyle === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        setCardStyle(st.id);
+                        setPayOpen(false);
+                      }}
+                      className={`shrink-0 min-h-[42px] px-3 rounded-xl text-xs font-bold border transition-colors cursor-pointer flex flex-col items-start justify-center leading-tight ${
+                        active
+                          ? 'bg-[var(--gc-ochre)] border-[var(--gc-ochre)] text-[#0d111f]'
+                          : 'bg-[var(--gc-surface)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                      }`}
+                    >
+                      <span className="whitespace-nowrap">{st.label}</span>
+                      <span className="text-[10px] opacity-80 whitespace-nowrap tabular-nums">
+                        {!st.premium
+                          ? 'Free'
+                          : unlocked
+                            ? 'Unlocked'
+                            : pending
+                              ? 'Pending'
+                              : `₹${paymentConfig?.prices?.[st.id] ?? st.priceInr}`}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
+
+              {isPremiumStyle && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  <input
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    maxLength={28}
+                    placeholder={cardStyle === 'notorious' ? 'Headline (optional)' : 'Card title (optional)'}
+                    className="min-h-[34px] px-2.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-xs text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-ochre)]"
+                  />
+                  <input
+                    value={customQuote}
+                    onChange={(e) => setCustomQuote(e.target.value)}
+                    maxLength={54}
+                    placeholder="Tagline / quote (optional)"
+                    className="min-h-[34px] px-2.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-xs text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-ochre)]"
+                  />
+                </div>
+              )}
 
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className={`min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 ${photoUploading ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}>
@@ -793,9 +1059,93 @@ export default function LeaderboardPage() {
               </div>
             </div>
 
-            {/* Live Card Preview */}
-            <div className="p-4 flex justify-center items-center overflow-y-auto bg-[#06090e] min-h-[280px]">
-              {cardDataUrl ? (
+            {/* Live Card Preview or Inline UPI Unlock Form */}
+            <div className="p-4 flex flex-col justify-center items-center gap-3 overflow-y-auto bg-[#06090e] min-h-[260px]">
+              {!isStyleUnlocked && payOpen ? (
+                <form
+                  onSubmit={submitCardUnlockUtr}
+                  className="w-full max-w-[340px] rounded-2xl border border-white/15 bg-[var(--gc-surface)] p-4 flex flex-col gap-3 text-[var(--gc-text)]"
+                >
+                  <div className="text-center">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[var(--gc-ochre-ink)]">
+                      Unlock {activeTemplate.label}
+                    </p>
+                    <p className="text-[18px] font-bold tabular-nums mt-0.5">₹{stylePrice}</p>
+                    <p className="text-[12px] text-[var(--gc-text-3)] mt-0.5">
+                      Pay via UPI QR, enter UTR, and download the watermark-free HD PNG once verified.
+                    </p>
+                  </div>
+
+                  {paymentConfig?.upi_qr_url ? (
+                    <div className="mx-auto w-44 h-44 rounded-xl overflow-hidden bg-white p-2 border border-[var(--gc-border)]">
+                      <img
+                        src={paymentConfig.upi_qr_url}
+                        alt="Gullycast UPI QR code"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : null}
+
+                  {paymentConfig?.upi_id && (
+                    <p className="text-center text-xs font-semibold text-[var(--gc-text-2)] select-all">
+                      UPI: {paymentConfig.upi_id}
+                    </p>
+                  )}
+
+                  {styleRejectedReason && (
+                    <p className="text-xs text-[var(--gc-live-ink)] text-center">
+                      {styleRejectedReason}
+                    </p>
+                  )}
+
+                  <input
+                    value={utrInput}
+                    onChange={(e) => setUtrInput(e.target.value)}
+                    placeholder="Enter 12-digit UPI UTR / Ref No."
+                    maxLength={40}
+                    required
+                    className="min-h-[42px] px-3 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] text-sm text-[var(--gc-text)] outline-none focus:border-[var(--gc-brand)]"
+                  />
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPayOpen(false)}
+                      className="flex-1 min-h-[40px] rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] text-xs font-semibold cursor-pointer"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submittingUtr || !utrInput.trim()}
+                      className="flex-1 min-h-[40px] rounded-xl bg-[var(--gc-brand)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      {submittingUtr ? 'Submitting…' : 'Submit UTR'}
+                    </button>
+                  </div>
+                </form>
+              ) : !isStyleUnlocked ? (
+                <>
+                  <canvas
+                    ref={lockedCanvasRef}
+                    onContextMenu={(e) => e.preventDefault()}
+                    aria-label={`${cardPlayer.name} ${activeTemplate.label} locked preview`}
+                    className={`w-full max-w-[290px] h-auto rounded-xl border border-white/15 shadow-2xl select-none transition-opacity ${
+                      renderingCard ? 'opacity-65' : 'opacity-100'
+                    }`}
+                  />
+                  {isStylePending && (
+                    <p className="text-[12px] text-[var(--gc-ochre-ink)] text-center">
+                      Payment submitted — waiting for Admin approval to unlock download.
+                    </p>
+                  )}
+                  {!isStylePending && styleRejectedReason && (
+                    <p className="text-[12px] text-[var(--gc-live-ink)] text-center">
+                      {styleRejectedReason}
+                    </p>
+                  )}
+                </>
+              ) : cardDataUrl ? (
                 <img
                   src={cardDataUrl}
                   alt={`${cardPlayer.name} ${cardStyle} player card`}
@@ -838,14 +1188,34 @@ export default function LeaderboardPage() {
                 );
               })()}
 
-              <button
-                type="button"
-                onClick={downloadCareerCard}
-                disabled={!cardDataUrl || renderingCard}
-                className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer disabled:opacity-50"
-              >
-                Download PNG
-              </button>
+              {isStyleUnlocked ? (
+                <button
+                  type="button"
+                  onClick={downloadCareerCard}
+                  disabled={!cardDataUrl || renderingCard}
+                  className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer disabled:opacity-50"
+                >
+                  Download PNG
+                </button>
+              ) : isStylePending ? (
+                <span className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold inline-flex items-center">
+                  Verification Pending
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isAuthenticated() || !token) {
+                      router.push('/login');
+                      return;
+                    }
+                    setPayOpen(true);
+                  }}
+                  className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold cursor-pointer"
+                >
+                  Unlock for ₹{stylePrice}
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -90,7 +90,7 @@ export const metadata: Metadata = {
 const jsonLd = buildRootJsonLd();
 
 export const viewport: Viewport = {
-  themeColor: '#142038',
+  themeColor: '#000000',
   width: 'device-width',
   initialScale: 1,
   maximumScale: 1,
@@ -117,6 +117,10 @@ export default function RootLayout({
             __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var lowEnd=(navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on';var sp=localStorage.getItem('gc-splash-theme')==='daylight'?'daylight':'dusk';var p=location.pathname||'/';var skip=p.indexOf('/auth/')===0||p.indexOf('/admin')===0||p.indexOf('/dev')===0||/\\/score\\/?$/.test(p);var force=/(?:[?&])splash=1(?:&|$)/.test(location.search||'');var mob=window.matchMedia&&(window.matchMedia('(max-width: 1024px)').matches||window.matchMedia('(display-mode: standalone)').matches);if(force||(!skip&&mob)){document.documentElement.dataset.gcSplashBoot=sp;setTimeout(function(){delete document.documentElement.dataset.gcSplashBoot},4000)}}catch(e){}",
           }}
         />
+        {/* Pure solid launch canvas on iOS PWAs so no static icon flashes before the animated WebGL splash */}
+        <link rel="apple-touch-startup-image" href="/splash-black.png" media="(prefers-color-scheme: dark)" />
+        <link rel="apple-touch-startup-image" href="/splash-white.png" media="(prefers-color-scheme: light)" />
+        <link rel="apple-touch-startup-image" href="/splash-black.png" />
         {/* <head>'s viewport and manifest links come from Next.js typed exports */}
         {/* warm the TLS handshake for the map tiles and live video embeds while other assets load */}
         <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />

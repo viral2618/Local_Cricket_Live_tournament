@@ -15,6 +15,8 @@ interface Props {
   breakLabel?: string | null;
   teamA?: string;
   teamB?: string;
+  matchId?: string;
+  matchEnded?: boolean;
 }
 
 const DISPLAY_FONT = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
@@ -27,6 +29,8 @@ function WatchChatSectionInner({
   breakLabel = null,
   teamA,
   teamB,
+  matchId,
+  matchEnded = false,
 }: Props) {
   return (
     <aside
@@ -84,6 +88,8 @@ function WatchChatSectionInner({
           breakLabel={breakLabel}
           teamA={teamA}
           teamB={teamB}
+          matchId={matchId}
+          showPredict={Boolean(matchId && !matchEnded && !breakLabel)}
         />
       </div>
     </aside>

@@ -242,13 +242,24 @@ export default function AdminMatchesTab({
             <MiniCover homeName={mTeamHome} awayName={mTeamAway} homeSrc={mLogoHomePreview || undefined} awaySrc={mLogoAwayPreview || undefined} />
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-3">
-            <input type="datetime-local" className={`${inputCls} flex-1`} value={mDate} onChange={e => setMDate(e.target.value)} />
-            <select className={`${selectCls} w-full sm:w-auto`} value={mStatus} onChange={e => setMStatus(e.target.value)}>
-              <option value="live">Live</option>
-              <option value="upcoming">Upcoming</option>
-              <option value="completed">Completed</option>
-            </select>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex flex-col gap-1.5 min-w-0">
+              <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Date &amp; Time</span>
+              <input
+                type="datetime-local"
+                className={`${inputCls} gc-datetime-input`}
+                value={mDate}
+                onChange={e => setMDate(e.target.value)}
+              />
+            </label>
+            <label className="flex flex-col gap-1.5 min-w-0">
+              <span className="text-[var(--gc-text-3)] text-[10px] uppercase tracking-wider">Status</span>
+              <select className={selectCls} value={mStatus} onChange={e => setMStatus(e.target.value)}>
+                <option value="live">Live</option>
+                <option value="upcoming">Upcoming</option>
+                <option value="completed">Completed</option>
+              </select>
+            </label>
           </div>
           <button type="submit" disabled={mLoading} className="w-full py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-[var(--gc-bg)] font-bold text-sm transition-all disabled:opacity-50">
             {mLoading ? 'Creating...' : '+ Create Match'}

@@ -4,10 +4,14 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
-import { getOrSetCached, invalidateCache } from '../services/routeCache';
+import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
 import { authMiddleware } from '../middleware/auth';
 
-export const invalidateGrowthCache = () => invalidateCache('growth:agg:all', 'growth:agg:week');
+export const invalidateGrowthCache = () => {
+  invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all');
+  invalidateL1ByPrefix('growth:reels:');
+  invalidateL1ByPrefix('growth:h2h:');
+};
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -918,6 +922,619 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
   } catch (e: any) {
     return res.status(500).json({ error: e?.message || 'Failed to review claim' });
   }
+});
+
+// ── Premium Collectible Card Unlocks (₹20 One Of A Kind, ₹50 Notorious) ──
+const CARD_UNLOCK_PRICES: Record<string, number> = {
+  oneofkind: 20,
+  notorious: 50,
+};
+const CARD_UNLOCK_PENDING_SET = 'gc:card_unlock:pending_set';
+const CARD_UTR_RE = /^[A-Za-z0-9_-]{6,40}$/;
+
+function unlockKey(userId: string, slug: string, style: string) {
+  return `gc:card_unlock:user:${userId}:${slug}:${style}`;
+}
+
+async function readAppQrConfig() {
+  try {
+    const { data } = await supabase
+      .from('settings')
+      .select('upi_id, upi_qr_url, upi_payee_name')
+      .eq('id', 'app')
+      .maybeSingle();
+    return {
+      upi_id: String((data as any)?.upi_id || ''),
+      upi_qr_url: String((data as any)?.upi_qr_url || ''),
+      upi_payee_name: String((data as any)?.upi_payee_name || 'Gullycast'),
+    };
+  } catch {
+    return { upi_id: '', upi_qr_url: '', upi_payee_name: 'Gullycast' };
+  }
+}
+
+// GET /api/growth/card-payment-config — returns existing Admin/Developer UPI QR & fixed server prices
+router.get('/card-payment-config', async (_req, res) => {
+  const cfg = await readAppQrConfig();
+  res.json({
+    ...cfg,
+    prices: CARD_UNLOCK_PRICES,
+  });
+});
+
+// GET /api/growth/card-unlocks?slug=... — signed-in user's unlock & pending state for a player card
+router.get('/card-unlocks', authMiddleware, async (req, res) => {
+  const userId = String((req as any).user?.id || '');
+  const slug = nameSlug(String(req.query.slug || ''));
+  if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+  if (!slug) return res.json({ unlockedStyles: [], pendingStyles: [], rejectedStyles: {} });
+
+  try {
+    const client = getRedis();
+    const styles = Object.keys(CARD_UNLOCK_PRICES);
+    const unlockedStyles: string[] = [];
+    const pendingStyles: string[] = [];
+    const rejectedStyles: Record<string, string> = {};
+
+    await Promise.all(
+      styles.map(async (style) => {
+        const raw = await client.get(unlockKey(userId, slug, style));
+        if (!raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed?.status === 'unlocked') unlockedStyles.push(style);
+          else if (parsed?.status === 'pending') pendingStyles.push(style);
+          else if (parsed?.status === 'rejected') {
+            rejectedStyles[style] = String(parsed?.reason || 'Payment rejected. Please submit a valid UTR.');
+          }
+        } catch {}
+      })
+    );
+
+    return res.json({ unlockedStyles, pendingStyles, rejectedStyles });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Could not load card unlock status' });
+  }
+});
+
+// POST /api/growth/card-unlocks/submit — submit UPI UTR after scanning Admin QR
+router.post('/card-unlocks/submit', authMiddleware, async (req, res) => {
+  const user = (req as any).user;
+  const userId = String(user?.id || '');
+  const userEmail = String(user?.email || '').trim();
+  if (!userId) return res.status(401).json({ error: 'Sign in required' });
+
+  const cardStyle = String(req.body?.cardStyle || '').trim();
+  const amountInr = CARD_UNLOCK_PRICES[cardStyle];
+  if (!amountInr) {
+    return res.status(400).json({ error: 'Invalid premium card style' });
+  }
+
+  const playerName = normName(req.body?.playerName || req.body?.slug || '');
+  const slug = nameSlug(String(req.body?.slug || playerName));
+  if (!slug || slug.length < 2) {
+    return res.status(400).json({ error: 'Valid player name or slug is required' });
+  }
+
+  const utr = String(req.body?.utr || '').trim();
+  if (!CARD_UTR_RE.test(utr)) {
+    return res.status(400).json({ error: 'Enter a valid 6–40 character UPI UTR / reference number.' });
+  }
+
+  const TTL = 60 * 60 * 24 * 365;
+  const utrKey = `gc:card_unlock:utr:${utr.toUpperCase()}`;
+  const reqId = `${userId}:${slug}:${cardStyle}`;
+
+  try {
+    const client = getRedis();
+    const existingRaw = await client.get(unlockKey(userId, slug, cardStyle));
+    if (existingRaw) {
+      try {
+        const existing = JSON.parse(existingRaw);
+        if (existing?.status === 'unlocked') {
+          return res.json({ ok: true, status: 'unlocked', amountInr, message: 'Card is already unlocked for download.' });
+        }
+      } catch {}
+    }
+
+    const utrClaimed = await client.set(utrKey, reqId, 'EX', TTL, 'NX');
+    if (!utrClaimed) {
+      const prevOwner = await client.get(utrKey);
+      if (prevOwner !== reqId) {
+        return res.status(409).json({ error: 'This UTR reference has already been submitted for another unlock.' });
+      }
+    }
+
+    const record = {
+      id: reqId,
+      userId,
+      email: userEmail,
+      playerName: playerName || slug,
+      slug,
+      cardStyle,
+      amountInr,
+      utr,
+      status: 'pending',
+      requestedAt: new Date().toISOString(),
+    };
+
+    await client.set(unlockKey(userId, slug, cardStyle), JSON.stringify(record), 'EX', TTL);
+    await client.sadd(CARD_UNLOCK_PENDING_SET, reqId);
+    await client.expire(CARD_UNLOCK_PENDING_SET, TTL);
+
+    return res.json({
+      ok: true,
+      status: 'pending',
+      amountInr,
+      message: `₹${amountInr} payment submitted (UTR: ${utr}). Admin will verify & unlock shortly.`,
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Could not submit card unlock request' });
+  }
+});
+
+// GET /api/growth/card-unlock-requests — Admin reviews pending ₹20 / ₹50 card unlock payments
+router.get('/card-unlock-requests', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  try {
+    const client = getRedis();
+    const ids = await client.smembers(CARD_UNLOCK_PENDING_SET);
+    const requests: any[] = [];
+    for (const id of ids || []) {
+      const parts = String(id).split(':');
+      if (parts.length < 3) continue;
+      const [userId, slug, cardStyle] = parts;
+      const raw = await client.get(unlockKey(userId, slug, cardStyle));
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed?.status === 'pending') requests.push(parsed);
+      } catch {}
+    }
+    requests.sort((a, b) => Date.parse(b.requestedAt || '') - Date.parse(a.requestedAt || ''));
+    return res.json({ requests });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Could not load unlock requests' });
+  }
+});
+
+// POST /api/growth/card-unlock-requests/review — Admin approves or rejects a card unlock payment
+router.post('/card-unlock-requests/review', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const id = String(req.body?.id || '').trim();
+  const action = String(req.body?.action || '').trim();
+  const parts = id.split(':');
+  if (parts.length < 3 || !['approve', 'reject'].includes(action)) {
+    return res.status(400).json({ error: 'Valid id and action (approve|reject) required' });
+  }
+
+  const [userId, slug, cardStyle] = parts;
+  const TTL = 60 * 60 * 24 * 365;
+  try {
+    const client = getRedis();
+    const key = unlockKey(userId, slug, cardStyle);
+    const raw = await client.get(key);
+    if (!raw) return res.status(404).json({ error: 'Unlock request not found' });
+    const record = JSON.parse(raw);
+
+    if (action === 'approve') {
+      const updated = {
+        ...record,
+        status: 'unlocked',
+        reviewedAt: new Date().toISOString(),
+        reviewedBy: String((req as any).user?.email || 'admin'),
+      };
+      await client.set(key, JSON.stringify(updated), 'EX', TTL);
+      await client.srem(CARD_UNLOCK_PENDING_SET, id);
+    } else {
+      const updated = {
+        ...record,
+        status: 'rejected',
+        reason: 'Payment could not be verified. Check QR amount & submit the right UTR.',
+        reviewedAt: new Date().toISOString(),
+      };
+      await client.set(key, JSON.stringify(updated), 'EX', TTL);
+      await client.srem(CARD_UNLOCK_PENDING_SET, id);
+      if (record.utr) {
+        await client.del(`gc:card_unlock:utr:${String(record.utr).toUpperCase()}`).catch(() => {});
+      }
+    }
+
+    return res.json({ ok: true, id, action });
+  } catch (e: any) {
+    return res.status(500).json({ error: e?.message || 'Could not review card unlock' });
+  }
+});
+
+// ── City-Wide Highlights Reels Feed (zero ffmpeg / zero RAM spikes) ──
+interface ReelItem {
+  id: string;
+  matchId: string;
+  matchTitle: string;
+  venue: string;
+  city: string;
+  matchDate: string;
+  type: string;
+  label: string;
+  batter: string;
+  ytVideoId: string;
+  ytSeconds: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  createdAt: string;
+}
+
+const YT_ID_SIMPLE_RE = /^[A-Za-z0-9_-]{11}$/;
+
+async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[] }> {
+  if (!isSupabaseConfigured) return { reels: [], cities: [] };
+  const reels: ReelItem[] = [];
+  const citySet = new Set<string>();
+
+  try {
+    const { data: matches } = await supabase
+      .from('matches')
+      .select('id, title, venue, status, match_date, reel_clips, created_at')
+      .eq('status', 'completed')
+      .order('match_date', { ascending: false })
+      .limit(60);
+
+    const rows = Array.isArray(matches) ? matches : [];
+    const needFallbackIds: string[] = [];
+
+    for (const m of rows) {
+      const city = extractCity(m.venue);
+      const rawClips = Array.isArray((m as any).reel_clips) ? (m as any).reel_clips : [];
+      let addedForMatch = 0;
+      for (let i = 0; i < rawClips.length; i++) {
+        const c = rawClips[i];
+        const ytId = String(c?.ytVideoId ?? c?.yt_video_id ?? '').trim();
+        if (!YT_ID_SIMPLE_RE.test(ytId)) continue;
+        const ytSeconds = Math.max(0, Math.round(Number(c?.ytSeconds ?? c?.yt_seconds ?? 0) || 0));
+        const startSec = typeof c?.startSec === 'number' && Number.isFinite(c.startSec) ? Math.max(0, Math.floor(c.startSec)) : Math.max(0, ytSeconds - 6);
+        const endSec = typeof c?.endSec === 'number' && Number.isFinite(c.endSec) && c.endSec > startSec ? Math.ceil(c.endSec) : startSec + 10;
+        const durationSec = Math.max(3, Math.min(20, endSec - startSec));
+        citySet.add(city);
+        reels.push({
+          id: String(c?.id || `${m.id}-r-${i}`),
+          matchId: String(m.id),
+          matchTitle: String(m.title || 'Turf Match'),
+          venue: String(m.venue || 'Local Ground'),
+          city,
+          matchDate: String(m.match_date || m.created_at || ''),
+          type: String(c?.type || '4').toUpperCase(),
+          label: String(c?.label || 'Highlight'),
+          batter: String(c?.batter || ''),
+          ytVideoId: ytId,
+          ytSeconds,
+          startSec,
+          endSec: startSec + durationSec,
+          durationSec,
+          createdAt: String(c?.created_at || m.match_date || m.created_at || ''),
+        });
+        addedForMatch++;
+      }
+      if (addedForMatch === 0 && m.id) needFallbackIds.push(String(m.id));
+    }
+
+    if (needFallbackIds.length > 0) {
+      const matchMap = new Map(rows.map((m) => [String(m.id), m]));
+      const { data: hlRows } = await supabase
+        .from('highlights')
+        .select('id, match_id, type, label, batter, yt_video_id, yt_seconds, created_at')
+        .in('match_id', needFallbackIds.slice(0, 30))
+        .order('created_at', { ascending: false })
+        .limit(80);
+      for (const h of hlRows || []) {
+        const ytId = String((h as any)?.yt_video_id || '').trim();
+        if (!YT_ID_SIMPLE_RE.test(ytId)) continue;
+        const m = matchMap.get(String((h as any).match_id));
+        const city = extractCity(m?.venue);
+        const ytSeconds = Math.max(0, Math.round(Number((h as any)?.yt_seconds || 0)));
+        const startSec = Math.max(0, ytSeconds - 6);
+        const durationSec = 10;
+        citySet.add(city);
+        reels.push({
+          id: String((h as any).id),
+          matchId: String((h as any).match_id),
+          matchTitle: String(m?.title || 'Turf Match'),
+          venue: String(m?.venue || 'Local Ground'),
+          city,
+          matchDate: String(m?.match_date || (h as any).created_at || ''),
+          type: String((h as any).type || '4').toUpperCase(),
+          label: String((h as any).label || 'Highlight'),
+          batter: String((h as any).batter || ''),
+          ytVideoId: ytId,
+          ytSeconds,
+          startSec,
+          endSec: startSec + durationSec,
+          durationSec,
+          createdAt: String((h as any).created_at || ''),
+        });
+      }
+    }
+  } catch {}
+
+  const priority = (t: string) => (t === '6' ? 3 : t === 'W' ? 2 : t === '4' ? 1 : 0);
+  reels.sort((a, b) => {
+    const dt = (Date.parse(b.createdAt || b.matchDate) || 0) - (Date.parse(a.createdAt || a.matchDate) || 0);
+    if (Math.abs(dt) > 1000 * 60 * 60 * 24) return dt;
+    return priority(b.type) - priority(a.type);
+  });
+
+  return { reels: reels.slice(0, 80), cities: Array.from(citySet).sort() };
+}
+
+// GET /api/growth/reels?city=&type=6|4|W&limit=40
+router.get('/reels', async (req, res) => {
+  const city = String(req.query.city || '').trim();
+  const type = String(req.query.type || '').trim().toUpperCase();
+  const limit = Math.max(1, Math.min(80, Number(req.query.limit) || 40));
+
+  const { value: base, source } = await getOrSetCached(
+    'growth:reels:all',
+    computeReelsFeed,
+    { l1TtlSec: 30, l2TtlSec: 120, shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0 }
+  );
+  res.setHeader('X-Cache', source);
+
+  let list = base.reels;
+  if (city && city.toLowerCase() !== 'all') {
+    const lc = city.toLowerCase();
+    list = list.filter((r) => r.city.toLowerCase() === lc);
+  }
+  if (type && type !== 'ALL') {
+    list = list.filter((r) => r.type === type);
+  }
+
+  return res.json({
+    city: city || 'all',
+    type: type || 'ALL',
+    cities: base.cities,
+    reels: list.slice(0, limit),
+  });
+});
+
+// ── "King of This Turf" Crown & Team vs Team (Badla) Head-to-Head ──
+function normTeamKey(name: unknown): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function normVenueKey(name: unknown): string {
+  return String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function matchTeams(m: any): [string, string] {
+  const lsHome = normName(m?.live_score?.teamHome);
+  const lsAway = normName(m?.live_score?.teamAway);
+  if (lsHome && lsAway && !UUID_RE.test(lsHome) && !UUID_RE.test(lsAway)) return [lsHome, lsAway];
+  const parsed = String(m?.title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  if (parsed) return [normName(parsed[1]), normName(parsed[2])];
+  const parts = String(m?.title || '').split(/\s+vs\.?\s+/i);
+  return [normName(parts[0]), normName(parts[1])];
+}
+
+function resolveMatchWinner(m: any, scoreOverride?: any): string | null {
+  const s = scoreOverride || m?.live_score;
+  const [teamA, teamB] = matchTeams(m);
+  if (!s || typeof s !== 'object') return null;
+
+  const explicit = normName(s.winner);
+  if (explicit) return explicit;
+
+  const resText = String(s.resultText || s.result || '').toLowerCase();
+  if (resText && !/tie|drawn|no result/.test(resText)) {
+    const aL = teamA.toLowerCase();
+    const bL = teamB.toLowerCase();
+    if (aL && resText.includes(aL) && resText.includes('won')) return teamA;
+    if (bL && resText.includes(bL) && resText.includes('won')) return teamB;
+  }
+
+  const inning2Runs = Number(s.runs);
+  const target = Number(s.target);
+  const batting = normName(s.battingTeam);
+  const bowling = normName(s.bowlingTeam);
+  if (s.inning === 2 && Number.isFinite(target) && target > 0 && Number.isFinite(inning2Runs)) {
+    if (inning2Runs >= target && batting) return batting;
+    if (s.matchOver && inning2Runs < target - 1 && bowling) return bowling;
+  }
+  return null;
+}
+
+export interface TurfKingEntry {
+  venue: string;
+  venueKey: string;
+  city: string;
+  kingTeam: string;
+  wins: number;
+  matchesPlayed: number;
+  lastWinDate: string;
+  lastOpponent: string;
+}
+
+async function computeCompletedMatchesWithScores() {
+  if (!isSupabaseConfigured) return { rows: [] as any[], summaryScoreByMatch: new Map<string, any>() };
+  let rows: any[] = [];
+  try {
+    const { data, error } = await supabase
+      .from('matches')
+      .select('id, title, venue, status, match_date, live_score')
+      .eq('status', 'completed')
+      .order('match_date', { ascending: false })
+      .limit(150);
+    if (!error && Array.isArray(data)) rows = data;
+  } catch {
+    return { rows: [], summaryScoreByMatch: new Map() };
+  }
+
+  const missingIds = rows
+    .filter((m) => m?.id && !m?.live_score?.winner && !m?.live_score?.resultText && !m?.live_score?.target)
+    .map((m) => String(m.id));
+  const summaryScoreByMatch = new Map<string, any>();
+  if (missingIds.length > 0) {
+    try {
+      const { data: sumRows } = await supabase
+        .from('match_summaries')
+        .select('match_id, score, created_at')
+        .in('match_id', missingIds.slice(0, 60))
+        .order('created_at', { ascending: false });
+      for (const s of sumRows || []) {
+        const mid = String((s as any)?.match_id || '');
+        if (!mid || summaryScoreByMatch.has(mid)) continue;
+        if ((s as any)?.score && typeof (s as any).score === 'object') {
+          summaryScoreByMatch.set(mid, (s as any).score);
+        }
+      }
+    } catch {}
+  }
+
+  return { rows, summaryScoreByMatch };
+}
+
+async function computeTurfKings(): Promise<{ kings: TurfKingEntry[] }> {
+  const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+  const byVenue = new Map<
+    string,
+    {
+      venue: string;
+      city: string;
+      matchesPlayed: number;
+      wins: Map<string, { team: string; count: number; lastDate: string; lastOpponent: string }>;
+    }
+  >();
+
+  for (const m of rows) {
+    const venue = String(m.venue || '').trim();
+    const vKey = normVenueKey(venue);
+    if (!vKey) continue;
+    let bucket = byVenue.get(vKey);
+    if (!bucket) {
+      bucket = { venue, city: extractCity(venue), matchesPlayed: 0, wins: new Map() };
+      byVenue.set(vKey, bucket);
+    }
+    bucket.matchesPlayed++;
+
+    const winner = resolveMatchWinner(m, summaryScoreByMatch.get(String(m.id)));
+    if (!winner) continue;
+    const wKey = normTeamKey(winner);
+    const [teamA, teamB] = matchTeams(m);
+    const opp = normTeamKey(teamA) === wKey ? teamB : teamA;
+    const cur = bucket.wins.get(wKey) || { team: winner, count: 0, lastDate: '', lastOpponent: '' };
+    cur.count++;
+    const mDate = String(m.match_date || '');
+    if (!cur.lastDate || Date.parse(mDate) > Date.parse(cur.lastDate)) {
+      cur.lastDate = mDate;
+      cur.lastOpponent = opp;
+    }
+    bucket.wins.set(wKey, cur);
+  }
+
+  const kings: TurfKingEntry[] = [];
+  for (const [venueKey, b] of byVenue.entries()) {
+    const sorted = Array.from(b.wins.values()).sort(
+      (a, c) => c.count - a.count || (Date.parse(c.lastDate) || 0) - (Date.parse(a.lastDate) || 0)
+    );
+    if (!sorted.length) continue;
+    const top = sorted[0];
+    kings.push({
+      venue: b.venue,
+      venueKey,
+      city: b.city,
+      kingTeam: top.team,
+      wins: top.count,
+      matchesPlayed: b.matchesPlayed,
+      lastWinDate: top.lastDate,
+      lastOpponent: top.lastOpponent,
+    });
+  }
+
+  kings.sort((a, b) => b.wins - a.wins || b.matchesPlayed - a.matchesPlayed);
+  return { kings };
+}
+
+// GET /api/growth/turf-kings — defending King team for each turf / venue
+router.get('/turf-kings', async (_req, res) => {
+  const { value, source } = await getOrSetCached(
+    'growth:turf-kings',
+    computeTurfKings,
+    { l1TtlSec: 30, l2TtlSec: 120, shouldCache: (v) => Array.isArray(v?.kings) && v.kings.length > 0 }
+  );
+  res.setHeader('X-Cache', source);
+  return res.json(value);
+});
+
+// GET /api/growth/h2h?teamA=&teamB= — Team vs Team (Badla) head-to-head record
+router.get('/h2h', async (req, res) => {
+  const teamA = normName(req.query.teamA);
+  const teamB = normName(req.query.teamB);
+  const keyA = normTeamKey(teamA);
+  const keyB = normTeamKey(teamB);
+  if (!keyA || !keyB || keyA === keyB) {
+    return res.json({ teamA, teamB, teamAWins: 0, teamBWins: 0, ties: 0, total: 0, recent: [] });
+  }
+
+  const pairKey = [keyA, keyB].sort().join('__');
+  const { value, source } = await getOrSetCached(
+    `growth:h2h:${pairKey}`,
+    async () => {
+      const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+      let winsFirst = 0;
+      let winsSecond = 0;
+      let ties = 0;
+      const [firstKey, secondKey] = [keyA, keyB].sort();
+      const recent: { matchId: string; title: string; venue: string; date: string; winner: string; resultText: string }[] = [];
+
+      for (const m of rows) {
+        const [home, away] = matchTeams(m);
+        const hK = normTeamKey(home);
+        const aK = normTeamKey(away);
+        const isPair = (hK === firstKey && aK === secondKey) || (hK === secondKey && aK === firstKey);
+        if (!isPair) continue;
+
+        const scoreObj = summaryScoreByMatch.get(String(m.id)) || m.live_score;
+        const winner = resolveMatchWinner(m, scoreObj);
+        const wK = winner ? normTeamKey(winner) : '';
+        if (wK === firstKey) winsFirst++;
+        else if (wK === secondKey) winsSecond++;
+        else ties++;
+
+        if (recent.length < 5) {
+          recent.push({
+            matchId: String(m.id),
+            title: String(m.title || `${home} vs ${away}`),
+            venue: String(m.venue || ''),
+            date: String(m.match_date || ''),
+            winner: winner || 'Tie',
+            resultText: String(scoreObj?.resultText || scoreObj?.result || ''),
+          });
+        }
+      }
+      return { firstKey, winsFirst, winsSecond, ties, total: winsFirst + winsSecond + ties, recent };
+    },
+    { l1TtlSec: 30, l2TtlSec: 120 }
+  );
+
+  const teamAWins = value.firstKey === keyA ? value.winsFirst : value.winsSecond;
+  const teamBWins = value.firstKey === keyA ? value.winsSecond : value.winsFirst;
+  res.setHeader('X-Cache', source);
+  return res.json({
+    teamA,
+    teamB,
+    teamAWins,
+    teamBWins,
+    ties: value.ties,
+    total: value.total,
+    lastMatch: value.recent[0] || null,
+    recent: value.recent,
+  });
 });
 
 export default router;

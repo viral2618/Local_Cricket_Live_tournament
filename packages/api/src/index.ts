@@ -39,6 +39,16 @@ import moderationRoutes from './routes/moderation';
 import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
 import growthRoutes, { invalidateGrowthCache } from './routes/growth';
+import {
+  VALID_PREDICT_PICKS,
+  type PredictPick,
+  normalizeActorKey,
+  getPredictSnapshot,
+  recordPredictPick,
+  resolveBallPrediction,
+  getSocketChatStreak,
+  clearMatchPredictions,
+} from './services/ballPredict';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
 import { authMiddleware } from './middleware/auth';
 import notificationRoutes from './routes/notifications';
@@ -1800,23 +1810,54 @@ io.on('connection', (socket) => {
   // Rate limiting â€” max 1 message per second per socket
   let lastMsgTime = 0;
   let lastScoreTime = 0;
-  socket.on('chat:send', async ({ matchId, message }: { matchId: string; message: string; username?: string }) => {
+  socket.on('predict:get', async ({ matchId, viewerId }: { matchId: string; viewerId?: string }) => {
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    const actorKey = normalizeActorKey(viewerId, socket.data?.user?.id, resolveSocketDisplayName(socket), socket.id);
+    const snapshot = await getPredictSnapshot(matchId, actorKey);
+    socket.emit('predict:state', snapshot);
+  });
+
+  socket.on('predict:pick', async (
+    { matchId, pick, viewerId }: { matchId: string; pick: string; viewerId?: string },
+    ack?: (res: any) => void
+  ) => {
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    const normalized = String(pick || '').trim().toLowerCase() as PredictPick;
+    if (!VALID_PREDICT_PICKS.has(normalized)) return;
+    const username = resolveSocketDisplayName(socket);
+    const actorKey = normalizeActorKey(viewerId, socket.data?.user?.id, username, socket.id);
+    const res = await recordPredictPick({
+      matchId,
+      actorKey,
+      socketId: socket.id,
+      username,
+      pick: normalized,
+      io,
+    });
+    if (typeof ack === 'function') ack(res);
+  });
+
+  socket.on('chat:send', async ({ matchId, message, viewerId }: { matchId: string; message: string; username?: string; viewerId?: string }) => {
     if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
     if (typeof message !== 'string' || !message.trim()) return;
     const now = Date.now();
     if (now - lastMsgTime < 1000) return; // drop silently
     lastMsgTime = now;
+    const username = resolveSocketDisplayName(socket);
+    const actorKey = normalizeActorKey(viewerId, socket.data?.user?.id, username, socket.id);
+    const streak = getSocketChatStreak(matchId, socket.id, actorKey);
     const msg = {
       id: uuidv4(),
-      username: resolveSocketDisplayName(socket),
+      username,
       message: message.trim().slice(0, 200),
       created_at: new Date().toISOString(),
+      ...(streak >= 2 ? { streak } : {}),
     };
     const history = getChatHistory(matchId);
     history.push(msg);
     if (history.length > 200) history.shift();
     io.to(`match:${matchId}`).emit('chat:message', msg);
-    // Persist to DB
+    // Persist to DB (keep schema compatible — streak is live ephemeral flair)
     supabase.from('chat_messages').insert({
       id: msg.id,
       match_id: matchId,
@@ -2136,6 +2177,10 @@ io.on('connection', (socket) => {
         const snapshotScore = { ...updated };
         const snapshotBaseline = baselineEvent ? { ...baselineEvent } : null;
         const snapshotEvent = scoreEvent ? { ...scoreEvent } : null;
+        const snapshotBallChanged = ballChanged && !isUndo;
+        const snapshotBallCode = snapshotBallChanged ? (snapshotScore.lastBalls[snapshotScore.lastBalls.length - 1] || '') : '';
+        const snapshotWicketFell = snapshotBallChanged && snapshotScore.wickets > current.wickets;
+        const snapshotNextBallKey = `${snapshotScore.inning}:${snapshotScore.legalBalls}:${snapshotScore.seq}`;
         const holdTimer = setTimeout(() => {
           untrackPendingTimer(matchId, holdTimer);
           matchPendingBallCount.delete(matchId);
@@ -2145,6 +2190,15 @@ io.on('connection', (socket) => {
           io.to(`scores:${matchId}`).emit('score:match', { matchId, score: snapshotScore });
           if (snapshotBaseline) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotBaseline });
           if (snapshotEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...snapshotEvent });
+          if (snapshotBallChanged && snapshotBallCode) {
+            void resolveBallPrediction({
+              matchId,
+              ballCode: snapshotBallCode,
+              nextBallKey: snapshotNextBallKey,
+              wicketFell: snapshotWicketFell,
+              io,
+            });
+          }
         }, delayMs);
         trackPendingTimer(matchId, holdTimer);
       }
@@ -2154,6 +2208,18 @@ io.on('connection', (socket) => {
       io.to(`scores:${matchId}`).emit('score:match', { matchId, score: updated });
       if (baselineEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...baselineEvent });
       if (scoreEvent) io.to(`match:${matchId}`).emit('score:event', { matchId, ...scoreEvent });
+      if (ballChanged && !isUndo) {
+        const latestBallCode = updated.lastBalls[updated.lastBalls.length - 1] || '';
+        if (latestBallCode) {
+          void resolveBallPrediction({
+            matchId,
+            ballCode: latestBallCode,
+            nextBallKey: `${updated.inning}:${updated.legalBalls}:${updated.seq}`,
+            wicketFell: updated.wickets > current.wickets,
+            io,
+          });
+        }
+      }
     }
     // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
@@ -3510,6 +3576,7 @@ io.on('connection', (socket) => {
     void setAdBreakState(matchId, false, []);
     clearDrsVoteBroadcast(matchId);
     clearDrsMatch(matchId);
+    clearMatchPredictions(matchId);
     invalidateHighlightsCache(matchId);
     invalidateMatchesCache();
     invalidateGrowthCache();

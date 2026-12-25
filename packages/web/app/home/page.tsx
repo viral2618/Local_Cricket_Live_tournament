@@ -45,6 +45,39 @@ interface Turf {
   amenities?: string[];
 }
 
+interface TurfKing {
+  venue: string;
+  venueKey: string;
+  city: string;
+  kingTeam: string;
+  wins: number;
+  matchesPlayed: number;
+}
+
+interface H2hSummary {
+  teamAWins: number;
+  teamBWins: number;
+  ties: number;
+  total: number;
+}
+
+function normVenue(s?: string): string {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function findTurfKing(turf: Turf, kings: TurfKing[]): TurfKing | null {
+  const n = normVenue(turf.name);
+  const a = normVenue(turf.address);
+  if (!n && !a) return null;
+  return (
+    kings.find((k) => {
+      const kv = normVenue(k.venueKey || k.venue);
+      if (!kv) return false;
+      return kv === n || (n.length >= 4 && kv.includes(n)) || (kv.length >= 4 && n.includes(kv)) || (n.length >= 4 && a.includes(kv));
+    }) || null
+  );
+}
+
 /* Over chip tone: plain ring, tape four, turf six, ball-tinted wicket —
    the exact colour roles the reference board gives each dismissal */
 function ballTone(code: string): string {
@@ -129,11 +162,12 @@ function HomeSectionHead({ title, count, action, href }: {
    live tag, the matchup on one big line, venue, the giant score and the
    chase line. Right — a sunken panel with "This over" and the crease rows.
    Upcoming matches run the same geometry with a countdown panel. */
-function Hero({ match, score, viewerCount, reminded, onRemind, onWatch, onSummary }: {
+function Hero({ match, score, viewerCount, reminded, h2h, onRemind, onWatch, onSummary }: {
   match: Match;
   score: MatchScore | null;
   viewerCount: number | null;
   reminded: boolean;
+  h2h?: H2hSummary | null;
   onRemind: () => void;
   onWatch: () => void;
   onSummary: () => void;
@@ -190,7 +224,17 @@ function Hero({ match, score, viewerCount, reminded, onRemind, onWatch, onSummar
           <h1 className="gch-title gch-line" style={anim(90)}>
             {home} <span className="gc-dim">vs</span> {away}
           </h1>
-          <p className="gch-venue gch-line" style={anim(150)}>{match.venue || 'Venue TBA'}</p>
+          <p className="gch-venue gch-line" style={anim(150)}>
+            {match.venue || 'Venue TBA'}
+            {h2h && h2h.total > 0 && (
+              <>
+                {' · '}
+                <span className="font-semibold text-[var(--gc-ochre-ink)] tabular-nums">
+                  Badla H2H {h2h.teamAWins}–{h2h.teamBWins}
+                </span>
+              </>
+            )}
+          </p>
 
           {live && score ? (
             <div className="gch-score-big gch-line" style={anim(240)}>
@@ -413,7 +457,7 @@ function HighlightsGrid({ clips }: { clips: Clip[] }) {
 
   return (
     <section data-tour="highlights">
-      <HomeSectionHead title="Latest highlights" action="All matches" href="/matches" />
+      <HomeSectionHead title="Latest highlights" action="Watch Reels" href="/reels" />
       <div className="flex flex-col gap-3">
         {clips.slice(0, 5).map((c, i) => (
           <HighlightTile key={`${c.matchId}-${c.ytVideoId}-${c.ytSeconds}-${i}`} clip={c} i={i} />
@@ -424,7 +468,7 @@ function HighlightsGrid({ clips }: { clips: Clip[] }) {
 }
 
 /* ---------------------------------------------------------------- turfs */
-function TurfCard({ turf }: { turf: Turf }) {
+function TurfCard({ turf, king }: { turf: Turf; king?: TurfKing | null }) {
   const toMin = (s?: string) => {
     if (!s) return null;
     const [h, m] = s.split(':').map(Number);
@@ -452,6 +496,14 @@ function TurfCard({ turf }: { turf: Turf }) {
         <div className="gch-tmeta flex items-center gap-1 gc-truncate">
           <Icon name="pin" size={12} />{turf.address}
         </div>
+        {king && (
+          <div className="mt-1 flex items-center gap-1 text-[11.5px] font-semibold text-[var(--gc-ochre-ink)] gc-truncate">
+            <Icon name="trophy" size={12} className="shrink-0" />
+            <span className="truncate">
+              King: {king.kingTeam} · {king.wins} win{king.wins === 1 ? '' : 's'}
+            </span>
+          </div>
+        )}
 
         <div className="gch-tgo">
           <span className="price tabular-nums">&#8377;{turf.price_per_hour}</span>
@@ -492,6 +544,8 @@ export default function Home() {
 
   const [matches, setMatches] = useState<Match[]>([]);
   const [turfs, setTurfs] = useState<Turf[]>([]);
+  const [turfKings, setTurfKings] = useState<TurfKing[]>([]);
+  const [heroH2h, setHeroH2h] = useState<H2hSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
@@ -501,6 +555,7 @@ export default function Home() {
     setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
     apiFetch('/api/matches', {}, token || undefined).then(setMatches).catch(() => setMatches([])).finally(() => setLoading(false));
     apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
+    apiFetch('/api/growth/turf-kings').then((r) => setTurfKings(Array.isArray(r?.kings) ? r.kings : [])).catch(() => setTurfKings([]));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -524,6 +579,28 @@ export default function Home() {
   const heroLive = heroMatch?.status === 'live' ? heroMatch : null;
   const heroScore = heroLive ? scores[heroLive.id] ?? null : null;
   const heroViewers = heroLive ? (viewers[heroLive.id] ?? null) : null;
+
+  useEffect(() => {
+    if (!heroMatch) { setHeroH2h(null); return; }
+    const [a, b] = teamPair(heroMatch);
+    if (!a || !b || a === b) { setHeroH2h(null); return; }
+    let cancelled = false;
+    apiFetch(`/api/growth/h2h?teamA=${encodeURIComponent(a)}&teamB=${encodeURIComponent(b)}`)
+      .then((res) => {
+        if (cancelled || !res || typeof res.total !== 'number' || res.total <= 0) {
+          if (!cancelled) setHeroH2h(null);
+          return;
+        }
+        setHeroH2h({
+          teamAWins: Number(res.teamAWins) || 0,
+          teamBWins: Number(res.teamBWins) || 0,
+          ties: Number(res.ties) || 0,
+          total: res.total,
+        });
+      })
+      .catch(() => { if (!cancelled) setHeroH2h(null); });
+    return () => { cancelled = true; };
+  }, [heroMatch?.id]);
 
   /* real highlights: only show finalized clips after a match completes */
   const clips: Clip[] = matches
@@ -642,6 +719,7 @@ export default function Home() {
                         score={heroScore}
                         viewerCount={heroViewers}
                         reminded={!!reminded[heroMatch.id]}
+                        h2h={heroH2h}
                         onRemind={() => toggleRemind(heroMatch.id)}
                         onWatch={() => watch(heroMatch.id)}
                         onSummary={() => summary(heroMatch.id)}
@@ -700,7 +778,7 @@ export default function Home() {
                                 className="opacity-0 animate-float-up"
                                 style={{ animationDelay: `${140 + i * 90}ms`, animationFillMode: 'forwards' }}
                               >
-                                <TurfCard turf={t} />
+                                <TurfCard turf={t} king={findTurfKing(t, turfKings)} />
                               </div>
                             ))}
                           </div>

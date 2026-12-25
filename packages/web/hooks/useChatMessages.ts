@@ -7,6 +7,7 @@ export interface ChatMessage {
   username: string;
   message: string;
   created_at: string;
+  streak?: number;
 }
 
 const VIEWER_ID_KEY = 'gc_viewer_id';
@@ -99,7 +100,7 @@ export function useChatMessages(matchId: string, onViewerCount?: (n: number) => 
     const socket = socketRef.current;
     const trimmed = message.trim();
     if (!trimmed || !socket) return;
-    socket.emit('chat:send', { matchId, message: trimmed, username });
+    socket.emit('chat:send', { matchId, message: trimmed, username, viewerId: getViewerId() });
   }, [matchId, socketRef]);
 
   return { messages, connected, sendMessage };

@@ -328,12 +328,12 @@ export default function UpcomingMatchScreen({
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
               <input
                 type="datetime-local"
                 value={customTime}
                 onChange={(e) => setCustomTime(e.target.value)}
-                className="flex-1 min-w-0 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
+                className="gc-datetime-input flex-1 w-full max-w-full min-w-0 min-h-[40px] rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3 py-2 text-[13px] text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)]"
               />
               <button
                 type="button"
@@ -342,9 +342,9 @@ export default function UpcomingMatchScreen({
                   const d = new Date(customTime);
                   if (!Number.isNaN(d.getTime())) void updateMatchSchedule(d.toISOString());
                 }}
-                className="rounded-lg bg-[var(--gc-ochre)] text-[#111524] text-[11.5px] font-bold px-3 py-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                className="min-h-[40px] rounded-lg bg-[var(--gc-ochre)] text-[#111524] text-[12.5px] font-bold px-4 py-2 shrink-0 cursor-pointer disabled:opacity-50"
               >
-                Set
+                Set Time
               </button>
             </div>
 

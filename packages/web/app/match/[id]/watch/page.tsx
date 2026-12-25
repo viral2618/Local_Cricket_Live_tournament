@@ -102,6 +102,7 @@ function WatchPageContent() {
   const [adBreak, setAdBreak] = useState(false);
   const [adList, setAdList] = useState<AdItem[]>([]);
   const [overlayAds, setOverlayAds] = useState<AdItem[]>([]);
+  const [h2h, setH2h] = useState<{ teamAWins: number; teamBWins: number; ties: number; total: number } | null>(null);
 
   // Clear any legacy sessionStorage ad-break flags so stale ON state never sticks
   useEffect(() => {
@@ -406,6 +407,28 @@ function WatchPageContent() {
   const teamA = match?.title?.split(' vs ')[0] || 'Team A';
   const teamB = match?.title?.split(' vs ')[1] || 'Team B';
 
+  useEffect(() => {
+    const a = match?.title?.split(' vs ')[0]?.trim();
+    const b = match?.title?.split(' vs ')[1]?.trim();
+    if (!a || !b || a === b) {
+      setH2h(null);
+      return;
+    }
+    let cancelled = false;
+    apiFetch(`/api/growth/h2h?teamA=${encodeURIComponent(a)}&teamB=${encodeURIComponent(b)}`)
+      .then((res) => {
+        if (cancelled || !res || typeof res.total !== 'number' || res.total <= 0) return;
+        setH2h({
+          teamAWins: Number(res.teamAWins) || 0,
+          teamBWins: Number(res.teamBWins) || 0,
+          ties: Number(res.ties) || 0,
+          total: res.total,
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [match?.title]);
+
   const matchEnded = match?.status === 'completed' || (
     !!score && score.inning === 2 && score.target !== null && (
       score.runs >= score.target || score.wickets >= (score.maxWickets ?? 10) || score.overs >= score.totalOvers
@@ -467,6 +490,7 @@ function WatchPageContent() {
             onStreamOffline={handlePlayerOffline}
             onStreamOnline={handlePlayerOnline}
             onRetryStream={handleRetryStream}
+            h2h={h2h}
           />
         </div>
 
@@ -490,6 +514,8 @@ function WatchPageContent() {
             }
             teamA={teamA}
             teamB={teamB}
+            matchId={id}
+            matchEnded={!!matchEnded}
           />
         </div>
       </div>

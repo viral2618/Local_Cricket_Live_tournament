@@ -24,6 +24,30 @@ interface Turf {
   image_url: string;
 }
 
+interface TurfKingInfo {
+  venue: string;
+  venueKey: string;
+  kingTeam: string;
+  wins: number;
+}
+
+function normTurfKey(s?: string): string {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function matchTurfKing(turf: Turf, kings: TurfKingInfo[]): TurfKingInfo | null {
+  const n = normTurfKey(turf.name);
+  const a = normTurfKey(turf.address);
+  if (!n && !a) return null;
+  return (
+    kings.find((k) => {
+      const kv = normTurfKey(k.venueKey || k.venue);
+      if (!kv) return false;
+      return kv === n || (n.length >= 4 && kv.includes(n)) || (kv.length >= 4 && n.includes(kv)) || (n.length >= 4 && a.includes(kv));
+    }) || null
+  );
+}
+
 type TravelMode = 'driving-car' | 'cycling-regular' | 'foot-walking';
 type MapTheme = 'apple-dark' | 'grayscale';
 
@@ -348,7 +372,7 @@ function TurfThumb({ turf }: { turf: Turf }) {
   );
 }
 
-export default function TurfMap({ turfs }: { turfs: Turf[] }) {
+export default function TurfMap({ turfs, turfKings = [] }: { turfs: Turf[]; turfKings?: TurfKingInfo[] }) {
   const user = useAuthStore((s) => s.user);
   const userInitials = useMemo(() => getUserInitials(user?.email), [user?.email]);
 
@@ -1029,6 +1053,15 @@ export default function TurfMap({ turfs }: { turfs: Turf[] }) {
                     <p className="text-white font-semibold text-[13.5px] leading-snug truncate">{turf.name}</p>
                     <p className="text-white/55 text-[11.5px] mt-0.5 truncate">{turf.address}</p>
                     {dist && <p className="text-[#6cb3ff] text-[11px] font-semibold tabular-nums mt-0.5">{dist} km away</p>}
+                    {(() => {
+                      const king = matchTurfKing(turf, turfKings);
+                      if (!king) return null;
+                      return (
+                        <p className="text-[#f3c53a] text-[11px] font-semibold mt-0.5 truncate">
+                          King: {king.kingTeam} · {king.wins} win{king.wins === 1 ? '' : 's'}
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
 

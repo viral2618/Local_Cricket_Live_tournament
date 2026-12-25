@@ -169,6 +169,30 @@ export default function YouTubeGoLivePanel({
     fetchStatus();
   }, [fetchStatus]);
 
+  // Handle same-tab OAuth redirect completion (used automatically in installed PWAs or when popups are blocked)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      const oauthResult = url.searchParams.get('yt_oauth');
+      if (!oauthResult) return;
+      const oauthErr = url.searchParams.get('yt_error');
+      url.searchParams.delete('yt_oauth');
+      url.searchParams.delete('yt_error');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      if (oauthResult === 'success') {
+        setError('');
+        setNotice('YouTube account connected.');
+        setConnecting(false);
+        fetchStatus();
+      } else {
+        setNotice('');
+        setError(oauthErr || 'YouTube connection failed. Please try again.');
+        setConnecting(false);
+      }
+    } catch {}
+  }, [fetchStatus]);
+
   // Listen for OAuth popup completion with strict same-origin & source validation
   useEffect(() => {
     function onMessage(event: MessageEvent) {
@@ -460,6 +484,40 @@ export default function YouTubeGoLivePanel({
       : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
+  function isStandalonePwa(): boolean {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      window.matchMedia?.('(display-mode: fullscreen)').matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true
+    );
+  }
+
+  function buildOAuthReturnPath(): string {
+    if (typeof window === 'undefined') return '/admin/live';
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('yt_oauth');
+      url.searchParams.delete('yt_error');
+      return `${url.pathname}${url.search}`;
+    } catch {
+      return '/admin/live';
+    }
+  }
+
+  async function requestAuthUrl(mode: 'popup' | 'redirect', headers: Record<string, string>) {
+    const params = new URLSearchParams({
+      mode,
+      returnTo: buildOAuthReturnPath(),
+    });
+    const res = await fetch(`/api/youtube/auth/url?${params.toString()}`, {
+      credentials: 'include',
+      headers,
+    });
+    const data = await res.json();
+    return { res, data };
+  }
+
   async function handleConnect() {
     setError('');
     setNotice('');
@@ -467,8 +525,21 @@ export default function YouTubeGoLivePanel({
     try {
       const headers: Record<string, string> = {};
       if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch('/api/youtube/auth/url', { credentials: 'include', headers });
-      const data = await res.json();
+
+      // In installed PWA standalone mode (iOS/Android), OAuth popups fail or lose window.opener.
+      // Use a clean same-tab redirect that returns straight back to this screen.
+      if (isStandalonePwa()) {
+        const { res, data } = await requestAuthUrl('redirect', headers);
+        if (!res.ok || !data?.url) {
+          setError(data?.error || 'Unable to start Google sign-in.');
+          setConnecting(false);
+          return;
+        }
+        window.location.assign(data.url);
+        return;
+      }
+
+      const { res, data } = await requestAuthUrl('popup', headers);
       if (!res.ok || !data?.url) {
         setError(data?.error || 'Unable to start Google sign-in.');
         setConnecting(false);
@@ -476,8 +547,14 @@ export default function YouTubeGoLivePanel({
       }
       const popup = window.open(data.url, 'yt_oauth_popup', 'width=600,height=700');
       if (!popup) {
-        setError('Popup was blocked. Please allow popups for this site and try again.');
-        setConnecting(false);
+        // Popup blocked by browser/webview — gracefully fall back to same-tab redirect.
+        const fallback = await requestAuthUrl('redirect', headers);
+        if (!fallback.res.ok || !fallback.data?.url) {
+          setError(fallback.data?.error || 'Unable to start Google sign-in.');
+          setConnecting(false);
+          return;
+        }
+        window.location.assign(fallback.data.url);
         return;
       }
       popupRef.current = popup;
