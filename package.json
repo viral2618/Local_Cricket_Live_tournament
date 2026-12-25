@@ -11,6 +11,8 @@
     "dev:api": "npm run dev --workspace=packages/api",
     "build": "npm run build --workspace=packages/web && npm run build --workspace=packages/api",
     "lint": "npm run lint --workspace=packages/api && npm run lint --workspace=packages/web",
+    "seed:demo": "tsx packages/api/seed_demo.ts",
+    "seed:demo:clean": "tsx packages/api/seed_demo.ts --clean",
     "test": "playwright test",
     "test:auth": "playwright test tests/auth.spec.ts --project=api",
     "test:stream": "playwright test tests/stream.spec.ts --project=api --reporter=list",
