@@ -38,7 +38,7 @@ import reportRoutes from './routes/reports';
 import moderationRoutes from './routes/moderation';
 import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
-import growthRoutes from './routes/growth';
+import growthRoutes, { invalidateGrowthCache } from './routes/growth';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
 import { authMiddleware } from './middleware/auth';
 import notificationRoutes from './routes/notifications';
@@ -1979,8 +1979,25 @@ io.on('connection', (socket) => {
     }
     if (Array.isArray(updated.lastBalls)) updated.lastBalls = updated.lastBalls.slice(-24).map((b: any) => String(b).slice(0, 12));
     else updated.lastBalls = current.lastBalls;
-    // Increment seq if lastBalls changed â€” triggers overlay on clients
-    if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
+    // Increment seq on any meaningful scoreboard change (balls, bowler, batters, innings, wickets, overs, matchOver)
+    // so clients & video-sync timelines never deduplicate/drop bowler-only or batter-only updates.
+    const ballChangedForSeq = Boolean(score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls));
+    const playerOrStateChanged =
+      ballChangedForSeq ||
+      updated.bowlerName !== current.bowlerName ||
+      updated.bowlerOvers !== current.bowlerOvers ||
+      updated.bowlerRuns !== current.bowlerRuns ||
+      updated.bowlerWickets !== current.bowlerWickets ||
+      updated.pendingBowler !== current.pendingBowler ||
+      updated.batter1Name !== current.batter1Name ||
+      updated.batter2Name !== current.batter2Name ||
+      updated.pendingBatterSlot !== current.pendingBatterSlot ||
+      updated.runs !== current.runs ||
+      updated.wickets !== current.wickets ||
+      updated.overs !== current.overs ||
+      updated.inning !== current.inning ||
+      updated.matchOver !== current.matchOver;
+    if (playerOrStateChanged) {
       updated.seq = (current.seq ?? 0) + 1;
     }
     // Auto calculate CRR using exact legalBalls (avoids decimal-overs bug like 0.5 -> 20.00)
@@ -2149,8 +2166,9 @@ io.on('connection', (socket) => {
         await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
         matchMetaCache.set(matchId, { title: matchTitle, status: 'completed', ts: Date.now() });
         invalidateMatchesCache();
+        invalidateGrowthCache();
         io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
-        // Archive summary snapshot + finalize tight 5–10s highlights + enqueue background job queue
+        // Archive summary snapshot + finalize tight 5–10s highlights + lightweight clip window metadata
         const createdAt = new Date().toISOString();
         const finalized = await finalizeMatchHighlights(matchId);
         const summary: MatchSummary = {
@@ -2161,13 +2179,14 @@ io.on('connection', (socket) => {
           createdAt,
         };
         try {
-          await supabase.from('match_summaries').insert({
+          const { error: sumErr } = await supabase.from('match_summaries').insert({
             match_id: matchId,
             match_title: summary.matchTitle,
             score: summary.score,
             highlights: summary.highlights,
             created_at: createdAt,
           });
+          if (sumErr) console.error('[Lifecycle] match_summaries insert error:', sumErr.message);
         } catch (err) {
           console.error('[Lifecycle] match_summaries insert error:', err);
         }
@@ -2490,21 +2509,31 @@ io.on('connection', (socket) => {
         ytSeconds = Math.max(0, Math.round(unifiedElapsed - sInfo.offsetSec));
       }
     }
-    // Save to Supabase
-    const { data } = await supabase.from('highlights').insert({
+    // Save to Supabase — check DB errors so highlight failures are never silent.
+    // Note: legacy schemas may enforce CHECK (type IN ('4','6','W')); skip noisy failure on NB/WD if rejected.
+    const hlType = String(highlight.type || '').trim().toUpperCase();
+    const { data, error: hlInsertErr } = await supabase.from('highlights').insert({
       match_id: matchId,
-      type: highlight.type,
-      label: highlight.label,
+      type: hlType,
+      label: String(highlight.label || 'Highlight').slice(0, 120),
       yt_video_id: ytVideoId,
-      yt_seconds: ytSeconds,
-      batter: highlight.batter || '',
+      yt_seconds: Math.max(0, Math.round(ytSeconds)),
+      batter: String(highlight.batter || '').slice(0, 60),
     }).select().single();
-    // Use DB id if available, else fallback to in-memory
+    if (hlInsertErr) {
+      const isTypeCheck = /highlights_type_check|check constraint/i.test(hlInsertErr.message || '') && (hlType === 'NB' || hlType === 'WD');
+      if (isTypeCheck) {
+        console.warn(`[Highlights] DB schema rejects type="${slog(hlType)}" for match ${slog(matchId)} (run migration to allow NB/WD). Skipping DB row.`);
+      } else {
+        console.error(`[Highlights] insert failed for match ${slog(matchId)} type=${slog(hlType)}:`, hlInsertErr.message);
+      }
+    }
+    // Use DB id if available, else fallback to in-memory for supported highlight types
     const saved: Highlight = data ? {
       id: data.id, type: data.type, label: data.label,
-      ytVideoId: data.yt_video_id, ytSeconds: data.yt_seconds,
+      ytVideoId: data.yt_video_id || ytVideoId, ytSeconds: data.yt_seconds,
       batter: data.batter, created_at: data.created_at,
-    } : { ...highlight, ytVideoId, ytSeconds };
+    } : { ...highlight, type: hlType as Highlight['type'], ytVideoId, ytSeconds: Math.max(0, Math.round(ytSeconds)) };
     invalidateHighlightsCache(matchId);
     const list = getHighlights(matchId);
     list.push(saved);
@@ -3385,6 +3414,126 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Admin — cleanly end & lock a match while preserving final score, scorecard,
+  // ball history, highlights, reel clips, and leaderboard stats (NO reset).
+  socket.on('match:end', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
+    if (!(await canScoreMatch(matchId))) {
+      console.warn('match:end rejected — not authorised:', slog(socket.id), slog(matchId));
+      return;
+    }
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!matchId || !uuidRegex.test(matchId)) {
+      console.error('match:end — invalid matchId:', matchId);
+      return;
+    }
+
+    const hydrated = await hydrateScoreFromDb(matchId);
+    const finalScore: MatchScore = {
+      ...hydrated,
+      matchOver: true,
+      pendingBowler: false,
+      pendingBatterSlot: null,
+      seq: (hydrated.seq ?? 0) + 1,
+    };
+
+    // Cancel any delayed public timer and publish final score immediately
+    clearPendingPublicScoreTimers(matchId);
+    matchPendingBallCount.delete(matchId);
+    matchPublicHoldUntil.delete(matchId);
+    matchScores.set(matchId, finalScore);
+    matchPublicScores.set(matchId, finalScore);
+    await persistLiveScore(matchId, finalScore, { await: true });
+
+    const meta = await getMatchMeta(matchId);
+    const finalTitle =
+      (typeof matchTitle === 'string' && matchTitle.trim()) ||
+      meta?.title ||
+      (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title ||
+      'Match';
+
+    // Mark completed BEFORE finalize/buildHighlightPackage so highlights are marked ready
+    await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
+    matchMetaCache.set(matchId, { title: finalTitle, status: 'completed', ts: Date.now() });
+
+    // Preserve DB highlights + finalize lightweight clip windows into matches.reel_clips
+    let finalized = await finalizeMatchHighlights(matchId);
+    // If DB returned nothing (e.g. legacy constraint/transient issue), fall back to in-memory highlights
+    if (finalized.length === 0) {
+      const memList = getHighlights(matchId);
+      if (memList.length > 0) {
+        let canonicalYtId = '';
+        try {
+          const sInfo = await getCanonicalStreamInfo(matchId);
+          const m = (sInfo.url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+          if (m) canonicalYtId = m[1];
+        } catch {}
+        finalized = deoverlapHighlightWindows(
+          memList.map((h) => enrichHighlight({ ...h, ytVideoId: (h.ytVideoId || '').trim() || canonicalYtId }))
+        );
+        const reelClips = finalized
+          .filter((h) => h.ytVideoId)
+          .map((h) => ({
+            id: h.id, ytVideoId: h.ytVideoId, ytSeconds: h.ytSeconds,
+            startSec: h.startSec, endSec: h.endSec, durationSec: h.durationSec,
+            type: h.type, label: h.label, batter: h.batter, created_at: h.created_at,
+          }));
+        if (reelClips.length > 0) {
+          await supabase.from('matches').update({ reel_clips: reelClips }).eq('id', matchId);
+        }
+      }
+    }
+
+    const createdAt = new Date().toISOString();
+    const summary: MatchSummary = {
+      matchId,
+      matchTitle: finalTitle,
+      score: { ...finalScore },
+      highlights: finalized,
+      createdAt,
+    };
+    try {
+      const { error: sumErr } = await supabase.from('match_summaries').insert({
+        match_id: matchId,
+        match_title: summary.matchTitle,
+        score: summary.score,
+        highlights: summary.highlights,
+        created_at: createdAt,
+      });
+      if (sumErr) console.error('[Lifecycle] match:end summary insert error:', sumErr.message);
+    } catch (err) {
+      console.error('[Lifecycle] match:end summary insert error:', err);
+    }
+    const list = matchSummaries.get(matchId) || [];
+    list.push(summary);
+    matchSummaries.set(matchId, list);
+
+    void setAdBreakState(matchId, false, []);
+    clearDrsVoteBroadcast(matchId);
+    clearDrsMatch(matchId);
+    invalidateHighlightsCache(matchId);
+    invalidateMatchesCache();
+    invalidateGrowthCache();
+
+    io.to(`match:${matchId}`).emit('score', finalScore);
+    io.to(`scores:${matchId}`).emit('score:match', { matchId, score: finalScore });
+    io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
+    io.to(`match:${matchId}`).emit('score:locked', {
+      matchId,
+      message: 'Match ended and saved. Create a new match to play again.',
+    });
+    io.to(`match:${matchId}`).emit('highlight:summary', summary);
+    io.to(`match:${matchId}`).emit('highlight:summary:list', list);
+
+    const readyPkg = await buildHighlightPackage(matchId);
+    io.to(`match:${matchId}`).emit('highlight:package', readyPkg);
+    io.to(`match:${matchId}`).emit('highlight:list', readyPkg.highlights);
+    io.to(`match:${matchId}`).emit('highlights:ready', { matchId, total: readyPkg.highlights.length });
+
+    void enqueueMatchHighlightJob(matchId, io);
+    enqueueNotification({ type: 'match_ended', matchId, matchTitle: finalTitle });
+    console.log(`[Lifecycle] match ${slog(matchId)} ended & saved (highlights=${finalized.length}, no reset)`);
+  });
+
   // Admin â€” reset score for match (saves summary snapshot first; role +
   // ownership required; auto-marks the match completed per lifecycle)
   socket.on('score:reset', async ({ matchId, matchTitle }: { matchId: string; matchTitle?: string }) => {
@@ -3507,6 +3656,7 @@ io.on('connection', (socket) => {
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
     matchMetaCache.set(matchId, { title: resetTitle, status: 'completed', ts: Date.now() });
     invalidateMatchesCache();
+    invalidateGrowthCache();
     io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
     // Publish finalized clipped highlights now that the match is completed
     const readyPkg = await buildHighlightPackage(matchId);

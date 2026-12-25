@@ -95,9 +95,33 @@ export async function loadMatchHighlightsWithFallback(matchId: string): Promise<
   return [];
 }
 
+async function findMatchYtVideoId(matchId: string): Promise<string> {
+  try {
+    const { data } = await supabase
+      .from('streams')
+      .select('hls_url, is_active, is_primary')
+      .eq('match_id', matchId)
+      .order('is_primary', { ascending: false })
+      .order('is_active', { ascending: false })
+      .limit(5);
+    for (const s of data || []) {
+      const url = String((s as any)?.hls_url || '');
+      const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      if (m) return m[1];
+    }
+  } catch {}
+  return '';
+}
+
 export async function finalizeMatchHighlights(matchId: string): Promise<EnrichedHighlight[]> {
   try {
-    const enriched = deoverlapHighlightWindows(await loadMatchHighlightsWithFallback(matchId));
+    let enriched = deoverlapHighlightWindows(await loadMatchHighlightsWithFallback(matchId));
+    if (enriched.some((h) => !h.ytVideoId)) {
+      const fallbackYtId = await findMatchYtVideoId(matchId);
+      if (fallbackYtId) {
+        enriched = enriched.map((h) => (h.ytVideoId ? h : { ...h, ytVideoId: fallbackYtId }));
+      }
+    }
     const reelClips = enriched
       .filter((h) => h.ytVideoId)
       .map((h) => ({

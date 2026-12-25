@@ -7,7 +7,7 @@ import { getRedis } from '../notifications/redis';
 import { getOrSetCached, invalidateCache } from '../services/routeCache';
 import { authMiddleware } from '../middleware/auth';
 
-const invalidateGrowthCache = () => invalidateCache('growth:agg:all', 'growth:agg:week');
+export const invalidateGrowthCache = () => invalidateCache('growth:agg:all', 'growth:agg:week');
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -201,6 +201,19 @@ function collectFromCard(card: any): any[] {
   return [];
 }
 
+function hasPlayerStats(score: any): boolean {
+  if (!score || typeof score !== 'object') return false;
+  return Boolean(
+    collectFromCard(score.battingCard).length > 0 ||
+    collectFromCard(score.bowlingCard).length > 0 ||
+    collectFromCard(score.firstInningSummary?.battingCard).length > 0 ||
+    collectFromCard(score.firstInningSummary?.bowlingCard).length > 0 ||
+    String(score.batter1Name || '').trim() ||
+    String(score.batter2Name || '').trim() ||
+    String(score.bowlerName || '').trim()
+  );
+}
+
 async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ players: PlayerAgg[]; cities: string[] }> {
   if (!isSupabaseConfigured) {
     return { players: [], cities: [] };
@@ -216,6 +229,29 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
     if (!error && Array.isArray(data)) rows = data;
   } catch {
     return { players: [], cities: [] };
+  }
+
+  // Recover player stats from match_summaries for any completed match whose
+  // matches.live_score was previously wiped by the legacy score:reset flow.
+  const missingScoreIds = rows
+    .filter((m) => m?.id && m.status === 'completed' && !hasPlayerStats(m.live_score))
+    .map((m) => String(m.id));
+  const summaryScoreByMatch = new Map<string, any>();
+  if (missingScoreIds.length > 0) {
+    try {
+      const { data: sumRows } = await supabase
+        .from('match_summaries')
+        .select('match_id, score, created_at')
+        .in('match_id', missingScoreIds.slice(0, 60))
+        .order('created_at', { ascending: false });
+      for (const s of sumRows || []) {
+        const mid = String((s as any)?.match_id || '');
+        if (!mid || summaryScoreByMatch.has(mid)) continue;
+        if (hasPlayerStats((s as any)?.score)) {
+          summaryScoreByMatch.set(mid, (s as any).score);
+        }
+      }
+    } catch {}
   }
 
   const now = Date.now();
@@ -276,7 +312,10 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
     const ts = Number.isFinite(rawTs) ? rawTs : 0;
     if (period === 'week' && m.status !== 'live' && (ts === 0 || ts < weekCutoff)) continue;
 
-    const score = m.live_score;
+    const rawScore = hasPlayerStats(m.live_score)
+      ? m.live_score
+      : (summaryScoreByMatch.get(String(m.id)) || m.live_score);
+    const score = rawScore;
     if (!score || typeof score !== 'object') continue;
 
     const city = extractCity(m.venue);
@@ -486,7 +525,7 @@ router.get('/leaderboard', async (req, res) => {
   const { value: base, source } = await getOrSetCached(
     `growth:agg:${period}`,
     () => computeAggregates(period),
-    { l1TtlSec: 30, l2TtlSec: 120 }
+    { l1TtlSec: 30, l2TtlSec: 120, shouldCache: (v) => Array.isArray(v?.players) && v.players.length > 0 }
   );
   res.setHeader('X-Cache', source);
 
@@ -519,7 +558,7 @@ router.get('/player', async (req, res) => {
   const { value: base, source } = await getOrSetCached(
     'growth:agg:all',
     () => computeAggregates('all'),
-    { l1TtlSec: 30, l2TtlSec: 120 }
+    { l1TtlSec: 30, l2TtlSec: 120, shouldCache: (v) => Array.isArray(v?.players) && v.players.length > 0 }
   );
   const found =
     base.players.find((p) => p.slug === slug) ||

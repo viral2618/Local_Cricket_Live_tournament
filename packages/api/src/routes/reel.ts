@@ -246,12 +246,19 @@ router.post('/compile', async (req: Request, res: Response) => {
   const cacheKey = makeClipCacheKey(id, startSec, endSec);
 
   const mode = getClipperMode();
-  const tools = await getTools();
-  if (mode === 'off' || !tools.ytDlp || !tools.ffmpeg || !hasEnoughRamForFfmpeg()) {
-    // Graceful exact-window YouTube fallback — zero server CPU/RAM impact
+  if (mode === 'off' || !hasEnoughRamForFfmpeg()) {
+    // Graceful exact-window YouTube fallback — zero server CPU/RAM impact, zero subprocess spawning
     return res.json({
       ...buildEmbedFallback(id, startSec, endSec),
-      reason: mode === 'off' ? 'disabled_by_config' : !hasEnoughRamForFfmpeg() ? 'low_memory_guard' : 'server_clipper_unavailable',
+      reason: mode === 'off' ? 'disabled_by_config' : 'low_memory_guard',
+      cacheKey,
+    });
+  }
+  const tools = await getTools();
+  if (!tools.ytDlp || !tools.ffmpeg) {
+    return res.json({
+      ...buildEmbedFallback(id, startSec, endSec),
+      reason: 'server_clipper_unavailable',
       cacheKey,
     });
   }

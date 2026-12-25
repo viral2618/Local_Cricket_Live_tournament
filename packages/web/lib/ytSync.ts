@@ -304,8 +304,24 @@ export function pushTimelineEvent(matchId: string, ev: YtSyncEvent) {
   if (!ev || typeof ev.ytSeconds !== 'number') return;
   const arr = timelines.get(matchId) || [];
   const seq = ev.score?.seq;
-  if (typeof seq === 'number' && arr.some((x) => x.ytSeconds === ev.ytSeconds && x.score?.seq === seq)) {
-    return;
+  if (typeof seq === 'number') {
+    const dupIdx = arr.findIndex((x) => x.ytSeconds === ev.ytSeconds && x.score?.seq === seq);
+    if (dupIdx >= 0) {
+      const prevScore = arr[dupIdx].score;
+      const nextScore = ev.score;
+      if (
+        prevScore?.bowlerName !== nextScore?.bowlerName ||
+        prevScore?.batter1Name !== nextScore?.batter1Name ||
+        prevScore?.batter2Name !== nextScore?.batter2Name ||
+        prevScore?.pendingBowler !== nextScore?.pendingBowler ||
+        prevScore?.matchOver !== nextScore?.matchOver
+      ) {
+        arr[dupIdx] = ev;
+        timelines.set(matchId, arr);
+        notify(matchId);
+      }
+      return;
+    }
   }
   arr.push(ev);
   if (arr.length > 400) arr.splice(0, arr.length - 400);

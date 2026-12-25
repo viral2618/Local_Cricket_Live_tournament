@@ -1760,7 +1760,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             <div className="flex flex-col gap-1">
               <span className="gc-h3 text-[var(--gc-text)]">End Match &amp; Save Highlights</span>
               <span className="text-[var(--gc-text-2)] text-sm">
-                The score and all highlights for this match will be saved, then the score resets for the next match.
+                This match will be ended and locked. Final score, scorecard, highlights, reels, and leaderboard stats will be saved. Use Create New Match to start another match.
               </span>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -1776,17 +1776,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             <div className="flex gap-2">
               <button
                 onClick={() => {
-                  setSummaryReady(false);
-                  clearCachedScore(matchId);
-                  setDismissedBatters([]);
-                  setRetiredHurtBatters([]);
                   setBatterPrompt(false);
                   setBowlerPrompt(false);
                   setPendingBowlerPrompt(false);
-                  setSetupStep('toss');
-                  setOpenerStep('select');
-                  setLastActionNote('');
-                  socketRef.current?.emit('score:reset', {
+                  setMatchLocked(true);
+                  setMatchOver(true);
+                  setLastActionNote('Ending match & saving highlights...');
+                  socketRef.current?.emit('match:end', {
                     matchId,
                     matchTitle: endMatchTitle.trim() || matchTitle,
                   });
@@ -1795,7 +1791,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 }}
                 className="flex-1 min-h-[44px] bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] font-semibold px-4 rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
               >
-                Save &amp; Start New Match
+                End Match &amp; Save
               </button>
               <button
                 onClick={() => {

@@ -300,37 +300,38 @@ async function saveReelClipsToMatch(matchId: string, clips: HighlightJobClip[]) 
   }
 }
 
-async function processJob(matchId: string, io?: SocketIOServer) {
+async function processWindowedJob(matchId: string, io?: SocketIOServer, reason = 'disabled_by_config'): Promise<HighlightJobRecord> {
   const enriched = await loadOrderedHighlights(matchId);
-  const modeEnv = getClipperMode();
-  const tools = await getClipperTools();
-  const canTranscode = modeEnv !== 'off' && tools.ytDlp && tools.ffmpeg && hasEnoughRam();
+  const clips = enriched.map((h) => toJobClip(h, 'window_ready'));
+  const record: HighlightJobRecord = {
+    matchId,
+    status: 'ready_windowed',
+    mode: 'window',
+    total: clips.length,
+    processed: clips.length,
+    clips,
+    updatedAt: new Date().toISOString(),
+    reason,
+  };
+  await saveReelClipsToMatch(matchId, clips);
+  await persistJob(record);
+  io?.to(`match:${matchId}`).emit('highlights:job:update', record);
+  return record;
+}
 
-  if (!canTranscode) {
-    const reason =
-      modeEnv === 'off'
-        ? 'disabled_by_config'
-        : !hasEnoughRam()
-          ? 'low_memory_guard'
-          : !tools.ytDlp
-            ? 'yt_dlp_not_installed'
-            : 'ffmpeg_not_installed';
-    const clips = enriched.map((h) => toJobClip(h, 'window_ready'));
-    const record: HighlightJobRecord = {
-      matchId,
-      status: 'ready_windowed',
-      mode: 'window',
-      total: clips.length,
-      processed: clips.length,
-      clips,
-      updatedAt: new Date().toISOString(),
-      reason,
-    };
-    await saveReelClipsToMatch(matchId, clips);
-    await persistJob(record);
-    io?.to(`match:${matchId}`).emit('highlights:job:update', record);
-    return record;
+async function processJob(matchId: string, io?: SocketIOServer) {
+  const modeEnv = getClipperMode();
+  if (modeEnv === 'off') {
+    return processWindowedJob(matchId, io, 'disabled_by_config');
   }
+  if (!hasEnoughRam()) {
+    return processWindowedJob(matchId, io, 'low_memory_guard');
+  }
+  const tools = await getClipperTools();
+  if (!tools.ytDlp || !tools.ffmpeg) {
+    return processWindowedJob(matchId, io, !tools.ytDlp ? 'yt_dlp_not_installed' : 'ffmpeg_not_installed');
+  }
+  const enriched = await loadOrderedHighlights(matchId);
 
   // Sequential single-worker MP4 clipping (t3.micro safe: max 1 ffmpeg at a time)
   const clips = enriched.map((h) => toJobClip(h, 'queued'));
@@ -435,6 +436,13 @@ export async function enqueueMatchHighlightJob(
   matchId: string,
   io?: SocketIOServer
 ): Promise<HighlightJobRecord> {
+  // Lightweight default path: when server-side MP4 clipping is off (t3.micro safe),
+  // compute & persist windowed reel metadata immediately with zero worker loop,
+  // zero ffmpeg/yt-dlp spawning, and zero RAM spikes.
+  if (getClipperMode() === 'off') {
+    return processWindowedJob(matchId, io, 'disabled_by_config');
+  }
+
   const existing = await getMatchHighlightJob(matchId);
   if (existing && (existing.status === 'queued' || existing.status === 'processing')) {
     return existing;
