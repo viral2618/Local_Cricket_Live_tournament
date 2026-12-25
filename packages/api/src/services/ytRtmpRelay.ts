@@ -6,6 +6,7 @@ interface RelayTarget {
   streamKey: string;
   broadcastId: string;
   streamId: string;
+  ownerUserId?: string;
   createdAt: number;
 }
 
@@ -73,6 +74,7 @@ export function registerRelayTarget(input: {
   streamKey: string;
   broadcastId: string;
   streamId: string;
+  ownerUserId?: string;
 }): string | null {
   pruneExpiredTargets();
   const rtmpServerUrl = String(input.rtmpServerUrl || '').trim().replace(/\/+$/, '');
@@ -86,6 +88,7 @@ export function registerRelayTarget(input: {
     streamKey,
     broadcastId: String(input.broadcastId || ''),
     streamId: String(input.streamId || ''),
+    ownerUserId: input.ownerUserId ? String(input.ownerUserId) : undefined,
     createdAt: Date.now(),
   });
   return relayId;
@@ -110,6 +113,7 @@ export interface StartRelayResult {
 export async function startRelayForSocket(params: {
   socketId: string;
   relayId: string;
+  ownerUserId?: string;
   hasAudio?: boolean;
   isH264?: boolean;
   quality?: '480p' | '720p';
@@ -124,6 +128,7 @@ export async function startRelayForSocket(params: {
   const {
     socketId,
     relayId,
+    ownerUserId,
     hasAudio = true,
     isH264 = false,
     quality = '480p',
@@ -133,6 +138,10 @@ export async function startRelayForSocket(params: {
   const target = getRelayTarget(relayId);
   if (!target) {
     return { ok: false, error: 'Stream session expired. Click Go Live on YouTube again to refresh.' };
+  }
+
+  if (target.ownerUserId && (!ownerUserId || target.ownerUserId !== ownerUserId)) {
+    return { ok: false, error: 'Forbidden: relay session belongs to a different admin account.' };
   }
 
   if (!YT_RTMP_RE.test(target.rtmpServerUrl) || !STREAM_KEY_RE.test(target.streamKey)) {

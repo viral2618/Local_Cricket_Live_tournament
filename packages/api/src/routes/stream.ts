@@ -3,8 +3,10 @@ import http from 'http';
 import https from 'https';
 import dns from 'dns/promises';
 import net from 'net';
+import jwt from 'jsonwebtoken';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
+import { getJwtSecret } from '../services/jwtSecret';
 import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
 import { invalidateMatchesCache } from './matches';
 import {
@@ -24,18 +26,15 @@ import {
   parseCookieHeader,
 } from '../services/youtubeOAuth';
 import ytdl from '@distube/ytdl-core';
+import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
 
 const router = Router();
-const streamsCache = new Map<string, { data: any[]; ts: number }>();
-const STREAMS_CACHE_TTL_MS = 5_000;
-const streamsMineCache = new Map<string, { data: any[]; expiresAt: number }>();
-const streamsMineInFlight = new Map<string, Promise<any[]>>();
-const STREAMS_MINE_CACHE_TTL_MS = 15_000;
+const streamsCacheKey = (matchId: string) => `streams:${matchId}`;
 
 export function invalidateStreamsCache(matchId?: string) {
-  if (matchId) streamsCache.delete(matchId);
-  else streamsCache.clear();
-  streamsMineCache.clear();
+  activeStreamUrlsCache = null;
+  if (matchId) invalidateCache(streamsCacheKey(matchId));
+  else invalidateL1ByPrefix('streams:');
 }
 
 function extractYtIdFromUrl(rawUrl: string): string {
@@ -104,94 +103,168 @@ async function ownsStream(streamId: string, userId?: string): Promise<boolean> {
   return ownsMatch(matchId, userId);
 }
 
-function isBlockedIp(ip: string): boolean {
+const SAFE_PROXY_MIME_PREFIXES = [
+  'video/',
+  'audio/',
+  'image/',
+  'application/vnd.apple.mpegurl',
+  'application/x-mpegurl',
+  'application/octet-stream',
+];
+
+const ACTIVE_STREAM_URLS_TTL_MS = 30_000;
+let activeStreamUrlsCache: { urls: Set<string>; ts: number } | null = null;
+
+function isAdminBearer(req: Request): boolean {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return false;
+  try {
+    const payload = jwt.verify(auth.slice(7).trim(), getJwtSecret(), {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live',
+      audience: 'cricket-live-client',
+    }) as { role?: string };
+    return payload?.role === 'admin';
+  } catch {
+    return false;
+  }
+}
+
+async function isActiveDbStreamUrl(rawUrl: string): Promise<boolean> {
+  const now = Date.now();
+  if (!activeStreamUrlsCache || now - activeStreamUrlsCache.ts > ACTIVE_STREAM_URLS_TTL_MS) {
+    try {
+      const { data } = await supabase
+        .from('streams')
+        .select('hls_url')
+        .eq('is_active', true)
+        .not('hls_url', 'is', null);
+      const urls = new Set<string>();
+      for (const row of (data || []) as Array<{ hls_url?: string }>) {
+        if (row.hls_url) urls.add(String(row.hls_url).trim());
+      }
+      activeStreamUrlsCache = { urls, ts: now };
+    } catch {
+      return activeStreamUrlsCache?.urls.has(rawUrl.trim()) ?? false;
+    }
+  }
+  return activeStreamUrlsCache.urls.has(rawUrl.trim());
+}
+
+function normalizeIpv4Mapped(ip: string): string | null {
+  const lower = ip.toLowerCase();
+  const dotted = lower.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted && net.isIPv4(dotted[1])) return dotted[1];
+  const hex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  }
+  return null;
+}
+
+function isPrivateIpv4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function isBlockedIp(ip: string, allowPrivate = false): boolean {
   const v = net.isIP(ip);
   if (v === 4) {
-    const [a,b] = ip.split('.').map(Number);
+    const [a, b] = ip.split('.').map(Number);
     if (a === 127 || a === 0) return true; // loopback/unspecified
     if (a === 169 && b === 254) return true; // link-local/metadata
     if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
-    return false; // RFC1918 allowed (local camera feature uses proxy)
+    if (a >= 224) return true; // multicast & reserved
+    if (!allowPrivate && isPrivateIpv4(ip)) return true;
+    return false;
   }
   if (v === 6) {
+    const mapped = normalizeIpv4Mapped(ip);
+    if (mapped) return isBlockedIp(mapped, allowPrivate);
     const n = ip.toLowerCase();
-    return n === '::1' || n === '::' || n.startsWith('fe80:');
+    if (n === '::1' || n === '::' || n.startsWith('fe80:') || n.startsWith('fc') || n.startsWith('fd') || n.startsWith('ff')) {
+      return true;
+    }
+    return false;
   }
   return true;
 }
 
-async function assertSafeOutboundUrl(raw: string, opts?: { allowPrivate?: boolean }): Promise<URL> {
+export async function assertSafeOutboundUrl(raw: string, opts?: { allowPrivate?: boolean }): Promise<URL> {
+  const target = await resolvePinnedSafeTarget(raw, opts);
+  return target.parsed;
+}
+
+export async function resolvePinnedSafeTarget(
+  raw: string,
+  opts?: { allowPrivate?: boolean },
+): Promise<{
+  parsed: URL;
+  pinnedAddress: string;
+  pinnedFamily: 4 | 6;
+  lookup: (hostname: string, options: any, cb: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void) => void;
+}> {
   let parsed: URL;
   try { parsed = new URL(raw); } catch { throw new Error('invalid url'); }
   if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('invalid protocol');
-  const host = parsed.hostname.toLowerCase();
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) throw new Error('blocked host');
-  if (net.isIP(host)) {
-    if (isBlockedIp(host)) throw new Error('blocked host');
-    if (!opts?.allowPrivate) {
-      const [a,b] = host.split('.').map(Number);
-      const isRfc1918 = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-      if (isRfc1918) throw new Error('blocked host');
-    }
-    return parsed;
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('blocked host');
   }
-  const addrs = await dns.lookup(host, { all: true, verbatim: true });
-  if (!addrs.length) throw new Error('unresolved host');
-  for (const a of addrs) {
-    if (isBlockedIp(a.address)) throw new Error('blocked host');
-    if (!opts?.allowPrivate) {
-      const [x,y] = a.address.split('.').map(Number);
-      const isRfc1918 = x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168);
-      if (isRfc1918) throw new Error('blocked host');
+  const allowPrivate = Boolean(opts?.allowPrivate);
+
+  let pinnedAddress: string;
+  let pinnedFamily: 4 | 6;
+  const literalVersion = net.isIP(host);
+  if (literalVersion) {
+    if (isBlockedIp(host, allowPrivate)) throw new Error('blocked host');
+    pinnedAddress = host;
+    pinnedFamily = literalVersion as 4 | 6;
+  } else {
+    const addrs = await dns.lookup(host, { all: true, verbatim: true });
+    if (!addrs.length) throw new Error('unresolved host');
+    for (const a of addrs) {
+      if (isBlockedIp(a.address, allowPrivate)) throw new Error('blocked host');
     }
+    pinnedAddress = addrs[0].address;
+    pinnedFamily = (addrs[0].family === 6 ? 6 : 4);
   }
-  return parsed;
+
+  const lookup = (
+    _hostname: string,
+    options: any,
+    cb: (err: NodeJS.ErrnoException | null, address: any, family?: number) => void,
+  ) => {
+    if (options && typeof options === 'object' && options.all) {
+      return cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
+    }
+    cb(null, pinnedAddress, pinnedFamily);
+  };
+
+  return { parsed, pinnedAddress, pinnedFamily, lookup };
 }
 
 // ── IMPORTANT: static routes PEHLE, /:matchId BAAD mein ──
 
-// GET /api/streams/mine — batched streams for all matches owned by logged-in admin (15s cached + deduped)
+// GET /api/streams/mine — batched streams for all matches owned by logged-in admin (kills N+1)
 router.get('/mine', authMiddleware, async (req, res) => {
   const userId = (req as any).user?.id;
   if (!userId || (req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const now = Date.now();
-  const hit = streamsMineCache.get(userId);
-  if (hit && hit.expiresAt > now) {
-    return res.json(hit.data);
-  }
-  try {
-    let pending = streamsMineInFlight.get(userId);
-    if (!pending) {
-      pending = (async () => {
-        const { data: myMatches, error: mErr } = await supabase
-          .from('matches')
-          .select('id')
-          .eq('created_by', userId);
-        if (mErr) throw new Error(mErr.message);
-        const ids = (myMatches || []).map((m: any) => m.id).filter(Boolean);
-        if (ids.length === 0) {
-          streamsMineCache.set(userId, { data: [], expiresAt: Date.now() + STREAMS_MINE_CACHE_TTL_MS });
-          return [];
-        }
-        const { data, error } = await supabase
-          .from('streams')
-          .select('id, match_id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
-          .in('match_id', ids);
-        if (error) throw new Error(error.message);
-        const rows = data ?? [];
-        streamsMineCache.set(userId, { data: rows, expiresAt: Date.now() + STREAMS_MINE_CACHE_TTL_MS });
-        return rows;
-      })().finally(() => {
-        streamsMineInFlight.delete(userId);
-      });
-      streamsMineInFlight.set(userId, pending);
-    }
-    const rows = await pending;
-    return res.json(rows);
-  } catch (err: any) {
-    if (hit) return res.json(hit.data);
-    return res.status(500).json({ error: err?.message || 'Failed to load streams' });
-  }
+  const { data: myMatches, error: mErr } = await supabase
+    .from('matches')
+    .select('id')
+    .eq('created_by', userId);
+  if (mErr) return res.status(500).json({ error: mErr.message });
+  const ids = (myMatches || []).map((m: any) => m.id).filter(Boolean);
+  if (ids.length === 0) return res.json([]);
+  const { data, error } = await supabase
+    .from('streams')
+    .select('id, match_id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+    .in('match_id', ids);
+  if (error) return res.status(500).json({ error: error.message });
+  res.json(data ?? []);
 });
 
 // 60s TTL cache + in-flight deduplication for /yt-proxy so bursts never trigger YouTube 429s
@@ -250,14 +323,19 @@ async function resolveYtProxyCached(parsed: URL): Promise<{ url: string; title: 
 router.get('/yt-proxy', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
+  let parsed: URL;
   try {
-    const parsed = new URL(url);
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return res.status(400).json({ error: 'Only HTTP/HTTPS YouTube URLs allowed' });
-    }
-    const host = parsed.hostname.toLowerCase();
-    const yt = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
-    if (!yt) return res.status(400).json({ error: 'Only YouTube URLs allowed' });
+    parsed = new URL(url);
+  } catch {
+    return res.status(400).json({ error: 'Invalid URL' });
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    return res.status(400).json({ error: 'Only HTTP/HTTPS YouTube URLs allowed' });
+  }
+  const host = parsed.hostname.toLowerCase();
+  const yt = host === 'youtu.be' || host === 'youtube.com' || host.endsWith('.youtube.com');
+  if (!yt) return res.status(400).json({ error: 'Only YouTube URLs allowed' });
+  try {
     const result = await resolveYtProxyCached(parsed);
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=30');
     res.json({ url: result.url, title: result.title, cached: result.cached });
@@ -267,18 +345,19 @@ router.get('/yt-proxy', async (req, res) => {
   }
 });
 
-// GET /api/streams/health?url=...  — whether the stream is live
-router.get('/health', async (req, res) => {
+// GET /api/streams/health?url=...  — admin only, whether the stream is live
+router.get('/health', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).json({ error: 'url required' });
   try {
     const allowPrivate = process.env.NODE_ENV === 'production'
       ? process.env.ALLOW_PRIVATE_STREAM_URLS === 'true'
       : process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
-    const parsed = await assertSafeOutboundUrl(url, { allowPrivate });
+    const { parsed, lookup } = await resolvePinnedSafeTarget(url, { allowPrivate });
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
-      const r = lib.get(parsed, { timeout: 4000 }, (resp) => {
+      const r = lib.get(parsed, { timeout: 4000, lookup }, (resp) => {
         resp.destroy();
         resp.statusCode && resp.statusCode < 500 ? resolve() : reject(new Error(`HTTP ${resp.statusCode}`));
       });
@@ -295,19 +374,22 @@ router.get('/health', async (req, res) => {
 const MAX_CONCURRENT_PROXIES = 12;
 let activeProxyCount = 0;
 
-// GET /api/streams/proxy?url=...  - CORS proxy for IP Webcam MJPEG/HLS (concurrency-capped)
+// GET /api/streams/proxy?url=...  - CORS proxy for IP Webcam MJPEG/HLS (admin JWT or active DB stream URL)
 router.get('/proxy', async (req, res) => {
   const { url } = req.query;
   if (!url || typeof url !== 'string') return res.status(400).send('url required');
+  if (!isAdminBearer(req) && !(await isActiveDbStreamUrl(url))) {
+    return res.status(403).send('Forbidden: stream proxy only allows registered active streams or admins.');
+  }
   if (activeProxyCount >= MAX_CONCURRENT_PROXIES) {
     return res.status(503).send('Stream proxy busy — use YouTube Live for large audiences.');
   }
 
-  let parsed: URL;
+  let target: Awaited<ReturnType<typeof resolvePinnedSafeTarget>>;
   const allowPrivate = process.env.NODE_ENV === 'production'
     ? process.env.ALLOW_PRIVATE_STREAM_URLS === 'true'
     : process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
-  try { parsed = await assertSafeOutboundUrl(url, { allowPrivate }); }
+  try { target = await resolvePinnedSafeTarget(url, { allowPrivate }); }
   catch (e: any) { return res.status(400).send(e?.message || 'invalid url'); }
 
   activeProxyCount++;
@@ -318,12 +400,20 @@ router.get('/proxy', async (req, res) => {
     activeProxyCount = Math.max(0, activeProxyCount - 1);
   };
 
-  const lib = parsed.protocol === 'https:' ? https : http;
+  const lib = target.parsed.protocol === 'https:' ? https : http;
   res.setHeader('Cache-Control', 'no-cache, no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
 
-  const upstream = lib.get(parsed, { timeout: 15000 }, (upRes) => {
-    const ct = upRes.headers['content-type'] || 'application/octet-stream';
-    res.setHeader('Content-Type', ct);
+  const upstream = lib.get(target.parsed, { timeout: 15000, lookup: target.lookup }, (upRes) => {
+    const rawCt = String(upRes.headers['content-type'] || 'application/octet-stream').toLowerCase();
+    const isAllowedMime = SAFE_PROXY_MIME_PREFIXES.some((prefix) => rawCt.startsWith(prefix));
+    if (!isAllowedMime) {
+      upRes.destroy();
+      release();
+      if (!res.headersSent) res.status(415).send('Unsupported upstream media type');
+      return;
+    }
+    res.setHeader('Content-Type', upRes.headers['content-type'] || 'application/octet-stream');
     if (upRes.headers['transfer-encoding']) {
       res.setHeader('Transfer-Encoding', upRes.headers['transfer-encoding']);
     }
@@ -353,43 +443,50 @@ router.get('/proxy', async (req, res) => {
   res.on('close', release);
 });
 
-// GET /api/streams/:matchId  — all active streams, Main Camera first, with clock offsetSec
+// GET /api/streams/:matchId — all active streams, Main Camera first (L1 5s + Redis L2 15s)
 router.get('/:matchId', async (req, res) => {
   const { matchId } = req.params;
-  const cached = streamsCache.get(matchId);
-  if (cached && Date.now() - cached.ts < STREAMS_CACHE_TTL_MS) {
-    return res.json(cached.data);
+  try {
+    const { value, source } = await getOrSetCached(
+      streamsCacheKey(matchId),
+      async () => {
+        const { data, error } = await supabase
+          .from('streams')
+          .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
+          .eq('match_id', matchId)
+          .eq('is_active', true)
+          .not('hls_url', 'is', null)
+          .neq('hls_url', '')
+          .neq('hls_url', 'webrtc');
+        if (error) throw new Error(error.message);
+        const rawRows = data ?? [];
+        const enriched = await Promise.all(
+          rawRows.map(async (s: any) => ({
+            id: s.id,
+            camera_name: s.camera_name,
+            rtmp_key: s.rtmp_key,
+            hls_url: s.hls_url,
+            is_active: s.is_active,
+            stream_key: s.stream_key,
+            health_state: s.health_state,
+            isPrimary: isMainCameraName(s.camera_name),
+            offsetSec: await getStreamOffsetSec(String(s.hls_url || '')),
+          }))
+        );
+        // Sort Main Camera first so viewers always land on the canonical highlight/sync angle
+        enriched.sort((a, b) => {
+          if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+          return 0;
+        });
+        return enriched;
+      },
+      { l1TtlSec: 5, l2TtlSec: 15 }
+    );
+    res.setHeader('X-Cache', source);
+    res.json(value);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load streams' });
   }
-  const { data, error } = await supabase
-    .from('streams')
-    .select('id, camera_name, rtmp_key, hls_url, is_active, stream_key, health_state')
-    .eq('match_id', matchId)
-    .eq('is_active', true)
-    .not('hls_url', 'is', null)
-    .neq('hls_url', '')
-    .neq('hls_url', 'webrtc');
-  if (error) return res.status(500).json({ error: error.message });
-  const rawRows = data ?? [];
-  const enriched = await Promise.all(
-    rawRows.map(async (s: any) => ({
-      id: s.id,
-      camera_name: s.camera_name,
-      rtmp_key: s.rtmp_key,
-      hls_url: s.hls_url,
-      is_active: s.is_active,
-      stream_key: s.stream_key,
-      health_state: s.health_state,
-      isPrimary: isMainCameraName(s.camera_name),
-      offsetSec: await getStreamOffsetSec(String(s.hls_url || '')),
-    }))
-  );
-  // Sort Main Camera first so viewers always land on the canonical highlight/sync angle
-  enriched.sort((a, b) => {
-    if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-    return 0;
-  });
-  streamsCache.set(matchId, { data: enriched, ts: Date.now() });
-  res.json(enriched);
 });
 
 function isSafeStreamUrl(raw: unknown): boolean {

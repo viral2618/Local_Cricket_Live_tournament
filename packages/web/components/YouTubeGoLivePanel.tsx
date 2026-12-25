@@ -134,9 +134,12 @@ export default function YouTubeGoLivePanel({
   const fetchStatus = useCallback(async () => {
     setChecking(true);
     try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       const res = await fetch('/api/youtube/status', {
         credentials: 'include',
         cache: 'no-store',
+        headers,
       });
       const raw = await res.text();
       let data: any = null;
@@ -160,7 +163,7 @@ export default function YouTubeGoLivePanel({
     } finally {
       setChecking(false);
     }
-  }, []);
+  }, [token]);
 
   useEffect(() => {
     fetchStatus();
@@ -198,9 +201,11 @@ export default function YouTubeGoLivePanel({
     const check = async () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       try {
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
         const res = await fetch(
           `/api/youtube/stream-status/${encodeURIComponent(liveSession.streamId)}?broadcastId=${encodeURIComponent(liveSession.broadcastId)}`,
-          { credentials: 'include', cache: 'no-store' }
+          { credentials: 'include', cache: 'no-store', headers }
         );
         if (!res.ok || !active) return;
         const data = await res.json();
@@ -223,7 +228,7 @@ export default function YouTubeGoLivePanel({
       clearInterval(id);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [liveSession]);
+  }, [liveSession, token]);
 
   const stopBuiltInCamera = useCallback((silent = false) => {
     if (camTimerRef.current) {
@@ -460,7 +465,9 @@ export default function YouTubeGoLivePanel({
     setNotice('');
     setConnecting(true);
     try {
-      const res = await fetch('/api/youtube/auth/url', { credentials: 'include' });
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/youtube/auth/url', { credentials: 'include', headers });
       const data = await res.json();
       if (!res.ok || !data?.url) {
         setError(data?.error || 'Unable to start Google sign-in.');
@@ -493,9 +500,12 @@ export default function YouTubeGoLivePanel({
     setError('');
     setNotice('');
     try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
       await fetch('/api/youtube/disconnect', {
         method: 'POST',
         credentials: 'include',
+        headers,
       });
       stopBuiltInCamera(true);
       setLiveSession(null);

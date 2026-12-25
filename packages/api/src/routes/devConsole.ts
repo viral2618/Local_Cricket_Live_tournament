@@ -692,9 +692,11 @@ devConsoleRouter.get('/traffic', devReadLimiter, async (req: Request, res: Respo
     let roles: Array<{ name: string; count: number }> = [];
 
     if (isSupabaseConfigured) {
-      const [recentUsersRes, allRolesRes] = await Promise.all([
+      const [recentUsersRes, adminCountRes, viewerCountRes, totalUsersRes] = await Promise.all([
         supabase.from('users').select('created_at').gte('created_at', weekAgo).order('created_at', { ascending: true }).limit(2000),
-        supabase.from('users').select('role').limit(5000),
+        supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'admin'),
+        supabase.from('users').select('id', { count: 'exact', head: true }).eq('role', 'viewer'),
+        supabase.from('users').select('id', { count: 'exact', head: true }),
       ]);
       const dayBuckets = new Map<string, number>();
       for (let i = 6; i >= 0; i--) {
@@ -708,12 +710,15 @@ devConsoleRouter.get('/traffic', devReadLimiter, async (req: Request, res: Respo
         label: new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }),
         count,
       }));
-      const roleCounts = new Map<string, number>();
-      for (const row of (allRolesRes.data || []) as any[]) {
-        const r = String(row.role || 'user').toLowerCase();
-        roleCounts.set(r, (roleCounts.get(r) || 0) + 1);
-      }
-      roles = Array.from(roleCounts.entries()).map(([name, count]) => ({ name, count }));
+      const adminCnt = Number(adminCountRes.count) || 0;
+      const viewerCnt = Number(viewerCountRes.count) || 0;
+      const totalCnt = Number(totalUsersRes.count) || 0;
+      const otherCnt = Math.max(0, totalCnt - adminCnt - viewerCnt);
+      roles = [
+        ...(viewerCnt > 0 ? [{ name: 'viewer', count: viewerCnt }] : []),
+        ...(adminCnt > 0 ? [{ name: 'admin', count: adminCnt }] : []),
+        ...(otherCnt > 0 ? [{ name: 'user', count: otherCnt }] : []),
+      ];
     }
 
     const payload = { ...traffic, dailySignups, roles };
@@ -794,36 +799,54 @@ devConsoleRouter.get('/operations', devReadLimiter, async (_req: Request, res: R
     }));
 
     const adRows = ((adsRes as any).data || []) as any[];
-    const redis = getRedis();
     let totalViews = 0;
     let totalTaps = 0;
-    const adsWithMetrics = await Promise.all(
-      adRows.map(async (ad) => {
-        let views = 0;
-        let taps = 0;
-        try {
-          const raw = await redis.get(`gc:ad:metrics:${ad.id}`);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            views = Number(parsed?.views || 0) || 0;
-            taps = Number(parsed?.taps || 0) || 0;
+    const adMetrics = new Map<string, { views: number; taps: number }>();
+    if (adRows.length > 0) {
+      try {
+        const redis = getRedis();
+        const pipe = redis.pipeline();
+        for (const ad of adRows) {
+          pipe.hgetall(`gc:ad:metrics:h:${ad.id}`);
+          pipe.get(`gc:ad:metrics:${ad.id}`);
+        }
+        const results = await pipe.exec();
+        for (let i = 0; i < adRows.length; i++) {
+          let views = 0;
+          let taps = 0;
+          const h = results?.[i * 2]?.[1] as Record<string, string> | null;
+          if (h) {
+            views += Number(h.impressions ?? h.views) || 0;
+            taps += Number(h.clicks ?? h.taps) || 0;
           }
-        } catch {}
-        totalViews += views;
-        totalTaps += taps;
-        return {
-          id: ad.id,
-          title: ad.title,
-          sponsorName: ad.sponsor_name || '',
-          isActive: Boolean(ad.is_active),
-          paymentStatus: ad.payment_status || 'unpaid',
-          amountInr: Number(ad.amount_inr || 0) || 0,
-          paidAt: ad.paid_at || null,
-          views,
-          taps,
-        };
-      }),
-    );
+          const legacy = results?.[i * 2 + 1]?.[1] as string | null;
+          if (legacy) {
+            try {
+              const parsed = JSON.parse(legacy);
+              views += Number(parsed?.impressions ?? parsed?.views) || 0;
+              taps += Number(parsed?.clicks ?? parsed?.taps) || 0;
+            } catch {}
+          }
+          adMetrics.set(adRows[i].id, { views, taps });
+        }
+      } catch {}
+    }
+    const adsWithMetrics = adRows.map((ad) => {
+      const m = adMetrics.get(ad.id) || { views: 0, taps: 0 };
+      totalViews += m.views;
+      totalTaps += m.taps;
+      return {
+        id: ad.id,
+        title: ad.title,
+        sponsorName: ad.sponsor_name || '',
+        isActive: Boolean(ad.is_active),
+        paymentStatus: ad.payment_status || 'unpaid',
+        amountInr: Number(ad.amount_inr || 0) || 0,
+        paidAt: ad.paid_at || null,
+        views: m.views,
+        taps: m.taps,
+      };
+    });
 
     const payload = {
       generatedAt: new Date().toISOString(),
@@ -899,7 +922,9 @@ devConsoleRouter.get('/payment-settings', devReadLimiter, async (_req: Request, 
       upi_payee_name: String(data?.upi_payee_name || 'Gullycast'),
       upi_qr_url: String(data?.upi_qr_url || ''),
       ad_price_inr: Math.max(49, Math.min(9999, Number(data?.ad_price_inr) || 199)),
-      gullycast_cut_percent: Math.max(0, Math.min(100, Number(data?.gullycast_cut_percent) || 50)),
+      gullycast_cut_percent: Number.isFinite(Number(data?.gullycast_cut_percent)) && data?.gullycast_cut_percent !== null && data?.gullycast_cut_percent !== undefined
+        ? Math.max(0, Math.min(100, Number(data.gullycast_cut_percent)))
+        : 50,
       updated_at: data?.updated_at || null,
       cloudinaryReady: isCloudinaryReady(),
       dbConfigured: true,
@@ -923,7 +948,10 @@ devConsoleRouter.patch('/payment-settings', devWriteLimiter, async (req: AuthReq
       .trim()
       .slice(0, 60) || 'Gullycast';
     const adPrice = Math.max(49, Math.min(9999, Math.round(Number(req.body?.ad_price_inr) || 199)));
-    const cutPct = Math.max(0, Math.min(100, Math.round(Number(req.body?.gullycast_cut_percent) || 50)));
+    const rawCut = Number(req.body?.gullycast_cut_percent);
+    const cutPct = Number.isFinite(rawCut) && req.body?.gullycast_cut_percent !== '' && req.body?.gullycast_cut_percent !== null && req.body?.gullycast_cut_percent !== undefined
+      ? Math.max(0, Math.min(100, Math.round(rawCut)))
+      : 50;
 
     const updates: Record<string, any> = {
       id: 'app',
@@ -948,6 +976,7 @@ devConsoleRouter.patch('/payment-settings', devWriteLimiter, async (req: AuthReq
     const { data, error } = await supabase.from('settings').upsert(updates).select().single();
     if (error) return res.status(400).json({ error: error.message });
 
+    viewCache.clear();
     recordChangeEvent({
       kind: 'config',
       title: 'Payment settings updated',
@@ -976,6 +1005,7 @@ devConsoleRouter.post('/payment-settings/qr', devWriteLimiter, qrUpload.single('
       .single();
     if (error) return res.status(400).json({ error: error.message });
 
+    viewCache.clear();
     recordChangeEvent({
       kind: 'config',
       title: 'UPI QR scanner replaced',

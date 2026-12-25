@@ -24,7 +24,6 @@ export default function SettingsPage() {
   const [adPrice, setAdPrice] = useState(199);
   const [gcCut, setGcCut] = useState(50);
   const [saving, setSaving] = useState(false);
-  const [qrUploading, setQrUploading] = useState(false);
   const [frostOn, setFrostOn] = useState(true);
   const [splashTheme, setSplashTheme] = useState<SplashTheme>('dusk');
   const [splashSaving, setSplashSaving] = useState(false);
@@ -107,19 +106,6 @@ export default function SettingsPage() {
       setMsg('Settings saved.');
     } catch (e: any) { setErr(e.message); }
     finally { setSaving(false); }
-  }
-
-  async function uploadQr(file: File) {
-    setQrUploading(true); setErr(''); setMsg('');
-    try {
-      const fd = new FormData(); fd.append('qr', file);
-      const API = process.env.NEXT_PUBLIC_API_URL || '';
-      const res = await fetch(`${API}/api/admin/settings/upi-qr`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
-      const json = await res.json(); if (!res.ok) throw new Error(json.error || 'Upload failed');
-      setUpiQrUrl(json.upi_qr_url || '');
-      setMsg('UPI QR updated.');
-    } catch (e: any) { setErr(e.message); }
-    finally { setQrUploading(false); }
   }
 
   if (!isAdmin) return null;

@@ -79,7 +79,20 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   const savedCoords = localStorage.getItem('challenge_coords');
   setTeamName(savedTeam);
   setSetupDone(!!savedTeam);
-  setCoords(savedCoords ? JSON.parse(savedCoords) : null);
+  let parsedCoords: UserCoords | null = null;
+  if (savedCoords) {
+    try {
+      const candidate = JSON.parse(savedCoords);
+      if (candidate && typeof candidate.lat === 'number' && typeof candidate.lng === 'number') {
+        parsedCoords = candidate;
+      } else {
+        localStorage.removeItem('challenge_coords');
+      }
+    } catch {
+      localStorage.removeItem('challenge_coords');
+    }
+  }
+  setCoords(parsedCoords);
   setHydrated(true);
   }, []);
   const [locating, setLocating] = useState(false);
@@ -140,6 +153,7 @@ export default function ChallengeChat({ fullPage = false }: { fullPage?: boolean
   function resetSetup() {
   localStorage.removeItem('challenge_team');
   localStorage.removeItem('challenge_coords');
+  setTeamName('');
   setSetupDone(false);
   setCoords(null);
   }

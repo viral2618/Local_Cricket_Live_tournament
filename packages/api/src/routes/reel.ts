@@ -17,7 +17,11 @@ function hasValidReelAuth(req: Request): boolean {
   const token = auth.slice(7).trim();
   if (!token) return false;
   try {
-    jwt.verify(token, getJwtSecret());
+    jwt.verify(token, getJwtSecret(), {
+      algorithms: ['HS256'],
+      issuer: 'cricket-live',
+      audience: 'cricket-live-client',
+    });
     return true;
   } catch {
     return false;
@@ -343,6 +347,7 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
     return res.redirect(embedFallbackUrl);
   }
 
+  let releaseFfmpeg = () => {};
   try {
     const directUrl = await getDirectUrlCached(ytVideoId);
     if (!directUrl.startsWith('https://') && !directUrl.startsWith('http://')) {
@@ -351,7 +356,7 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
 
     activeFfmpeg++;
     let released = false;
-    const releaseFfmpeg = () => {
+    releaseFfmpeg = () => {
       if (released) return;
       released = true;
       activeFfmpeg = Math.max(0, activeFfmpeg - 1);
@@ -466,6 +471,7 @@ router.get('/stream/:ytVideoId', async (req: Request, res: Response) => {
       if (!res.writableEnded) res.end();
     });
   } catch {
+    releaseFfmpeg();
     if (!res.headersSent) res.redirect(embedFallbackUrl);
   }
 });

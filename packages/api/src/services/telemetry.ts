@@ -321,9 +321,15 @@ function ensureBucket(map: Map<number, BucketData>, key: number, maxEntries: num
   return b;
 }
 
+const sampleWriteIdx = new WeakMap<number[], number>();
 function recordSample(arr: number[], value: number, maxLen: number) {
-  if (arr.length < maxLen) arr.push(value);
-  else arr[(arr.length + Math.round(value)) % arr.length] = value;
+  if (arr.length < maxLen) {
+    arr.push(value);
+    return;
+  }
+  const idx = sampleWriteIdx.get(arr) ?? 0;
+  arr[idx] = value;
+  sampleWriteIdx.set(arr, (idx + 1) % maxLen);
 }
 
 function hashVisitor(req: Request): string {

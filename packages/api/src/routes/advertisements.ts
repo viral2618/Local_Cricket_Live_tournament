@@ -6,6 +6,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { getRedis } from '../notifications/redis';
+import { getOrSetCached, invalidateCache } from '../services/routeCache';
 import { emitToAdmin } from '../services/socketHub';
 import { sendEmail, isEmailConfigured } from '../services/email';
 
@@ -34,9 +35,8 @@ const upload = multer({
     else cb(new Error('Only JPEG, PNG, WebP, or GIF images are allowed'));
   },
 });
-let publicAdsCache: { data: any[]; ts: number } | null = null;
-const ADS_CACHE_TTL_MS = 15_000;
-const invalidateAdsCache = () => { publicAdsCache = null; };
+const ADS_CACHE_KEY = 'ads:public';
+const invalidateAdsCache = () => { invalidateCache(ADS_CACHE_KEY); };
 
 interface CachedQrMeta {
   ad_id: string;
@@ -897,19 +897,26 @@ router.post('/', authMiddleware, async (req, res) => {
 });
 
 router.get('/', async (_req, res) => {
-  if (publicAdsCache && Date.now() - publicAdsCache.ts < ADS_CACHE_TTL_MS) {
-    return res.json(publicAdsCache.data);
+  try {
+    const { value, source } = await getOrSetCached(
+      ADS_CACHE_KEY,
+      async () => {
+        const { data, error } = await supabase
+          .from('advertisements')
+          .select('id, title, image_url, link_url, display_order, sponsor_name, match_id, tournament_id, amount_inr, gullycast_share_inr, sponsor_share_inr, payment_status')
+          .eq('is_active', true)
+          .order('display_order', { ascending: true });
+        if (error) throw new Error(error.message);
+        // Only paid ads are shown to users
+        return (data || []).filter((a: any) => a.payment_status === 'paid').map(normalizeAd);
+      },
+      { l1TtlSec: 15, l2TtlSec: 60 }
+    );
+    res.setHeader('X-Cache', source);
+    res.json(value);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Failed to load advertisements' });
   }
-  const { data, error } = await supabase
-    .from('advertisements')
-    .select('id, title, image_url, link_url, display_order, sponsor_name, match_id, tournament_id, amount_inr, gullycast_share_inr, sponsor_share_inr, payment_status')
-    .eq('is_active', true)
-    .order('display_order', { ascending: true });
-  if (error) return res.status(500).json({ error: error.message });
-  // Only paid ads are shown to users
-  const rows = (data || []).filter((a: any) => a.payment_status === 'paid').map(normalizeAd);
-  publicAdsCache = { data: rows, ts: Date.now() };
-  res.json(rows);
 });
 
 router.post('/:id/track', async (req, res) => {
@@ -917,14 +924,29 @@ router.post('/:id/track', async (req, res) => {
   const event = req.body?.event === 'click' ? 'click' : req.body?.event === 'impression' ? 'impression' : null;
   if (!UUID_RE.test(adId) || !event) return res.status(400).json({ error: 'Invalid tracking event' });
   const key = `gc:ad:metrics:${adId}`;
+  const hashKey = `gc:ad:metrics:h:${adId}`;
+  const field = event === 'impression' ? 'impressions' : 'clicks';
+  const TTL = 60 * 60 * 24 * 180;
   try {
     const client = getRedis();
-    const raw = await client.get(key);
-    const cur = raw ? JSON.parse(raw) : { impressions: 0, clicks: 0 };
-    if (event === 'impression') cur.impressions = (Number(cur.impressions) || 0) + 1;
-    else cur.clicks = (Number(cur.clicks) || 0) + 1;
-    await client.set(key, JSON.stringify(cur), 'EX', 60 * 60 * 24 * 180);
-    return res.json({ ok: true, ...cur });
+    const pipe = client.pipeline();
+    pipe.hincrby(hashKey, field, 1);
+    pipe.expire(hashKey, TTL);
+    pipe.hgetall(hashKey);
+    const results = await pipe.exec();
+    const hData = (results?.[2]?.[1] as Record<string, string>) || {};
+    let impressions = Number(hData.impressions) || 0;
+    let clicks = Number(hData.clicks) || 0;
+    // Also add any legacy JSON counter value without overwriting it
+    try {
+      const legacy = await client.get(key);
+      if (legacy) {
+        const parsed = JSON.parse(legacy);
+        impressions += Number(parsed?.impressions ?? parsed?.views) || 0;
+        clicks += Number(parsed?.clicks ?? parsed?.taps) || 0;
+      }
+    } catch {}
+    return res.json({ ok: true, impressions, clicks });
   } catch {
     return res.json({ ok: true });
   }
@@ -938,23 +960,42 @@ router.get('/all', authMiddleware, async (req, res) => {
     .eq('created_by', (req as any).user.id)
     .order('display_order', { ascending: true });
   if (error) return res.status(500).json({ error: error.message });
-  const client = getRedis();
-  const rows = await Promise.all(
-    (data || []).map(async (row: any) => {
-      let impressions = 0;
-      let clicks = 0;
-      try {
-        const raw = await client.get(`gc:ad:metrics:${row.id}`);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          impressions = Number(parsed.impressions) || 0;
-          clicks = Number(parsed.clicks) || 0;
+  const adList = (data || []) as any[];
+  const metricsMap = new Map<string, { impressions: number; clicks: number }>();
+  if (adList.length > 0) {
+    try {
+      const client = getRedis();
+      const pipe = client.pipeline();
+      for (const row of adList) {
+        pipe.hgetall(`gc:ad:metrics:h:${row.id}`);
+        pipe.get(`gc:ad:metrics:${row.id}`);
+      }
+      const results = await pipe.exec();
+      for (let i = 0; i < adList.length; i++) {
+        let impressions = 0;
+        let clicks = 0;
+        const h = results?.[i * 2]?.[1] as Record<string, string> | null;
+        if (h) {
+          impressions += Number(h.impressions) || 0;
+          clicks += Number(h.clicks) || 0;
         }
-      } catch {}
-      const ctr = impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(1)) : 0;
-      return { ...normalizeAd(row), impressions, clicks, ctr };
-    })
-  );
+        const legacy = results?.[i * 2 + 1]?.[1] as string | null;
+        if (legacy) {
+          try {
+            const parsed = JSON.parse(legacy);
+            impressions += Number(parsed?.impressions ?? parsed?.views) || 0;
+            clicks += Number(parsed?.clicks ?? parsed?.taps) || 0;
+          } catch {}
+        }
+        metricsMap.set(adList[i].id, { impressions, clicks });
+      }
+    } catch {}
+  }
+  const rows = adList.map((row: any) => {
+    const m = metricsMap.get(row.id) || { impressions: 0, clicks: 0 };
+    const ctr = m.impressions > 0 ? Number(((m.clicks / m.impressions) * 100).toFixed(1)) : 0;
+    return { ...normalizeAd(row), impressions: m.impressions, clicks: m.clicks, ctr };
+  });
   res.json(rows);
 });
 

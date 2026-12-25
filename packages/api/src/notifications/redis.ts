@@ -17,6 +17,7 @@ export interface RedisLikeClient {
   smembers: (k: string) => Promise<string[]>;
   sscan: (k: string, cursor: string, ...args: any[]) => Promise<[string, string[]]>;
   expire: (k: string, seconds: number, ...args: any[]) => Promise<number>;
+  hgetall: (k: string) => Promise<Record<string, string>>;
   pipeline: () => any;
 }
 
@@ -114,6 +115,7 @@ const mockRedis: RedisLikeClient = {
     entry.expiresAt = Date.now() + seconds * 1000;
     return 1;
   },
+  hgetall: async () => ({}),
   pipeline: () => {
     const ops: (() => Promise<any>)[] = [];
     const pipe: any = {
@@ -319,14 +321,13 @@ export async function getTokensForMatch(matchId: string): Promise<string[]> {
 
   if (isSupabaseConfigured) {
     try {
-      const { data } = await supabase
-        .from('fcm_tokens')
-        .select('token, match_id');
-      for (const row of (data || []) as { token?: string; match_id?: string | null }[]) {
-        if (!row.token) continue;
-        if (!row.match_id || row.match_id === 'all' || row.match_id === matchId) {
-          unique.add(row.token);
-        }
+      const safeMatchId = /^[a-zA-Z0-9_-]{1,64}$/.test(matchId) ? matchId : '';
+      const query = safeMatchId
+        ? supabase.from('fcm_tokens').select('token').or(`match_id.is.null,match_id.eq.all,match_id.eq.${safeMatchId}`)
+        : supabase.from('fcm_tokens').select('token').or('match_id.is.null,match_id.eq.all');
+      const { data } = await query;
+      for (const row of (data || []) as { token?: string }[]) {
+        if (row.token) unique.add(row.token);
       }
     } catch (e: any) {
       console.warn('[FCM DB] getTokensForMatch failed:', e?.message || e);

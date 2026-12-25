@@ -11,8 +11,9 @@ import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
 import { invalidateStreamsCache } from './stream';
 import { invalidateHighlightsCache } from './highlights';
-import { invalidateScorersMeCache } from './myScorers';
 import { freezeMatchStreamClock, isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
+import { logAdminAction } from '../services/auditLog';
+import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -41,24 +42,16 @@ async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
 
 const router = Router();
 
-let matchesListCache: { data: any[]; ts: number } | null = null;
-let matchesListInFlight: Promise<any[]> | null = null;
-const MATCHES_CACHE_TTL_MS = 30_000;
-const MATCHES_STALE_MAX_MS = 5 * 60_000;
-
-const matchDetailMetaCache = new Map<string, { data: any; ts: number }>();
-const matchDetailInFlight = new Map<string, Promise<any>>();
-const MATCH_DETAIL_TTL_MS = 15_000;
-const MATCH_DETAIL_CACHE_MAX = 200;
+const MATCHES_LIST_CACHE_KEY = 'matches:list';
+const matchRowCacheKey = (id: string) => `match:row:${id}`;
 
 export function invalidateMatchesCache(matchId?: string) {
-  matchesListCache = null;
   if (matchId) {
-    matchDetailMetaCache.delete(matchId);
+    invalidateCache(MATCHES_LIST_CACHE_KEY, matchRowCacheKey(matchId));
   } else {
-    matchDetailMetaCache.clear();
+    invalidateCache(MATCHES_LIST_CACHE_KEY);
+    invalidateL1ByPrefix('match:row:');
   }
-  invalidateScorersMeCache();
 }
 
 let liveScoreProvider: ((matchId: string) => any | null) | null = null;
@@ -76,46 +69,28 @@ export function setMatchDeletedHandler(fn: (matchId: string) => void) {
   matchDeletedHandler = fn;
 }
 
-async function fetchMatchesList(): Promise<any[]> {
-  if (!matchesListInFlight) {
-    matchesListInFlight = (async () => {
-      const { data, error } = await supabase
-        .from('matches')
-        .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
-        .order('match_date', { ascending: false });
-      if (error) throw new Error(error.message);
-      const enriched = (data || []).map((m: any) => {
-        const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-        return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
-      });
-      matchesListCache = { data: enriched, ts: Date.now() };
-      return enriched;
-    })().finally(() => {
-      matchesListInFlight = null;
-    });
-  }
-  return matchesListInFlight;
-}
-
-// GET /api/matches — public, 30s fresh + 5m stale-while-revalidate + in-flight dedupe
+// GET /api/matches — public, returns all matches (L1 5s + Redis L2 15s + stampede coalescing)
 router.get('/', async (_req, res) => {
-  const now = Date.now();
-  if (matchesListCache) {
-    const age = now - matchesListCache.ts;
-    if (age < MATCHES_CACHE_TTL_MS) {
-      return res.json(matchesListCache.data);
-    }
-    if (age < MATCHES_STALE_MAX_MS) {
-      void fetchMatchesList().catch(() => {});
-      return res.json(matchesListCache.data);
-    }
-  }
   try {
-    const enriched = await fetchMatchesList();
-    return res.json(enriched);
+    const { value, source } = await getOrSetCached(
+      MATCHES_LIST_CACHE_KEY,
+      async () => {
+        const { data, error } = await supabase
+          .from('matches')
+          .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
+          .order('match_date', { ascending: false });
+        if (error) throw new Error(error.message);
+        return (data || []).map((m: any) => {
+          const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+          return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+        });
+      },
+      { l1TtlSec: 5, l2TtlSec: 15 }
+    );
+    res.setHeader('X-Cache', source);
+    res.json(value);
   } catch (err: any) {
-    if (matchesListCache) return res.json(matchesListCache.data);
-    return res.status(500).json({ error: err?.message || 'Failed to load matches' });
+    res.status(500).json({ error: err?.message || 'Failed to load matches' });
   }
 });
 
@@ -222,43 +197,30 @@ router.post('/captain-invite/squad', async (req, res) => {
   res.json({ success: true, side: payload.side, players: cleaned });
 });
 
-async function fetchMatchRowCached(matchId: string): Promise<any | null> {
-  const hit = matchDetailMetaCache.get(matchId);
-  if (hit && Date.now() - hit.ts < MATCH_DETAIL_TTL_MS) {
-    return hit.data;
-  }
-  let pending = matchDetailInFlight.get(matchId);
-  if (!pending) {
-    pending = (async () => {
-      const { data, error } = await supabase
-        .from('matches')
-        .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
-        .eq('id', matchId)
-        .single();
-      if (error || !data) return null;
-      if (matchDetailMetaCache.size >= MATCH_DETAIL_CACHE_MAX) {
-        const oldest = matchDetailMetaCache.keys().next().value;
-        if (oldest) matchDetailMetaCache.delete(oldest);
-      }
-      matchDetailMetaCache.set(matchId, { data, ts: Date.now() });
-      return data;
-    })().finally(() => {
-      matchDetailInFlight.delete(matchId);
-    });
-    matchDetailInFlight.set(matchId, pending);
-  }
-  return pending;
-}
-
-// GET /api/matches/:id — metadata cached 15s + deduped; live score & sync state ALWAYS overlaid fresh
+// GET /api/matches/:id — base DB row cached (L1 5s + Redis L2 20s); live_score/sync_state always real-time
 router.get('/:id', async (req, res) => {
   const matchId = req.params.id;
-  const [data, syncInfo] = await Promise.all([
-    fetchMatchRowCached(matchId),
-    syncInfoProvider
-      ? syncInfoProvider(matchId).catch(() => null)
-      : Promise.resolve(null),
-  ]);
+  let data: any = null;
+  let cacheSource = 'MISS';
+  try {
+    const cached = await getOrSetCached(
+      matchRowCacheKey(matchId),
+      async () => {
+        const { data: row, error } = await supabase
+          .from('matches')
+          .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
+          .eq('id', matchId)
+          .single();
+        if (error || !row) return null;
+        return row;
+      },
+      { l1TtlSec: 5, l2TtlSec: 20, shouldCache: (row) => Boolean(row) }
+    );
+    data = cached.value;
+    cacheSource = cached.source;
+  } catch {
+    return res.status(404).json({ error: 'Match not found' });
+  }
   if (!data) return res.status(404).json({ error: 'Match not found' });
   const teams = data?.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
   const ramScore = liveScoreProvider ? liveScoreProvider(matchId) : null;
@@ -266,13 +228,24 @@ router.get('/:id', async (req, res) => {
     ? data.live_score
     : null;
   const liveScore = ramScore || dbScore || null;
-  const syncState = syncInfo?.sync_state ?? null;
+  let syncedScore: any | null = null;
+  let syncState: any | null = null;
+  if (syncInfoProvider) {
+    try {
+      const info = await syncInfoProvider(matchId);
+      if (info) {
+        syncedScore = info.synced_score ?? null;
+        syncState = info.sync_state ?? null;
+      }
+    } catch {}
+  }
+  res.setHeader('X-Cache', cacheSource);
   res.json({
     ...data,
     live_score: liveScore,
-    synced_score: liveScore,
+    synced_score: syncedScore ?? liveScore,
     spoiler_delay_sec: Number(syncState?.spoilerDelaySec ?? 0),
-    sync_state: syncState ? { ...syncState, mode: 'live' } : { matchId, mode: 'live' },
+    sync_state: syncState || { matchId, mode: 'live' },
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
   });
@@ -281,14 +254,22 @@ router.get('/:id', async (req, res) => {
 // PATCH /api/matches/:id/squad — save playing 11
 router.patch('/:id/squad', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { home_squad, away_squad } = req.body;
+  const cleanSquad = (raw: unknown): string[] => {
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter((p): p is string => typeof p === 'string')
+      .map((p) => p.trim().slice(0, 48))
+      .filter(Boolean)
+      .slice(0, 20);
+  };
+  const { home_squad, away_squad } = req.body || {};
   const { error } = await supabase
     .from('matches')
-    .update({ home_squad: home_squad || [], away_squad: away_squad || [] })
+    .update({ home_squad: cleanSquad(home_squad), away_squad: cleanSquad(away_squad) })
     .eq('id', req.params.id)
     .eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
-  invalidateMatchesCache();
+  invalidateMatchesCache(req.params.id);
   res.json({ success: true });
 });
 
@@ -362,6 +343,12 @@ router.post('/', authMiddleware, async (req, res) => {
   if ((status || 'upcoming') === 'live') {
     enqueueNotification({ type: 'match_started', matchId: data.id, matchTitle: title });
   }
+  logAdminAction({
+    actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
+    action: 'match.create',
+    target: `match:${data.id}`,
+    detail: `${String(title).slice(0, 120)} (${status || 'upcoming'})`,
+  });
   res.status(201).json(responseData);
 });
 
@@ -369,11 +356,19 @@ router.post('/', authMiddleware, async (req, res) => {
 router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { status, title, venue, match_date, streaming_enabled, team_logo_home_temp, team_logo_away_temp, team_home, team_away } = req.body;
+const VALID_MATCH_STATUSES = new Set(['upcoming', 'live', 'completed', 'abandoned', 'cancelled']);
+const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/;
+
   const updates: Record<string, unknown> = {};
-  if (status !== undefined) updates.status = status;
-  if (title !== undefined) updates.title = title;
-  if (venue !== undefined) updates.venue = venue;
-  if (streaming_enabled !== undefined) updates.streaming_enabled = streaming_enabled;
+  if (status !== undefined) {
+    if (typeof status !== 'string' || !VALID_MATCH_STATUSES.has(status)) {
+      return res.status(400).json({ error: 'Invalid match status' });
+    }
+    updates.status = status;
+  }
+  if (title !== undefined) updates.title = String(title).trim().slice(0, 140);
+  if (venue !== undefined) updates.venue = venue === null ? null : String(venue).trim().slice(0, 160);
+  if (streaming_enabled !== undefined) updates.streaming_enabled = Boolean(streaming_enabled);
   if (match_date !== undefined) {
     if (match_date === null || match_date === '') {
       updates.match_date = null;
@@ -387,18 +382,24 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   }
   // team_home/team_away are UUID FK columns — skip string values, use team_logo fields instead
 
-  // Migrate temp logos to main folder
+  // Migrate temp logos to main folder (strict prefix allowlist prevents arbitrary Cloudinary rename)
   if (team_logo_home_temp) {
+    if (typeof team_logo_home_temp !== 'string' || !TEMP_LOGO_ID_RE.test(team_logo_home_temp)) {
+      return res.status(400).json({ error: 'Invalid temporary home logo identifier' });
+    }
     try {
-      const fileName = team_logo_home_temp.split('/').pop();
+      const fileName = team_logo_home_temp.split('/').pop()!;
       const moved = await cloudinary.uploader.rename(team_logo_home_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
       updates.team_logo_home = moved.secure_url;
       updates.team_logo_home_public_id = moved.public_id;
     } catch (e: any) { return res.status(500).json({ error: e.message }); }
   }
   if (team_logo_away_temp) {
+    if (typeof team_logo_away_temp !== 'string' || !TEMP_LOGO_ID_RE.test(team_logo_away_temp)) {
+      return res.status(400).json({ error: 'Invalid temporary away logo identifier' });
+    }
     try {
-      const fileName = team_logo_away_temp.split('/').pop();
+      const fileName = team_logo_away_temp.split('/').pop()!;
       const moved = await cloudinary.uploader.rename(team_logo_away_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
       updates.team_logo_away = moved.secure_url;
       updates.team_logo_away_public_id = moved.public_id;
@@ -415,14 +416,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (error) return res.status(400).json({ error: error.message });
   if (status === 'completed') {
     await finalizeMatchHighlights(req.params.id);
-    invalidateMatchesCache();
+    invalidateMatchesCache(req.params.id);
     const readyPkg = await buildHighlightPackage(req.params.id);
     emitToMatch(req.params.id, 'highlight:package', readyPkg);
     emitToMatch(req.params.id, 'highlight:list', readyPkg.highlights);
     emitToMatch(req.params.id, 'highlights:ready', { matchId: req.params.id, total: readyPkg.highlights.length });
     enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
   } else {
-    invalidateMatchesCache();
+    invalidateMatchesCache(req.params.id);
     if (status === 'live') enqueueNotification({ type: 'match_started', matchId: req.params.id, matchTitle: data.title });
   }
   emitToMatch(req.params.id, 'match:update', {
@@ -494,6 +495,12 @@ router.patch('/:id', authMiddleware, async (req, res) => {
       emitToMatch(req.params.id, 'stream:feed:online', { matchId: req.params.id, url, resumedFromSec: resumed.resumedFromSec });
     }
   }
+  logAdminAction({
+    actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
+    action: 'match.update',
+    target: `match:${req.params.id}`,
+    detail: Object.keys(updates).join(', '),
+  });
   res.json(data);
 });
 
@@ -555,7 +562,7 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .eq('created_by', userId);
   if (error) return res.status(400).json({ error: error.message });
 
-  invalidateMatchesCache();
+  invalidateMatchesCache(matchId);
   invalidateStreamsCache(matchId);
   invalidateHighlightsCache(matchId);
   try {
@@ -564,6 +571,11 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     console.warn('[matches:delete] RAM cleanup warning:', e?.message || e);
   }
   emitToMatch(matchId, 'match:deleted', { matchId });
+  logAdminAction({
+    actor: String((req as any).user?.email || userId || 'admin'),
+    action: 'match.delete',
+    target: `match:${matchId}`,
+  });
   res.json({ success: true });
 });
 

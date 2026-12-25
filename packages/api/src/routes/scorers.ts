@@ -3,7 +3,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { sendEmail, isEmailConfigured, type SendEmailResult } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
-import { invalidateScorersMeCache } from './myScorers';
+import { logAdminAction } from '../services/auditLog';
 
 const router = Router();
 
@@ -43,12 +43,31 @@ function matchWhen(match: MatchRow): string {
   });
 }
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function ownsMatch(matchId: string | null | undefined, userId?: string): Promise<boolean> {
+  if (!matchId || !userId) return false;
+  const { data } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
+  return Boolean(data && (data as any).created_by === userId);
+}
+
 function assignmentEmailHtml(scorer: ScorerRow, match: MatchRow, webUrl: string): string {
-  const role = roleLabel(scorer.role);
+  const role = escapeHtml(roleLabel(scorer.role));
   const duty = scorer.role === 'camera' ? "You're on camera duty." : "You're on scoring duty.";
   const loginUrl = `${webUrl}/login?email=${encodeURIComponent(scorer.email)}`;
-  const when = matchWhen(match);
-  const venue = match.venue || 'Venue to be announced';
+  const when = escapeHtml(matchWhen(match));
+  const venue = escapeHtml(match.venue || 'Venue to be announced');
+  const safeName = escapeHtml(scorer.name);
+  const safeTitle = escapeHtml(match.title);
+  const safeEmail = escapeHtml(scorer.email);
+  const safeLoginUrl = escapeHtml(loginUrl);
 
   return `<!doctype html>
 <html lang="en">
@@ -67,7 +86,7 @@ function assignmentEmailHtml(scorer: ScorerRow, match: MatchRow, webUrl: string)
               <td style="padding:28px 26px 10px;">
                 <p style="margin:0 0 6px;color:#1a2140;font-size:20px;font-weight:700;">${duty}</p>
                 <p style="margin:0;color:#3f4763;font-size:14.5px;line-height:1.6;">
-                  Hi ${scorer.name}, you have been assigned as the ${role} for this match.
+                  Hi ${safeName}, you have been assigned as the ${role} for this match.
                 </p>
               </td>
             </tr>
@@ -76,7 +95,7 @@ function assignmentEmailHtml(scorer: ScorerRow, match: MatchRow, webUrl: string)
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f4ec;border:1px solid #e2ddd0;border-radius:12px;">
                   <tr>
                     <td style="padding:16px 18px;">
-                      <p style="margin:0 0 8px;color:#1a2140;font-size:17px;font-weight:700;line-height:1.35;">${match.title}</p>
+                      <p style="margin:0 0 8px;color:#1a2140;font-size:17px;font-weight:700;line-height:1.35;">${safeTitle}</p>
                       <p style="margin:0 0 4px;color:#3f4763;font-size:13px;line-height:1.5;"><strong style="color:#1a2140;">Venue:</strong> ${venue}</p>
                       <p style="margin:0;color:#3f4763;font-size:13px;line-height:1.5;"><strong style="color:#1a2140;">When:</strong> ${when}</p>
                     </td>
@@ -87,11 +106,11 @@ function assignmentEmailHtml(scorer: ScorerRow, match: MatchRow, webUrl: string)
             <tr>
               <td style="padding:16px 26px 4px;">
                 <p style="margin:0 0 16px;color:#3f4763;font-size:14px;line-height:1.6;">
-                  Sign in with this email address <strong style="color:#1a2140;">${scorer.email}</strong>.
+                  Sign in with this email address <strong style="color:#1a2140;">${safeEmail}</strong>.
                   The match will be waiting on your home screen. If you do not have an account yet,
                   sign up with this same email address first.
                 </p>
-                <a href="${loginUrl}" style="display:inline-block;background:#1a2140;color:#f1eee4;text-decoration:none;font-size:14px;font-weight:700;padding:12px 22px;border-radius:10px;">Open Gullycast</a>
+                <a href="${safeLoginUrl}" style="display:inline-block;background:#1a2140;color:#f1eee4;text-decoration:none;font-size:14px;font-weight:700;padding:12px 22px;border-radius:10px;">Open Gullycast</a>
               </td>
             </tr>
             <tr>
@@ -157,23 +176,37 @@ async function sendAssignmentEmail(scorer: ScorerRow, webUrl: string): Promise<E
     : { sent: false, reason: result.error || `Could not send email as ${role}` };
 }
 
-// GET /api/admin/scorers
-router.get('/', authMiddleware, adminOnly, async (_req, res) => {
-  const [{ data, error }, matchesRes] = await Promise.all([
-    supabase.from('scorers').select('*').order('created_at', { ascending: false }),
-    supabase.from('matches').select('id, title'),
-  ]);
-  if (error) return res.status(500).json({ error: error.message });
+// GET /api/admin/scorers — scoped to matches owned by this admin
+router.get('/', authMiddleware, adminOnly, async (req: any, res) => {
+  const { data: myMatches, error: mErr } = await supabase
+    .from('matches')
+    .select('id, title')
+    .eq('created_by', req.user.id);
+  if (mErr) return res.status(500).json({ error: mErr.message });
   const titleById: Record<string, string> = {};
-  for (const m of matchesRes.data || []) titleById[m.id] = m.title;
+  const matchIds: string[] = [];
+  for (const m of myMatches || []) {
+    titleById[m.id] = m.title;
+    matchIds.push(m.id);
+  }
+  if (matchIds.length === 0) return res.json([]);
+  const { data, error } = await supabase
+    .from('scorers')
+    .select('*')
+    .in('match_id', matchIds)
+    .order('created_at', { ascending: false });
+  if (error) return res.status(500).json({ error: error.message });
   res.json((data || []).map((s: any) => ({ ...s, match_title: s.match_id ? titleById[s.match_id] || null : null })));
 });
 
 // POST /api/admin/scorers
-router.post('/', authMiddleware, adminOnly, async (req, res) => {
-  const { name, email, role, match_id } = req.body;
+router.post('/', authMiddleware, adminOnly, async (req: any, res) => {
+  const { name, email, role, match_id } = req.body || {};
   if (!name || !email) return res.status(400).json({ error: 'name and email required' });
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email))) return res.status(400).json({ error: 'Valid email required' });
+  if (match_id && !(await ownsMatch(String(match_id), req.user.id))) {
+    return res.status(403).json({ error: 'Forbidden — match not owned by you' });
+  }
   const safeRole = role === 'camera' ? 'camera' : 'scorer';
   const { data, error } = await supabase.from('scorers').insert({
     name: String(name).slice(0, 100),
@@ -184,32 +217,54 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
   }).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
-  invalidateScorersMeCache(data.email);
   const emailStatus = await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req));
+  logAdminAction({
+    actor: String(req.user?.email || req.user?.id || 'admin'),
+    action: 'scorer.assign',
+    target: `scorer:${data.id}`,
+    detail: `role=${safeRole}${match_id ? `, match=${match_id}` : ''}`,
+  });
   res.status(201).json({ ...data, email_status: emailStatus });
 });
 
 // PATCH /api/admin/scorers/:id
-router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
+router.patch('/:id', authMiddleware, adminOnly, async (req: any, res) => {
+  const { data: existing } = await supabase.from('scorers').select('id, match_id').eq('id', req.params.id).single();
+  if (!existing) return res.status(404).json({ error: 'Scorer not found' });
+  if (existing.match_id && !(await ownsMatch(existing.match_id, req.user.id))) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
   const updates: any = {};
-  if (typeof req.body.is_active === 'boolean') updates.is_active = req.body.is_active;
-  if (req.body.role === 'scorer' || req.body.role === 'camera') updates.role = req.body.role;
-  if (req.body.match_id !== undefined) updates.match_id = req.body.match_id || null;
+  if (typeof req.body?.is_active === 'boolean') updates.is_active = req.body.is_active;
+  if (req.body?.role === 'scorer' || req.body?.role === 'camera') updates.role = req.body.role;
+  if (req.body?.match_id !== undefined) {
+    if (req.body.match_id && !(await ownsMatch(String(req.body.match_id), req.user.id))) {
+      return res.status(403).json({ error: 'Forbidden — match not owned by you' });
+    }
+    updates.match_id = req.body.match_id || null;
+  }
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase.from('scorers').update(updates).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
-  invalidateScorersMeCache(data.email);
-  // Assigning a match (or switching it) should tell the scorer right away.
   const shouldEmail = !!data.match_id && (updates.match_id !== undefined || updates.role !== undefined);
   const emailStatus = shouldEmail ? await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req)) : null;
+  logAdminAction({
+    actor: String(req.user?.email || req.user?.id || 'admin'),
+    action: 'scorer.update',
+    target: `scorer:${req.params.id}`,
+    detail: Object.keys(updates).join(', '),
+  });
   res.json({ ...data, email_status: emailStatus });
 });
 
 // POST /api/admin/scorers/:id/resend — send the assignment email again
-router.post('/:id/resend', authMiddleware, adminOnly, async (req, res) => {
+router.post('/:id/resend', authMiddleware, adminOnly, async (req: any, res) => {
   const { data, error } = await supabase.from('scorers').select('*').eq('id', req.params.id).single();
   if (error || !data) return res.status(404).json({ error: 'Scorer not found' });
+  if (data.match_id && !(await ownsMatch(data.match_id, req.user.id))) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
   const emailStatus = await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req));
   if (!emailStatus.sent && emailStatus.reason !== 'email_not_configured') {
     return res.status(400).json({ error: emailStatus.reason || 'Could not send email', email_status: emailStatus });
@@ -218,10 +273,19 @@ router.post('/:id/resend', authMiddleware, adminOnly, async (req, res) => {
 });
 
 // DELETE /api/admin/scorers/:id
-router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
+router.delete('/:id', authMiddleware, adminOnly, async (req: any, res) => {
+  const { data: existing } = await supabase.from('scorers').select('id, match_id').eq('id', req.params.id).single();
+  if (!existing) return res.status(404).json({ error: 'Scorer not found' });
+  if (existing.match_id && !(await ownsMatch(existing.match_id, req.user.id))) {
+    return res.status(403).json({ error: 'Forbidden' });
+  }
   const { error } = await supabase.from('scorers').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
-  invalidateScorersMeCache();
+  logAdminAction({
+    actor: String(req.user?.email || req.user?.id || 'admin'),
+    action: 'scorer.delete',
+    target: `scorer:${req.params.id}`,
+  });
   res.json({ success: true });
 });
 

@@ -23,7 +23,6 @@ export interface WatchdogSnapshot {
   lastAlertAt: Record<string, string>;
 }
 
-const DEFAULT_ALERT_EMAIL = 'sonaliapte414@gmail.com';
 const CHECK_INTERVAL_MS = 60_000;
 const COOLDOWN_MS = 30 * 60_000; // 30 minutes per alert key
 const ERROR_WINDOW_MS = 5 * 60_000;
@@ -37,7 +36,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let lastErrorSample = '';
 
 function getAlertRecipient(): string {
-  return (process.env.DEVELOPER_EMAIL || process.env.ALERT_EMAIL || DEFAULT_ALERT_EMAIL).trim();
+  return (process.env.DEVELOPER_EMAIL || process.env.ALERT_EMAIL || '').trim();
 }
 
 function getThresholds() {

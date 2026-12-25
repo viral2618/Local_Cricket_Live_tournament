@@ -94,7 +94,7 @@ function LiveChatInner({
   const prevCountRef = useRef(0);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const me = useMemo(() => user?.email?.split('@')[0] || 'Guest', [user?.email]);
+  const me = useMemo(() => (user?.email ? user.email.split('@')[0] : null), [user?.email]);
   const visibleMessages = useMemo(
     () => (messages.length > MAX_VISIBLE_MSGS ? messages.slice(-MAX_VISIBLE_MSGS) : messages),
     [messages]
@@ -116,7 +116,7 @@ function LiveChatInner({
 
   function sendQuick(text: string) {
     if (!text.trim()) return;
-    onSend(text, me);
+    onSend(text, me || 'Guest');
     setBurstLabel(text);
     if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
     burstTimerRef.current = setTimeout(() => setBurstLabel(null), 1300);
@@ -126,7 +126,7 @@ function LiveChatInner({
     e.preventDefault();
     const text = input.trim();
     if (!text) return;
-    onSend(text, me);
+    onSend(text, me || 'Guest');
     setInput('');
     inputRef.current?.focus();
   }
@@ -216,7 +216,7 @@ function LiveChatInner({
         )}
 
         {visibleMessages.map((msg, i) => {
-          const isMe = msg.username === me;
+          const isMe = Boolean(me && msg.username === me);
           const showAvatar = i === 0 || visibleMessages[i - 1].username !== msg.username;
           return <ChatBubble key={msg.id} msg={msg} isMe={isMe} showAvatar={showAvatar} />;
         })}

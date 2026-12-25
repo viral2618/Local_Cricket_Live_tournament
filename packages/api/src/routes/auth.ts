@@ -53,9 +53,16 @@ const router = Router();
 
 // Rate limiting map: email -> { count, resetAt }
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const MAX_LOGIN_ATTEMPTS_KEYS = 5000;
 
 function checkRateLimit(key: string, max = 5, windowMs = 15 * 60 * 1000): boolean {
   const now = Date.now();
+  if (loginAttempts.size > MAX_LOGIN_ATTEMPTS_KEYS / 2) {
+    for (const [k, v] of loginAttempts) {
+      if (now > v.resetAt) loginAttempts.delete(k);
+    }
+    if (loginAttempts.size > MAX_LOGIN_ATTEMPTS_KEYS) loginAttempts.clear();
+  }
   const entry = loginAttempts.get(key);
   if (!entry || now > entry.resetAt) {
     loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
@@ -249,8 +256,8 @@ router.post('/login', async (req, res) => {
     .eq('email', email)
     .single();
 
-  // Constant-time: always compare even if user not found
-  const dummyHash = '$2b$12$invalidhashfortimingattackprevention000000000000000000';
+  // Constant-time: always compare against a valid 60-char bcrypt hash even if user not found
+  const dummyHash = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8uW7kO8sL2jM8mB1qC5oN4pR6sT7uV';
   const valid = await bcrypt.compare(password, user?.password_hash || dummyHash);
 
   if (error || !user || !valid) {

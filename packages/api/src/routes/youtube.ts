@@ -34,8 +34,18 @@ import {
   type YouTubeSession,
 } from '../services/youtubeOAuth';
 import { isFfmpegAvailable, registerRelayTarget } from '../services/ytRtmpRelay';
+import { authMiddleware } from '../middleware/auth';
+import { csrfProtection } from '../middleware/csrf';
+import { logAdminAction } from '../services/auditLog';
 
 const router = Router();
+
+function adminOnly(req: Request, res: Response, next: () => void) {
+  if ((req as any).user?.role !== 'admin') {
+    return res.status(403).json({ error: 'Forbidden — admin access required.' });
+  }
+  next();
+}
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -231,8 +241,8 @@ router.get('/config-status', (_req, res) => {
   });
 });
 
-// GET /api/youtube/auth/url — returns Google OAuth URL for popup
-router.get('/auth/url', (_req, res) => {
+// GET /api/youtube/auth/url — returns Google OAuth URL for popup (admin only)
+router.get('/auth/url', authMiddleware, adminOnly, (_req, res) => {
   const creds = getGoogleOAuthCredentials();
   if (!creds) {
     return res.status(400).json({
@@ -355,8 +365,8 @@ async function handleCallback(req: Request, res: Response) {
 router.get('/callback', handleCallback);
 router.get('/callback/', handleCallback);
 
-// GET /api/youtube/status — connection & live-streaming readiness check
-router.get('/status', async (req, res) => {
+// GET /api/youtube/status — connection & live-streaming readiness check (admin only)
+router.get('/status', authMiddleware, adminOnly, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const configured = Boolean(getGoogleOAuthCredentials());
   const redirectUri = getYouTubeRedirectUri();
@@ -457,8 +467,8 @@ router.get('/status', async (req, res) => {
   }
 });
 
-// POST /api/youtube/go-live — create stream + broadcast + bind + attach to match
-router.post('/go-live', async (req, res) => {
+// POST /api/youtube/go-live — create stream + broadcast + bind + attach to match (admin only)
+router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
   const found = getSessionFromReq(req);
   if (!found) return res.status(401).json({ error: 'Connect your YouTube account first.' });
@@ -675,11 +685,19 @@ router.post('/go-live', async (req, res) => {
     }
 
     const [relayAvailable] = await Promise.all([isFfmpegAvailable()]);
+    const ownerUserId = String((req as any).user?.id || '');
     const relayId = registerRelayTarget({
       rtmpServerUrl,
       streamKey,
       broadcastId,
       streamId,
+      ownerUserId,
+    });
+    logAdminAction({
+      actor: String((req as any).user?.email || ownerUserId || 'admin'),
+      action: 'youtube.go_live',
+      target: matchId ? `match:${String(matchId)}` : `broadcast:${broadcastId}`,
+      detail: `${safeCamera} (${safePrivacy}, ${safeLatency})`,
     });
 
     return res.status(201).json({
@@ -704,8 +722,8 @@ router.post('/go-live', async (req, res) => {
   }
 });
 
-// GET /api/youtube/stream-status/:streamId — poll camera ingestion health
-router.get('/stream-status/:streamId', async (req, res) => {
+// GET /api/youtube/stream-status/:streamId — poll camera ingestion health (admin only)
+router.get('/stream-status/:streamId', authMiddleware, adminOnly, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const found = getSessionFromReq(req);
   if (!found) return res.status(401).json({ error: 'Not connected to YouTube.' });
@@ -732,8 +750,8 @@ router.get('/stream-status/:streamId', async (req, res) => {
   });
 });
 
-// POST /api/youtube/transition — state-aware transition (testing | live | complete)
-router.post('/transition', async (req, res) => {
+// POST /api/youtube/transition — state-aware transition (testing | live | complete) (admin only)
+router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
   const found = getSessionFromReq(req);
   if (!found) return res.status(401).json({ error: 'Not connected to YouTube.' });
@@ -1063,6 +1081,12 @@ router.post('/transition', async (req, res) => {
   }
 
   const finalLife = tr.data?.status?.lifeCycleStatus || broadcastStatus;
+  logAdminAction({
+    actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
+    action: `youtube.transition.${broadcastStatus}`,
+    target: `broadcast:${safeBroadcastId}`,
+    detail: `lifecycle=${finalLife}${matchId ? `, match=${String(matchId)}` : ''}`,
+  });
   return res.json({
     broadcastId: safeBroadcastId,
     lifeCycleStatus: finalLife,
@@ -1078,8 +1102,8 @@ router.post('/transition', async (req, res) => {
   });
 });
 
-// POST /api/youtube/disconnect
-router.post('/disconnect', async (req, res) => {
+// POST /api/youtube/disconnect (admin only)
+router.post('/disconnect', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
   const found = getSessionFromReq(req);
   if (found) {
@@ -1090,6 +1114,11 @@ router.post('/disconnect', async (req, res) => {
     deleteYouTubeSession(found.sessionId);
   }
   clearSessionCookie(res);
+  logAdminAction({
+    actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
+    action: 'youtube.disconnect',
+    target: 'youtube_oauth',
+  });
   res.json({ disconnected: true });
 });
 

@@ -87,7 +87,15 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
   if (typeof req.body.name === 'string') updates.name = req.body.name.trim().slice(0, 100);
   if (typeof req.body.captain === 'string') updates.captain = req.body.captain.trim().slice(0, 100);
   if (Array.isArray(req.body.squad)) updates.squad = req.body.squad.filter((p: any) => typeof p === 'string').slice(0, 30);
-  if (typeof req.body.logo_url === 'string') updates.logo_url = req.body.logo_url;
+  if (req.body.logo_url === null || req.body.logo_url === '') {
+    updates.logo_url = null;
+  } else if (typeof req.body.logo_url === 'string') {
+    const trimmed = req.body.logo_url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return res.status(400).json({ error: 'logo_url must start with http:// or https://' });
+    }
+    updates.logo_url = trimmed;
+  }
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase.from('teams').update(updates).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });

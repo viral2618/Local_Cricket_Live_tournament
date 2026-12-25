@@ -182,6 +182,7 @@ export function Wordmark({
         width={w}
         height={h}
         priority={priority}
+        loading={priority ? undefined : 'eager'}
         draggable={false}
       />
       <Image
@@ -191,6 +192,7 @@ export function Wordmark({
         width={w}
         height={h}
         priority={priority}
+        loading={priority ? undefined : 'eager'}
         draggable={false}
       />
     </span>

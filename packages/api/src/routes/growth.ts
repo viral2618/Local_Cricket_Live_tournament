@@ -4,7 +4,10 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
+import { getOrSetCached, invalidateCache } from '../services/routeCache';
 import { authMiddleware } from '../middleware/auth';
+
+const invalidateGrowthCache = () => invalidateCache('growth:agg:all', 'growth:agg:week');
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -171,10 +174,14 @@ async function getClaimSets(): Promise<{ verified: Set<string>; pending: Set<str
   const pending = new Set<string>();
   try {
     const client = getRedis();
-    const [rawV, rawP] = await Promise.all([
+    const [setV, setP, rawV, rawP] = await Promise.all([
+      client.smembers('gc:claimed:names_set'),
+      client.smembers('gc:claimed:pending_set'),
       client.get('gc:claimed:names_list'),
       client.get('gc:claimed:pending_list'),
     ]);
+    if (Array.isArray(setV)) setV.forEach((s) => verified.add(String(s)));
+    if (Array.isArray(setP)) setP.forEach((s) => pending.add(String(s)));
     if (rawV) {
       const parsed = JSON.parse(rawV);
       if (Array.isArray(parsed)) parsed.forEach((s) => verified.add(String(s)));
@@ -425,15 +432,21 @@ router.post('/track', async (req, res) => {
   const rawSrc = String(req.body?.src || 'direct').trim().toLowerCase();
   const src = VALID_SOURCES.has(rawSrc) ? rawSrc : 'direct';
 
-  const key = `gc:growth:src:${matchId}`;
+  const hashKey = `gc:growth:src:h:${matchId}`;
+  const legacyKey = `gc:growth:src:${matchId}`;
   try {
     const client = getRedis();
-    const raw = await client.get(key);
-    const cur = raw ? JSON.parse(raw) : { wa: 0, qr: 0, reel: 0, captain: 0, direct: 0, total: 0 };
-    cur[src] = (Number(cur[src]) || 0) + 1;
-    cur.total = (Number(cur.total) || 0) + 1;
-    await client.set(key, JSON.stringify(cur), 'EX', 60 * 60 * 24 * 60);
-    return res.json({ ok: true, src, total: cur.total });
+    const pipe = client.pipeline();
+    pipe.hincrby(hashKey, src, 1);
+    pipe.hincrby(hashKey, 'total', 1);
+    pipe.expire(hashKey, 60 * 60 * 24 * 60);
+    const results = await pipe.exec();
+    let total = Number(results?.[1]?.[1]) || 0;
+    try {
+      const legacy = await client.get(legacyKey);
+      if (legacy) total += Number(JSON.parse(legacy)?.total) || 0;
+    } catch {}
+    return res.json({ ok: true, src, total });
   } catch {
     return res.json({ ok: true, src });
   }
@@ -444,13 +457,24 @@ router.get('/match-stats/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const matchId = String(req.params.id || '').trim();
   if (!UUID_RE.test(matchId)) return res.status(400).json({ error: 'Invalid matchId' });
+  const out = { wa: 0, qr: 0, reel: 0, captain: 0, direct: 0, total: 0 };
   try {
-    const raw = await getRedis().get(`gc:growth:src:${matchId}`);
-    const parsed = raw ? JSON.parse(raw) : { wa: 0, qr: 0, reel: 0, captain: 0, direct: 0, total: 0 };
-    return res.json(parsed);
-  } catch {
-    return res.json({ wa: 0, qr: 0, reel: 0, captain: 0, direct: 0, total: 0 });
-  }
+    const client = getRedis();
+    const [h, legacy] = await Promise.all([
+      client.hgetall(`gc:growth:src:h:${matchId}`),
+      client.get(`gc:growth:src:${matchId}`),
+    ]);
+    for (const k of ['wa', 'qr', 'reel', 'captain', 'direct', 'total'] as const) {
+      out[k] += Number(h?.[k]) || 0;
+    }
+    if (legacy) {
+      const parsed = JSON.parse(legacy);
+      for (const k of ['wa', 'qr', 'reel', 'captain', 'direct', 'total'] as const) {
+        out[k] += Number(parsed?.[k]) || 0;
+      }
+    }
+  } catch {}
+  return res.json(out);
 });
 
 // GET /api/growth/leaderboard?city=&period=week|all&sort=impact|runs|sixes|wickets
@@ -459,15 +483,12 @@ router.get('/leaderboard', async (req, res) => {
   const city = String(req.query.city || '').trim();
   const sort = String(req.query.sort || 'impact');
 
-  const cacheKey = period;
-  const cached = leaderboardCache.get(cacheKey);
-  let base: { players: PlayerAgg[]; cities: string[] };
-  if (cached && Date.now() - cached.ts < LEADERBOARD_TTL_MS) {
-    base = cached.data;
-  } else {
-    base = await computeAggregates(period);
-    leaderboardCache.set(cacheKey, { ts: Date.now(), data: base });
-  }
+  const { value: base, source } = await getOrSetCached(
+    `growth:agg:${period}`,
+    () => computeAggregates(period),
+    { l1TtlSec: 30, l2TtlSec: 120 }
+  );
+  res.setHeader('X-Cache', source);
 
   let list = base.players;
   if (city && city.toLowerCase() !== 'all') {
@@ -495,11 +516,16 @@ router.get('/player', async (req, res) => {
   const qName = normName(req.query.name);
   if (!qName) return res.status(400).json({ error: 'name required' });
   const slug = nameSlug(qName);
-  const base = await computeAggregates('all');
+  const { value: base, source } = await getOrSetCached(
+    'growth:agg:all',
+    () => computeAggregates('all'),
+    { l1TtlSec: 30, l2TtlSec: 120 }
+  );
   const found =
     base.players.find((p) => p.slug === slug) ||
     base.players.find((p) => p.name.toLowerCase().includes(qName.toLowerCase())) ||
     null;
+  res.setHeader('X-Cache', source);
   res.json({ player: found });
 });
 
@@ -570,7 +596,7 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
       client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', LONG_TTL),
       client.set(PHOTO_PUBID_HASH_KEY, JSON.stringify(pubIdMap), 'EX', LONG_TTL),
     ]);
-    leaderboardCache.clear();
+    invalidateGrowthCache();
 
     return res.json({
       ok: true,
@@ -621,7 +647,7 @@ router.delete('/player-photo/:slug', authMiddleware, async (req, res) => {
       client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', LONG_TTL),
       client.set(PHOTO_PUBID_HASH_KEY, JSON.stringify(pubIdMap), 'EX', LONG_TTL),
     ]);
-    leaderboardCache.clear();
+    invalidateGrowthCache();
     return res.json({ ok: true, slug });
   } catch (e: any) {
     return res.status(500).json({ error: e?.message || 'Failed to remove player photo' });
@@ -661,7 +687,7 @@ router.post('/my-photo', authMiddleware, (req, res, next) => {
             photoMap[slug] = uploaded.url;
             memoryPlayerPhotos.set(slug, uploaded.url);
             await client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', 60 * 60 * 24 * 365);
-            leaderboardCache.clear();
+            invalidateGrowthCache();
           }
         }
       }
@@ -696,18 +722,7 @@ router.post('/claim-player', authMiddleware, async (req, res) => {
     const userKey = `gc:claimed:user:${userId}`;
     const slugKey = `gc:claimed:slug:${slug}`;
 
-    // 1. One account can only hold one claimed player handle
-    const existingUserRaw = await client.get(userKey);
-    if (existingUserRaw) {
-      const existingUser = JSON.parse(existingUserRaw);
-      if (existingUser.slug && existingUser.slug !== slug) {
-        return res.status(409).json({
-          error: `Your account already holds "${existingUser.name}". Only one player card is allowed per account.`,
-        });
-      }
-    }
-
-    // 2. Atomic 1-owner lock per player slug (nobody else can steal #1!)
+    // 1. Atomic 1-owner lock per player slug and per user (prevents concurrent race conditions!)
     const claimStatus: 'verified' | 'pending' = isAdminUser ? 'verified' : 'pending';
     const record = {
       userId,
@@ -718,6 +733,16 @@ router.post('/claim-player', authMiddleware, async (req, res) => {
       note,
       requestedAt: new Date().toISOString(),
     };
+
+    const existingUserRaw = await client.get(userKey);
+    if (existingUserRaw) {
+      const existingUser = JSON.parse(existingUserRaw);
+      if (existingUser.slug && existingUser.slug !== slug) {
+        return res.status(409).json({
+          error: `Your account already holds "${existingUser.name}". Only one player card is allowed per account.`,
+        });
+      }
+    }
 
     const existingOwnerRaw = await client.get(slugKey);
     if (existingOwnerRaw) {
@@ -741,28 +766,30 @@ router.post('/claim-player', authMiddleware, async (req, res) => {
       });
     }
 
-    const acquired = await client.set(slugKey, JSON.stringify(record), 'EX', TTL, 'NX');
-    if (!acquired) {
+    const userLocked = await client.set(userKey, JSON.stringify(record), 'EX', TTL, 'NX');
+    if (!userLocked) {
+      return res.status(409).json({
+        error: 'Your account already holds or is claiming another player card.',
+      });
+    }
+
+    const slugLocked = await client.set(slugKey, JSON.stringify(record), 'EX', TTL, 'NX');
+    if (!slugLocked) {
+      await client.del(userKey).catch(() => {});
       return res.status(409).json({
         error: `"${playerName}" was just claimed by another account.`,
       });
     }
 
-    await client.set(userKey, JSON.stringify(record), 'EX', TTL);
-
     if (claimStatus === 'verified') {
-      const rawList = await client.get('gc:claimed:names_list');
-      const set = new Set<string>(rawList ? JSON.parse(rawList) : []);
-      set.add(slug);
-      await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+      await client.sadd('gc:claimed:names_set', slug);
+      await client.expire('gc:claimed:names_set', TTL);
     } else {
-      const rawPending = await client.get('gc:claimed:pending_list');
-      const pSet = new Set<string>(rawPending ? JSON.parse(rawPending) : []);
-      pSet.add(slug);
-      await client.set('gc:claimed:pending_list', JSON.stringify(Array.from(pSet)), 'EX', TTL);
+      await client.sadd('gc:claimed:pending_set', slug);
+      await client.expire('gc:claimed:pending_set', TTL);
     }
 
-    leaderboardCache.clear();
+    invalidateGrowthCache();
     const base = await computeAggregates('all');
     const player = base.players.find((p) => p.slug === slug) || null;
     return res.json({
@@ -785,10 +812,16 @@ router.get('/claim-requests', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   try {
     const client = getRedis();
-    const rawPending = await client.get('gc:claimed:pending_list');
-    const slugs: string[] = rawPending ? JSON.parse(rawPending) : [];
+    const [setSlugs, rawPending] = await Promise.all([
+      client.smembers('gc:claimed:pending_set'),
+      client.get('gc:claimed:pending_list'),
+    ]);
+    const merged = new Set<string>(setSlugs || []);
+    if (rawPending) {
+      try { for (const s of JSON.parse(rawPending)) merged.add(String(s)); } catch {}
+    }
     const requests: any[] = [];
-    for (const slug of slugs) {
+    for (const slug of merged) {
       const raw = await client.get(`gc:claimed:slug:${slug}`);
       if (!raw) continue;
       const parsed = JSON.parse(raw);
@@ -815,29 +848,33 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
     if (!raw) return res.status(404).json({ error: 'Claim request not found' });
     const record = JSON.parse(raw);
 
+    await client.srem('gc:claimed:pending_set', slug);
     const rawPending = await client.get('gc:claimed:pending_list');
-    const pSet = new Set<string>(rawPending ? JSON.parse(rawPending) : []);
-    pSet.delete(slug);
-    await client.set('gc:claimed:pending_list', JSON.stringify(Array.from(pSet)), 'EX', TTL);
+    if (rawPending) {
+      const pSet = new Set<string>(JSON.parse(rawPending));
+      pSet.delete(slug);
+      await client.set('gc:claimed:pending_list', JSON.stringify(Array.from(pSet)), 'EX', TTL);
+    }
 
     if (action === 'approve') {
       const updated = { ...record, status: 'verified', reviewedAt: new Date().toISOString() };
       await client.set(`gc:claimed:slug:${slug}`, JSON.stringify(updated), 'EX', TTL);
       await client.set(`gc:claimed:user:${record.userId}`, JSON.stringify(updated), 'EX', TTL);
-      const rawList = await client.get('gc:claimed:names_list');
-      const set = new Set<string>(rawList ? JSON.parse(rawList) : []);
-      set.add(slug);
-      await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+      await client.sadd('gc:claimed:names_set', slug);
+      await client.expire('gc:claimed:names_set', TTL);
     } else {
       await client.del(`gc:claimed:slug:${slug}`);
       await client.del(`gc:claimed:user:${record.userId}`);
+      await client.srem('gc:claimed:names_set', slug);
       const rawList = await client.get('gc:claimed:names_list');
-      const set = new Set<string>(rawList ? JSON.parse(rawList) : []);
-      set.delete(slug);
-      await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+      if (rawList) {
+        const set = new Set<string>(JSON.parse(rawList));
+        set.delete(slug);
+        await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+      }
     }
 
-    leaderboardCache.clear();
+    invalidateGrowthCache();
     return res.json({ success: true, slug, action });
   } catch (e: any) {
     return res.status(500).json({ error: e?.message || 'Failed to review claim' });

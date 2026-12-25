@@ -3,6 +3,7 @@ import https from 'https';
 import { supabase } from './supabase';
 import { emitStreamsChanged, emitToMatch } from './socketHub';
 import { freezeMatchStreamClock, resumeMatchStreamClock } from './streamEpoch';
+import { resolvePinnedSafeTarget } from '../routes/stream';
 
 const CHECK_INTERVAL_MS = 20_000;
 const MAX_FAILS_BEFORE_OFFLINE = 2;
@@ -22,14 +23,16 @@ function isYouTubeStreamUrl(url: string): boolean {
  */
 export async function probeStreamUrl(url: string): Promise<{ ok: boolean; reason?: string }> {
   try {
-    const parsed = new URL(url);
-    if (!['http:', 'https:'].includes(parsed.protocol)) return { ok: false, reason: 'invalid protocol' };
     // YouTube frequently rate-limits / challenges datacenter GETs or temporarily 404s before edge warmup;
     // client Watch player telemetry detects YouTube stream drops immediately without datacenter scraping.
     if (isYouTubeStreamUrl(url)) return { ok: true };
+    const allowPrivate = process.env.NODE_ENV === 'production'
+      ? process.env.ALLOW_PRIVATE_STREAM_URLS === 'true'
+      : process.env.ALLOW_PRIVATE_STREAM_URLS !== 'false';
+    const { parsed, lookup } = await resolvePinnedSafeTarget(url, { allowPrivate });
     const lib = parsed.protocol === 'https:' ? https : http;
     await new Promise<void>((resolve, reject) => {
-      const r = lib.get(url, { timeout: 4000 }, (resp) => {
+      const r = lib.get(parsed, { timeout: 4000, lookup }, (resp) => {
         resp.destroy();
         resp.statusCode && resp.statusCode < 500 ? resolve() : reject(new Error(`HTTP ${resp.statusCode}`));
       });

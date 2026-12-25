@@ -33,12 +33,28 @@ export function appSocket(apiUrl: string, opts?: Parameters<typeof io>[1]): Sock
   };
 
   if (typeof window !== 'undefined') {
+    const onPageShow = (e: PageTransitionEvent) => { if (e.persisted) resume(); };
+    const onVisibilityChange = () => { if (!document.hidden) resume(); };
+    const onOnline = () => resume();
+
     // bfcache restore fires pageshow with persisted=true
-    window.addEventListener('pageshow', (e) => { if (e.persisted) resume(); });
+    window.addEventListener('pageshow', onPageShow);
     // tab visible again after being frozen/backgrounded
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) resume(); });
+    document.addEventListener('visibilitychange', onVisibilityChange);
     // network came back
-    window.addEventListener('online', resume);
+    window.addEventListener('online', onOnline);
+
+    let cleaned = false;
+    const origDisconnect = socket.disconnect.bind(socket);
+    socket.disconnect = () => {
+      if (!cleaned) {
+        cleaned = true;
+        window.removeEventListener('pageshow', onPageShow);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('online', onOnline);
+      }
+      return origDisconnect();
+    };
   }
 
   return socket;

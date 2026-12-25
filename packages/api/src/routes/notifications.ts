@@ -30,8 +30,19 @@ function verifyOptionalUserId(authHeader?: string): string | undefined {
 
 /* Simple in-memory sliding-window rate limiter for user-to-user test pushes */
 const rateBuckets = new Map<string, number[]>();
+const MAX_RATE_BUCKETS = 2000;
+function pruneRateBuckets(now: number, maxWindowMs = 15 * 60 * 1000) {
+  const cutoff = now - maxWindowMs;
+  for (const [k, arr] of rateBuckets) {
+    const fresh = arr.filter((ts) => ts > cutoff);
+    if (fresh.length === 0) rateBuckets.delete(k);
+    else rateBuckets.set(k, fresh);
+  }
+  if (rateBuckets.size > MAX_RATE_BUCKETS) rateBuckets.clear();
+}
 function checkRateLimit(bucketKey: string, maxRequests: number, windowMs: number): boolean {
   const now = Date.now();
+  if (rateBuckets.size > MAX_RATE_BUCKETS / 2) pruneRateBuckets(now);
   const cutoff = now - windowMs;
   const recent = (rateBuckets.get(bucketKey) || []).filter((ts) => ts > cutoff);
   if (recent.length >= maxRequests) {
@@ -131,7 +142,12 @@ router.get('/check-device', authMiddleware, async (req: AuthRequest, res) => {
     return res.status(429).json({ error: 'Too many device checks. Please wait a minute.' });
   }
   const requestedEmail = sanitizeText(req.query.email, 254).toLowerCase();
-  const email = requestedEmail || (req.user?.email || '').toLowerCase();
+  const ownEmail = (req.user?.email || '').toLowerCase();
+  const isAdmin = req.user?.role === 'admin';
+  if (requestedEmail && requestedEmail !== ownEmail && !isAdmin) {
+    return res.status(403).json({ error: 'You can only check push device status for your own email.' });
+  }
+  const email = requestedEmail || ownEmail;
   if (!isValidEmail(email)) {
     return res.status(400).json({ error: 'Valid email is required' });
   }
@@ -299,6 +315,10 @@ async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireR
   const delayBeforeSendMs = Math.min(Math.max(Number(raw.delayBeforeSendMs) || 0, 0), 10000);
   const forceSystemBanner = raw.forceSystemBanner === true || raw.forceSystemBanner === '1';
 
+  const ownEmail = (req.user?.email || '').toLowerCase();
+  if (req.user?.role !== 'admin' && email !== ownEmail) {
+    return res.status(403).json({ error: 'You can only send test notifications to your own account.' });
+  }
   if (!isValidEmail(email)) {
     return res.status(400).json({ error: 'A valid recipient email is required' });
   }
@@ -308,7 +328,7 @@ async function handleSingleTestPush(req: AuthRequest, res: any, opts: { requireR
 
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
   if (!user) {
-    return res.status(404).json({ error: `No registered account found for ${email}` });
+    return res.status(404).json({ error: 'No registered account found for that email.' });
   }
 
   const targetUser = user as { id: string; email: string };
@@ -391,13 +411,17 @@ async function handleAllEightTestPush(req: AuthRequest, res: any, opts: { requir
   const delayBeforeSendMs = Math.min(Math.max(Number(raw.delayBeforeSendMs) || 0, 0), 10000);
   const forceSystemBanner = raw.forceSystemBanner === true || raw.forceSystemBanner === '1';
 
+  const ownEmail = (req.user?.email || '').toLowerCase();
+  if (req.user?.role !== 'admin' && email !== ownEmail) {
+    return res.status(403).json({ error: 'You can only send batch test notifications to your own account.' });
+  }
   if (!isValidEmail(email)) {
     return res.status(400).json({ error: 'A valid recipient email is required' });
   }
 
   const { data: user } = await supabase.from('users').select('id, email').eq('email', email).single();
   if (!user) {
-    return res.status(404).json({ error: `No registered account found for ${email}` });
+    return res.status(404).json({ error: 'No registered account found for that email.' });
   }
 
   const targetUser = user as { id: string; email: string };

@@ -1,96 +1,47 @@
 import { Router } from 'express';
-import multer from 'multer';
-import sharp from 'sharp';
-import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import { logAdminAction } from '../services/auditLog';
+import { getOrSetCached, invalidateCache } from '../services/routeCache';
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+const PUBLIC_SETTINGS_CACHE_KEY = 'settings:public';
 
 function adminOnly(req: any, res: any, next: any) {
   if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   next();
 }
 
-async function uploadQr(buffer: Buffer) {
-  const webpBuffer = await sharp(buffer).resize({ width: 900, withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
-  return new Promise<{ url: string }>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
-      { folder: 'cricket-live/settings', resource_type: 'image', format: 'webp', public_id: 'gullycast-upi-qr' },
-      (err, result) => (err || !result ? reject(err) : resolve({ url: result.secure_url })),
-    );
-    stream.end(webpBuffer);
-  });
-}
-
 let memorySplashTheme: 'dusk' | 'daylight' = 'dusk';
-let publicSettingsCache: { data: { brand: string; splash_theme: 'dusk' | 'daylight' }; expiresAt: number } | null = null;
-let publicSettingsInFlight: Promise<{ brand: string; splash_theme: 'dusk' | 'daylight' }> | null = null;
-const PUBLIC_SETTINGS_TTL_MS = 5 * 60_000;
+
+export function invalidatePublicSettingsCache() {
+  invalidateCache(PUBLIC_SETTINGS_CACHE_KEY);
+}
 
 function normalizeSplashTheme(val: unknown): 'dusk' | 'daylight' | null {
   if (val === 'dusk' || val === 'daylight') return val;
   return null;
 }
 
-// GET /api/admin/settings/public — safe public read for PWA splash theme (5m cached + deduped)
+// GET /api/admin/settings/public — safe public read for PWA splash theme (L1 60s + Redis L2 5m)
 router.get('/public', async (_req, res) => {
-  const now = Date.now();
-  if (publicSettingsCache && publicSettingsCache.expiresAt > now) {
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    return res.json(publicSettingsCache.data);
-  }
-  if (publicSettingsCache) {
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    // Serve stale instantly while refreshing quietly in the background
-    if (!publicSettingsInFlight) {
-      publicSettingsInFlight = (async () => {
-        try {
-          const { data, error } = await supabase.from('settings').select('brand, splash_theme').eq('id', 'app').maybeSingle();
-          if (!error && data) {
-            const theme = normalizeSplashTheme((data as any).splash_theme) || memorySplashTheme;
-            memorySplashTheme = theme;
-            const next = { brand: (data as any).brand || 'Gullycast', splash_theme: theme };
-            publicSettingsCache = { data: next, expiresAt: Date.now() + PUBLIC_SETTINGS_TTL_MS };
-            return next;
-          }
-        } catch { /* keep previous cache */ }
-        return publicSettingsCache?.data || { brand: 'Gullycast', splash_theme: memorySplashTheme };
-      })().finally(() => { publicSettingsInFlight = null; });
-    }
-    return res.json(publicSettingsCache.data);
-  }
-  try {
-    if (!publicSettingsInFlight) {
-      publicSettingsInFlight = (async () => {
-        try {
-          const { data, error } = await supabase.from('settings').select('brand, splash_theme').eq('id', 'app').maybeSingle();
-          if (!error && data) {
-            const theme = normalizeSplashTheme((data as any).splash_theme) || memorySplashTheme;
-            memorySplashTheme = theme;
-            const next = { brand: (data as any).brand || 'Gullycast', splash_theme: theme };
-            publicSettingsCache = { data: next, expiresAt: Date.now() + PUBLIC_SETTINGS_TTL_MS };
-            return next;
-          }
-        } catch { /* fall back to memory if column not migrated yet */ }
-        const fallback = { brand: 'Gullycast', splash_theme: memorySplashTheme };
-        publicSettingsCache = { data: fallback, expiresAt: Date.now() + 30_000 };
-        return fallback;
-      })().finally(() => { publicSettingsInFlight = null; });
-    }
-    const payload = await publicSettingsInFlight;
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    return res.json(payload);
-  } catch {
-    return res.json({ brand: 'Gullycast', splash_theme: memorySplashTheme });
-  }
+  const { value, source } = await getOrSetCached(
+    PUBLIC_SETTINGS_CACHE_KEY,
+    async () => {
+      try {
+        const { data, error } = await supabase.from('settings').select('brand, splash_theme').eq('id', 'app').maybeSingle();
+        if (!error && data) {
+          const theme = normalizeSplashTheme((data as any).splash_theme) || memorySplashTheme;
+          memorySplashTheme = theme;
+          return { brand: (data as any).brand || 'Gullycast', splash_theme: theme };
+        }
+      } catch { /* fall back to memory if column not migrated yet */ }
+      return { brand: 'Gullycast', splash_theme: memorySplashTheme };
+    },
+    { l1TtlSec: 60, l2TtlSec: 300 }
+  );
+  res.setHeader('X-Cache', source);
+  res.json(value);
 });
 
 // GET /api/admin/settings
@@ -133,12 +84,14 @@ router.patch('/', authMiddleware, adminOnly, async (req, res) => {
     error = retry.error;
   }
   if (error) return res.status(400).json({ error: error.message });
-  const finalTheme = incomingSplash || normalizeSplashTheme((data as any)?.splash_theme) || memorySplashTheme;
-  publicSettingsCache = {
-    data: { brand: (data as any)?.brand || updates.brand || 'Gullycast', splash_theme: finalTheme },
-    expiresAt: Date.now() + PUBLIC_SETTINGS_TTL_MS,
-  };
-  res.json({ ...data, splash_theme: finalTheme });
+  invalidatePublicSettingsCache();
+  logAdminAction({
+    actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
+    action: 'settings.update',
+    target: 'settings:app',
+    detail: Object.keys(updates).filter((k) => k !== 'id' && k !== 'updated_at').join(', '),
+  });
+  res.json({ ...data, splash_theme: incomingSplash || normalizeSplashTheme((data as any)?.splash_theme) || memorySplashTheme });
 });
 
 // POST /api/admin/settings/upi-qr — locked to Developer Console only

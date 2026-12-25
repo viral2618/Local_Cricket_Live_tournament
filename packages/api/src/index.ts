@@ -9,7 +9,7 @@ import express from 'express';
 import jwt from 'jsonwebtoken';
 import helmet from 'helmet';
 import compression from 'compression';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { generateCommentaryWithMeta, resolvePersonaFromVoice, stripSpeechTags } from './services/commentary';
 import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE, resolveVoiceKey } from './services/tts';
 import cors from 'cors';
@@ -128,17 +128,71 @@ const ALLOWED_ORIGINS = [
     : []),
 ].filter(Boolean) as string[];
 
-const isOriginAllowed = (origin: string | undefined): boolean => {
+const isSameHostOrigin = (origin: string, reqHeaders?: http.IncomingHttpHeaders): boolean => {
+  if (!reqHeaders) return false;
+  const rawHost = String(reqHeaders['x-forwarded-host'] || reqHeaders.host || '').split(',')[0].trim().toLowerCase();
+  if (!rawHost) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === rawHost;
+  } catch {
+    return false;
+  }
+};
+
+const isOriginAllowed = (origin: string | undefined, reqHeaders?: http.IncomingHttpHeaders): boolean => {
   if (!origin) return true;
   const clean = origin.trim().replace(/\/+$/, '');
   if (ALLOWED_ORIGINS.includes(clean)) return true;
-  if (clean.endsWith('.run.app') || clean.endsWith('.vercel.app')) return true;
+  if (isSameHostOrigin(clean, reqHeaders)) return true;
   return false;
 };
 
+// Module-level score event idempotency map (survives socket reconnects)
+const SCORE_EVENT_TTL_MS = 10 * 60 * 1000;
+const globalSeenScoreEvents = new Map<string, number>();
+async function claimScoreEventId(matchId: string, clientEventId: string): Promise<boolean> {
+  const now = Date.now();
+  const seenKey = `${matchId}:${clientEventId}`;
+  const prev = globalSeenScoreEvents.get(seenKey);
+  if (prev && now - prev < SCORE_EVENT_TTL_MS) return false;
+  if (isRedisConfigured() && isRedisConnected()) {
+    try {
+      const ok = await getRedis().set(`gc:score:evt:${seenKey}`, '1', 'EX', 600, 'NX');
+      if (ok !== 'OK') {
+        globalSeenScoreEvents.set(seenKey, now);
+        return false;
+      }
+    } catch {
+      // fall back to in-memory map if Redis is briefly unavailable
+    }
+  }
+  globalSeenScoreEvents.set(seenKey, now);
+  if (globalSeenScoreEvents.size > 5000) {
+    for (const [k, ts] of globalSeenScoreEvents) {
+      if (now - ts > SCORE_EVENT_TTL_MS) globalSeenScoreEvents.delete(k);
+    }
+  }
+  return true;
+}
+
+function resolveSocketDisplayName(socket: { id: string; data: { user?: SocketUser | null } }): string {
+  const email = socket.data?.user?.email;
+  if (email && typeof email === 'string') {
+    const prefix = email.split('@')[0]?.replace(/[^\w.\- ]/g, '').trim().slice(0, 30);
+    if (prefix) return prefix;
+  }
+  const tag = crypto.createHash('sha1').update(socket.id).digest('hex').slice(0, 4);
+  return `Guest-${tag}`;
+}
+
 const io = new Server({
+  allowRequest: (req, cb) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    if (isOriginAllowed(origin, req.headers)) return cb(null, true);
+    cb('Origin not allowed', false);
+  },
   cors: {
-    origin: (origin, cb) => cb(null, isOriginAllowed(origin)),
+    origin: true,
     methods: ['GET', 'POST'],
     credentials: true,
   },
@@ -176,12 +230,12 @@ io.use((socket, next) => {
 const isAdmin = (socket: { data: { user?: SocketUser | null } }) =>
   !!socket.data.user && socket.data.user.role === 'admin';
 
-app.use(cors({
-  origin: (origin, cb) => {
-    if (isOriginAllowed(origin)) return cb(null, true);
-    cb(new Error('Not allowed by CORS'));
-  },
-  credentials: true,
+app.use(cors((req, cb) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+  cb(null, {
+    origin: isOriginAllowed(origin, req.headers),
+    credentials: true,
+  });
 }));
 app.use(express.json({
   limit: '50kb',
@@ -199,6 +253,7 @@ app.use(
     crossOriginResourcePolicy: { policy: 'cross-origin' },
     contentSecurityPolicy: false,
     frameguard: false,
+    hsts: process.env.NODE_ENV === 'production' ? { maxAge: 15552000, includeSubDomains: true } : false,
   })
 );
 
@@ -219,12 +274,56 @@ app.use((_req, res, next) => {
 });
 app.use(telemetryMiddleware);
 
-// Tiered global rate limits (zero-cost DDoS/spam shield; generous for shared Indian mobile NAT)
+// Tiered global rate limits (zero-cost DDoS/spam shield; CGNAT-friendly for shared Indian mobile NAT)
+const PUBLIC_READ_PREFIXES = [
+  '/matches',
+  '/turfs',
+  '/advertisements',
+  '/growth',
+  '/admin/settings/public',
+  '/highlights',
+  '/summaries',
+];
+const isSafePublicRead = (req: express.Request): boolean =>
+  (req.method === 'GET' || req.method === 'HEAD') &&
+  PUBLIC_READ_PREFIXES.some((p) => req.path === p || req.path.startsWith(`${p}/`));
+
+const rateLimitKey = (req: express.Request): string => {
+  const auth = req.headers.authorization;
+  if (auth && auth.startsWith('Bearer ')) {
+    try {
+      const secret = process.env.JWT_SECRET;
+      if (secret) {
+        const decoded = jwt.verify(auth.slice(7), secret, {
+          algorithms: ['HS256'],
+          issuer: 'cricket-live',
+          audience: 'cricket-live-client',
+        }) as { id?: string };
+        if (decoded?.id) return `u:${decoded.id}`;
+      }
+    } catch {
+      // Invalid/expired token falls back to IP bucketing
+    }
+  }
+  return ipKeyGenerator(req.ip || '127.0.0.1');
+};
+
+const publicReadLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 600,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !isSafePublicRead(req),
+  message: { error: 'Too many requests, please slow down briefly.' },
+});
+
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 240,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => isSafePublicRead(req),
+  keyGenerator: rateLimitKey,
   message: { error: 'Too many requests, please slow down briefly.' },
 });
 const authLimiter = rateLimit({
@@ -264,6 +363,7 @@ app.use('/api/telemetry', telemetryBeaconLimiter);
 app.use('/api/streams/yt-proxy', heavyProxyLimiter);
 app.use('/api/streams/proxy', heavyProxyLimiter);
 app.use('/api/reel', heavyProxyLimiter);
+app.use('/api', publicReadLimiter);
 app.use('/api', apiLimiter);
 
 // Cache middleware — never cache authenticated, admin, OAuth, or live match/stream routes in browser/CDN
@@ -1521,6 +1621,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('join:match', async (matchId: string) => {
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
     socket.join(`match:${matchId}`);
     const spoilerDelaySec = await getSpoilerDelaySec(matchId);
     const pendingBalls = spoilerDelaySec > 0 ? (matchPendingBallCount.get(matchId) ?? 0) : 0;
@@ -1699,13 +1800,18 @@ io.on('connection', (socket) => {
   // Rate limiting â€” max 1 message per second per socket
   let lastMsgTime = 0;
   let lastScoreTime = 0;
-  const seenScoreEvents = new Map<string, number>();
-  socket.on('chat:send', async ({ matchId, message, username }: { matchId: string; message: string; username: string }) => {
-    if (!message?.trim() || !matchId) return;
+  socket.on('chat:send', async ({ matchId, message }: { matchId: string; message: string; username?: string }) => {
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    if (typeof message !== 'string' || !message.trim()) return;
     const now = Date.now();
     if (now - lastMsgTime < 1000) return; // drop silently
     lastMsgTime = now;
-    const msg = { id: uuidv4(), username: (username || 'Guest').slice(0, 30), message: message.trim().slice(0, 200), created_at: new Date().toISOString() };
+    const msg = {
+      id: uuidv4(),
+      username: resolveSocketDisplayName(socket),
+      message: message.trim().slice(0, 200),
+      created_at: new Date().toISOString(),
+    };
     const history = getChatHistory(matchId);
     history.push(msg);
     if (history.length > 200) history.shift();
@@ -1725,28 +1831,25 @@ io.on('connection', (socket) => {
     const nowScoreTs = Date.now();
     if (nowScoreTs - lastScoreTime < 120) return;
     lastScoreTime = nowScoreTs;
+    if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) {
+      console.error('score:update — invalid matchId:', slog(matchId));
+      return;
+    }
+    if (!(await canScoreMatch(matchId))) {
+      console.warn('score:update rejected — not authorised:', slog(socket.id), slog(matchId));
+      return;
+    }
+    if (!score || typeof score !== 'object' || Array.isArray(score)) return;
     const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
     const isDelivery = (score as any)?.isDelivery === true;
     const isUndo = (score as any)?.isUndo === true;
     if (clientEventId) {
-      const seenKey = matchId + ':' + clientEventId;
-      const prevSeen = seenScoreEvents.get(seenKey);
-      if (prevSeen && nowScoreTs - prevSeen < 10 * 60 * 1000) return;
-      seenScoreEvents.set(seenKey, nowScoreTs);
-      if (seenScoreEvents.size > 5000) {
-        for (const [k, ts] of seenScoreEvents) { if (nowScoreTs - ts > 10 * 60 * 1000) seenScoreEvents.delete(k); }
-      }
+      const fresh = await claimScoreEventId(matchId, clientEventId);
+      if (!fresh) return;
     }
-    if (!(await canScoreMatch(matchId))) {
-      console.warn('score:update rejected �?" not authorised:', slog(socket.id), slog(matchId));
-      return;
-    }
-    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    if (!matchId || !uuidRegex.test(matchId)) {
-      console.error('score:update �?" invalid matchId:', matchId);
-      return;
-    }
-    if (!score || typeof score !== 'object' || Array.isArray(score)) return;
+    // Cap large nested scorecard payloads defensively
+    if (Array.isArray((score as any).battingCard) && (score as any).battingCard.length > 30) return;
+    if (Array.isArray((score as any).bowlingCard) && (score as any).bowlingCard.length > 30) return;
     // Lock completed matches server-side — users must create a new match to play again
     const preMeta = await getMatchMeta(matchId);
     if (preMeta?.status === 'completed') {
@@ -2996,15 +3099,19 @@ io.on('connection', (socket) => {
     } catch {}
   });
 
-  // Live-edge Watch viewers quietly contribute occasional samples for replay timestamping (strictly rate-limited)
+  // Trusted live-edge calibration only (prevents unauthenticated viewers from poisoning epoch samples)
   socket.on('stream:live-edge', async ({ matchId, ytSeconds, duration, url: clientUrl }: { matchId: string; ytSeconds: number; duration?: number; url?: string }) => {
     try {
       const now = Date.now();
       if (now - lastViewerLiveEdgeAt < 10000) return;
       lastViewerLiveEdgeAt = now;
-      if (!matchId || typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0.5 || ytSeconds > 86400) return;
+      if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+      const role = socket.data?.user?.role;
+      const authorized = role === 'co-streamer' || (await canScoreMatch(matchId));
+      if (!authorized) return;
+      if (typeof ytSeconds !== 'number' || !isFinite(ytSeconds) || ytSeconds < 0.5 || ytSeconds > 86400) return;
       if (typeof duration === 'number' && isFinite(duration) && duration > 0 && duration - ytSeconds > 28) return;
-      await calibrateEpochFromTelemetry({ matchId, ytSeconds, duration, clientUrl, force: false, trusted: false });
+      await calibrateEpochFromTelemetry({ matchId, ytSeconds, duration, clientUrl, force: false, trusted: true });
     } catch {}
   });
 
@@ -3235,16 +3342,23 @@ io.on('connection', (socket) => {
       : { epochMs: null, serverNowMs, url, delaySec, manualDelay, manual, calibrated: false, paused: false, frozenSec: null });
   });
 
-  // Free built-in phone/browser camera -> YouTube Live RTMP relay (via FFmpeg)
+  // Free built-in phone/browser camera -> YouTube Live RTMP relay (via FFmpeg, admin only)
   socket.on(
     'yt-relay:start',
     async (
       { relayId, hasAudio, isH264, quality }: { relayId: string; hasAudio?: boolean; isH264?: boolean; quality?: '480p' | '720p' },
       ack?: (res: any) => void
     ) => {
+      if (!isAdmin(socket)) {
+        const denied = { ok: false, error: 'Forbidden — admin login required to start camera relay.' };
+        if (typeof ack === 'function') ack(denied);
+        socket.emit('yt-relay:status', { state: 'error', bytesIn: 0, elapsedSec: 0, message: denied.error });
+        return;
+      }
       const result = await startRelayForSocket({
         socketId: socket.id,
         relayId: String(relayId || ''),
+        ownerUserId: socket.data.user?.id,
         hasAudio: hasAudio !== false,
         isH264: Boolean(isH264),
         quality: quality === '720p' ? '720p' : '480p',
@@ -3630,8 +3744,8 @@ io.on('connection', (socket) => {
     if (now - lastDrsVoteAt < 250) return;
     lastDrsVoteAt = now;
     const matchId = payload?.matchId;
-    if (!matchId || typeof matchId !== 'string') return;
-    const voterKey = String(socket.data?.user?.id || payload?.voterId || socket.id).slice(0, 80);
+    if (!matchId || typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
+    const voterKey = String(socket.data?.user?.id || socket.id).slice(0, 80);
     const res = castDrsVote(matchId, String(payload?.reviewId || ''), voterKey, payload?.vote);
     if (res.ok) {
       scheduleDrsVoteBroadcast(matchId);
@@ -3720,8 +3834,11 @@ io.on('connection', (socket) => {
   // The sender's webrtc:* room uniquely identifies the camera â€” no arg needed.
   socket.on('webrtc:signal', ({ to, kind, payload }: { matchId?: string; cameraKey?: string; to: string; kind: string; payload: unknown }) => {
     if (!['offer', 'answer', 'ice', 'bye', 'quality'].includes(kind)) return;
+    if (typeof to !== 'string' || !to) return;
     const room = [...socket.rooms].find((r) => r.startsWith('webrtc:'));
     if (!room) return;
+    const targetSocket = io.sockets.sockets.get(to);
+    if (!targetSocket || !targetSocket.rooms.has(room)) return;
     io.to(to).emit('webrtc:signal', { from: socket.id, kind, payload });
   });
 
@@ -3763,19 +3880,19 @@ io.on('connection', (socket) => {
   });
 
   let lastChallengeTime = 0;
-  socket.on('challenge:send', async ({ username, teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
-    if (!message?.trim()) return;
+  socket.on('challenge:send', async ({ teamName, location, lat, lng, message, type }: Omit<ChallengeMsg, 'id' | 'created_at'>) => {
+    if (typeof message !== 'string' || !message.trim()) return;
     const nowChallengeTs = Date.now();
     if (nowChallengeTs - lastChallengeTime < 1200) return;
     lastChallengeTime = nowChallengeTs;
     // Broadcast immediately (don't block on Supabase)
     const msg: ChallengeMsg = {
       id: uuidv4(),
-      username: (username || 'Guest').slice(0, 30),
-      teamName: (teamName || 'My Team').slice(0, 100),
-      location: (location || 'Unknown').slice(0, 150),
-      lat: typeof lat === 'number' ? lat : null,
-      lng: typeof lng === 'number' ? lng : null,
+      username: resolveSocketDisplayName(socket),
+      teamName: (typeof teamName === 'string' && teamName.trim() ? teamName.trim() : 'My Team').slice(0, 100),
+      location: (typeof location === 'string' && location.trim() ? location.trim() : 'Unknown').slice(0, 150),
+      lat: typeof lat === 'number' && Number.isFinite(lat) ? lat : null,
+      lng: typeof lng === 'number' && Number.isFinite(lng) ? lng : null,
       message: message.trim().slice(0, 200),
       type: type === 'challenge' ? 'challenge' : 'chat',
       created_at: new Date().toISOString(),
@@ -3882,7 +3999,8 @@ process.on('unhandledRejection', (reason) => {
     message: reason instanceof Error ? reason.message : String(reason || 'Unhandled rejection'),
   });
 });
-// uncaughtException — yahi day ka surface hai: keep-alive for event-testing day
+// uncaughtException — flush active scores and exit cleanly so process manager restarts healthy
+let fatalExitStarted = false;
 process.on('uncaughtException', (err) => {
   console.error('[uncaughtException]', err?.stack || err);
   captureApiError(err, { extra: { type: 'uncaughtException' } });
@@ -3894,6 +4012,13 @@ process.on('uncaughtException', (err) => {
     status: 500,
     message: err?.message || 'Uncaught exception',
   });
+  if (fatalExitStarted) return;
+  fatalExitStarted = true;
+  const forceExitTimer = setTimeout(() => process.exit(1), 4000);
+  forceExitTimer.unref?.();
+  flushLiveScores('uncaughtException')
+    .catch(() => {})
+    .finally(() => process.exit(1));
 });
 
 

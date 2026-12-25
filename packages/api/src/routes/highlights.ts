@@ -3,19 +3,18 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enrichHighlight, deoverlapHighlightWindows, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
 import { getMatchHighlightJob } from '../services/highlightJobQueue';
+import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
 }
 
 const router = Router();
-
-const highlightsCache = new Map<string, { data: EnrichedHighlight[]; ts: number }>();
-const HIGHLIGHTS_CACHE_TTL_MS = 10_000;
+const highlightCacheKey = (matchId: string) => `highlights:${matchId}`;
 
 export function invalidateHighlightsCache(matchId?: string) {
-  if (matchId) highlightsCache.delete(matchId);
-  else highlightsCache.clear();
+  if (matchId) invalidateCache(highlightCacheKey(matchId));
+  else invalidateL1ByPrefix('highlights:');
 }
 
 function mapRawHighlight(h: any, idx: number): EnrichedHighlight {
@@ -212,20 +211,16 @@ router.get('/:matchId', async (req, res) => {
     const includeLive = req.query.includeLive === '1';
 
     if (!includeLive) {
-      const cached = highlightsCache.get(matchId);
-      if (cached && Date.now() - cached.ts < HIGHLIGHTS_CACHE_TTL_MS) {
-        return res.json(cached.data);
-      }
-      const pkg = await buildHighlightPackage(matchId);
-      if (!pkg.ready) {
-        return res.json([]);
-      }
-      if (highlightsCache.size >= 200) {
-        const oldestKey = highlightsCache.keys().next().value;
-        if (oldestKey) highlightsCache.delete(oldestKey);
-      }
-      highlightsCache.set(matchId, { data: pkg.highlights, ts: Date.now() });
-      return res.json(pkg.highlights);
+      const { value, source } = await getOrSetCached(
+        highlightCacheKey(matchId),
+        async () => {
+          const pkg = await buildHighlightPackage(matchId);
+          return pkg.ready ? pkg.highlights : null;
+        },
+        { l1TtlSec: 30, l2TtlSec: 300, shouldCache: (rows) => Array.isArray(rows) }
+      );
+      res.setHeader('X-Cache', source);
+      return res.json(value ?? []);
     }
 
     const rows = await loadMatchHighlightsWithFallback(matchId);
@@ -235,20 +230,27 @@ router.get('/:matchId', async (req, res) => {
   }
 });
 
-// POST /api/highlights/:matchId — admin only
+// POST /api/highlights/:matchId — admin only (must own match)
 router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, next: NextFunction) => {
   if (req.user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { type, label, ytVideoId, ytSeconds, batter } = req.body;
+  const matchId = String(req.params.matchId || '').trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
+    return res.status(400).json({ error: 'Invalid matchId' });
+  }
+  const { data: matchRow } = await supabase.from('matches').select('created_by').eq('id', matchId).single();
+  if (!matchRow) return res.status(404).json({ error: 'Match not found' });
+  if (matchRow.created_by !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
+  const { type, label, ytVideoId, ytSeconds, batter } = req.body || {};
   if (!type || !label) return res.status(400).json({ error: 'type and label required' });
   const { data, error } = await supabase
     .from('highlights')
     .insert({
-      match_id: req.params.matchId,
-      type,
-      label,
-      yt_video_id: ytVideoId || '',
-      yt_seconds: ytSeconds || 0,
-      batter: batter || '',
+      match_id: matchId,
+      type: String(type).slice(0, 12),
+      label: String(label).slice(0, 120),
+      yt_video_id: typeof ytVideoId === 'string' ? ytVideoId.trim().slice(0, 24) : '',
+      yt_seconds: Number.isFinite(Number(ytSeconds)) ? Math.max(0, Math.round(Number(ytSeconds))) : 0,
+      batter: typeof batter === 'string' ? batter.trim().slice(0, 60) : '',
     })
     .select()
     .single();
