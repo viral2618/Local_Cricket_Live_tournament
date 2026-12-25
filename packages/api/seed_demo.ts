@@ -683,7 +683,7 @@ function buildDemoPayload() {
     inning2: m1Inn2,
     totalOvers: 8,
     maxWickets: 7,
-    matchType: 'Box Turf (8 Ov)',
+    matchType: 'Box Cricket',
     tossInfo: 'Andheri Knights won the toss and elected to bat',
     teamHome: 'Andheri Knights',
     teamAway: 'Bandra Strikers',
@@ -921,7 +921,7 @@ function buildDemoPayload() {
     inning2: m2Inn2,
     totalOvers: 8,
     maxWickets: 7,
-    matchType: 'Box Turf (8 Ov)',
+    matchType: 'Box Cricket',
     tossInfo: 'Thane Titans won the toss and elected to bat',
     teamHome: 'Thane Titans',
     teamAway: 'Powai Panthers',
@@ -976,7 +976,7 @@ function buildDemoPayload() {
       match_date: new Date(liveMatchStartMs).toISOString(),
       streaming_enabled: true,
       total_overs: 8,
-      match_type: 'Box Turf (8 Ov)',
+      match_type: 'Box Cricket',
       max_wickets: 7,
       last_man_bats: false,
       home_squad: m1HomeSquad,
@@ -993,7 +993,7 @@ function buildDemoPayload() {
       match_date: new Date(doneMatchStartMs).toISOString(),
       streaming_enabled: false,
       total_overs: 8,
-      match_type: 'Box Turf (8 Ov)',
+      match_type: 'Box Cricket',
       max_wickets: 7,
       last_man_bats: false,
       home_squad: m2HomeSquad,
@@ -1178,6 +1178,10 @@ async function safeUpsertRows(
     const msg = error.message || '';
     if (opts.optional && isMissingTableError(msg)) {
       return { count: 0, skipped: true };
+    }
+    if (/matches_match_type_check/i.test(msg)) {
+      working = working.map((row) => ('match_type' in row ? { ...row, match_type: 'T20' } : row));
+      continue;
     }
     const missingCol = extractMissingColumn(msg);
     if (missingCol) {
