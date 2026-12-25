@@ -96,6 +96,42 @@ export function buildClipDownloadUrl(apiBase: string, rawUrl: string, fallbackWa
   return `${apiBase}${rawUrl}`;
 }
 
+export function buildClipEmbedUrl(
+  ytVideoId: string,
+  startSec: number,
+  endSec: number,
+  opts: { muted?: boolean; autoplay?: boolean; controls?: boolean; origin?: string } = {}
+): string {
+  const safeStart = Math.max(0, Math.floor(startSec));
+  const safeEnd = Math.max(safeStart + 2, Math.ceil(endSec));
+  const params = new URLSearchParams({
+    start: String(safeStart),
+    end: String(safeEnd),
+    autoplay: opts.autoplay === false ? '0' : '1',
+    mute: opts.muted ? '1' : '0',
+    controls: opts.controls ? '1' : '0',
+    disablekb: '1',
+    fs: '0',
+    iv_load_policy: '3',
+    modestbranding: '1',
+    playsinline: '1',
+    rel: '0',
+    enablejsapi: '1',
+  });
+  if (opts.origin) params.set('origin', opts.origin);
+  return `https://www.youtube.com/embed/${ytVideoId}?${params.toString()}`;
+}
+
+export function isTimeInClipWindow(
+  rawTime: number,
+  startSec: number,
+  endSec: number,
+  startTol = 1.5,
+  endTol = 0.6
+): boolean {
+  return Number.isFinite(rawTime) && rawTime >= Math.max(0, startSec - startTol) && rawTime <= endSec + endTol;
+}
+
 let ytApiPromise: Promise<boolean> | null = null;
 
 export function ensureYouTubeIframeApi(): Promise<boolean> {

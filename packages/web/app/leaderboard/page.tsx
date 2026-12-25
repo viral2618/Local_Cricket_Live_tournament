@@ -228,7 +228,7 @@ export default function LeaderboardPage() {
   // Career Card Modal
   const [cardPlayer, setCardPlayer] = useState<PlayerRow | null>(null);
   const [cardRank, setCardRank] = useState<number>(1);
-  const [cardStyle, setCardStyle] = useState<CareerCardStyle>('podium');
+  const [cardStyle, setCardStyle] = useState<CareerCardStyle>('statcard');
   const [cardPhotoUrl, setCardPhotoUrl] = useState<string | null>(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoSavedNote, setPhotoSavedNote] = useState<string>('');
@@ -247,8 +247,10 @@ export default function LeaderboardPage() {
   const [utrInput, setUtrInput] = useState('');
   const [submittingUtr, setSubmittingUtr] = useState(false);
 
-  // Claim flow
+  // Claim flow & verified-owner photo gate
   const [claiming, setClaiming] = useState<string | null>(null);
+  const [myClaimedSlug, setMyClaimedSlug] = useState<string | null>(null);
+  const [myClaimStatus, setMyClaimStatus] = useState<'verified' | 'pending' | 'unclaimed'>('unclaimed');
 
   const fetchBoard = useCallback(() => {
     setLoading(true);
@@ -283,10 +285,39 @@ export default function LeaderboardPage() {
       .catch(() => setUnlockRequests([]));
   }, [isAdmin, token]);
 
+  const fetchMyClaim = useCallback(() => {
+    if (!token) {
+      setMyClaimedSlug(null);
+      setMyClaimStatus('unclaimed');
+      return;
+    }
+    apiFetch('/api/growth/my-claimed', { cache: 'no-store' }, token)
+      .then((res) => {
+        const slugFromApi = res?.player?.slug
+          ? String(res.player.slug)
+          : res?.claimedName
+            ? String(res.claimedName).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+            : null;
+        setMyClaimedSlug(slugFromApi || null);
+        setMyClaimStatus(
+          res?.claimStatus === 'verified'
+            ? 'verified'
+            : res?.claimStatus === 'pending'
+              ? 'pending'
+              : 'unclaimed'
+        );
+      })
+      .catch(() => {
+        setMyClaimedSlug(null);
+        setMyClaimStatus('unclaimed');
+      });
+  }, [token]);
+
   useEffect(() => {
     fetchClaimRequests();
     fetchUnlockRequests();
-  }, [fetchClaimRequests, fetchUnlockRequests]);
+    fetchMyClaim();
+  }, [fetchClaimRequests, fetchUnlockRequests, fetchMyClaim]);
 
   const fetchCardUnlocks = useCallback((slug: string) => {
     if (!token || !slug) {
@@ -334,6 +365,10 @@ export default function LeaderboardPage() {
   const isStylePending = isPremiumStyle && pendingStyles.includes(cardStyle);
   const stylePrice = paymentConfig?.prices?.[cardStyle] ?? activeTemplate.priceInr;
   const styleRejectedReason = rejectedStyles[cardStyle] || '';
+  const canEditCardPhoto = Boolean(
+    cardPlayer &&
+      (isAdmin || (myClaimStatus === 'verified' && myClaimedSlug && myClaimedSlug === cardPlayer.slug))
+  );
 
   // Re-render card preview (clean PNG data URL when unlocked; protected watermarked DOM canvas when locked)
   useEffect(() => {
@@ -429,6 +464,10 @@ export default function LeaderboardPage() {
     const file = e.target.files?.[0];
     e.currentTarget.value = '';
     if (!file || !cardPlayer) return;
+    if (!canEditCardPhoto) {
+      quickNote('Only the verified owner of this card (or an admin) can change the photo.');
+      return;
+    }
     if (!file.type.startsWith('image/')) {
       quickNote('Please select a JPG, PNG, or WebP photo.');
       return;
@@ -437,15 +476,13 @@ export default function LeaderboardPage() {
       quickNote('Photo must be smaller than 8 MB.');
       return;
     }
+    if (!isAuthenticated() || !token) {
+      quickNote('Sign in as the verified card owner to update this photo.');
+      return;
+    }
 
     const previewBlobUrl = URL.createObjectURL(file);
     setCardPhotoUrl(previewBlobUrl);
-
-    if (!isAuthenticated() || !token) {
-      setPhotoSavedNote('Preview only — sign in to save publicly');
-      quickNote('Preview ready. Sign in to save this photo permanently.');
-      return;
-    }
 
     setPhotoUploading(true);
     setPhotoSavedNote('Compressing to WebP & saving…');
@@ -485,6 +522,10 @@ export default function LeaderboardPage() {
 
   async function handleRemovePhoto() {
     if (!cardPlayer) return;
+    if (!canEditCardPhoto) {
+      quickNote('Only the verified owner of this card (or an admin) can remove the photo.');
+      return;
+    }
     const hadCloudPhoto = Boolean(cardPlayer.photoUrl);
     if (hadCloudPhoto && isAuthenticated() && token) {
       setPhotoUploading(true);
@@ -567,6 +608,7 @@ export default function LeaderboardPage() {
       setClaimRequests((prev) => prev.filter((r) => r.slug !== slug));
       quickNote(action === 'approve' ? 'Claim approved & verified' : 'Claim rejected');
       fetchBoard();
+      fetchMyClaim();
     } catch (e: any) {
       quickNote(e?.message || 'Could not review claim');
     } finally {
@@ -749,7 +791,7 @@ export default function LeaderboardPage() {
                 >
                   <div className="min-w-0">
                     <p className="text-[14px] font-bold text-[var(--gc-text)] truncate">
-                      {req.playerName} · {req.cardStyle === 'notorious' ? 'Notorious' : 'One Of A Kind'} (₹{req.amountInr})
+                      {req.playerName} · {CARD_TEMPLATES.find((t) => t.id === req.cardStyle)?.label || req.cardStyle} (₹{req.amountInr})
                     </p>
                     <p className="text-[12px] text-[var(--gc-text-3)] truncate tabular-nums">
                       UTR: {req.utr} · {req.email || 'User'}
@@ -1015,7 +1057,7 @@ export default function LeaderboardPage() {
                 })}
               </div>
 
-              {isPremiumStyle && (
+              {(cardStyle === 'oneofkind' || cardStyle === 'notorious') && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     value={customTitle}
@@ -1035,27 +1077,42 @@ export default function LeaderboardPage() {
               )}
 
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className={`min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 ${photoUploading ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}>
-                  <span>{photoUploading ? 'Uploading WebP…' : cardPhotoUrl ? 'Change Photo' : 'Upload Photo'}</span>
-                  <input type="file" accept="image/*" className="hidden" disabled={photoUploading} onChange={handlePhotoPick} />
-                </label>
-                <div className="flex items-center gap-2">
-                  {photoSavedNote && (
-                    <span className="text-[11px] text-[var(--gc-text-3)]">
-                      {photoSavedNote}
+                {canEditCardPhoto ? (
+                  <>
+                    <label className={`min-h-[36px] px-3 rounded-lg border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-xs font-semibold text-[var(--gc-text)] inline-flex items-center gap-1.5 ${photoUploading ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}>
+                      <span>{photoUploading ? 'Uploading WebP…' : cardPhotoUrl ? 'Change Photo' : 'Upload Photo'}</span>
+                      <input type="file" accept="image/*" className="hidden" disabled={photoUploading} onChange={handlePhotoPick} />
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {photoSavedNote && (
+                        <span className="text-[11px] text-[var(--gc-text-3)]">
+                          {photoSavedNote}
+                        </span>
+                      )}
+                      {cardPhotoUrl && (
+                        <button
+                          type="button"
+                          disabled={photoUploading}
+                          onClick={handleRemovePhoto}
+                          className="text-xs font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 text-[11px] font-medium text-[var(--gc-text-3)]">
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)]" />
+                    <span>
+                      {(cardPlayer.claimStatus === 'verified' || cardPlayer.claimed)
+                        ? 'Only the verified card owner can change this photo'
+                        : cardPlayer.claimStatus === 'pending'
+                          ? 'Photo upload unlocks once claim verification is approved'
+                          : 'Claim & verify this card to customize photo'}
                     </span>
-                  )}
-                  {cardPhotoUrl && (
-                    <button
-                      type="button"
-                      disabled={photoUploading}
-                      onClick={handleRemovePhoto}
-                      className="text-xs font-medium text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             </div>
 

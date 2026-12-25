@@ -615,14 +615,15 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
 
   try {
     const client = getRedis();
-    // Protect verified/pending player cards from being overwritten by another user
+    // Only the verified claimed owner of this card (or an admin) can upload/change its photo
     if (!isAdminUser) {
       const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
-      if (ownerRaw) {
-        const owner = JSON.parse(ownerRaw);
-        if (owner?.userId && owner.userId !== userId) {
-          return res.status(403).json({ error: 'Only the card owner or an admin can update this player photo.' });
-        }
+      if (!ownerRaw) {
+        return res.status(403).json({ error: 'Claim and verify this player card before uploading a photo.' });
+      }
+      const owner = JSON.parse(ownerRaw);
+      if (String(owner?.userId || '') !== userId || owner?.status !== 'verified') {
+        return res.status(403).json({ error: 'Only the verified card owner or an admin can update this player photo.' });
       }
     }
 
@@ -666,11 +667,12 @@ router.delete('/player-photo/:slug', authMiddleware, async (req, res) => {
     const client = getRedis();
     if (!isAdminUser) {
       const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
-      if (ownerRaw) {
-        const owner = JSON.parse(ownerRaw);
-        if (owner?.userId && owner.userId !== userId) {
-          return res.status(403).json({ error: 'Only the card owner or an admin can remove this photo.' });
-        }
+      if (!ownerRaw) {
+        return res.status(403).json({ error: 'Only the verified card owner or an admin can remove this photo.' });
+      }
+      const owner = JSON.parse(ownerRaw);
+      if (String(owner?.userId || '') !== userId || owner?.status !== 'verified') {
+        return res.status(403).json({ error: 'Only the verified card owner or an admin can remove this photo.' });
       }
     }
 
@@ -924,8 +926,10 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
   }
 });
 
-// ── Premium Collectible Card Unlocks (₹20 One Of A Kind, ₹50 Notorious) ──
+// ── Premium Collectible Card Unlocks (₹10 Podium/Spotlight, ₹20 One Of A Kind, ₹50 Notorious) ──
 const CARD_UNLOCK_PRICES: Record<string, number> = {
+  podium: 10,
+  potm: 10,
   oneofkind: 20,
   notorious: 50,
 };

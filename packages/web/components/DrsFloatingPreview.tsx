@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DrsDecision, DrsReviewPublic } from '@/components/DrsOverlay';
+import { buildClipEmbedUrl, getYtThumbUrl } from '@/lib/highlightClip';
 
 const DISPLAY = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -59,9 +60,14 @@ export default function DrsFloatingPreview({
   const [muted, setMuted] = useState<boolean>(true);
   const [paused, setPaused] = useState<boolean>(false);
   const [clipSec, setClipSec] = useState<number>(0);
+  const [frameLocked, setFrameLocked] = useState<boolean>(false);
+  const [clipBlocked, setClipBlocked] = useState<boolean>(false);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const lastInfoAtRef = useRef<number>(0);
   const lastLoopSeekAtRef = useRef<number>(0);
+  const seekRetriesRef = useRef<number>(0);
+  const frameLockedRef = useRef<boolean>(false);
   const speedAppliedOnPlayRef = useRef<number | null>(null);
   const speedRef = useRef(speed);
   const mutedRef = useRef(muted);
@@ -72,6 +78,7 @@ export default function DrsFloatingPreview({
   useEffect(() => { mutedRef.current = muted; }, [muted]);
   useEffect(() => { loopRef.current = loop; }, [loop]);
   useEffect(() => { pausedRef.current = paused; }, [paused]);
+  useEffect(() => { frameLockedRef.current = frameLocked; }, [frameLocked]);
 
   const ytVideoId = useMemo(() => {
     const raw = (review.ytVideoId || fallbackYtVideoId || '').trim();
@@ -114,11 +121,16 @@ export default function DrsFloatingPreview({
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
   };
 
-  // Listen to YouTube iframe infoDelivery for frame-accurate progress, slow-mo locking, and non-cutting loop
+  // Listen to YouTube iframe infoDelivery for strict [startSec, endSec] frame locking, slow-mo, and clean looping
   useEffect(() => {
     if (!ytVideoId || !clipWin || minimized) return;
     lastInfoAtRef.current = 0;
+    lastLoopSeekAtRef.current = 0;
+    seekRetriesRef.current = 0;
     speedAppliedOnPlayRef.current = null;
+    frameLockedRef.current = false;
+    setFrameLocked(false);
+    setClipBlocked(false);
     setClipSec(0);
     setPaused(false);
 
@@ -137,7 +149,6 @@ export default function DrsFloatingPreview({
         lastInfoAtRef.current = Date.now();
         if (pState === 1) {
           setPaused(false);
-          // Apply slow-motion speed only once playback actually begins so YouTube never ignores it
           if (speedAppliedOnPlayRef.current !== speedRef.current) {
             speedAppliedOnPlayRef.current = speedRef.current;
             postYt('setPlaybackRate', [speedRef.current]);
@@ -149,56 +160,104 @@ export default function DrsFloatingPreview({
           }
         } else if (pState === 2) {
           setPaused(true);
-        } else if (pState === 0 && loopRef.current && review.phase === 'reviewing') {
-          postYt('seekTo', [clipWin.startSec, true]);
-          postYt('setPlaybackRate', [speedRef.current]);
-          postYt('playVideo', []);
-          setClipSec(0);
+        } else if (pState === 0) {
+          if (loopRef.current && review.phase === 'reviewing') {
+            postYt('seekTo', [clipWin.startSec, true]);
+            postYt('setPlaybackRate', [speedRef.current]);
+            postYt('playVideo', []);
+            setClipSec(0);
+          } else {
+            postYt('pauseVideo', []);
+            setPaused(true);
+            setClipSec(clipWin.durationSec);
+          }
         }
       }
 
       const rawTime = info.currentTime;
       if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0) {
         lastInfoAtRef.current = Date.now();
+        const nowMs = Date.now();
+        const lowerBound = Math.max(0, clipWin.startSec - 0.75);
+        const upperBound = clipWin.endSec + 0.5;
+
+        // Strict BOTH-sided window lock: never show frames before startSec or after endSec / live edge
+        if (rawTime < lowerBound || rawTime > upperBound) {
+          if (frameLockedRef.current) {
+            frameLockedRef.current = false;
+            setFrameLocked(false);
+          }
+          if (nowMs - lastLoopSeekAtRef.current > 1100) {
+            lastLoopSeekAtRef.current = nowMs;
+            if (seekRetriesRef.current < 5) {
+              seekRetriesRef.current += 1;
+              postYt('seekTo', [clipWin.startSec, true]);
+              postYt('setPlaybackRate', [speedRef.current]);
+              postYt('playVideo', []);
+            } else {
+              postYt('pauseVideo', []);
+              setPaused(true);
+              setClipBlocked(true);
+            }
+          }
+          return;
+        }
+
+        // Confirmed strictly inside [startSec, endSec]
+        if (!frameLockedRef.current) {
+          frameLockedRef.current = true;
+          seekRetriesRef.current = 0;
+          setClipBlocked(false);
+          setFrameLocked(true);
+        }
+
         const rel = Math.max(0, Math.min(clipWin.durationSec, rawTime - clipWin.startSec));
         setClipSec(rel);
 
-        // Accurate end-of-clip loop (waits until ball actually reaches clip end!)
-        const nowMs = Date.now();
-        if (
-          loopRef.current &&
-          !pausedRef.current &&
-          review.phase === 'reviewing' &&
-          rawTime >= clipWin.endSec - 0.15 &&
-          nowMs - lastLoopSeekAtRef.current > 1200
-        ) {
-          lastLoopSeekAtRef.current = nowMs;
-          postYt('seekTo', [clipWin.startSec, true]);
-          postYt('setPlaybackRate', [speedRef.current]);
-          postYt('playVideo', []);
-          setClipSec(0);
+        // End-of-clip boundary: either loop back to startSec or hard-pause at endSec
+        if (rawTime >= clipWin.endSec - 0.15 && !pausedRef.current) {
+          if (loopRef.current && review.phase === 'reviewing') {
+            if (nowMs - lastLoopSeekAtRef.current > 900) {
+              lastLoopSeekAtRef.current = nowMs;
+              postYt('seekTo', [clipWin.startSec, true]);
+              postYt('setPlaybackRate', [speedRef.current]);
+              postYt('playVideo', []);
+              setClipSec(0);
+            }
+          } else {
+            postYt('pauseVideo', []);
+            setPaused(true);
+            setClipSec(clipWin.durationSec);
+          }
         }
       }
     };
 
     window.addEventListener('message', onMsg);
-    const t1 = window.setTimeout(sendHandshake, 450);
-    const t2 = window.setTimeout(sendHandshake, 1300);
+    const t1 = window.setTimeout(sendHandshake, 400);
+    const t2 = window.setTimeout(sendHandshake, 1100);
+    const blockTimer = window.setTimeout(() => {
+      if (!frameLockedRef.current) {
+        postYt('pauseVideo', []);
+        setClipBlocked(true);
+      }
+    }, 7500);
     const poll = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
+      postYt('getCurrentTime', []);
       if (Date.now() - lastInfoAtRef.current > 900) {
-        postYt('getCurrentTime', []);
         postYt('getPlayerState', []);
       }
-    }, 600);
+    }, 250);
 
     return () => {
       window.removeEventListener('message', onMsg);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
+      window.clearTimeout(blockTimer);
       window.clearInterval(poll);
     };
-  }, [ytVideoId, clipWin, minimized, review.id, review.phase]);
+  }, [ytVideoId, clipWin, minimized, review.id, review.phase, reloadNonce]);
 
   // Apply speed & mute immediately on control change
   useEffect(() => {
@@ -230,28 +289,27 @@ export default function DrsFloatingPreview({
 
   const embedSrc = useMemo(() => {
     if (!ytVideoId || !clipWin) return '';
-    const params = new URLSearchParams({
-      start: String(clipWin.startSec),
-      end: String(clipWin.endSec),
-      autoplay: '1',
-      mute: mutedRef.current ? '1' : '0',
-      playsinline: '1',
-      rel: '0',
-      modestbranding: '1',
-      controls: '1',
-      enablejsapi: '1',
-      iv_load_policy: '3',
+    return buildClipEmbedUrl(ytVideoId, clipWin.startSec, clipWin.endSec, {
+      muted: mutedRef.current,
+      autoplay: true,
+      controls: false,
+      origin: typeof window !== 'undefined' ? window.location.origin : undefined,
     });
-    return `https://www.youtube.com/embed/${ytVideoId}?${params.toString()}`;
   }, [ytVideoId, clipWin]);
 
   const replayClip = () => {
     setPaused(false);
+    setClipBlocked(false);
+    seekRetriesRef.current = 0;
     setClipSec(0);
     if (ytVideoId && clipWin) {
-      postYt('seekTo', [clipWin.startSec, true]);
-      postYt('setPlaybackRate', [speed]);
-      postYt('playVideo', []);
+      if (!frameLockedRef.current) {
+        setReloadNonce((n) => n + 1);
+      } else {
+        postYt('seekTo', [clipWin.startSec, true]);
+        postYt('setPlaybackRate', [speed]);
+        postYt('playVideo', []);
+      }
     }
     if (clipWin && onReplayMainPlayer) {
       onReplayMainPlayer(clipWin.startSec, clipWin.endSec, speed);
@@ -260,6 +318,10 @@ export default function DrsFloatingPreview({
 
   const togglePlayPause = () => {
     if (!ytVideoId || !clipWin) return;
+    if (clipSec >= clipWin.durationSec - 0.15) {
+      replayClip();
+      return;
+    }
     if (paused) {
       setPaused(false);
       postYt('setPlaybackRate', [speed]);
@@ -275,6 +337,13 @@ export default function DrsFloatingPreview({
     const nextRel = Math.max(0, Math.min(clipWin.durationSec - 0.25, clipSec + deltaSec));
     setClipSec(nextRel);
     postYt('seekTo', [clipWin.startSec + nextRel, true]);
+  };
+
+  const scrubClip = (nextRel: number) => {
+    if (!ytVideoId || !clipWin) return;
+    const clamped = Math.max(0, Math.min(clipWin.durationSec - 0.2, nextRel));
+    setClipSec(clamped);
+    postYt('seekTo', [clipWin.startSec + clamped, true]);
   };
 
   const progressPct = clipWin ? Math.max(0, Math.min(100, (clipSec / clipWin.durationSec) * 100)) : 0;
@@ -366,36 +435,94 @@ export default function DrsFloatingPreview({
 
       {/* Scrollable body so landscape / short phones never clip controls */}
       <div className="overflow-y-auto overscroll-contain flex flex-col">
-        {/* Clipped Review Video Preview */}
+        {/* Strictly-Locked Clipped Review Video Preview (zero YouTube controls / zero live leakage) */}
         {ytVideoId && clipWin ? (
-          <div className="relative w-full aspect-video bg-black border-b border-white/12 shrink-0">
-            <iframe
-              key={review.id}
-              ref={iframeRef}
-              src={embedSrc}
-              onLoad={sendHandshake}
-              title={`DRS Review Clip ${fmtSec(clipWin.startSec)}-${fmtSec(clipWin.endSec)}`}
-              allow="autoplay; encrypted-media; picture-in-picture"
-              allowFullScreen
-              className="w-full h-full border-0"
-            />
-            {/* Non-colliding top badge strip */}
-            <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center justify-between gap-2">
-              <div className="min-w-0 max-w-[calc(100%-46px)] flex items-center gap-1 rounded-md bg-black/80 border border-[#f3c53a]/45 px-2 py-0.5 text-[10px] font-bold text-[#f3c53a] tabular-nums">
-                <span className="truncate">{review.incidentLabel || 'REVIEW CLIP'}</span>
-                <span className="shrink-0">·</span>
-                <span className="shrink-0">{fmtSec(clipWin.startSec)}–{fmtSec(clipWin.endSec)}</span>
+          <div className="shrink-0 border-b border-white/12 bg-black">
+            <div className="relative w-full aspect-video bg-black overflow-hidden">
+              <iframe
+                key={`${review.id}-${reloadNonce}`}
+                ref={iframeRef}
+                src={embedSrc}
+                onLoad={sendHandshake}
+                title={`DRS Review Clip ${fmtSec(clipWin.startSec)}-${fmtSec(clipWin.endSec)}`}
+                allow="autoplay; encrypted-media; picture-in-picture"
+                className={`w-full h-full border-0 pointer-events-none transition-opacity duration-200 ${
+                  frameLocked && !clipBlocked ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              {/* Mask overlay hides start controls & prevents flashing raw live video while locking window */}
+              {(!frameLocked || clipBlocked) && (
+                <div className="absolute inset-0 z-10 flex items-center justify-center bg-black">
+                  <img
+                    src={getYtThumbUrl(ytVideoId)}
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-55"
+                  />
+                  <div className="relative z-10 flex flex-col items-center gap-2 px-3 py-2.5 rounded-xl bg-black/78 border border-white/15 text-center max-w-[85%]">
+                    {clipBlocked ? (
+                      <>
+                        <span className="text-[11px] font-semibold text-white leading-snug">
+                          Stream still live — cannot seek this window yet
+                        </span>
+                        <button
+                          type="button"
+                          onClick={replayClip}
+                          className="h-7 px-3 rounded-lg bg-[#f3c53a] text-[#111524] text-[10.5px] font-bold cursor-pointer"
+                        >
+                          Retry Clip
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="w-5 h-5 rounded-full border-2 border-white/30 border-t-[#f3c53a] animate-spin" />
+                        <span className="text-[10.5px] font-semibold text-[#f3c53a] tabular-nums">
+                          Locking DRS clip {fmtSec(clipWin.startSec)}–{fmtSec(clipWin.endSec)}…
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+              {/* Non-colliding top badge strip */}
+              <div className="pointer-events-none absolute inset-x-2 top-2 z-20 flex items-center justify-between gap-2">
+                <div className="min-w-0 max-w-[calc(100%-52px)] flex items-center gap-1 rounded-md bg-black/82 border border-[#f3c53a]/45 px-2 py-0.5 text-[10px] font-bold text-[#f3c53a] tabular-nums">
+                  <span className="truncate">{review.incidentLabel || 'REVIEW CLIP'}</span>
+                  <span className="shrink-0">·</span>
+                  <span className="shrink-0">{fmtSec(clipWin.startSec)}–{fmtSec(clipWin.endSec)}</span>
+                </div>
+                <div className="shrink-0 rounded-md bg-black/82 border border-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                  {paused ? 'PAUSE' : `${speed}x`}
+                </div>
               </div>
-              <div className="shrink-0 rounded-md bg-black/80 border border-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
-                {paused ? 'PAUSE' : `${speed}x`}
+              {/* Bottom progress rail */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1 bg-white/20">
+                <div
+                  className="h-full bg-[#f3c53a] transition-[width] duration-150 ease-linear"
+                  style={{ width: `${progressPct}%` }}
+                />
               </div>
             </div>
-            {/* Live clip progress rail */}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/20">
-              <div
-                className="h-full bg-[#f3c53a] transition-[width] duration-200 ease-linear"
-                style={{ width: `${progressPct}%` }}
+
+            {/* Event-only scrubber restricted strictly to [startSec, endSec] */}
+            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-[#0b1020]">
+              <span className="text-[10px] font-mono text-white/70 tabular-nums shrink-0">
+                {fmtSec(clipWin.startSec)}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={clipWin.durationSec}
+                step={0.1}
+                value={Math.min(clipWin.durationSec, clipSec)}
+                onChange={(e) => scrubClip(Number(e.target.value))}
+                aria-label="Scrub within DRS event clip"
+                className="flex-1 h-1.5 accent-[#f3c53a] cursor-pointer"
               />
+              <span className="text-[10px] font-mono text-white/70 tabular-nums shrink-0">
+                {fmtSec(clipWin.endSec)}
+              </span>
             </div>
           </div>
         ) : (
@@ -504,15 +631,6 @@ export default function DrsFloatingPreview({
                   {clipSec.toFixed(1)}s/{clipWin.durationSec}s
                 </span>
               </>
-            )}
-            {mode === 'viewer' && onBackToLive && (
-              <button
-                type="button"
-                onClick={onBackToLive}
-                className="h-7 px-2 rounded-lg bg-white/12 hover:bg-white/22 border border-white/20 text-[#ff9b8e] text-[10.5px] font-bold shrink-0 cursor-pointer"
-              >
-                Live
-              </button>
             )}
           </div>
 

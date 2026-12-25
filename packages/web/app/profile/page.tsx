@@ -331,7 +331,7 @@ export default function ProfilePage() {
     };
     const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
     return renderCareerCardAsync(player, {
-      style: 'podium',
+      style: 'statcard',
       photoUrl: profilePhotoUrl,
       rank: 1,
       originUrl: origin,

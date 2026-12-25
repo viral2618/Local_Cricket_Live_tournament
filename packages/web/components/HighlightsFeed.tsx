@@ -7,6 +7,8 @@ import {
   formatClipRange,
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
+  buildClipEmbedUrl,
+  getYtThumbUrl,
 } from '@/lib/highlightClip';
 import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import { useAuthStore } from '@/store/authStore';
@@ -82,9 +84,12 @@ function ClipPlayerModal({
   const [iframeReloadKey, setIframeReloadKey] = useState(0);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [clipNotice, setClipNotice] = useState('');
+  const [clipReady, setClipReady] = useState(false);
+  const [clipBlocked, setClipBlocked] = useState(false);
 
   const playerRef = useRef<any>(null);
   const awaitingSeekRef = useRef(true);
+  const seekRetriesRef = useRef(0);
   const loadStartedAtRef = useRef(0);
   const containerIdRef = useRef(`gc-clip-player-${Math.random().toString(36).slice(2, 8)}`);
   const h = clips[idx];
@@ -104,9 +109,12 @@ function ClipPlayerModal({
     setEnded(false);
     setPlaying(false);
     setElapsed(0);
+    setClipReady(false);
+    setClipBlocked(false);
     setUseIframeFallback(false);
     setPlayerError(null);
     awaitingSeekRef.current = true;
+    seekRetriesRef.current = 0;
     loadStartedAtRef.current = Date.now();
 
     const startWatching = (player: any) => {
@@ -116,24 +124,49 @@ function ClipPlayerModal({
         const t = Number(player.getCurrentTime()) || 0;
         const curWin = winRef.current;
 
-        // Ignore stale timestamp from the previous clip until YouTube finishes seeking
+        // Ignore stale timestamp or live-edge frame until YouTube confirms seeking inside [startSec, endSec]
         if (awaitingSeekRef.current) {
-          const nearStart = t >= curWin.startSec - 1 && t < curWin.endSec - 0.5;
-          const timedOut = Date.now() - loadStartedAtRef.current > 2800;
+          const nearStart = t >= Math.max(0, curWin.startSec - 1.5) && t < curWin.endSec - 0.4;
+          const elapsedLoad = Date.now() - loadStartedAtRef.current;
           if (nearStart) {
             awaitingSeekRef.current = false;
-          } else if (!timedOut) {
-            return;
-          } else {
-            awaitingSeekRef.current = false;
-            // Force one clean seek if player stayed out of bounds
-            if (t < curWin.startSec - 1 || t >= curWin.endSec - 0.2) {
+            seekRetriesRef.current = 0;
+            setClipBlocked(false);
+            setClipReady(true);
+          } else if (elapsedLoad > 1600) {
+            if (seekRetriesRef.current < 4) {
+              seekRetriesRef.current += 1;
+              loadStartedAtRef.current = Date.now();
               try {
                 player.seekTo(curWin.startSec, true);
+                player.playVideo();
               } catch {}
-              return;
+            } else {
+              try { player.pauseVideo(); } catch {}
+              setPlaying(false);
+              setClipReady(false);
+              setClipBlocked(true);
             }
+            return;
+          } else {
+            return;
           }
+        }
+
+        // Strict lower- and upper-bound guard: never leak live edge or before-clip frames
+        if (t < Math.max(0, curWin.startSec - 1.5) || t > curWin.endSec + 1) {
+          awaitingSeekRef.current = true;
+          setClipReady(false);
+          if (seekRetriesRef.current < 4) {
+            seekRetriesRef.current += 1;
+            loadStartedAtRef.current = Date.now();
+            try { player.seekTo(curWin.startSec, true); } catch {}
+          } else {
+            try { player.pauseVideo(); } catch {}
+            setPlaying(false);
+            setClipBlocked(true);
+          }
+          return;
         }
 
         const rel = Math.max(0, Math.min(curWin.durationSec, t - curWin.startSec));
@@ -205,8 +238,11 @@ function ClipPlayerModal({
               if (e.data === YTState.PLAYING) {
                 const t = Number(e.target.getCurrentTime?.()) || 0;
                 if (awaitingSeekRef.current) {
-                  if (t >= winRef.current.startSec - 1 && t < winRef.current.endSec - 0.5) {
+                  if (t >= Math.max(0, winRef.current.startSec - 1.5) && t < winRef.current.endSec - 0.4) {
                     awaitingSeekRef.current = false;
+                    seekRetriesRef.current = 0;
+                    setClipBlocked(false);
+                    setClipReady(true);
                   } else {
                     try { e.target.seekTo(winRef.current.startSec, true); } catch {}
                     return;
@@ -265,7 +301,10 @@ function ClipPlayerModal({
   const replayClip = () => {
     setEnded(false);
     setElapsed(0);
+    setClipReady(false);
+    setClipBlocked(false);
     awaitingSeekRef.current = true;
+    seekRetriesRef.current = 0;
     loadStartedAtRef.current = Date.now();
     if (!useIframeFallback && playerRef.current?.seekTo) {
       playerRef.current.seekTo(win.startSec, true);
@@ -420,22 +459,63 @@ function ClipPlayerModal({
             ) : (
               <iframe
                 key={`${h.id}-${win.startSec}-${win.endSec}-${iframeReloadKey}`}
-                src={`https://www.youtube.com/embed/${h.ytVideoId}?autoplay=1&start=${win.startSec}&end=${win.endSec}&rel=0&modestbranding=1&playsinline=1&controls=1`}
-                className="absolute inset-0 w-full h-full border-0"
+                src={buildClipEmbedUrl(h.ytVideoId, win.startSec, win.endSec, {
+                  controls: false,
+                  autoplay: true,
+                  origin: typeof window !== 'undefined' ? window.location.origin : undefined,
+                })}
+                className="absolute inset-0 w-full h-full border-0 pointer-events-none"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
               />
             )
           ) : (
             <div className="absolute inset-0 w-full h-full">
-              <div id={containerIdRef.current} className="w-full h-full" />
+              <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
+                <div id={containerIdRef.current} className="w-full h-full" />
+              </div>
+
+              {/* Poster / lock mask hides YouTube start controls and live-edge flash */}
+              {(!clipReady || clipBlocked) && !ended && (
+                <div className="absolute inset-0 z-[15] bg-black flex items-center justify-center">
+                  <img
+                    src={getYtThumbUrl(h.ytVideoId)}
+                    alt={h.label}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-80"
+                  />
+                  <div className="relative z-10 flex flex-col items-center gap-2.5 px-4 py-3.5 rounded-xl bg-black/75 border border-white/15 text-center max-w-xs">
+                    {clipBlocked ? (
+                      <>
+                        <p className="text-white text-xs font-semibold leading-snug">
+                          Stream still live — clip unlocks when broadcast ends
+                        </p>
+                        <button
+                          type="button"
+                          onClick={replayClip}
+                          className="px-3.5 py-1.5 rounded-lg bg-white text-black text-[11px] font-bold cursor-pointer"
+                        >
+                          Retry Clip
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                        <span className="text-white/85 text-[11px] font-semibold tabular-nums">
+                          Locking clip {formatClipRange(win.startSec, win.endSec)}…
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Transparent click layer to toggle play/pause cleanly */}
-              {!ended && (
+              {!ended && clipReady && !clipBlocked && (
                 <button
                   type="button"
                   onClick={togglePlay}
                   aria-label={playing ? 'Pause clip' : 'Play clip'}
-                  className="absolute inset-0 w-full h-full cursor-pointer bg-transparent"
+                  className="absolute inset-0 z-10 w-full h-full cursor-pointer bg-transparent"
                 />
               )}
             </div>

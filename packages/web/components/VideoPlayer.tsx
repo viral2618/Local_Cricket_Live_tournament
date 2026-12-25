@@ -780,21 +780,23 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       }
       if (gotInfo) lastInfoAtRef.current = Date.now();
 
-      // Loop exact DRS incident clip window cleanly during Third Umpire review (cooldown avoids seekTo spam)
+      // Strictly clamp & loop DRS incident clip window during Third Umpire review (cooldown avoids seekTo spam)
       if (drsReplayRef.current.active) {
         const curT = ytTimeRef.current;
         const { startSec, endSec, loop } = drsReplayRef.current;
         const nowMs = Date.now();
-        if (
-          loop &&
-          startSec !== null &&
-          endSec !== null &&
-          curT !== null &&
-          curT >= endSec - 0.15 &&
-          nowMs - drsLoopSeekAtRef.current > 1200
-        ) {
-          drsLoopSeekAtRef.current = nowMs;
-          postYtCommand('seekTo', [Math.max(0, startSec), true]);
+        if (startSec !== null && endSec !== null && curT !== null) {
+          if (curT < Math.max(0, startSec - 0.75) && nowMs - drsLoopSeekAtRef.current > 1100) {
+            drsLoopSeekAtRef.current = nowMs;
+            postYtCommand('seekTo', [Math.max(0, startSec), true]);
+          } else if (curT >= endSec - 0.15) {
+            if (loop && nowMs - drsLoopSeekAtRef.current > 1100) {
+              drsLoopSeekAtRef.current = nowMs;
+              postYtCommand('seekTo', [Math.max(0, startSec), true]);
+            } else if (!loop) {
+              postYtCommand('pauseVideo', []);
+            }
+          }
         }
         return;
       }

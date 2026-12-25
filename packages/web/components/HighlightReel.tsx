@@ -8,6 +8,7 @@ import {
   formatClipRange,
   ensureYouTubeIframeApi,
   buildClipDownloadUrl,
+  getYtThumbUrl,
 } from '@/lib/highlightClip';
 import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import { useAuthStore } from '@/store/authStore';
@@ -47,12 +48,15 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const [downloading, setDownloading] = useState(false);
   const [ytReady, setYtReady] = useState(false);
   const [clipNotice, setClipNotice] = useState('');
+  const [clipReady, setClipReady] = useState(false);
+  const [clipBlocked, setClipBlocked] = useState(false);
 
   const clipsRef = useRef(clips);
   const currentIdxRef = useRef(0);
   const paddingModeRef = useRef<ClipPaddingMode>('standard');
   const advancingRef = useRef(false);
   const awaitingSeekRef = useRef(true);
+  const seekRetriesRef = useRef(0);
   const loadStartedAtRef = useRef(0);
   const bugTimerRef = useRef<number | null>(null);
   const loadTimerRef = useRef<number | null>(null);
@@ -96,7 +100,10 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
       }
       advancingRef.current = false;
       awaitingSeekRef.current = true;
+      seekRetriesRef.current = 0;
       loadStartedAtRef.current = Date.now();
+      setClipReady(false);
+      setClipBlocked(false);
       setFinishedAll(false);
       setFade(false);
       setElapsed(0);
@@ -130,21 +137,50 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
         const win = getHighlightWindow(clip, paddingModeRef.current);
         const t = Number(player.getCurrentTime()) || 0;
 
-        // Ignore stale timestamp from previous clip until YouTube completes seeking
+        // Ignore stale timestamp or live-edge frame until YouTube confirms seeking inside [startSec, endSec]
         if (awaitingSeekRef.current) {
-          const nearStart = t >= win.startSec - 1 && t < win.endSec - 0.5;
-          const timedOut = Date.now() - loadStartedAtRef.current > 2800;
+          const nearStart = t >= Math.max(0, win.startSec - 1.5) && t < win.endSec - 0.4;
+          const elapsedLoad = Date.now() - loadStartedAtRef.current;
           if (nearStart) {
             awaitingSeekRef.current = false;
-          } else if (!timedOut) {
+            seekRetriesRef.current = 0;
+            setClipBlocked(false);
+            setClipReady(true);
+          } else if (elapsedLoad > 1600) {
+            if (seekRetriesRef.current < 4) {
+              seekRetriesRef.current += 1;
+              loadStartedAtRef.current = Date.now();
+              try {
+                player.seekTo(win.startSec, true);
+                player.playVideo();
+              } catch {}
+            } else {
+              // Live stream without seekable DVR — keep masked and never leak raw live feed
+              try { player.pauseVideo(); } catch {}
+              setPlaying(false);
+              setClipReady(false);
+              setClipBlocked(true);
+            }
             return;
           } else {
-            awaitingSeekRef.current = false;
-            if (t < win.startSec - 1 || t >= win.endSec - 0.2) {
-              try { player.seekTo(win.startSec, true); } catch {}
-              return;
-            }
+            return;
           }
+        }
+
+        // Strict lower-bound clamp: if player jumps backward or to live edge, re-mask and pull back
+        if (t < Math.max(0, win.startSec - 1.5) || t > win.endSec + 1) {
+          awaitingSeekRef.current = true;
+          setClipReady(false);
+          if (seekRetriesRef.current < 4) {
+            seekRetriesRef.current += 1;
+            loadStartedAtRef.current = Date.now();
+            try { player.seekTo(win.startSec, true); } catch {}
+          } else {
+            try { player.pauseVideo(); } catch {}
+            setPlaying(false);
+            setClipBlocked(true);
+          }
+          return;
         }
 
         const rel = Math.max(0, Math.min(win.durationSec, t - win.startSec));
@@ -182,7 +218,10 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
     if (!first) return;
     const win = getHighlightWindow(first, paddingModeRef.current);
     awaitingSeekRef.current = true;
+    seekRetriesRef.current = 0;
     loadStartedAtRef.current = Date.now();
+    setClipReady(false);
+    setClipBlocked(false);
 
     playerRef.current = new (window as any).YT.Player(playerElId.current, {
       videoId: first.ytVideoId,
@@ -221,6 +260,15 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           const YTState = (window as any).YT?.PlayerState;
           if (!YTState) return;
           if (e.data === YTState.PLAYING) {
+            const t = Number(e.target.getCurrentTime?.()) || 0;
+            const cur = clipsRef.current[currentIdxRef.current];
+            const curWin = cur ? getHighlightWindow(cur, paddingModeRef.current) : null;
+            if (curWin && (t >= Math.max(0, curWin.startSec - 1.5) && t < curWin.endSec - 0.35)) {
+              awaitingSeekRef.current = false;
+              seekRetriesRef.current = 0;
+              setClipBlocked(false);
+              setClipReady(true);
+            }
             setPlaying(true);
             setFinishedAll(false);
           } else if (e.data === YTState.PAUSED) {
@@ -492,7 +540,55 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           className="relative w-full max-w-5xl bg-black rounded-xl overflow-hidden border border-white/10 shadow-2xl"
           style={{ aspectRatio: '16/9', maxHeight: '100%', opacity: fade ? 1 : 0, transition: 'opacity 0.18s ease' }}
         >
-          <div id={playerElId.current} className="w-full h-full" />
+          <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
+            <div id={playerElId.current} className="w-full h-full" />
+          </div>
+
+          {/* Poster / lock mask hides YouTube start controls and prevents flashing raw live frames */}
+          {currentClip && (!clipReady || clipBlocked) && !finishedAll && (
+            <div className="absolute inset-0 z-10 bg-black flex items-center justify-center">
+              <img
+                src={getYtThumbUrl(currentClip.ytVideoId)}
+                alt={currentClip.label}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover opacity-80"
+              />
+              <div className="relative z-10 flex flex-col items-center gap-3 px-5 py-4 rounded-xl bg-black/72 border border-white/15 text-center max-w-sm">
+                {clipBlocked ? (
+                  <>
+                    <p className="text-white text-sm font-semibold">
+                      Stream still live — clip unlocks when broadcast ends
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => loadClip(currentIdx)}
+                        className="px-4 py-1.5 rounded-lg bg-white text-black text-xs font-bold cursor-pointer"
+                      >
+                        Retry Clip
+                      </button>
+                      {currentIdx + 1 < clips.length && (
+                        <button
+                          type="button"
+                          onClick={goNext}
+                          className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/20 cursor-pointer"
+                        >
+                          Next Clip
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="w-7 h-7 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                    <span className="text-white/85 text-xs font-semibold tabular-nums">
+                      Loading clip {formatClipRange(activeWindow.startSec, activeWindow.endSec)}…
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Subtle Broadcast Lower-Third Bug */}
           {cfg && currentClip && showBug && !finishedAll && (
