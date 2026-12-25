@@ -7,15 +7,19 @@ import { apiFetch } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
 import HighlightsNavbar from '@/components/HighlightsNavbar';
 import HighlightsScoreboard from '@/components/HighlightsScoreboard';
-import HighlightsFeed from '@/components/HighlightsFeed';
+import HighlightsFeed, { ClipPlayerModal } from '@/components/HighlightsFeed';
 import HighlightReel from '@/components/HighlightReel';
 import Watermark from '@/components/Watermark';
+import {
+  HighlightsPosterShowcase,
+  POSTER_DESIGNS,
+  PosterDesignId,
+} from '@/components/HighlightsPosters';
 import {
   Highlight,
   HighlightPackage,
   formatDuration,
   getHighlightWindow,
-  getYtThumbUrl,
 } from '@/lib/highlightClip';
 
 interface Match {
@@ -25,13 +29,7 @@ interface Match {
   status: string;
 }
 
-const MOMENT_WORD: Record<string, string> = {
-  '6': 'Six',
-  '4': 'Four',
-  'W': 'Wicket',
-  'NB': 'No-ball',
-  'WD': 'Wide',
-};
+const DESIGN_STORAGE_KEY = 'gc-highlights-design';
 
 export default function HighlightsPage() {
   const { id } = useParams<{ id: string }>();
@@ -43,13 +41,29 @@ export default function HighlightsPage() {
   const [loadingPkg, setLoadingPkg] = useState(true);
   const [mounted, setMounted] = useState(false);
   const [showReel, setShowReel] = useState(false);
-  const [heroImgBroken, setHeroImgBroken] = useState(false);
+  const [posterDesign, setPosterDesign] = useState<PosterDesignId>('editorial');
+  const [posterClipIdx, setPosterClipIdx] = useState<number | null>(null);
   const pkgRef = useRef<HighlightPackage | null>(null);
   const matchRef = useRef<Match | null>(null);
   pkgRef.current = pkg;
   matchRef.current = match;
 
-  useEffect(() => { setMounted(true); }, []);
+  useEffect(() => {
+    setMounted(true);
+    try {
+      const saved = window.localStorage.getItem(DESIGN_STORAGE_KEY);
+      if (saved === 'editorial' || saved === 'scrapbook' || saved === 'polaroid') {
+        setPosterDesign(saved);
+      }
+    } catch {}
+  }, []);
+
+  const selectDesign = (next: PosterDesignId) => {
+    setPosterDesign(next);
+    try {
+      window.localStorage.setItem(DESIGN_STORAGE_KEY, next);
+    } catch {}
+  };
 
   useEffect(() => {
     apiFetch(`/api/matches/${id}`).then(setMatch).catch(() => {});
@@ -112,14 +126,12 @@ export default function HighlightsPage() {
   const totalDurationSec = matchEnded
     ? reelClips.reduce((sum, h) => sum + getHighlightWindow(h).durationSec, 0)
     : (pkg?.counts.totalDurationSec ?? 0);
-  const totalCaptured = matchEnded ? highlights.length : (pkg?.totalCaptured ?? 0);
 
-  // Pick a signature moment (prefer Wicket or Six) for the hero broadcast preview frame
-  const featuredClip =
-    reelClips.find((c) => c.type === 'W') ||
-    reelClips.find((c) => c.type === '6') ||
-    reelClips[0] ||
-    null;
+  const handleSelectPosterClip = (clip: Highlight) => {
+    const idx = reelClips.findIndex((c) => c.id === clip.id);
+    if (idx >= 0) setPosterClipIdx(idx);
+    else if (reelClips.length > 0) setShowReel(true);
+  };
 
   return (
     <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
@@ -134,7 +146,7 @@ export default function HighlightsPage() {
           mounted={mounted}
         />
 
-        <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col gap-8">
+        <main className="max-w-6xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8 flex flex-col gap-7 sm:gap-9">
           {/* Loading state */}
           {(!mounted || loadingPkg) && (
             <div className="flex flex-col items-center justify-center py-24 gap-3">
@@ -143,252 +155,101 @@ export default function HighlightsPage() {
             </div>
           )}
 
-          {/* State 1: Match still live / upcoming (gated post-match vault) */}
-          {mounted && !loadingPkg && !matchEnded && (
+          {mounted && !loadingPkg && (
             <>
-              <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-6 items-stretch">
-                <div className="flex flex-col justify-center gap-4">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--gc-text-3)]">
-                    <span>{match?.status === 'live' ? 'Live match' : 'Upcoming'}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Highlights unlock after full time</span>
-                  </div>
-
-                  <h1
-                    className="font-anton text-[clamp(30px,5vw,48px)] leading-[1.02] tracking-[0.01em] text-[var(--gc-text)]"
-                    style={{ textWrap: 'balance' }}
-                  >
-                    {match?.title || 'Match Highlights'}
-                  </h1>
-
-                  <p className="text-sm text-[var(--gc-text-2)] leading-relaxed max-w-[56ch]">
-                    Har six, four aur wicket ka exact timestamp live save ho raha hai. Match khatam hote hi yahan sirf clipped moments play honge.
-                  </p>
-
-                  {match?.venue && (
-                    <div className="flex items-center gap-2 text-xs text-[var(--gc-text-3)]">
-                      <span>{match.venue}</span>
-                      {totalCaptured > 0 && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">
-                            {totalCaptured} moment{totalCaptured === 1 ? '' : 's'} queued
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-3 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/match/${id}/watch`)}
-                      className="min-h-[44px] inline-flex items-center gap-2 px-5 rounded-xl bg-[var(--gc-ochre)] hover:brightness-95 text-[#0d111f] text-sm font-bold transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer"
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                      Watch Live Match
-                    </button>
-                  </div>
+              {/* ── 3-Design Poster Switcher Bar ── */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 max-w-[920px] w-full mx-auto">
+                <div className="flex items-center gap-2 text-xs text-[var(--gc-text-3)] min-w-0">
+                  <span className={matchEnded ? 'text-[var(--gc-green-ink)] font-semibold' : 'text-[var(--gc-ochre-ink)] font-semibold'}>
+                    {matchEnded ? 'Full time' : match?.status === 'live' ? 'Live match' : 'Upcoming'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums truncate">
+                    {matchEnded
+                      ? `${reelClips.length} clip${reelClips.length === 1 ? '' : 's'}${totalDurationSec > 0 ? ` · ${formatDuration(totalDurationSec)}` : ''}`
+                      : 'Highlights unlock after full time'}
+                  </span>
                 </div>
 
-                <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 flex flex-col justify-between gap-4">
-                  <div>
-                    <p className="text-xs font-semibold text-[var(--gc-ochre-ink)]">Vault status</p>
-                    <h2 className="text-lg font-bold text-[var(--gc-text)] mt-1">
-                      Recording key deliveries
-                    </h2>
-                    <p className="text-xs text-[var(--gc-text-3)] mt-1 leading-relaxed">
-                      Clips stay locked during play so you never see raw live video inside highlights.
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-4 pt-3 border-t border-[var(--gc-border)]">
-                    {[
-                      { label: 'Sixes queued', value: sixesCount, color: 'var(--gc-ochre-ink)' },
-                      { label: 'Fours queued', value: foursCount, color: 'var(--gc-green-ink)' },
-                      { label: 'Wickets queued', value: wicketsCount, color: 'var(--gc-live-ink)' },
-                      { label: 'Est. reel time', value: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00', color: 'var(--gc-text)' },
-                    ].map((st) => (
-                      <div key={st.label} className="flex flex-col gap-0.5">
-                        <span
-                          className="text-3xl leading-none tabular-nums"
-                          style={{
-                            color: st.color,
-                            fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {st.value}
-                        </span>
-                        <span className="text-xs text-[var(--gc-text-3)]">{st.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </section>
-
-              {score && (
-                <HighlightsScoreboard
-                  score={score}
-                  foursCount={foursCount}
-                  sixesCount={sixesCount}
-                  wicketsCount={wicketsCount}
-                />
-              )}
-            </>
-          )}
-
-          {/* State 2: Match completed — Editorial Broadcast Highlights Hero + Clip Grid */}
-          {mounted && !loadingPkg && matchEnded && (
-            <>
-              <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-6 lg:gap-8 items-stretch">
-                {/* Left focal header */}
-                <div className="flex flex-col justify-center gap-4">
-                  <div className="flex items-center gap-2 flex-wrap text-xs font-semibold text-[var(--gc-text-3)]">
-                    <span className="text-[var(--gc-green-ink)]">Full time</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Highlights ready</span>
-                    {totalDurationSec > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="tabular-nums">
-                          {reelClips.length} clips · {formatDuration(totalDurationSec)}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  <h1
-                    className="font-anton text-[clamp(32px,5.2vw,52px)] leading-[1.02] tracking-[0.01em] text-[var(--gc-text)]"
-                    style={{ textWrap: 'balance' }}
-                  >
-                    {match?.title || 'Match Highlights'}
-                  </h1>
-
-                  {match?.venue && (
-                    <p className="text-sm text-[var(--gc-text-2)]">{match.venue}</p>
-                  )}
-
-                  <div className="flex items-center gap-3 flex-wrap pt-1">
-                    {reelClips.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowReel(true)}
-                        className="min-h-[46px] inline-flex items-center gap-2 px-6 rounded-xl bg-[var(--gc-ochre)] hover:brightness-95 text-[#0d111f] text-sm font-bold transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-                          <polygon points="5 3 19 12 5 21 5 3" />
-                        </svg>
-                        Play Highlight Reel
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/match/${id}/watch?tab=report`)}
-                      className="min-h-[46px] inline-flex items-center gap-1.5 px-4 rounded-xl text-sm font-semibold text-[var(--gc-text)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] border border-[var(--gc-border)] transition-colors whitespace-nowrap cursor-pointer"
-                    >
-                      Match Report
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right 16:9 Featured Moment Preview */}
-                <button
-                  type="button"
-                  disabled={!featuredClip}
-                  onClick={() => featuredClip && setShowReel(true)}
-                  aria-label={featuredClip ? `Play highlight reel starting with ${featuredClip.label}` : 'No playable highlight video yet'}
-                  className={`group relative w-full min-h-[210px] lg:h-full rounded-2xl overflow-hidden border border-[var(--gc-border-strong)] bg-[#0b0e14] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)] ${
-                    featuredClip ? 'cursor-pointer' : 'cursor-default'
-                  }`}
+                {/* Segmented interactive selector for the 3 reference replicas */}
+                <div
+                  role="tablist"
+                  aria-label="Choose poster layout design"
+                  className="flex items-center gap-1 p-1 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)] w-full sm:w-auto overflow-x-auto no-scrollbar"
                 >
-                  {featuredClip && !heroImgBroken ? (
-                    <img
-                      src={getYtThumbUrl(featuredClip.ytVideoId, 'hqdefault')}
-                      alt={featuredClip.label}
-                      referrerPolicy="no-referrer"
-                      onError={() => setHeroImgBroken(true)}
-                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                  ) : (
-                    <div
-                      className="w-full h-full flex items-center justify-center"
-                      style={{ background: 'linear-gradient(135deg, #161b26 0%, #0b0e14 100%)' }}
-                    >
-                      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                    </div>
-                  )}
+                  {POSTER_DESIGNS.map((d) => {
+                    const active = posterDesign === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => selectDesign(d.id)}
+                        className={`flex-1 sm:flex-none min-h-[38px] px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[var(--gc-surface)] text-[var(--gc-text)] shadow-sm border border-[var(--gc-border-strong)]'
+                            : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)] border border-transparent'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
-
-                  {featuredClip && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                      <span className="w-14 h-14 rounded-full bg-white/95 text-[#0d111f] flex items-center justify-center shadow-xl transition-transform duration-200 group-hover:scale-105">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
-                          <polygon points="5 3 19 12 5 21 5 3" />
-                        </svg>
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-white/75">
-                        {featuredClip ? `Featured ${MOMENT_WORD[featuredClip.type] || 'Moment'}` : 'Match Vault'}
-                      </p>
-                      <p className="text-sm sm:text-base font-bold text-white truncate">
-                        {featuredClip ? featuredClip.label : 'No video moments captured yet'}
-                      </p>
-                    </div>
-                    {totalDurationSec > 0 && (
-                      <span className="text-xs font-semibold text-white tabular-nums shrink-0">
-                        {formatDuration(totalDurationSec)}
-                      </span>
-                    )}
-                  </div>
-                </button>
-              </section>
-
-              {/* Full-width hairline-divided 4-column stat strip */}
-              <section className="grid grid-cols-2 sm:grid-cols-4 border-y border-[var(--gc-border)] py-5 gap-y-5">
-                {[
-                  { label: 'Sixes', value: sixesCount, color: 'var(--gc-ochre-ink)' },
-                  { label: 'Fours', value: foursCount, color: 'var(--gc-green-ink)' },
-                  { label: 'Wickets', value: wicketsCount, color: 'var(--gc-live-ink)' },
-                  { label: 'Total Reel', value: formatDuration(totalDurationSec), color: 'var(--gc-text)' },
-                ].map((s, idx) => (
-                  <div
-                    key={s.label}
-                    className={`flex flex-col gap-1 px-2 sm:px-5 ${
-                      idx > 0 ? 'sm:border-l sm:border-[var(--gc-border)]' : 'sm:pl-0'
-                    }`}
-                  >
-                    <span
-                      className="text-3xl sm:text-4xl leading-none tabular-nums"
-                      style={{
-                        color: s.color,
-                        fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                        fontWeight: 700,
-                      }}
-                    >
-                      {s.value}
-                    </span>
-                    <span className="text-xs font-medium text-[var(--gc-text-3)]">{s.label}</span>
-                  </div>
-                ))}
-              </section>
-
-              <HighlightsFeed
+              {/* ── Active Poster Replica Showcase ── */}
+              <HighlightsPosterShowcase
+                design={posterDesign}
+                matchTitle={match?.title || 'Match Highlights'}
+                venue={match?.venue}
+                matchEnded={Boolean(matchEnded)}
+                isLive={Boolean(score) && !matchEnded}
                 highlights={highlights}
                 foursCount={foursCount}
                 sixesCount={sixesCount}
                 wicketsCount={wicketsCount}
+                totalDurationSec={totalDurationSec}
+                onPlayReel={() => setShowReel(true)}
+                onSelectClip={handleSelectPosterClip}
+                onWatchLive={() => router.push(`/match/${id}/watch`)}
               />
 
+              {/* Live Match Scoreboard (when match hasn't finished yet) */}
+              {!matchEnded && score && (
+                <div className="max-w-[920px] w-full mx-auto">
+                  <HighlightsScoreboard
+                    score={score}
+                    foursCount={foursCount}
+                    sixesCount={sixesCount}
+                    wicketsCount={wicketsCount}
+                  />
+                </div>
+              )}
+
+              {/* Post-match Complete Clip Archive Feed */}
+              {matchEnded && (
+                <div className="max-w-[920px] w-full mx-auto pt-2 border-t border-[var(--gc-border)]">
+                  <HighlightsFeed
+                    highlights={highlights}
+                    foursCount={foursCount}
+                    sixesCount={sixesCount}
+                    wicketsCount={wicketsCount}
+                  />
+                </div>
+              )}
+
+              {/* Modal when user clicks a moment directly inside any of the 3 posters */}
+              {posterClipIdx !== null && reelClips[posterClipIdx] && (
+                <ClipPlayerModal
+                  clips={reelClips}
+                  initialIndex={posterClipIdx}
+                  onClose={() => setPosterClipIdx(null)}
+                />
+              )}
+
+              {/* Full Highlight Reel Modal */}
               {showReel && (
                 <HighlightReel
                   highlights={highlights}

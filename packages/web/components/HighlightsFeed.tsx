@@ -70,7 +70,7 @@ function getCfg(type: string) {
 }
 
 // ── Redesigned Highlight Review Player Modal ─────────────────────────────
-function ClipPlayerModal({
+export function ClipPlayerModal({
   clips,
   initialIndex,
   onClose,

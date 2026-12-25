@@ -1,11 +1,27 @@
 import localFont from 'next/font/local';
-import { Bricolage_Grotesque, Figtree, Fraunces, Plus_Jakarta_Sans } from 'next/font/google';
+import { Bricolage_Grotesque, Caveat, Figtree, Fraunces, Playfair_Display, Plus_Jakarta_Sans } from 'next/font/google';
 
 /* Editorial serif display face for the interactive tour gallery headline */
 export const gcSerif = Fraunces({
   subsets: ['latin'],
   axes: ['opsz'],
   variable: '--font-gc-serif',
+  display: 'swap',
+});
+
+/* High-contrast editorial serif (bold/italic) for Magazine & Matchday poster replicas */
+export const gcPlayfair = Playfair_Display({
+  subsets: ['latin'],
+  style: ['normal', 'italic'],
+  variable: '--font-gc-playfair',
+  display: 'swap',
+});
+
+/* Handwritten scrapbook note face for Graph Polaroid poster replica */
+export const gcScript = Caveat({
+  subsets: ['latin'],
+  weight: ['600', '700'],
+  variable: '--font-gc-script',
   display: 'swap',
 });
 
