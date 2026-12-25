@@ -4,9 +4,6 @@ import { useState } from 'react';
 import {
   Highlight,
   formatDuration,
-  formatTime,
-  getHighlightWindow,
-  getYtThumbUrl,
 } from '@/lib/highlightClip';
 
 export type PosterDesignId = 'editorial' | 'scrapbook' | 'polaroid';
@@ -27,19 +24,19 @@ export interface PosterShowcaseProps {
   onWatchLive?: () => void;
 }
 
-const MOMENT_WORD: Record<string, string> = {
-  '6': 'SIX',
-  '4': 'FOUR',
-  'W': 'WICKET',
-  'NB': 'NO-BALL',
-  'WD': 'WIDE',
+const ART = {
+  hero: '/posters/hero.jpg',
+  six: '/posters/six.jpg',
+  huddle: '/posters/huddle.jpg',
+  stance: '/posters/stance.jpg',
+  wicket: '/posters/wicket.jpg',
 };
 
 const PAPER_NOISE_BG =
-  "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.18'/%3E%3C/svg%3E\")";
+  "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E\")";
 
 const GRAPH_GRID_BG =
-  'linear-gradient(to right, rgba(96,154,163,0.34) 1px, transparent 1px), linear-gradient(to bottom, rgba(96,154,163,0.34) 1px, transparent 1px)';
+  'linear-gradient(to right, rgba(96,154,163,0.38) 1px, transparent 1px), linear-gradient(to bottom, rgba(96,154,163,0.38) 1px, transparent 1px)';
 
 function splitMatchTeams(raw: string): { teamA: string; teamB: string; heroWord: string } {
   const clean = (raw || 'Gullycast Match').trim();
@@ -56,12 +53,12 @@ function splitMatchTeams(raw: string): { teamA: string; teamB: string; heroWord:
   const words = clean.split(/\s+/);
   return {
     teamA: words.slice(0, Math.max(1, Math.ceil(words.length / 2))).join(' '),
-    teamB: words.length > 1 ? words.slice(Math.ceil(words.length / 2)).join(' ') : 'Highlights',
+    teamB: words.length > 1 ? words.slice(Math.ceil(words.length / 2)).join(' ') : 'Cup',
     heroWord: words[0] || 'Match',
   };
 }
 
-function shortWord(label: string, maxLen = 11): string {
+function shortWord(label: string, maxLen = 10): string {
   const trimmed = label.trim();
   if (trimmed.length <= maxLen) return trimmed;
   return `${trimmed.slice(0, maxLen - 1)}…`;
@@ -84,94 +81,71 @@ function pickSlotClips(highlights: Highlight[], count: number): (Highlight | nul
       }
     }
   };
+  push(sixes.slice(0, 2));
   push(wickets.slice(0, 2));
-  push(sixes.slice(0, 3));
-  push(fours.slice(0, 3));
+  push(fours.slice(0, 2));
   push(pool);
   return Array.from({ length: count }, (_, idx) => ordered[idx] ?? ordered[idx % ordered.length] ?? null);
 }
 
-/* Resilient poster photo slot — always renders styled typographic fallback if YouTube thumbnail fails */
-function PosterPhoto({
-  clip,
+/* Resilient editorial artwork slot (strictly local cricket art, zero YouTube thumbnails) */
+function ArtFrame({
+  src,
+  alt,
   fallbackTitle,
   fallbackBg,
-  fallbackInk = '#f5f0e6',
-  grayscale = false,
-  className = '',
   imgClassName = '',
-  showPlayHint = true,
+  style,
 }: {
-  clip: Highlight | null;
+  src: string;
+  alt: string;
   fallbackTitle: string;
   fallbackBg: string;
-  fallbackInk?: string;
-  grayscale?: boolean;
-  className?: string;
   imgClassName?: string;
-  showPlayHint?: boolean;
+  style?: React.CSSProperties;
 }) {
   const [broken, setBroken] = useState(false);
-  const hasImg = Boolean(clip?.ytVideoId) && !broken;
+
+  if (broken) {
+    return (
+      <div
+        className="w-full h-full flex items-center justify-center p-3 text-center"
+        style={{ background: fallbackBg }}
+      >
+        <span
+          className="text-xl font-black uppercase tracking-[0.04em] text-[#FAF6EE]/85"
+          style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+        >
+          {fallbackTitle}
+        </span>
+      </div>
+    );
+  }
 
   return (
-    <div className={`relative w-full h-full overflow-hidden ${className}`} style={{ background: fallbackBg }}>
-      {hasImg && clip ? (
-        <img
-          src={getYtThumbUrl(clip.ytVideoId, 'hqdefault')}
-          alt={clip.label}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setBroken(true)}
-          className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.04] ${
-            grayscale ? 'grayscale contrast-125' : ''
-          } ${imgClassName}`}
-        />
-      ) : (
-        <div
-          className="w-full h-full flex flex-col items-center justify-center p-3 text-center select-none"
-          style={{ color: fallbackInk }}
-        >
-          <span
-            className="text-lg sm:text-2xl leading-[0.95] tracking-[0.02em] font-black uppercase opacity-90"
-            style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-          >
-            {fallbackTitle}
-          </span>
-          {clip && (
-            <span className="mt-1 text-[10px] font-semibold opacity-75 line-clamp-2">
-              {clip.label}
-            </span>
-          )}
-        </div>
-      )}
-
-      {showPlayHint && clip?.ytVideoId && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/28 transition-colors">
-          <span className="w-10 h-10 rounded-full bg-black/70 border border-white/40 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shadow-lg">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
-              <polygon points="5 3 19 12 5 21 5 3" />
-            </svg>
-          </span>
-        </div>
-      )}
-    </div>
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setBroken(true)}
+      className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${imgClassName}`}
+      style={style}
+    />
   );
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   DESIGN 1: EDITORIAL MAGAZINE (Reference: The Guardian — Euro 2024 Cover)
-   Warm newsprint paper + Bauhaus Blue/Yellow/Red blocks + Tight Serif + Diagonal Hero
+   DESIGN 1: EDITORIAL MAGAZINE (Replica of The Guardian Euro 2024 Cover)
+   Flecked newsprint paper + Bauhaus Cobalt/Mustard/Crimson blocks +
+   Tight Playfair Serif + Monochrome Portrait & Semicircles + Diagonal Hero
    ═══════════════════════════════════════════════════════════════════════════ */
 function EditorialMagazinePoster({
   matchTitle,
-  venue,
   matchEnded,
   highlights,
   foursCount,
   sixesCount,
   wicketsCount,
-  totalDurationSec,
   onPlayReel,
   onSelectClip,
   onWatchLive,
@@ -184,310 +158,250 @@ function EditorialMagazinePoster({
   const triggerSlot = (clip: Highlight | null) => {
     if (clip?.ytVideoId) onSelectClip(clip);
     else if (hasPlayable) onPlayReel();
+    else if (!matchEnded && onWatchLive) onWatchLive();
   };
 
   return (
     <article
       aria-label="Editorial magazine highlights cover"
-      className="relative w-full max-w-[920px] mx-auto overflow-hidden rounded-[6px] shadow-[0_24px_60px_rgba(0,0,0,0.42)] text-[#191918] border border-black/15"
-      style={{ backgroundColor: '#E7E2D6' }}
+      className="relative w-full max-w-[820px] mx-auto overflow-hidden bg-[#EAE4D7] text-[#171716] shadow-[0_28px_70px_rgba(0,0,0,0.22)] border border-black/15"
     >
-      {/* Recycled newsprint grain & subtle spine fold */}
+      {/* Newsprint paper grain & subtle spine fold */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-65 mix-blend-multiply"
+        className="pointer-events-none absolute inset-0 opacity-75 mix-blend-multiply z-30"
         style={{ backgroundImage: PAPER_NOISE_BG }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 w-7 z-20"
-        style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.03) 45%, transparent 100%)' }}
+        className="pointer-events-none absolute inset-y-0 left-0 w-7 z-30"
+        style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.16) 0%, rgba(0,0,0,0.04) 48%, transparent 100%)' }}
       />
 
-      <div className="relative z-10 p-4 sm:p-7 md:p-8 flex flex-col gap-3 sm:gap-4">
-        {/* ── ROW 1: Giant Tight Serif Masthead + Blue/Yellow/Red Feature Block ── */}
-        <div className="grid grid-cols-12 gap-3 sm:gap-4 items-stretch">
+      <div className="relative z-10 px-4 py-5 sm:px-8 sm:py-7 flex flex-col">
+        {/* ── ROW 1: Giant Tight Serif Masthead + Blue/Mustard/Red Action Block ── */}
+        <div className="grid grid-cols-12 items-end">
           {/* Masthead Left */}
-          <div className="col-span-12 sm:col-span-6 flex flex-col justify-between gap-2 pt-1">
-            <div>
-              <div className="flex items-start justify-between gap-2">
-                <p
-                  className="text-[11px] sm:text-sm font-bold tracking-[-0.01em] text-[#191918] leading-tight"
-                  style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-                >
-                  {matchEnded ? 'The complete guide' : 'Live match edition'}
-                </p>
-                {venue && (
-                  <p className="hidden md:block text-[10px] font-semibold text-[#191918]/65 text-right truncate max-w-[160px]">
-                    {venue}
-                  </p>
-                )}
-              </div>
-
-              <h1
-                className="mt-0.5 font-black text-[#171716] tracking-[-0.055em] leading-[0.84]"
-                style={{
-                  fontFamily: 'var(--font-gc-playfair), Georgia, serif',
-                  fontSize: 'clamp(46px, 8.6vw, 96px)',
-                  textWrap: 'balance',
-                }}
-              >
-                {shortWord(heroWord, 9)}
-              </h1>
-              <div
-                className="font-black text-[#171716] tracking-[-0.06em] leading-[0.88] tabular-nums"
-                style={{
-                  fontFamily: 'var(--font-gc-playfair), Georgia, serif',
-                  fontSize: 'clamp(44px, 8.2vw, 92px)',
-                }}
-              >
-                {matchEnded ? yearLabel : 'LIVE'}
-              </div>
-              <p className="mt-2 text-xs sm:text-sm font-semibold text-[#191918]/78 leading-snug">
-                {teamA} <span className="italic font-normal">v</span> {teamB}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2.5 pt-2 flex-wrap">
-              {matchEnded && hasPlayable ? (
-                <button
-                  type="button"
-                  onClick={onPlayReel}
-                  className="min-h-[42px] px-5 bg-[#171716] hover:bg-[#D13F31] text-[#F4EFE6] text-xs sm:text-sm font-bold tracking-[0.02em] transition-colors inline-flex items-center gap-2 cursor-pointer"
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                  Play Full Reel
-                </button>
-              ) : !matchEnded && onWatchLive ? (
-                <button
-                  type="button"
-                  onClick={onWatchLive}
-                  className="min-h-[42px] px-5 bg-[#D13F31] hover:bg-[#171716] text-[#F4EFE6] text-xs sm:text-sm font-bold tracking-[0.02em] transition-colors inline-flex items-center gap-2 cursor-pointer"
-                >
-                  Watch Live Match
-                </button>
-              ) : null}
-              <span className="text-[11px] font-semibold text-[#191918]/70 tabular-nums">
-                {totalDurationSec > 0 ? formatDuration(totalDurationSec) : `${highlights.length} moments`}
-              </span>
+          <div className="col-span-6 pr-2 pb-2 sm:pb-3">
+            <p
+              className="text-[11px] sm:text-[15px] font-bold tracking-[-0.02em] text-[#171716] text-right pr-2 sm:pr-5 leading-none mb-0.5"
+              style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+            >
+              {matchEnded ? 'The complete guide' : 'Live match edition'}
+            </p>
+            <h1
+              className="font-black text-[#171716] tracking-[-0.065em] leading-[0.81]"
+              style={{
+                fontFamily: 'var(--font-gc-playfair), Georgia, serif',
+                fontSize: 'clamp(42px, 8.8vw, 94px)',
+              }}
+            >
+              {shortWord(heroWord, 7)}
+            </h1>
+            <div
+              className="font-black text-[#171716] tracking-[-0.07em] leading-[0.84] tabular-nums"
+              style={{
+                fontFamily: 'var(--font-gc-playfair), Georgia, serif',
+                fontSize: 'clamp(42px, 8.8vw, 94px)',
+              }}
+            >
+              {matchEnded ? yearLabel : 'LIVE'}
             </div>
           </div>
 
-          {/* Right Bauhaus Blue + Yellow + Red Quarter-Circle Block */}
-          <div className="col-span-12 sm:col-span-6 relative min-h-[190px] sm:min-h-[240px] flex overflow-hidden">
-            {/* Blue vertical slab */}
-            <div className="w-[34%] bg-[#1F58A5]" />
-            {/* Mustard yellow main slab */}
-            <div className="relative flex-1 bg-[#E5BD43] overflow-hidden">
-              {/* Signature giant red circle in top-right */}
+          {/* Top-Right Blue + Yellow + Red Circle Block with integrated Lofted Six Artwork */}
+          <button
+            type="button"
+            onClick={() => triggerSlot(slots[0])}
+            aria-label={slots[0]?.label || 'Play opening highlight'}
+            className="group col-span-6 relative h-[155px] sm:h-[235px] overflow-hidden flex text-left cursor-pointer"
+          >
+            {/* Left Blue vertical slab */}
+            <div className="w-[34%] h-full bg-[#1E59A8]" />
+            {/* Right Mustard Yellow slab with giant Crimson circle top-right */}
+            <div className="relative flex-1 h-full bg-[#E7BE42] overflow-hidden">
               <div
                 aria-hidden="true"
-                className="absolute -top-14 -right-12 w-36 h-36 sm:w-44 sm:h-44 rounded-full bg-[#D13F31]"
+                className="absolute -top-12 -right-10 w-28 h-28 sm:w-40 sm:h-40 rounded-full bg-[#D33F30]"
               />
             </div>
 
-            {/* Primary top-right highlight cutout */}
-            <button
-              type="button"
-              onClick={() => triggerSlot(slots[0])}
-              disabled={!slots[0]?.ytVideoId && !hasPlayable}
-              className="group absolute inset-x-4 top-4 bottom-3 sm:inset-x-5 sm:top-5 sm:bottom-3.5 shadow-[0_14px_28px_rgba(0,0,0,0.28)] border-[3px] border-[#F6F2E9] text-left cursor-pointer disabled:cursor-default overflow-hidden"
-              aria-label={slots[0]?.label || 'Featured highlight'}
-            >
-              <PosterPhoto
-                clip={slots[0]}
-                fallbackTitle={slots[0] ? (MOMENT_WORD[slots[0].type] || 'MOMENT') : `${sixesCount} SIXES`}
-                fallbackBg="linear-gradient(135deg, #1a3b70 0%, #101d35 100%)"
+            {/* Integrated editorial batter stroke over Blue & Mustard (blended directly into color fields) */}
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <ArtFrame
+                src={ART.six}
+                alt="Lofted six editorial illustration"
+                fallbackTitle={`${sixesCount} SIXES`}
+                fallbackBg="transparent"
+                imgClassName="object-[58%_25%] scale-[1.08] mix-blend-multiply contrast-[1.15]"
               />
-              {slots[0] && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent px-3 py-2 flex items-end justify-between gap-2">
-                  <span className="text-[11px] font-bold text-white truncate">{slots[0].label}</span>
-                  <span className="text-[10px] font-semibold text-[#E5BD43] shrink-0 tabular-nums">
-                    {MOMENT_WORD[slots[0].type] || 'CLIP'}
-                  </span>
-                </div>
-              )}
-            </button>
-          </div>
+            </div>
+          </button>
         </div>
 
-        {/* ── ROW 2: Blue + Yellow Mid Tiles, Monochrome Square + Red Semicircles, Massive Diagonal Red Hero ── */}
-        <div className="grid grid-cols-12 gap-3 sm:gap-4 items-stretch">
-          {/* Left Column (5 cols on sm+) */}
-          <div className="col-span-12 sm:col-span-5 flex flex-col gap-3">
-            {/* Blue + Yellow split moment pair */}
-            <div className="grid grid-cols-2 min-h-[126px] sm:min-h-[146px]">
+        {/* ── ROW 2: Blue/Yellow Squares + Monochrome Portrait + Crimson Semicircles + Giant Diagonal Hero ── */}
+        <div className="grid grid-cols-12 items-stretch">
+          {/* Left 5 columns */}
+          <div className="col-span-5 flex flex-col">
+            {/* Blue & Yellow split action squares (edge-to-edge Bauhaus grid, zero white border clutter) */}
+            <div className="grid grid-cols-2 h-[88px] sm:h-[138px]">
               <button
                 type="button"
                 onClick={() => triggerSlot(slots[1])}
-                disabled={!slots[1]?.ytVideoId && !hasPlayable}
-                className="group relative bg-[#1F58A5] p-2.5 text-left cursor-pointer disabled:cursor-default overflow-hidden"
-                aria-label={slots[1]?.label || 'Key moment 2'}
+                aria-label={slots[1]?.label || 'Wicket moment'}
+                className="group relative bg-[#1E59A8] overflow-hidden cursor-pointer"
               >
-                <div className="w-full h-full overflow-hidden shadow-md border border-white/40">
-                  <PosterPhoto
-                    clip={slots[1]}
-                    fallbackTitle={`${wicketsCount} W`}
-                    fallbackBg="linear-gradient(135deg, #163d76 0%, #0d2244 100%)"
-                  />
-                </div>
-                <span className="pointer-events-none absolute left-2.5 top-2.5 bg-[#171716]/85 text-[#F4EFE6] text-[9px] font-bold tracking-[0.06em] px-1.5 py-0.5">
-                  {slots[1] ? MOMENT_WORD[slots[1].type] || 'CLIP' : 'WICKET'}
-                </span>
+                <ArtFrame
+                  src={ART.wicket}
+                  alt="Bowler roar celebration"
+                  fallbackTitle={`${wicketsCount}W`}
+                  fallbackBg="#1E59A8"
+                  imgClassName="object-[30%_18%] mix-blend-luminosity contrast-[1.22] opacity-90"
+                />
               </button>
 
               <button
                 type="button"
                 onClick={() => triggerSlot(slots[2])}
-                disabled={!slots[2]?.ytVideoId && !hasPlayable}
-                className="group relative bg-[#E5BD43] p-2.5 text-left cursor-pointer disabled:cursor-default overflow-hidden"
-                aria-label={slots[2]?.label || 'Key moment 3'}
+                aria-label={slots[2]?.label || 'Boundary moment'}
+                className="group relative bg-[#E7BE42] overflow-hidden cursor-pointer"
               >
-                <div className="w-full h-full overflow-hidden shadow-md border border-black/15">
-                  <PosterPhoto
-                    clip={slots[2]}
-                    fallbackTitle={`${foursCount}×4`}
-                    fallbackBg="linear-gradient(135deg, #27251f 0%, #141310 100%)"
-                  />
-                </div>
-                <span className="pointer-events-none absolute left-2.5 top-2.5 bg-[#D13F31] text-white text-[9px] font-bold tracking-[0.06em] px-1.5 py-0.5">
-                  {slots[2] ? MOMENT_WORD[slots[2].type] || 'CLIP' : 'FOUR'}
-                </span>
+                <ArtFrame
+                  src={ART.stance}
+                  alt="Batter ready at crease"
+                  fallbackTitle={`${foursCount}×4`}
+                  fallbackBg="#E7BE42"
+                  imgClassName="object-[50%_12%] scale-[1.28] mix-blend-multiply contrast-[1.15]"
+                />
               </button>
             </div>
 
-            {/* Iconic Monochrome Square Portrait + Pair of Red Semicircles */}
-            <div className="grid grid-cols-12 gap-2 items-center min-h-[112px] sm:min-h-[132px]">
+            {/* Iconic Monochrome Portrait Square + Two Crimson Red Semicircles */}
+            <div className="grid grid-cols-2 h-[84px] sm:h-[132px] items-center">
               <button
                 type="button"
                 onClick={() => triggerSlot(slots[3])}
-                disabled={!slots[3]?.ytVideoId && !hasPlayable}
-                className="group col-span-7 h-full overflow-hidden border border-black/20 shadow-sm cursor-pointer disabled:cursor-default"
-                aria-label={slots[3]?.label || 'Classic moment'}
+                aria-label={slots[3]?.label || 'Classic match portrait'}
+                className="group relative h-full overflow-hidden bg-[#2b2a27] cursor-pointer"
               >
-                <PosterPhoto
-                  clip={slots[3]}
-                  grayscale
+                <ArtFrame
+                  src={ART.hero}
+                  alt="Intense monochrome cricket portrait"
                   fallbackTitle="CLASSIC"
-                  fallbackBg="linear-gradient(135deg, #323230 0%, #171716 100%)"
+                  fallbackBg="#2b2a27"
+                  imgClassName="grayscale contrast-[1.38] brightness-[1.04] object-[50%_22%] scale-[1.14]"
                 />
               </button>
-              <div className="col-span-5 flex items-center justify-center gap-1 h-full px-1" aria-hidden="true">
-                <div className="w-10 h-20 sm:w-11 sm:h-24 rounded-r-full bg-[#D13F31]" />
-                <div className="w-10 h-20 sm:w-11 sm:h-24 rounded-r-full bg-[#D13F31]" />
+
+              {/* Two signature Crimson right-facing semicircles */}
+              <div className="h-full flex items-center justify-center gap-0.5 pl-1" aria-hidden="true">
+                <div className="w-[44%] h-[84%] rounded-r-full bg-[#D33F30]" />
+                <div className="w-[44%] h-[84%] rounded-r-full bg-[#D33F30]" />
               </div>
             </div>
-          </div>
 
-          {/* Right Column (7 cols on sm+): Crimson Red Backdrop + Huge Diagonal Foreground Hero */}
-          <div className="col-span-12 sm:col-span-7 relative min-h-[250px] sm:min-h-[296px] bg-[#D13F31] overflow-hidden">
-            {/* Upper-right subtle dark cream angle accent */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute -bottom-1 right-0 w-[68%] h-[72%] bg-[#E7E2D6]"
-              style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }}
-            />
-
-            {/* Main diagonal hero card */}
+            {/* Bottom-Left Crimson Quarter Circle + Action Celebration */}
             <button
               type="button"
-              onClick={() => triggerSlot(slots[4] ?? slots[0])}
-              disabled={!(slots[4] ?? slots[0])?.ytVideoId && !hasPlayable}
-              className="group absolute inset-3 sm:inset-4 shadow-[0_18px_36px_rgba(0,0,0,0.34)] border-[4px] border-[#F6F2E9] text-left cursor-pointer disabled:cursor-default overflow-hidden"
-              style={{
-                clipPath: 'polygon(0 4%, 100% 0, 100% 88%, 22% 100%, 0 100%)',
-              }}
-              aria-label={(slots[4] ?? slots[0])?.label || 'Hero highlight'}
+              onClick={() => triggerSlot(slots[4])}
+              aria-label={slots[4]?.label || 'Team huddle moment'}
+              className="group relative h-[116px] sm:h-[178px] overflow-hidden text-left cursor-pointer"
             >
-              <PosterPhoto
-                clip={slots[4] ?? slots[0]}
-                fallbackTitle={matchEnded ? 'FULL TIME' : 'COMING SOON'}
-                fallbackBg="linear-gradient(135deg, #25201e 0%, #0f0d0c 100%)"
+              <div
+                aria-hidden="true"
+                className="absolute -left-6 -bottom-6 w-[108%] h-[108%] rounded-tr-full bg-[#D33F30]"
               />
-              <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/82 via-black/15 to-transparent" />
-              <div className="pointer-events-none absolute left-4 bottom-4 right-10">
-                <p
-                  className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#E5BD43]"
-                >
-                  {slots[4] ? `${MOMENT_WORD[slots[4].type] || 'FEATURED'} · ${formatTime(getHighlightWindow(slots[4]).durationSec)}` : 'Cover story'}
-                </p>
-                <p
-                  className="text-base sm:text-xl font-black text-white leading-tight line-clamp-2"
+              <div className="relative z-10 w-full h-full pt-2 pr-3 overflow-hidden">
+                <ArtFrame
+                  src={ART.wicket}
+                  alt="Wicket celebration on crimson circle"
+                  fallbackTitle="HIGHLIGHTS"
+                  fallbackBg="transparent"
+                  imgClassName="object-[26%_16%] mix-blend-multiply contrast-[1.2] brightness-[1.06]"
+                />
+              </div>
+            </button>
+          </div>
+
+          {/* Right 7 columns: Giant Crimson Backdrop + Iconic Diagonal Closeup Portrait + Cream Bottom-Right Corner */}
+          <div className="col-span-7 relative flex flex-col">
+            {/* Upper Crimson Block + Diagonal Giant Hero Portrait */}
+            <button
+              type="button"
+              onClick={() => (matchEnded && hasPlayable ? onPlayReel() : triggerSlot(slots[0]))}
+              aria-label={matchEnded && hasPlayable ? 'Play full highlight reel' : 'Open highlight cover'}
+              className="group relative flex-1 min-h-[250px] sm:min-h-[400px] bg-[#D33F30] overflow-hidden text-left cursor-pointer"
+            >
+              {/* Clean diagonal cream corner slice bottom-right */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-px -right-px w-[78%] h-[52%] bg-[#EAE4D7] z-10"
+                style={{ clipPath: 'polygon(100% 0, 100% 100%, 0 100%)' }}
+              />
+
+              {/* Giant Foreground Hero Portrait clipped along the editorial diagonal */}
+              <div
+                className="absolute inset-0 z-10"
+                style={{ clipPath: 'polygon(0 0, 100% 0, 100% 56%, 24% 100%, 0 100%)' }}
+              >
+                <ArtFrame
+                  src={ART.hero}
+                  alt="Cover star cricket batter"
+                  fallbackTitle={heroWord}
+                  fallbackBg="#2a2420"
+                  imgClassName="object-[50%_18%] contrast-[1.08]"
+                />
+              </div>
+
+              {/* Small foreground action figure on the bottom-right cream slope */}
+              <div className="pointer-events-none absolute right-[24%] bottom-2 w-[30%] h-[38%] z-20 hidden sm:block">
+                <ArtFrame
+                  src={ART.stance}
+                  alt="Match batter silhouette"
+                  fallbackTitle=""
+                  fallbackBg="transparent"
+                  imgClassName="object-[50%_15%] mix-blend-multiply contrast-[1.12]"
+                />
+              </div>
+            </button>
+
+            {/* Bottom-Right "Inside" Editorial Column + "The Gullycast" Serif Wordmark */}
+            <div className="relative z-20 -mt-16 sm:-mt-24 pl-10 sm:pl-20 pr-1 pt-2 flex items-end justify-between gap-3">
+              <div className="flex flex-col text-[#171716] min-w-0">
+                <span
+                  className="text-[11px] sm:text-xs italic font-semibold text-[#171716]/80"
                   style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
                 >
-                  {(slots[4] ?? slots[0])?.label || matchTitle}
-                </p>
+                  Inside
+                </span>
+                <span
+                  className="text-[13px] sm:text-[15px] font-bold leading-[1.2] truncate"
+                  style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+                >
+                  {teamA} v {teamB}
+                </span>
+                <span
+                  className="text-[13px] sm:text-[15px] font-bold leading-[1.2] tabular-nums"
+                  style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+                >
+                  {sixesCount} Sixes · {foursCount} Fours
+                </span>
+                <span
+                  className="text-[13px] sm:text-[15px] font-bold leading-[1.2] tabular-nums"
+                  style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+                >
+                  {wicketsCount} Wickets
+                </span>
               </div>
-            </button>
-          </div>
-        </div>
 
-        {/* ── ROW 3: Bottom-Left Crimson Circle Moment + Bottom-Right Editorial Inside Credits & Masthead ── */}
-        <div className="grid grid-cols-12 gap-3 sm:gap-4 items-end pt-1">
-          {/* Bottom-left curved red circle moment */}
-          <div className="col-span-12 sm:col-span-6 relative min-h-[120px] sm:min-h-[144px] overflow-hidden flex items-end">
-            <div
-              aria-hidden="true"
-              className="absolute -left-8 -bottom-10 w-52 h-52 sm:w-60 sm:h-60 rounded-full bg-[#D13F31]"
-            />
-            <button
-              type="button"
-              onClick={() => triggerSlot(slots[5] ?? slots[1])}
-              disabled={!(slots[5] ?? slots[1])?.ytVideoId && !hasPlayable}
-              className="group relative z-10 w-[86%] sm:w-[80%] aspect-[16/9] ml-2 mb-1 border-[3px] border-[#F6F2E9] shadow-[0_12px_24px_rgba(0,0,0,0.28)] overflow-hidden text-left cursor-pointer disabled:cursor-default"
-              aria-label={(slots[5] ?? slots[1])?.label || 'Highlight finale'}
-            >
-              <PosterPhoto
-                clip={slots[5] ?? slots[1]}
-                fallbackTitle="FINALE"
-                fallbackBg="linear-gradient(135deg, #4b1814 0%, #1c0907 100%)"
-              />
-              {slots[5] && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/82 to-transparent px-2.5 py-1.5">
-                  <p className="text-[11px] font-bold text-white truncate">{slots[5].label}</p>
+              <div className="text-right shrink-0">
+                <div
+                  className="text-xl sm:text-[32px] font-black leading-[0.84] tracking-[-0.045em] text-[#171716]"
+                  style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
+                >
+                  <span className="block text-[12px] sm:text-[17px] font-bold tracking-[-0.02em]">The</span>
+                  Gullycast
                 </div>
-              )}
-            </button>
-          </div>
-
-          {/* Bottom-right "Inside" Stats & Gullycast Serif Masthead */}
-          <div className="col-span-12 sm:col-span-6 flex items-end justify-between gap-4 px-1 pb-1">
-            <div className="flex flex-col gap-0.5 text-[#191918]">
-              <span
-                className="text-[11px] italic font-semibold text-[#191918]/75"
-                style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-              >
-                Inside
-              </span>
-              <span
-                className="text-sm sm:text-base font-bold leading-[1.2] tabular-nums"
-                style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-              >
-                {sixesCount} Sixes
-              </span>
-              <span
-                className="text-sm sm:text-base font-bold leading-[1.2] tabular-nums"
-                style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-              >
-                {foursCount} Fours
-              </span>
-              <span
-                className="text-sm sm:text-base font-bold leading-[1.2] tabular-nums"
-                style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-              >
-                {wicketsCount} Wickets
-              </span>
-            </div>
-
-            <div className="text-right shrink-0">
-              <div
-                className="text-2xl sm:text-3xl font-black leading-[0.86] tracking-[-0.04em] text-[#171716]"
-                style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-              >
-                <span className="block text-sm sm:text-base font-bold tracking-[-0.02em]">The</span>
-                Gullycast
               </div>
             </div>
           </div>
@@ -498,8 +412,9 @@ function EditorialMagazinePoster({
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   DESIGN 2: SCRAPBOOK MATCHDAY (Reference: Emirates FA Cup — Road to Wembley)
-   Cream cardstock + Deep Claret frame + 2×2 Collage + Center 12-point Starburst Seal
+   DESIGN 2: SCRAPBOOK MATCHDAY (Replica of Emirates FA Cup Road to Wembley)
+   Cream archival paper + Claret border + 2×2 Gritty Vintage Photos +
+   Tilted Sticker Cutouts + Score Stamp Boxes + Center 12-Point Starburst Seal
    ═══════════════════════════════════════════════════════════════════════════ */
 function ScrapbookMatchdayPoster({
   matchTitle,
@@ -520,27 +435,27 @@ function ScrapbookMatchdayPoster({
   const triggerSlot = (clip: Highlight | null) => {
     if (clip?.ytVideoId) onSelectClip(clip);
     else if (hasPlayable) onPlayReel();
+    else if (!matchEnded && onWatchLive) onWatchLive();
   };
 
   return (
     <article
       aria-label="Scrapbook matchday collage poster"
-      className="relative w-full max-w-[920px] mx-auto overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.45)] p-2.5 sm:p-3.5"
-      style={{ backgroundColor: '#ECE6DC' }}
+      className="relative w-full max-w-[820px] mx-auto overflow-hidden bg-[#EDE6DB] shadow-[0_28px_70px_rgba(0,0,0,0.25)] p-3 sm:p-5"
     >
-      {/* Subtle archival paper grain */}
+      {/* Archival warm paper grain */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-60 mix-blend-multiply z-20"
+        className="pointer-events-none absolute inset-0 opacity-70 mix-blend-multiply z-30"
         style={{ backgroundImage: PAPER_NOISE_BG }}
       />
 
-      {/* Deep Claret Outer Border Frame */}
-      <div className="relative z-10 border-[6px] sm:border-[10px] border-[#5D172B] bg-[#ECE6DC] p-2 sm:p-2.5">
-        {/* Top Centered Archival Crest Box overlapping border */}
-        <div className="relative z-30 -mt-5 sm:-mt-7 mb-2 flex justify-center">
-          <div className="bg-[#ECE6DC] border-x-[4px] border-[#5D172B] px-4 py-1.5 flex flex-col items-center shadow-sm">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5D172B" strokeWidth="1.9" aria-hidden="true">
+      {/* Deep Claret Outer Frame */}
+      <div className="relative z-10 border-[7px] sm:border-[11px] border-[#5E162B] bg-[#EDE6DB] p-2 sm:p-2.5">
+        {/* Top Centered Crest Tab cutting through the Claret Border */}
+        <div className="relative z-30 -mt-6 sm:-mt-9 mb-2 flex justify-center">
+          <div className="bg-[#EDE6DB] border-x-[6px] border-[#EDE6DB] px-4 py-1 flex flex-col items-center">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#5E162B" strokeWidth="2" aria-hidden="true">
               <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
               <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
               <path d="M4 22h16" />
@@ -548,215 +463,209 @@ function ScrapbookMatchdayPoster({
               <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
               <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
             </svg>
-            <span
-              className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.14em] text-[#5D172B] leading-none mt-0.5"
-              style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-            >
+            <span className="text-[11px] font-black uppercase tracking-[0.14em] text-[#5E162B] leading-none mt-1">
               Gullycast
             </span>
-            <span className="text-[8px] font-bold uppercase tracking-[0.16em] text-[#5D172B]/75">
-              {matchEnded ? 'Highlight Edition' : 'Live Matchday'}
+            <span className="font-anton text-xs tracking-[0.08em] text-[#5E162B] leading-tight">
+              CUP HIGHLIGHTS
             </span>
           </div>
         </div>
 
-        {/* 2×2 Comic-Panel Collage Grid with Center Starburst Seal */}
+        {/* 2×2 Vintage Photo Collage Grid */}
         <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
-          {/* PANEL 1 — Top Left: Sixes */}
-          <div className="relative aspect-[4/3] sm:aspect-[1/0.92] overflow-hidden bg-[#1e1a1b] border-2 border-[#5D172B]/30">
+          {/* PANEL 1 (Top-Left): Huddle Celebration + Tilted Inset Cutout */}
+          <div className="relative aspect-[1/0.94] overflow-hidden bg-[#1e1216]">
             <button
               type="button"
               onClick={() => triggerSlot(slots[0])}
-              disabled={!slots[0]?.ytVideoId && !hasPlayable}
-              className="group w-full h-full cursor-pointer disabled:cursor-default text-left block"
-              aria-label={slots[0]?.label || 'Sixes panel'}
+              className="group w-full h-full block cursor-pointer"
+              aria-label={slots[0]?.label || 'Sixes highlight panel'}
             >
-              <PosterPhoto
-                clip={slots[0]}
+              <ArtFrame
+                src={ART.huddle}
+                alt="Cricket teammates celebration huddle"
                 fallbackTitle="FIRST INNINGS"
-                fallbackBg="linear-gradient(135deg, #2d161d 0%, #140c0f 100%)"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.28] contrast-[1.18] brightness-[0.86]"
               />
             </button>
+
+            {/* Stamp label + Score Box + Claret Bar */}
             <div className="pointer-events-none absolute top-3 left-3 flex flex-col items-start gap-1">
-              <span className="bg-[#ECE6DC] text-[#5D172B] px-2 py-0.5 text-[9px] sm:text-[10px] font-black uppercase tracking-[0.08em] shadow-sm">
-                Powerplay & Sixes
+              <span className="bg-[#FAF6EE] text-[#5E162B] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.08em]">
+                First Innings
               </span>
-              <div className="border-2 border-[#5D172B] bg-[#ECE6DC] px-2.5 py-1 shadow-md">
-                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5D172B] tabular-nums">
-                  {sixesCount}
+              <div className="border-2 border-[#5E162B] bg-[#FAF6EE] px-2.5 py-0.5 shadow-sm">
+                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5E162B] tabular-nums">
+                  {sixesCount}-6
                 </span>
-                <span className="ml-1 text-[10px] font-black text-[#5D172B]">6S</span>
               </div>
-              <span className="bg-[#5D172B] text-[#F5EFE6] px-2 py-0.5 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.04em] shadow-md max-w-[170px] truncate">
-                {shortWord(teamA, 14)}
+              <span className="bg-[#5E162B] text-[#FAF6EE] px-2 py-0.5 font-anton text-xs sm:text-sm uppercase tracking-[0.04em] shadow-sm">
+                vs {shortWord(teamB, 13)}
               </span>
             </div>
 
-            {/* Tilted white die-cut inset cutout */}
-            {slots[4] && (
-              <button
-                type="button"
-                onClick={() => triggerSlot(slots[4])}
-                className="group hidden sm:block absolute bottom-3 left-3 w-[36%] aspect-[4/3] -rotate-6 border-[3px] border-[#F8F5EE] shadow-[0_10px_22px_rgba(0,0,0,0.45)] overflow-hidden cursor-pointer"
-                aria-label={slots[4].label}
-              >
-                <PosterPhoto
-                  clip={slots[4]}
-                  fallbackTitle="CLIP"
-                  fallbackBg="#2b141a"
-                  showPlayHint={false}
-                />
-              </button>
-            )}
+            {/* Tilted White Sticker Cutout */}
+            <button
+              type="button"
+              onClick={() => triggerSlot(slots[4])}
+              aria-label={slots[4]?.label || 'Player portrait clip'}
+              className="group hidden sm:block absolute bottom-3 left-3 w-[34%] aspect-[3/4] -rotate-[7deg] border-[3px] border-[#FAF6EE] shadow-[0_10px_22px_rgba(0,0,0,0.48)] overflow-hidden cursor-pointer"
+            >
+              <ArtFrame
+                src={ART.hero}
+                alt="Player portrait sticker"
+                fallbackTitle="STAR"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.25] contrast-[1.15] object-[50%_18%]"
+              />
+            </button>
           </div>
 
-          {/* PANEL 2 — Top Right: Wickets */}
-          <div className="relative aspect-[4/3] sm:aspect-[1/0.92] overflow-hidden bg-[#1b1a1c] border-2 border-[#5D172B]/30">
+          {/* PANEL 2 (Top-Right): Roaring Bowler Wicket + Tilted Inset Cutout */}
+          <div className="relative aspect-[1/0.94] overflow-hidden bg-[#1e1216]">
             <button
               type="button"
               onClick={() => triggerSlot(slots[1])}
-              disabled={!slots[1]?.ytVideoId && !hasPlayable}
-              className="group w-full h-full cursor-pointer disabled:cursor-default text-left block"
-              aria-label={slots[1]?.label || 'Wickets panel'}
+              className="group w-full h-full block cursor-pointer"
+              aria-label={slots[1]?.label || 'Wickets highlight panel'}
             >
-              <PosterPhoto
-                clip={slots[1]}
+              <ArtFrame
+                src={ART.wicket}
+                alt="Fast bowler roaring with stumps flying"
                 fallbackTitle="WICKETS"
-                fallbackBg="linear-gradient(135deg, #3b1721 0%, #160c10 100%)"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.26] contrast-[1.2] brightness-[0.88] object-[32%_20%]"
               />
             </button>
+
             <div className="pointer-events-none absolute top-3 right-3 flex flex-col items-end gap-1">
-              <div className="border-2 border-[#5D172B] bg-[#ECE6DC] px-2.5 py-1 shadow-md">
-                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5D172B] tabular-nums">
-                  {wicketsCount}
+              <div className="border-2 border-[#5E162B] bg-[#FAF6EE] px-2.5 py-0.5 shadow-sm">
+                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5E162B] tabular-nums">
+                  {wicketsCount}W
                 </span>
-                <span className="ml-1 text-[10px] font-black text-[#5D172B]">WKTS</span>
               </div>
-              <span className="bg-[#5D172B] text-[#F5EFE6] px-2 py-0.5 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.04em] shadow-md max-w-[170px] truncate">
-                VS {shortWord(teamB, 13)}
+              <span className="bg-[#5E162B] text-[#FAF6EE] px-2 py-0.5 font-anton text-xs sm:text-sm uppercase tracking-[0.04em] shadow-sm">
+                {shortWord(teamA, 13)}
               </span>
             </div>
 
-            {slots[5] && (
-              <button
-                type="button"
-                onClick={() => triggerSlot(slots[5])}
-                className="group hidden sm:block absolute bottom-3 left-3 w-[38%] aspect-[16/10] rotate-3 border-[3px] border-[#F8F5EE] shadow-[0_10px_22px_rgba(0,0,0,0.45)] overflow-hidden cursor-pointer"
-                aria-label={slots[5].label}
-              >
-                <PosterPhoto
-                  clip={slots[5]}
-                  fallbackTitle="KEY"
-                  fallbackBg="#2b141a"
-                  showPlayHint={false}
-                />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => triggerSlot(slots[5])}
+              aria-label={slots[5]?.label || 'Six shot inset clip'}
+              className="group hidden sm:block absolute bottom-3 left-3 w-[38%] aspect-[4/3] rotate-[4deg] border-[3px] border-[#FAF6EE] shadow-[0_10px_22px_rgba(0,0,0,0.48)] overflow-hidden cursor-pointer"
+            >
+              <ArtFrame
+                src={ART.six}
+                alt="Lofted six shot inset"
+                fallbackTitle="SIX"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.24] contrast-[1.15]"
+              />
+            </button>
           </div>
 
-          {/* PANEL 3 — Bottom Left: Fours */}
-          <div className="relative aspect-[4/3] sm:aspect-[1/0.92] overflow-hidden bg-[#1e1a1b] border-2 border-[#5D172B]/30">
+          {/* PANEL 3 (Bottom-Left): Lofted Six Action + Small Cutout */}
+          <div className="relative aspect-[1/0.94] overflow-hidden bg-[#1e1216]">
             <button
               type="button"
               onClick={() => triggerSlot(slots[2])}
-              disabled={!slots[2]?.ytVideoId && !hasPlayable}
-              className="group w-full h-full cursor-pointer disabled:cursor-default text-left block"
-              aria-label={slots[2]?.label || 'Fours panel'}
+              className="group w-full h-full block cursor-pointer"
+              aria-label={slots[2]?.label || 'Boundaries highlight panel'}
             >
-              <PosterPhoto
-                clip={slots[2]}
-                fallbackTitle="BOUNDARIES"
-                fallbackBg="linear-gradient(135deg, #2b181f 0%, #120b0d 100%)"
+              <ArtFrame
+                src={ART.six}
+                alt="Batter smashing lofted boundary"
+                fallbackTitle="FOURS"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.3] contrast-[1.2] brightness-[0.9] object-[55%_42%]"
               />
             </button>
+
             <div className="pointer-events-none absolute bottom-3 left-3 flex flex-col items-start gap-1">
-              <span className="bg-[#ECE6DC] text-[#5D172B] px-2 py-0.5 text-[9px] sm:text-[10px] font-black uppercase tracking-[0.08em] shadow-sm">
+              <span className="bg-[#FAF6EE] text-[#5E162B] px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-[0.08em]">
                 Boundary Blitz
               </span>
-              <div className="border-2 border-[#5D172B] bg-[#ECE6DC] px-2.5 py-1 shadow-md">
-                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5D172B] tabular-nums">
-                  {foursCount}
+              <div className="border-2 border-[#5E162B] bg-[#FAF6EE] px-2.5 py-0.5 shadow-sm">
+                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5E162B] tabular-nums">
+                  {foursCount}-4
                 </span>
-                <span className="ml-1 text-[10px] font-black text-[#5D172B]">4S</span>
               </div>
-              <span className="bg-[#5D172B] text-[#F5EFE6] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.05em] shadow-md max-w-[180px] truncate">
-                {slots[2]?.label || 'Top Boundaries'}
+              <span className="bg-[#5E162B] text-[#FAF6EE] px-2 py-0.5 font-anton text-xs sm:text-sm uppercase tracking-[0.04em] shadow-sm">
+                Match Boundary Reel
               </span>
             </div>
           </div>
 
-          {/* PANEL 4 — Bottom Right: Reel Finale */}
-          <div className="relative aspect-[4/3] sm:aspect-[1/0.92] overflow-hidden bg-[#1e1a1b] border-2 border-[#5D172B]/30">
+          {/* PANEL 4 (Bottom-Right): Jerseys From Behind Huddle */}
+          <div className="relative aspect-[1/0.94] overflow-hidden bg-[#1e1216]">
             <button
               type="button"
               onClick={() => triggerSlot(slots[3])}
-              disabled={!slots[3]?.ytVideoId && !hasPlayable}
-              className="group w-full h-full cursor-pointer disabled:cursor-default text-left block"
-              aria-label={slots[3]?.label || 'Finale reel panel'}
+              className="group w-full h-full block cursor-pointer"
+              aria-label={slots[3]?.label || 'Finale huddle highlight panel'}
             >
-              <PosterPhoto
-                clip={slots[3]}
+              <ArtFrame
+                src={ART.huddle}
+                alt="Players walking off shoulder to shoulder"
                 fallbackTitle="FINALE"
-                fallbackBg="linear-gradient(135deg, #3c1822 0%, #140a0e 100%)"
+                fallbackBg="#2b141a"
+                imgClassName="sepia-[0.32] contrast-[1.22] brightness-[0.9] object-[50%_35%]"
               />
             </button>
+
             <div className="pointer-events-none absolute bottom-3 right-3 flex flex-col items-end gap-1">
-              <div className="border-2 border-[#5D172B] bg-[#ECE6DC] px-2.5 py-1 shadow-md">
-                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5D172B] tabular-nums">
+              <div className="border-2 border-[#5E162B] bg-[#FAF6EE] px-2.5 py-0.5 shadow-sm">
+                <span className="font-anton text-2xl sm:text-3xl leading-none text-[#5E162B] tabular-nums">
                   {totalDurationSec > 0 ? formatDuration(totalDurationSec) : highlights.length}
                 </span>
               </div>
-              <span className="bg-[#5D172B] text-[#F5EFE6] px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.06em] shadow-md">
+              <span className="bg-[#5E162B] text-[#FAF6EE] px-2 py-0.5 font-anton text-xs sm:text-sm uppercase tracking-[0.04em] shadow-sm">
                 {matchEnded ? 'Full Highlight Reel' : 'Moments Queued'}
               </span>
             </div>
           </div>
 
-          {/* ── CENTERPIECE: Iconic 12-Point Jagged Claret Starburst Seal ── */}
+          {/* ── CENTERPIECE: 12-Point Jagged Claret Starburst Seal ── */}
           <button
             type="button"
             onClick={() => (matchEnded && hasPlayable ? onPlayReel() : onWatchLive?.())}
             aria-label={matchEnded && hasPlayable ? 'Play full highlight reel' : 'Open match'}
-            className="group hidden sm:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-[238px] h-[238px] md:w-[274px] md:h-[274px] items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-[1.04] active:scale-[0.98]"
+            className="group hidden sm:flex absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-20 w-[250px] h-[250px] md:w-[290px] md:h-[290px] items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-[1.04] active:scale-[0.98]"
           >
-            <svg viewBox="0 0 260 260" className="absolute inset-0 w-full h-full drop-shadow-[0_14px_26px_rgba(0,0,0,0.45)]" aria-hidden="true">
+            <svg viewBox="0 0 260 260" className="absolute inset-0 w-full h-full drop-shadow-[0_14px_26px_rgba(0,0,0,0.48)]" aria-hidden="true">
               <polygon
-                points="130,8 152,44 196,24 189,70 238,76 206,112 248,142 203,160 222,206 176,196 168,242 130,210 92,242 84,196 38,206 57,160 12,142 54,112 22,76 71,70 64,24 108,44"
-                fill="#5D172B"
-                stroke="#F3EDE2"
-                strokeWidth="4"
-                strokeLinejoin="miter"
+                points="130,6 151,44 198,22 189,70 240,76 206,113 250,144 203,162 223,209 175,197 167,244 130,211 93,244 85,197 37,209 57,162 10,144 54,113 20,76 71,70 62,22 109,44"
+                fill="#5E162B"
+                stroke="#FAF6EE"
+                strokeWidth="3.5"
               />
             </svg>
-            <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 text-[#F5EFE6]">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" className="mb-1 opacity-95" aria-hidden="true">
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
-              <span
-                className="font-anton text-[26px] md:text-[31px] leading-[0.94] uppercase tracking-[0.02em]"
-                style={{ textShadow: '0 2px 6px rgba(0,0,0,0.28)' }}
-              >
+            <div className="relative z-10 flex flex-col items-center justify-center text-center px-6 text-[#FAF6EE]">
+              <div className="w-8 h-9 border border-[#FAF6EE]/80 rounded-b-lg flex items-center justify-center mb-1.5 text-[10px] font-black">
+                GC
+              </div>
+              <span className="font-anton text-[28px] md:text-[32px] leading-[0.92] uppercase tracking-[0.02em]">
                 {matchEnded ? 'ROAD TO' : 'MATCH'}
                 <br />
                 {matchEnded ? 'GLORY' : 'VAULT'}
               </span>
-              <span className="mt-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-[#ECE6DC]/88">
+              <span className="mt-1.5 text-[9px] font-bold uppercase tracking-[0.16em] text-[#FAF6EE]/85">
                 {matchEnded && hasPlayable ? 'Tap to Play Reel' : 'Live Capture'}
               </span>
             </div>
           </button>
         </div>
 
-        {/* Mobile Starburst CTA Strip (keeps mobile ultra-readable with zero cramped overlap) */}
-        <div className="sm:hidden mt-3 flex items-center justify-center">
+        {/* Mobile CTA Strip */}
+        <div className="sm:hidden mt-3">
           <button
             type="button"
             onClick={() => (matchEnded && hasPlayable ? onPlayReel() : onWatchLive?.())}
-            className="w-full min-h-[46px] bg-[#5D172B] text-[#F5EFE6] font-anton text-lg uppercase tracking-[0.06em] inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+            className="w-full min-h-[46px] bg-[#5E162B] text-[#FAF6EE] font-anton text-lg uppercase tracking-[0.06em] inline-flex items-center justify-center gap-2 cursor-pointer"
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="5 3 19 12 5 21 5 3" />
-            </svg>
             {matchEnded && hasPlayable ? 'Play Highlight Reel' : 'Watch Live Match'}
           </button>
         </div>
@@ -766,8 +675,9 @@ function ScrapbookMatchdayPoster({
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   DESIGN 3: GRAPH POLAROID (Reference: Spurs v Leicester Matchday Scrapbook)
-   Linen cream + Teal drafting graph grid + Taped tilted Polaroids + Stacked Italic Serif
+   DESIGN 3: GRAPH POLAROID (Replica of Spurs v Leicester Matchday Scrapbook)
+   Linen cream paper + Teal blueprint graph-paper patch + Taped tilted Polaroids +
+   Foreground standing cricketer overlapping Polaroids & stacked bold italic serif
    ═══════════════════════════════════════════════════════════════════════════ */
 function GraphPolaroidPoster({
   matchTitle,
@@ -789,165 +699,167 @@ function GraphPolaroidPoster({
   const triggerSlot = (clip: Highlight | null) => {
     if (clip?.ytVideoId) onSelectClip(clip);
     else if (hasPlayable) onPlayReel();
+    else if (!matchEnded && onWatchLive) onWatchLive();
   };
 
   return (
     <article
       aria-label="Graph grid polaroid matchday poster"
-      className="relative w-full max-w-[920px] mx-auto overflow-hidden rounded-[6px] shadow-[0_24px_60px_rgba(0,0,0,0.4)] text-[#122436] border border-black/10 p-4 sm:p-7 md:p-9"
-      style={{ backgroundColor: '#F1ECE2' }}
+      className="relative w-full max-w-[820px] mx-auto overflow-hidden bg-[#EFECE2] text-[#122436] shadow-[0_28px_70px_rgba(0,0,0,0.22)] border border-black/10 p-4 sm:p-8"
     >
-      {/* Subtle linen paper texture */}
+      {/* Linen texture */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-45 mix-blend-multiply"
+        className="pointer-events-none absolute inset-0 opacity-60 mix-blend-multiply z-30"
         style={{ backgroundImage: PAPER_NOISE_BG }}
       />
 
       {/* Teal Drafting Graph-Paper Patch */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-4 sm:inset-x-10 inset-y-6 sm:inset-y-9 opacity-85"
+        className="pointer-events-none absolute inset-x-5 sm:inset-x-10 inset-y-6 sm:inset-y-10"
         style={{
           backgroundImage: GRAPH_GRID_BG,
           backgroundSize: '18px 18px',
         }}
       />
 
-      {/* Hand-drawn Accent Marks & Crosshairs (SVG doodles) */}
+      {/* Scattered Hand-Drawn Pen Doodles */}
       <svg
         aria-hidden="true"
-        className="pointer-events-none absolute right-5 top-4 w-16 h-16 opacity-60 text-[#122436]"
-        viewBox="0 0 80 80"
+        className="pointer-events-none absolute right-6 top-5 w-14 h-14 text-[#122436]/55"
+        viewBox="0 0 64 64"
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.4"
+        strokeWidth="1.5"
       >
-        <circle cx="46" cy="30" r="18" />
-        <circle cx="42" cy="33" r="16" opacity="0.5" />
-        <path d="M18 58l8 8M26 58l-8 8" />
+        <path d="M22 10l8 8M30 10l-8 8" />
+        <circle cx="44" cy="40" r="14" />
+        <circle cx="41" cy="42" r="12" opacity="0.55" />
       </svg>
 
       <div className="relative z-10 flex flex-col gap-5 sm:gap-0">
-        {/* ── UPPER & MIDDLE SCRAPBOOK COMPOSITION ── */}
-        <div className="grid grid-cols-12 gap-4 sm:gap-3 items-start relative">
+        {/* ── UPPER ROW: Left Tilted Polaroid + Center Proud Foreground Batter + Right Small Polaroid & Stacked Italic Title ── */}
+        <div className="grid grid-cols-12 gap-3 items-start relative">
           {/* Top-Left Tilted Taped Polaroid */}
-          <div className="col-span-12 sm:col-span-5 relative sm:pt-4">
+          <div className="col-span-7 sm:col-span-5 relative pt-3 z-10">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -top-1 sm:top-1 left-1/2 -translate-x-1/2 w-20 h-6 rotate-[-4deg] bg-[#DFD2B7]/85 border border-black/5 shadow-sm z-20"
+              className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-20 h-6 -rotate-3 bg-[#E3D7BC]/90 border border-black/5 shadow-sm z-20"
             />
             <button
               type="button"
               onClick={() => triggerSlot(slots[0])}
-              disabled={!slots[0]?.ytVideoId && !hasPlayable}
-              className="group relative w-full bg-[#FAF8F3] p-2.5 sm:p-3 pb-7 sm:pb-9 shadow-[0_14px_30px_rgba(18,36,54,0.24)] border border-black/8 sm:-rotate-[4deg] transition-transform duration-200 hover:rotate-0 hover:scale-[1.02] cursor-pointer disabled:cursor-default text-left"
-              aria-label={slots[0]?.label || 'Top left highlight polaroid'}
+              className="group w-full bg-[#FAF8F2] p-2.5 sm:p-3 pb-7 sm:pb-9 shadow-[0_14px_30px_rgba(18,36,54,0.22)] border border-black/8 -rotate-[4deg] transition-transform duration-200 hover:rotate-0 cursor-pointer text-left"
+              aria-label={slots[0]?.label || 'Sixes highlight polaroid'}
             >
-              <div className="w-full aspect-[4/3] overflow-hidden bg-[#122436]">
-                <PosterPhoto
-                  clip={slots[0]}
-                  fallbackTitle="KEY SHOT"
-                  fallbackBg="linear-gradient(135deg, #1b3650 0%, #0e1e2e 100%)"
+              <div className="w-full aspect-[4/4.3] overflow-hidden bg-[#122436]">
+                <ArtFrame
+                  src={ART.six}
+                  alt="Batter launching lofted six"
+                  fallbackTitle={`${sixesCount} SIXES`}
+                  fallbackBg="#1b3650"
+                  imgClassName="object-[55%_32%]"
                 />
               </div>
-              <p
-                className="mt-2 text-lg sm:text-xl leading-none text-[#122436] text-center truncate"
-                style={{ fontFamily: 'var(--font-gc-script), cursive' }}
-              >
-                {slots[0]?.label || `${sixesCount} big sixes`}
-              </p>
             </button>
+            <p
+              className="mt-2 ml-4 text-lg sm:text-xl leading-none text-[#122436]/80"
+              style={{ fontFamily: 'var(--font-gc-script), cursive' }}
+            >
+              {shortWord(teamA, 12).toLowerCase()} · {sixesCount} sixes
+            </p>
           </div>
 
-          {/* Center Tall Proud Hero Polaroid Frame */}
-          <div className="col-span-12 sm:col-span-4 sm:-ml-6 sm:mt-8 relative z-20">
-            <button
-              type="button"
-              onClick={() => triggerSlot(slots[1] ?? slots[0])}
-              disabled={!(slots[1] ?? slots[0])?.ytVideoId && !hasPlayable}
-              className="group relative w-full bg-[#FAF8F3] p-2.5 sm:p-3 pb-8 shadow-[0_18px_36px_rgba(18,36,54,0.3)] border border-black/10 transition-transform duration-200 hover:scale-[1.02] cursor-pointer disabled:cursor-default text-left"
-              aria-label={(slots[1] ?? slots[0])?.label || 'Hero highlight polaroid'}
+          {/* Center Proud Standing Player overlapping both Polaroids & Title */}
+          <div className="hidden sm:block sm:col-span-4 sm:-ml-10 sm:mt-10 relative z-20 pointer-events-none">
+            <div
+              className="w-[116%] aspect-[3/4] mx-auto"
+              style={{
+                maskImage: 'linear-gradient(to bottom, black 82%, transparent 100%)',
+                WebkitMaskImage: 'linear-gradient(to bottom, black 82%, transparent 100%)',
+              }}
             >
-              <div className="w-full aspect-[4/5] sm:aspect-[3/4] overflow-hidden bg-[#122436]">
-                <PosterPhoto
-                  clip={slots[1] ?? slots[0]}
-                  fallbackTitle={shortWord(teamA, 8)}
-                  fallbackBg="linear-gradient(135deg, #183649 0%, #0c1d28 100%)"
-                />
-              </div>
-              <p
-                className="mt-2 text-base sm:text-lg leading-none text-[#122436] text-center truncate"
-                style={{ fontFamily: 'var(--font-gc-script), cursive' }}
-              >
-                {slots[1]?.batter || (matchEnded ? 'match winner' : 'live capture')}
-              </p>
-            </button>
+              <img
+                src={ART.stance}
+                alt="Star batter standing at the crease"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain object-top mix-blend-multiply contrast-[1.08]"
+              />
+            </div>
           </div>
 
-          {/* Top-Right Small Taped Polaroid + Sketchy Loop Circle */}
-          <div className="col-span-6 sm:col-span-3 relative sm:-ml-2">
-            {/* Hand-drawn double loop SVG around top-left corner */}
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none hidden sm:block absolute -top-6 -left-6 w-20 h-20 z-30 text-[#122436]/80"
-              viewBox="0 0 90 90"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-            >
-              <ellipse cx="45" cy="45" rx="34" ry="30" transform="rotate(-14 45 45)" />
-              <ellipse cx="44" cy="47" rx="31" ry="34" transform="rotate(18 44 47)" opacity="0.7" />
-            </svg>
-            <button
-              type="button"
-              onClick={() => triggerSlot(slots[2])}
-              disabled={!slots[2]?.ytVideoId && !hasPlayable}
-              className="group relative w-full bg-[#FAF8F3] p-2 pb-6 shadow-[0_12px_24px_rgba(18,36,54,0.22)] border border-black/8 sm:rotate-[3deg] transition-transform duration-200 hover:rotate-0 cursor-pointer disabled:cursor-default text-left"
-              aria-label={slots[2]?.label || 'Top right highlight'}
-            >
-              <div className="w-full aspect-square overflow-hidden bg-[#122436]">
-                <PosterPhoto
-                  clip={slots[2]}
-                  fallbackTitle={`${wicketsCount} W`}
-                  fallbackBg="linear-gradient(135deg, #274857 0%, #10242d 100%)"
-                />
-              </div>
-              <p
-                className="mt-1.5 text-sm leading-none text-[#122436] text-center truncate"
+          {/* Top-Right Mini Polaroid + Sketchy Loop Circles + Stacked Italic Serif Title */}
+          <div className="col-span-5 sm:col-span-3 relative z-30 flex flex-col items-end">
+            <div className="relative w-full">
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute -top-5 -left-5 w-20 h-20 z-20 text-[#122436]/80"
+                viewBox="0 0 90 90"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              >
+                <ellipse cx="45" cy="45" rx="34" ry="29" transform="rotate(-14 45 45)" />
+                <ellipse cx="44" cy="46" rx="30" ry="34" transform="rotate(16 44 46)" opacity="0.65" />
+              </svg>
+              <button
+                type="button"
+                onClick={() => triggerSlot(slots[1])}
+                className="group w-full bg-[#FAF8F2] p-2 pb-6 shadow-[0_12px_24px_rgba(18,36,54,0.2)] border border-black/8 rotate-[2deg] transition-transform duration-200 hover:rotate-0 cursor-pointer text-left"
+                aria-label={slots[1]?.label || 'Wicket highlight polaroid'}
+              >
+                <div className="w-full aspect-square overflow-hidden bg-[#122436]">
+                  <ArtFrame
+                    src={ART.wicket}
+                    alt="Fast bowler wicket roar"
+                    fallbackTitle={`${wicketsCount}W`}
+                    fallbackBg="#1b3650"
+                    imgClassName="object-[28%_18%]"
+                  />
+                </div>
+                <p
+                  className="mt-1.5 text-sm sm:text-base leading-none text-[#122436] text-center truncate"
+                  style={{ fontFamily: 'var(--font-gc-script), cursive' }}
+                >
+                  {shortWord(teamA, 8)} v {shortWord(teamB, 8)}
+                </p>
+              </button>
+            </div>
+
+            {/* Matchday Cursive + Club Crests + Stacked Italic Playfair Title */}
+            <div className="mt-4 sm:mt-6 flex flex-col items-end text-right sm:-ml-28 relative z-30">
+              <span
+                className="text-lg sm:text-2xl leading-none text-[#122436]"
                 style={{ fontFamily: 'var(--font-gc-script), cursive' }}
               >
-                {slots[2] ? (MOMENT_WORD[slots[2].type] || 'moment').toLowerCase() : 'wickets'}
-              </p>
-            </button>
-
-            {/* Stacked Bold Italic Serif Match Headline below top-right polaroid */}
-            <div className="hidden sm:flex flex-col items-end text-right mt-6 relative z-30 -ml-24">
-              <div className="flex items-center gap-2 mb-1">
-                <span className="w-7 h-7 rounded-full border-2 border-[#122436] bg-[#FAF8F3] flex items-center justify-center text-[10px] font-black text-[#122436]">
+                Matchday
+              </span>
+              <div className="flex items-center gap-2 my-1">
+                <span className="w-7 h-7 rounded-full border-2 border-[#122436] bg-[#FAF8F2] flex items-center justify-center text-[10px] font-black text-[#122436]">
                   GC
                 </span>
-                <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-[#122436]/75">
-                  Matchday
+                <span className="w-7 h-7 rounded-full border-2 border-[#D97736] bg-[#FAF8F2] flex items-center justify-center text-[10px] font-black text-[#122436]">
+                  XI
                 </span>
               </div>
               <h1
-                className="italic font-black uppercase text-[#122436] tracking-[-0.03em] leading-[0.86]"
+                className="italic font-black uppercase text-[#122436] tracking-[-0.03em] leading-[0.84]"
                 style={{
                   fontFamily: 'var(--font-gc-playfair), Georgia, serif',
-                  fontSize: 'clamp(34px, 4.8vw, 58px)',
-                  WebkitTextStroke: '5px #F1ECE2',
+                  fontSize: 'clamp(28px, 5vw, 58px)',
+                  WebkitTextStroke: '5px #EFECE2',
                   paintOrder: 'stroke fill',
                 }}
               >
-                {shortWord(teamA, 10)}
+                {shortWord(teamA, 9)}
               </h1>
               <span
                 className="italic font-bold uppercase text-[#122436] tracking-[-0.01em] leading-[1.05] mt-1"
                 style={{
                   fontFamily: 'var(--font-gc-playfair), Georgia, serif',
-                  fontSize: 'clamp(16px, 2.2vw, 24px)',
-                  WebkitTextStroke: '3px #F1ECE2',
+                  fontSize: 'clamp(14px, 2.2vw, 24px)',
+                  WebkitTextStroke: '3px #EFECE2',
                   paintOrder: 'stroke fill',
                 }}
               >
@@ -955,46 +867,24 @@ function GraphPolaroidPoster({
               </span>
             </div>
           </div>
-
-          {/* Mobile Stacked Italic Serif Title (cleanly placed beside top-right mini polaroid) */}
-          <div className="col-span-6 sm:hidden flex flex-col justify-center gap-1 pt-2">
-            <span
-              className="text-base leading-none text-[#122436]/80"
-              style={{ fontFamily: 'var(--font-gc-script), cursive' }}
-            >
-              matchday highlights
-            </span>
-            <h1
-              className="italic font-black uppercase text-[#122436] tracking-[-0.03em] leading-[0.88] text-2xl"
-              style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-            >
-              {shortWord(teamA, 11)}
-            </h1>
-            <span
-              className="italic font-bold uppercase text-[#122436]/90 text-sm leading-tight"
-              style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
-            >
-              v {shortWord(teamB, 14)}
-            </span>
-          </div>
         </div>
 
-        {/* ── LOWER SCRAPBOOK ROW: Wide Polaroid, Stamped MATCHDAY box, Orange Ring Doodle, Tall Right Polaroid ── */}
-        <div className="grid grid-cols-12 gap-4 items-end sm:-mt-10 relative z-10">
-          {/* Bottom-Left Wide Polaroid + Stamped MATCHDAY Tag */}
-          <div className="col-span-12 sm:col-span-5 flex flex-col gap-3">
+        {/* ── LOWER ROW: Wide Polaroid + Stamped MATCHDAY Box + Terracotta Ring + Tall Right Polaroid ── */}
+        <div className="grid grid-cols-12 gap-4 items-end sm:-mt-20 relative z-20">
+          {/* Bottom-Left Wide Polaroid + MATCHDAY Stamp + Cricket Ball Ring */}
+          <div className="col-span-12 sm:col-span-6 flex flex-col gap-3">
             <button
               type="button"
-              onClick={() => triggerSlot(slots[3])}
-              disabled={!slots[3]?.ytVideoId && !hasPlayable}
-              className="group bg-[#FAF8F3] p-2 pb-6 shadow-[0_12px_26px_rgba(18,36,54,0.22)] border border-black/8 sm:rotate-[-2deg] transition-transform duration-200 hover:rotate-0 cursor-pointer disabled:cursor-default text-left"
-              aria-label={slots[3]?.label || 'Wide highlight polaroid'}
+              onClick={() => triggerSlot(slots[2])}
+              className="group w-[92%] sm:w-[88%] bg-[#FAF8F2] p-2 pb-7 shadow-[0_12px_26px_rgba(18,36,54,0.22)] border border-black/8 -rotate-[1.5deg] transition-transform duration-200 hover:rotate-0 cursor-pointer text-left"
+              aria-label={slots[2]?.label || 'Team huddle polaroid'}
             >
               <div className="w-full aspect-[16/9] overflow-hidden bg-[#122436]">
-                <PosterPhoto
-                  clip={slots[3]}
+                <ArtFrame
+                  src={ART.huddle}
+                  alt="Squad celebration huddle"
                   fallbackTitle={`${foursCount} FOURS`}
-                  fallbackBg="linear-gradient(135deg, #214056 0%, #0f1e29 100%)"
+                  fallbackBg="#1b3650"
                 />
               </div>
               <p
@@ -1005,59 +895,43 @@ function GraphPolaroidPoster({
               </p>
             </button>
 
-            <div className="flex items-center gap-3 flex-wrap pt-1">
-              <div className="border-2 border-[#122436] bg-[#F1ECE2] px-3 py-1 rotate-[-2deg] shadow-sm">
+            <div className="flex items-center gap-4 flex-wrap pt-1">
+              <div className="border-2 border-[#122436] bg-[#EFECE2] px-3 py-1 -rotate-[2deg] shadow-sm">
                 <span
-                  className="text-xs sm:text-sm font-black uppercase tracking-[0.12em] text-[#122436]"
+                  className="text-sm sm:text-base font-black uppercase tracking-[0.12em] text-[#122436]"
                   style={{ fontFamily: 'var(--font-gc-playfair), Georgia, serif' }}
                 >
-                  {matchEnded ? 'Matchday' : 'Live Desk'}
+                  Matchday
                 </span>
               </div>
-              {matchEnded && hasPlayable ? (
-                <button
-                  type="button"
-                  onClick={onPlayReel}
-                  className="min-h-[40px] px-4 bg-[#122436] hover:bg-[#D97736] text-[#FAF8F3] text-xs font-bold tracking-[0.04em] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                    <polygon points="5 3 19 12 5 21 5 3" />
+
+              {/* Drawn leather cricket ball inside orange terracotta oval shadow */}
+              <button
+                type="button"
+                onClick={() => (matchEnded && hasPlayable ? onPlayReel() : onWatchLive?.())}
+                className="group inline-flex items-center gap-2.5 cursor-pointer"
+              >
+                <span className="relative w-11 h-11 flex items-center justify-center">
+                  <svg viewBox="0 0 60 60" className="w-full h-full" aria-hidden="true">
+                    <ellipse cx="30" cy="44" rx="26" ry="11" fill="none" stroke="#D97736" strokeWidth="2.5" transform="rotate(-10 30 44)" />
+                    <circle cx="30" cy="27" r="16" fill="#9E2A2B" stroke="#122436" strokeWidth="1.5" />
+                    <path d="M19 17c7 8 15 14 22 20" stroke="#FAF8F2" strokeWidth="1.8" strokeDasharray="3 2" fill="none" />
                   </svg>
-                  Play Reel {totalDurationSec > 0 ? `(${formatDuration(totalDurationSec)})` : ''}
-                </button>
-              ) : !matchEnded && onWatchLive ? (
-                <button
-                  type="button"
-                  onClick={onWatchLive}
-                  className="min-h-[40px] px-4 bg-[#D97736] hover:bg-[#122436] text-[#FAF8F3] text-xs font-bold tracking-[0.04em] transition-colors cursor-pointer"
-                >
-                  Watch Live
-                </button>
-              ) : null}
+                </span>
+                <span className="text-xs font-extrabold uppercase tracking-[0.06em] px-3.5 py-2 bg-[#122436] group-hover:bg-[#D97736] text-[#FAF8F2] transition-colors">
+                  {matchEnded && hasPlayable
+                    ? `Play Reel${totalDurationSec > 0 ? ` (${formatDuration(totalDurationSec)})` : ''}`
+                    : 'Watch Live'}
+                </span>
+              </button>
             </div>
           </div>
 
-          {/* Center Decorative Drawn Terracotta Ring + Venue Script Note */}
-          <div className="hidden sm:flex col-span-3 flex-col items-center justify-end pb-2">
-            <div className="relative w-24 h-24 flex items-center justify-center">
-              <svg aria-hidden="true" viewBox="0 0 110 110" className="absolute inset-0 w-full h-full">
-                <ellipse cx="55" cy="60" rx="46" ry="30" fill="none" stroke="#D97736" strokeWidth="2.4" transform="rotate(-12 55 60)" />
-              </svg>
-              <div className="text-center leading-tight">
-                <p
-                  className="text-2xl text-[#122436] leading-none tabular-nums"
-                  style={{ fontFamily: 'var(--font-gc-script), cursive' }}
-                >
-                  {totalDurationSec > 0 ? formatDuration(totalDurationSec) : `${highlights.length}`}
-                </p>
-                <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-[#122436]/75">
-                  {totalDurationSec > 0 ? 'total reel' : 'clips'}
-                </p>
-              </div>
-            </div>
+          {/* Center handwritten doodle note */}
+          <div className="hidden sm:flex col-span-2 flex-col items-center justify-end pb-4">
             {venue && (
               <p
-                className="text-sm text-[#122436]/80 text-center max-w-[140px] truncate mt-1"
+                className="text-base text-[#122436]/85 text-center leading-tight"
                 style={{ fontFamily: 'var(--font-gc-script), cursive' }}
               >
                 {venue}
@@ -1069,23 +943,24 @@ function GraphPolaroidPoster({
           <div className="col-span-12 sm:col-span-4 relative">
             <button
               type="button"
-              onClick={() => triggerSlot(slots[4] ?? slots[2])}
-              disabled={!(slots[4] ?? slots[2])?.ytVideoId && !hasPlayable}
-              className="group w-full bg-[#FAF8F3] p-2.5 pb-7 shadow-[0_14px_30px_rgba(18,36,54,0.24)] border border-black/8 sm:rotate-[2.5deg] transition-transform duration-200 hover:rotate-0 cursor-pointer disabled:cursor-default text-left"
-              aria-label={(slots[4] ?? slots[2])?.label || 'Bottom right highlight polaroid'}
+              onClick={() => triggerSlot(slots[3])}
+              className="group w-full bg-[#FAF8F2] p-2.5 pb-8 shadow-[0_14px_30px_rgba(18,36,54,0.24)] border border-black/8 rotate-[2deg] transition-transform duration-200 hover:rotate-0 cursor-pointer text-left"
+              aria-label={slots[3]?.label || 'Cover portrait polaroid'}
             >
-              <div className="w-full aspect-[4/3] sm:aspect-[5/4] overflow-hidden bg-[#122436]">
-                <PosterPhoto
-                  clip={slots[4] ?? slots[2]}
-                  fallbackTitle="FULL TIME"
-                  fallbackBg="linear-gradient(135deg, #1b3650 0%, #0f1f2f 100%)"
+              <div className="w-full aspect-[4/4.6] overflow-hidden bg-[#122436]">
+                <ArtFrame
+                  src={ART.hero}
+                  alt="Cover star cricket portrait"
+                  fallbackTitle="HIGHLIGHTS"
+                  fallbackBg="#1b3650"
+                  imgClassName="object-[50%_20%]"
                 />
               </div>
               <p
-                className="mt-2 text-base leading-none text-[#122436] text-center truncate"
+                className="mt-2 text-lg leading-none text-[#122436] text-center truncate"
                 style={{ fontFamily: 'var(--font-gc-script), cursive' }}
               >
-                {(slots[4] ?? slots[2])?.label || 'gullycast archive'}
+                {slots[3]?.label || 'match highlights'}
               </p>
             </button>
           </div>
@@ -1106,8 +981,8 @@ export function HighlightsPosterShowcase(props: PosterShowcaseProps) {
   return <EditorialMagazinePoster {...props} />;
 }
 
-export const POSTER_DESIGNS: { id: PosterDesignId; label: string; subtitle: string }[] = [
-  { id: 'editorial', label: 'Magazine', subtitle: 'Bold newsprint cover' },
-  { id: 'scrapbook', label: 'Matchday', subtitle: 'Claret starburst collage' },
-  { id: 'polaroid', label: 'Polaroid', subtitle: 'Graph grid scrapbook' },
+export const POSTER_DESIGNS: { id: PosterDesignId; label: string }[] = [
+  { id: 'editorial', label: 'Magazine' },
+  { id: 'scrapbook', label: 'Matchday' },
+  { id: 'polaroid', label: 'Polaroid' },
 ];
