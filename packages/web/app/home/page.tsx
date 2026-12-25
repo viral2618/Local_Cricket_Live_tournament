@@ -539,7 +539,7 @@ function ChallengeBoard() {
 
 /* --------------------------------------------------------------- Home */
 export default function Home() {
-  const { token } = useAuthStore();
+  const { token, isAdmin } = useAuthStore();
   const router = useRouter();
 
   const [matches, setMatches] = useState<Match[]>([]);
@@ -550,8 +550,10 @@ export default function Home() {
   const [searchQuery, setSearchQuery] = useState('');
   const [reminded, setReminded] = useState<Record<string, boolean>>({});
   const [dayNow, setDayNow] = useState('');
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
     setDayNow(new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' }));
     apiFetch('/api/matches', {}, token || undefined).then(setMatches).catch(() => setMatches([])).finally(() => setLoading(false));
     apiFetch('/api/turfs').then((r) => setTurfs(Array.isArray(r) ? r : r?.turfs || [])).catch(() => setTurfs([]));
@@ -697,15 +699,21 @@ export default function Home() {
                 </section>
               ) : (
                 <>
-                  {/* the day strip: today's date and the live count */}
-                  {(dayNow || live.length > 0) && (
-                    <header className="opacity-0 animate-fade-in flex items-center gap-3" style={anim(0)}>
+                  {/* the day strip: today's date, live count, and mobile frosted-ice Admin shortcut */}
+                  {(dayNow || live.length > 0 || (mounted && isAdmin())) && (
+                    <header className="opacity-0 animate-fade-in flex items-center gap-2.5" style={anim(0)}>
                       <p className="text-[11.5px] font-semibold uppercase tracking-[.22em] text-[var(--gc-text-3)] gc-truncate">
                         {dayNow ? dayNow : '\u00a0'}
                       </p>
                       <span className="flex-1 h-px bg-[var(--gc-border)]" aria-hidden="true" />
                       {live.length > 0 && (
                         <span className="gc-badge gc-badge--live shrink-0 tabular-nums"><i className="gc-live-dot" />{live.length} live</span>
+                      )}
+                      {mounted && isAdmin() && (
+                        <Link href="/admin" className="lg:hidden gc-ice-admin-btn">
+                          <Icon name="shield" size={14} strokeWidth={2.2} />
+                          Admin
+                        </Link>
                       )}
                     </header>
                   )}

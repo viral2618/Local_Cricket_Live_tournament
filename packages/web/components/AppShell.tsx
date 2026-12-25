@@ -167,10 +167,15 @@ export default function AppShell({
     return hit?.key ?? 'home';
   }, [pathname]);
 
-  const nav = mounted && isAdmin() ? [...NAV, ...ADMIN_NAV] : NAV;
+  const adminVisible = mounted && isAdmin();
+  const nav = adminVisible ? [...NAV, ...ADMIN_NAV] : NAV;
   /* the desktop bar keeps the four destinations; the avatar stands in for
      Profile so nothing in the bar says the same thing twice */
   const desktopNav = nav.filter((n) => n.key !== 'profile');
+
+  /* Mobile dock keeps the exact 5 primary destinations:
+     Home · Matches · Reels · Turfs · Profile.
+     Admin gets its own frosted-ice button on /home & /profile so the dock never crowds. */
 
   /* ── scroll: after a few pixels the notch detaches from the top edge and
      tucks itself into a slim floating capsule, apple-style ── */
@@ -416,10 +421,11 @@ export default function AppShell({
           <i className="gc-dock__drip-nub" style={{ left: '66%', width: '12px', height: '6px' }} />
           <i className="gc-dock__drip-nub" style={{ left: '84%', width: '8px', height: '4px' }} />
         </span>
-        <SantaDockRider />
         <SnowCap variant="dock" icicles drips />
+        <SantaDockRider />
+
         <div className="gc-linkrow">
-          {nav.map((item) => {
+          {NAV.map((item) => {
             const on = item.key === activeKey;
             const pending = pendingKey === item.key;
             return (

@@ -517,9 +517,9 @@ export default function ProfilePage() {
                   {ready && isAdmin() && (
                     <Link
                       href="/admin"
-                      className="w-full min-h-[42px] rounded-[12px] border border-[var(--gc-border-strong)] bg-[var(--gc-raised)] hover:border-[var(--gc-brand)] text-[var(--gc-text)] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+                      className="gc-ice-admin-btn w-full min-h-[44px] text-[13px]"
                     >
-                      <Icon name="shield" size={15} />
+                      <Icon name="shield" size={15} strokeWidth={2.2} />
                       Open Admin Desk
                     </Link>
                   )}

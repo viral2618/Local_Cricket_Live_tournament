@@ -594,6 +594,38 @@ a, button, [role="button"], select, summary, input, textarea {
   align-items: stretch;
   gap: 4px;
 }
+/* Frosted-ice Admin pill button for dedicated pages (/home, /profile) */
+.gc-ice-admin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #f4fbff;
+  text-shadow: 0 1px 2px rgba(8, 24, 48, 0.6);
+  background:
+    radial-gradient(120% 90% at 20% 0%, rgba(240, 250, 255, 0.6) 0%, rgba(186, 230, 255, 0) 58%),
+    linear-gradient(165deg, rgba(132, 204, 248, 0.55) 0%, rgba(52, 108, 160, 0.68) 56%, rgba(20, 48, 82, 0.88) 100%);
+  border: 1px solid rgba(218, 244, 255, 0.68);
+  border-top-color: rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 6px 18px rgba(8, 24, 48, 0.36),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.82),
+    inset 0 -2px 5px rgba(10, 32, 60, 0.42);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.gc-ice-admin-btn:active {
+  transform: scale(0.95);
+}
 .gc-dock .gc-islider { display: none; }
 .gc-dock__link {
   position: relative;
@@ -5421,15 +5453,15 @@ body {
   display: none !important;
 }
 
-/* ── 1. Mobile Navigation Dock Santa Sleigh Track (Slow & Low-End Friendly) ── */
+/* ── 1. Mobile Navigation Dock Santa Sleigh Track ── */
 .gc-santa-dock-track {
   position: absolute;
-  left: 12px;
-  right: 12px;
+  left: 10px;
+  right: 10px;
   bottom: calc(100% - 7px);
-  height: 48px;
+  height: 46px;
   overflow: hidden;
-  z-index: 8;
+  z-index: 12;
   contain: layout style paint;
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
   mask-image: linear-gradient(90deg, transparent 0%, #000 7%, #000 93%, transparent 100%);
@@ -5439,14 +5471,14 @@ body {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 45px;
+  height: 44px;
   will-change: transform, opacity;
-  animation: gc-santa-dock-ride 8.2s cubic-bezier(0.28, 0.04, 0.72, 0.96) infinite;
+  animation: gc-santa-dock-x 9.4s linear infinite;
 }
 .gc-santa-dock-bob {
   display: inline-block;
   line-height: 0;
-  animation: gc-sleigh-bob 1.15s ease-in-out infinite alternate;
+  animation: gc-sleigh-bob 0.9s ease-in-out infinite alternate;
 }
 .gc-santa-dock-svg {
   display: block;
@@ -5455,42 +5487,28 @@ body {
 .gc-deer-stride-a {
   transform-box: fill-box;
   transform-origin: center bottom;
-  animation: gc-deer-gallop 0.62s ease-in-out infinite alternate;
+  animation: gc-deer-gallop 0.56s ease-in-out infinite alternate;
 }
 .gc-deer-stride-b {
   transform-box: fill-box;
   transform-origin: center bottom;
-  animation: gc-deer-gallop 0.62s ease-in-out infinite alternate-reverse;
+  animation: gc-deer-gallop 0.56s ease-in-out infinite alternate-reverse;
 }
 .gc-santa-sparkle {
   animation: gc-santa-twinkle 0.95s ease-in-out infinite alternate;
 }
 
-/* Calm, scenic glide (~5.58s left->right) + ~2.62s breather pause between rides */
-@keyframes gc-santa-dock-ride {
-  0% {
-    transform: translate3d(-158px, 0, 0);
-    opacity: 0;
-  }
-  4% {
-    opacity: 1;
-  }
-  63% {
-    opacity: 1;
-  }
-  68% {
-    transform: translate3d(calc(100% + 18px), 0, 0);
-    opacity: 0;
-  }
-  100% {
-    transform: translate3d(calc(100% + 18px), 0, 0);
-    opacity: 0;
-  }
+@keyframes gc-santa-dock-x {
+  0% { transform: translate3d(calc(0% - 165px), 0, 0); opacity: 0; }
+  6% { transform: translate3d(calc(0% - 130px), 0, 0); opacity: 1; }
+  62% { transform: translate3d(calc(100% + 16px), 0, 0); opacity: 1; }
+  66% { transform: translate3d(calc(100% + 26px), 0, 0); opacity: 0; }
+  100% { transform: translate3d(calc(100% + 26px), 0, 0); opacity: 0; }
 }
 
 @keyframes gc-sleigh-bob {
-  0% { transform: translate3d(0, 0.5px, 0) rotate(-0.5deg); }
-  100% { transform: translate3d(0, -2px, 0) rotate(0.7deg); }
+  0% { transform: translate3d(0, 0.5px, 0) rotate(-0.4deg); }
+  100% { transform: translate3d(0, -2px, 0) rotate(0.4deg); }
 }
 
 @keyframes gc-deer-gallop {
