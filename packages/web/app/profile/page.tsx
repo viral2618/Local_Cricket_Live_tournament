@@ -23,6 +23,7 @@ import {
 } from '@/components/CommentatorCast';
 import { applyFrost, readFrost } from '@/lib/frost';
 import { renderCareerCardAsync, type CareerCardPlayer } from '@/lib/careerCard';
+import { savePngImage } from '@/lib/saveImage';
 import { quickNote } from '@/components/Feedback';
 import pkg from '../../package.json';
 
@@ -355,13 +356,19 @@ export default function ProfilePage() {
   async function downloadMyCareerCard() {
     const dataUrl = cardPreviewUrl || (await generateCareerCard());
     setCardPreviewUrl(dataUrl);
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `gullycast-${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-card.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    quickNote('Career card downloaded');
+    const filename = `gullycast-${displayName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-card.png`;
+    try {
+      const result = await savePngImage(dataUrl, filename, `${displayName} · Gullycast Card`);
+      if (result === 'shared') {
+        quickNote('Tap "Save Image" to add to Photos');
+      } else if (result === 'downloaded') {
+        quickNote('Career card saved as PNG');
+      } else if (result === 'unsupported') {
+        quickNote('Press & hold the card image → Save to Photos');
+      }
+    } catch {
+      quickNote('Could not save PNG — press & hold image to save');
+    }
   }
 
   const statItems = claimedStats

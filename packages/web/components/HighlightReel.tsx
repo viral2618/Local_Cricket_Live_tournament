@@ -10,7 +10,6 @@ import {
   buildClipDownloadUrl,
   getYtThumbUrl,
 } from '@/lib/highlightClip';
-import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import { useAuthStore } from '@/store/authStore';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 
@@ -764,24 +763,36 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
           </div>
         </div>
 
-        {/* Capsule Strip */}
-        <div className="flex gap-2 overflow-x-auto py-1" style={{ scrollbarWidth: 'none' }}>
+        {/* Broadcast Thumbnail Queue Strip */}
+        <div className="flex gap-2.5 overflow-x-auto py-1 no-scrollbar">
           {clips.map((h, i) => {
             const active = i === currentIdx;
             const win = getHighlightWindow(h, paddingMode);
+            const hCfg = getCfg(h.type);
             return (
               <button
                 key={h.id}
+                type="button"
                 onClick={() => loadClip(i)}
                 aria-label={`${h.label} (${formatTime(win.durationSec)})`}
-                className="flex-shrink-0 w-[118px] rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                className={`group relative flex-shrink-0 w-[132px] aspect-video rounded-lg overflow-hidden bg-[#10141c] cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
+                  active
+                    ? 'ring-2 ring-white scale-[1.03] opacity-100'
+                    : 'opacity-65 hover:opacity-100 border border-white/10'
+                }`}
               >
-                <HighlightCapsuleCard
-                  type={h.type}
-                  durationSec={win.durationSec}
-                  variant="mini"
-                  active={active}
+                <img
+                  src={getYtThumbUrl(h.ytVideoId, 'mqdefault')}
+                  alt={h.label}
+                  referrerPolicy="no-referrer"
+                  loading="lazy"
+                  className="w-full h-full object-cover"
                 />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent" />
+                <div className="pointer-events-none absolute inset-x-1.5 bottom-1 flex items-center justify-between gap-1 text-[10px] font-bold">
+                  <span style={{ color: hCfg.ink }}>{hCfg.label}</span>
+                  <span className="text-white/90 tabular-nums">{formatTime(win.durationSec)}</span>
+                </div>
               </button>
             );
           })}

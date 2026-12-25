@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { savePngImage } from '@/lib/saveImage';
 
 export type BannerFormat = '16x9' | 'strip';
 
@@ -1594,17 +1595,23 @@ export default function SponsorBannerDesigner({ onUseBanner, disabled = false }:
       setError('Could not create banner image. Please try again.');
       return;
     }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
     const safeName = (sponsor.trim() || 'sponsor-banner').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    a.download = `gullycast-${safeName}-${template}-${format}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setNotice('Banner downloaded! Share on WhatsApp or Instagram anytime.');
-    window.setTimeout(() => setNotice(''), 3500);
+    const filename = `gullycast-${safeName}-${template}-${format}.png`;
+    try {
+      const result = await savePngImage(blob, filename, `${sponsor.trim() || 'Sponsor'} Banner`);
+      if (result === 'shared') {
+        setNotice('Tap "Save Image" in the menu to add to Photos!');
+      } else if (result === 'downloaded') {
+        setNotice('Banner saved! Share on WhatsApp or Instagram anytime.');
+      } else if (result === 'unsupported') {
+        setNotice('Could not auto-save inside this browser — try opening in Safari/Chrome.');
+      }
+      if (result !== 'cancelled') {
+        window.setTimeout(() => setNotice(''), 4000);
+      }
+    } catch {
+      setError('Could not save banner image. Please try again.');
+    }
   }
 
   async function handleUseInAds() {

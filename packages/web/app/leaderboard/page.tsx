@@ -15,6 +15,7 @@ import {
   type CareerCardStyle,
 } from '@/lib/careerCard';
 import { quickNote } from '@/components/Feedback';
+import { isMobileOrPwa, savePngImage } from '@/lib/saveImage';
 
 interface PlayerRow extends CareerCardPlayer {
   slug: string;
@@ -552,15 +553,21 @@ export default function LeaderboardPage() {
     setPhotoSavedNote('');
   }
 
-  function downloadCareerCard() {
+  async function downloadCareerCard() {
     if (!cardDataUrl || !cardPlayer) return;
-    const a = document.createElement('a');
-    a.href = cardDataUrl;
-    a.download = `gullycast-${cardPlayer.slug}-${cardStyle}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    quickNote('Player card downloaded');
+    const filename = `gullycast-${cardPlayer.slug}-${cardStyle}.png`;
+    try {
+      const result = await savePngImage(cardDataUrl, filename, `${cardPlayer.name} · Gullycast Card`);
+      if (result === 'shared') {
+        quickNote('Tap "Save Image" in the menu to add to Photos');
+      } else if (result === 'downloaded') {
+        quickNote('Player card saved as PNG');
+      } else if (result === 'unsupported') {
+        quickNote('Press & hold the card image → Save to Photos');
+      }
+    } catch {
+      quickNote('Could not save PNG — press & hold image to save');
+    }
   }
 
   async function claimPlayerHandle(playerName: string) {
@@ -1252,7 +1259,7 @@ export default function LeaderboardPage() {
                   disabled={!cardDataUrl || renderingCard}
                   className="min-h-[42px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Download PNG
+                  {isMobileOrPwa() ? 'Save to Photos' : 'Download PNG'}
                 </button>
               ) : isStylePending ? (
                 <span className="min-h-[42px] px-4 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold inline-flex items-center">

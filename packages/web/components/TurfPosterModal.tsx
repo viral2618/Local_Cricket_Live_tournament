@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { generateTurfPosterDataUrl } from '@/lib/qrPoster';
 import { quickNote } from './Feedback';
+import { isMobileOrPwa, savePngImage } from '@/lib/saveImage';
 
 interface Props {
   matchId: string;
@@ -45,16 +46,22 @@ export default function TurfPosterModal({ matchId, matchTitle, venue, onClose }:
     };
   }, [matchId, matchTitle, venue, watchUrl]);
 
-  function handleDownload() {
+  async function handleDownload() {
     if (!posterUrl) return;
-    const a = document.createElement('a');
-    a.href = posterUrl;
     const safeName = matchTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    a.download = `gullycast-poster-${safeName || matchId.slice(0, 8)}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    quickNote('A4 poster downloaded');
+    const filename = `gullycast-poster-${safeName || matchId.slice(0, 8)}.png`;
+    try {
+      const result = await savePngImage(posterUrl, filename, `${matchTitle} · QR Poster`);
+      if (result === 'shared') {
+        quickNote('Tap "Save Image" to add poster to Photos');
+      } else if (result === 'downloaded') {
+        quickNote('A4 poster saved as PNG');
+      } else if (result === 'unsupported') {
+        quickNote('Press & hold the poster → Save to Photos');
+      }
+    } catch {
+      quickNote('Could not save poster — press & hold image to save');
+    }
   }
 
   async function copyLink() {
@@ -144,7 +151,7 @@ export default function TurfPosterModal({ matchId, matchTitle, venue, onClose }:
               disabled={!posterUrl}
               className="min-h-[40px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold disabled:opacity-40 cursor-pointer"
             >
-              Download PNG
+              {isMobileOrPwa() ? 'Save to Photos' : 'Download PNG'}
             </button>
           </div>
         </div>

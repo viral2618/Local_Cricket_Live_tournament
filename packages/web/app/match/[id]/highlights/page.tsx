@@ -1,4 +1,5 @@
 'use client';
+
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useLiveScore } from '@/hooks/useLiveScore';
@@ -9,12 +10,12 @@ import HighlightsScoreboard from '@/components/HighlightsScoreboard';
 import HighlightsFeed from '@/components/HighlightsFeed';
 import HighlightReel from '@/components/HighlightReel';
 import Watermark from '@/components/Watermark';
-import { HighlightHeroAtmosphere } from '@/components/HighlightCapsuleCard';
 import {
   Highlight,
   HighlightPackage,
   formatDuration,
   getHighlightWindow,
+  getYtThumbUrl,
 } from '@/lib/highlightClip';
 
 interface Match {
@@ -23,6 +24,14 @@ interface Match {
   venue: string;
   status: string;
 }
+
+const MOMENT_WORD: Record<string, string> = {
+  '6': 'Six',
+  '4': 'Four',
+  'W': 'Wicket',
+  'NB': 'No-ball',
+  'WD': 'Wide',
+};
 
 export default function HighlightsPage() {
   const { id } = useParams<{ id: string }>();
@@ -34,6 +43,7 @@ export default function HighlightsPage() {
   const [loadingPkg, setLoadingPkg] = useState(true);
   const [mounted, setMounted] = useState(false);
   const [showReel, setShowReel] = useState(false);
+  const [heroImgBroken, setHeroImgBroken] = useState(false);
   const pkgRef = useRef<HighlightPackage | null>(null);
   const matchRef = useRef<Match | null>(null);
   pkgRef.current = pkg;
@@ -86,8 +96,7 @@ export default function HighlightsPage() {
     return () => { socket.disconnect(); };
   }, [id]);
 
-  const matchEnded =
-    pkg?.ready === true || match?.status === 'completed';
+  const matchEnded = pkg?.ready === true || match?.status === 'completed';
 
   const foursCount = matchEnded
     ? highlights.filter((h) => h.type === '4').length
@@ -105,6 +114,13 @@ export default function HighlightsPage() {
     : (pkg?.counts.totalDurationSec ?? 0);
   const totalCaptured = matchEnded ? highlights.length : (pkg?.totalCaptured ?? 0);
 
+  // Pick a signature moment (prefer Wicket or Six) for the hero broadcast preview frame
+  const featuredClip =
+    reelClips.find((c) => c.type === 'W') ||
+    reelClips.find((c) => c.type === '6') ||
+    reelClips[0] ||
+    null;
+
   return (
     <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
       <div className="relative flex-1 flex flex-col">
@@ -118,125 +134,101 @@ export default function HighlightsPage() {
           mounted={mounted}
         />
 
-        <main className="max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
-          {/* ── LOADING STATE ── */}
+        <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col gap-8">
+          {/* Loading state */}
           {(!mounted || loadingPkg) && (
-            <div className="flex justify-center py-20">
-              <div className="relative w-10 h-10">
-                <div className="absolute inset-0 border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] rounded-full animate-spin" />
-                <div
-                  className="absolute inset-1.5 border-2 border-transparent border-b-[var(--gc-green)] rounded-full animate-spin"
-                  style={{ animationDirection: 'reverse', animationDuration: '0.7s' }}
-                />
-              </div>
+            <div className="flex flex-col items-center justify-center py-24 gap-3">
+              <div className="w-9 h-9 border-2 border-[var(--gc-border)] border-t-[var(--gc-ochre)] rounded-full animate-spin" />
+              <p className="text-xs font-medium text-[var(--gc-text-3)]">Loading match highlights…</p>
             </div>
           )}
 
-          {/* ── STATE 1: MATCH NOT COMPLETED YET (GATED POST-MATCH VAULT) ── */}
+          {/* State 1: Match still live / upcoming (gated post-match vault) */}
           {mounted && !loadingPkg && !matchEnded && (
             <>
-              <div className="flex flex-col gap-1">
-                <h1 className="font-anton text-[clamp(26px,5vw,38px)] leading-none tracking-[0.01em]">
-                  {match?.title || 'Match Highlights'}
-                </h1>
-                {match?.venue && (
-                  <p className="text-[var(--gc-text-3)] text-sm flex items-center gap-1.5">
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                      <circle cx="12" cy="10" r="3" />
-                    </svg>
-                    {match.venue}
+              <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-6 items-stretch">
+                <div className="flex flex-col justify-center gap-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--gc-text-3)]">
+                    <span>{match?.status === 'live' ? 'Live match' : 'Upcoming'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Highlights unlock after full time</span>
+                  </div>
+
+                  <h1
+                    className="font-anton text-[clamp(30px,5vw,48px)] leading-[1.02] tracking-[0.01em] text-[var(--gc-text)]"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    {match?.title || 'Match Highlights'}
+                  </h1>
+
+                  <p className="text-sm text-[var(--gc-text-2)] leading-relaxed max-w-[56ch]">
+                    Har six, four aur wicket ka exact timestamp live save ho raha hai. Match khatam hote hi yahan sirf clipped moments play honge.
                   </p>
-                )}
-              </div>
 
-              {/* Post-Match Unlock Banner */}
-              <section className="rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] overflow-hidden">
-                <div className="h-[2px] bg-gradient-to-r from-transparent via-[var(--gc-ochre)] to-transparent" />
-                <div className="p-5 sm:p-6 flex flex-col gap-5">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="flex items-start gap-3.5 max-w-xl">
-                      <div className="w-11 h-11 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre)]/40 flex items-center justify-center flex-shrink-0 text-[var(--gc-ochre-ink)]">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                        </svg>
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h2
-                            className="text-[var(--gc-text)] text-xl leading-none tracking-[0.02em]"
-                            style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
-                          >
-                            HIGHLIGHTS UNLOCK AFTER FULL TIME
-                          </h2>
-                          {match?.status === 'live' && (
-                            <span className="text-[10px] font-bold tracking-[0.08em] px-2 py-0.5 rounded bg-[var(--gc-live-tint)] text-[var(--gc-live-ink)] border border-[var(--gc-live)]/30">
-                              RECORDING LIVE
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[var(--gc-text-2)] text-sm leading-relaxed">
-                          Har Six, Four aur Wicket ka exact timestamp background me capture ho raha hai. Jaise hi match complete hoga, sirf cut kiye hue moment clips yahan unlock honge.
-                        </p>
-                      </div>
+                  {match?.venue && (
+                    <div className="flex items-center gap-2 text-xs text-[var(--gc-text-3)]">
+                      <span>{match.venue}</span>
+                      {totalCaptured > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            {totalCaptured} moment{totalCaptured === 1 ? '' : 's'} queued
+                          </span>
+                        </>
+                      )}
                     </div>
+                  )}
 
+                  <div className="flex items-center gap-3 pt-1">
                     <button
+                      type="button"
                       onClick={() => router.push(`/match/${id}/watch`)}
-                      className="flex-shrink-0 flex items-center gap-2 bg-[var(--gc-ochre)] hover:opacity-90 text-[var(--gc-bg)] font-bold text-xs px-4 py-2.5 rounded-xl transition-transform active:scale-95"
+                      className="min-h-[44px] inline-flex items-center gap-2 px-5 rounded-xl bg-[var(--gc-ochre)] hover:brightness-95 text-[#0d111f] text-sm font-bold transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer"
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                         <polygon points="5 3 19 12 5 21 5 3" />
                       </svg>
                       Watch Live Match
                     </button>
                   </div>
+                </div>
 
-                  {/* Captured Moments Counter Strip */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 flex flex-col justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--gc-ochre-ink)]">Vault status</p>
+                    <h2 className="text-lg font-bold text-[var(--gc-text)] mt-1">
+                      Recording key deliveries
+                    </h2>
+                    <p className="text-xs text-[var(--gc-text-3)] mt-1 leading-relaxed">
+                      Clips stay locked during play so you never see raw live video inside highlights.
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-4 pt-3 border-t border-[var(--gc-border)]">
                     {[
-                      { label: 'SIXES QUEUED', value: sixesCount, ink: 'var(--gc-ochre-ink)', tint: 'var(--gc-ochre-tint)' },
-                      { label: 'FOURS QUEUED', value: foursCount, ink: 'var(--gc-green-ink)', tint: 'var(--gc-green-tint)' },
-                      { label: 'WICKETS QUEUED', value: wicketsCount, ink: 'var(--gc-live-ink)', tint: 'var(--gc-live-tint)' },
-                      {
-                        label: 'EST. REEL TIME',
-                        value: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00',
-                        ink: 'var(--gc-text)',
-                        tint: 'var(--gc-sunken)',
-                      },
-                    ].map((stat) => (
-                      <div
-                        key={stat.label}
-                        className="rounded-xl border border-[var(--gc-border)] px-3.5 py-3 flex flex-col gap-0.5"
-                        style={{ background: stat.tint }}
-                      >
+                      { label: 'Sixes queued', value: sixesCount, color: 'var(--gc-ochre-ink)' },
+                      { label: 'Fours queued', value: foursCount, color: 'var(--gc-green-ink)' },
+                      { label: 'Wickets queued', value: wicketsCount, color: 'var(--gc-live-ink)' },
+                      { label: 'Est. reel time', value: totalDurationSec > 0 ? formatDuration(totalDurationSec) : '0:00', color: 'var(--gc-text)' },
+                    ].map((st) => (
+                      <div key={st.label} className="flex flex-col gap-0.5">
                         <span
-                          className="text-2xl leading-none tabular-nums"
+                          className="text-3xl leading-none tabular-nums"
                           style={{
-                            color: stat.ink,
+                            color: st.color,
                             fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
                             fontWeight: 700,
                           }}
                         >
-                          {stat.value}
+                          {st.value}
                         </span>
-                        <span className="text-[10px] font-bold tracking-[0.08em] text-[var(--gc-text-3)]">
-                          {stat.label}
-                        </span>
+                        <span className="text-xs text-[var(--gc-text-3)]">{st.label}</span>
                       </div>
                     ))}
                   </div>
-
-                  <p className="text-[var(--gc-text-3)] text-xs">
-                    {totalCaptured > 0
-                      ? `${totalCaptured} moment${totalCaptured === 1 ? '' : 's'} already saved in the match vault — only the exact clipped highlights will play.`
-                      : 'Key moments are saved automatically as the live score is updated.'}
-                  </p>
                 </div>
               </section>
 
-              {/* Show live scoreboard below so viewers waiting on the page still get value */}
               {score && (
                 <HighlightsScoreboard
                   score={score}
@@ -248,100 +240,146 @@ export default function HighlightsPage() {
             </>
           )}
 
-          {/* ── STATE 2: MATCH COMPLETED (BROADCAST HIGHLIGHTS HERO + CLIP GRID) ── */}
+          {/* State 2: Match completed — Editorial Broadcast Highlights Hero + Clip Grid */}
           {mounted && !loadingPkg && matchEnded && (
             <>
-              <section className="relative overflow-hidden rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)]">
-                {/* Atmospheric OLED Capsule Backdrop */}
-                <HighlightHeroAtmosphere type={reelClips[0]?.type || highlights[0]?.type} />
-
-                <div className="relative p-5 sm:p-7 flex flex-col gap-5">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="flex flex-col gap-2 max-w-2xl">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className="px-2 py-0.5 rounded-[4px] text-[10px] tracking-[0.12em] bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] border border-[var(--gc-green)]/40"
-                          style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
-                        >
-                          FULL TIME · HIGHLIGHTS READY
+              <section className="grid grid-cols-1 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-6 lg:gap-8 items-stretch">
+                {/* Left focal header */}
+                <div className="flex flex-col justify-center gap-4">
+                  <div className="flex items-center gap-2 flex-wrap text-xs font-semibold text-[var(--gc-text-3)]">
+                    <span className="text-[var(--gc-green-ink)]">Full time</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Highlights ready</span>
+                    {totalDurationSec > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="tabular-nums">
+                          {reelClips.length} clips · {formatDuration(totalDurationSec)}
                         </span>
-                        {totalDurationSec > 0 && (
-                          <span className="text-[11px] font-semibold text-[var(--gc-text-2)] tabular-nums">
-                            {reelClips.length} clipped moments · {formatDuration(totalDurationSec)}
-                          </span>
-                        )}
-                      </div>
-
-                      <h1 className="font-anton text-[clamp(28px,5vw,42px)] leading-none tracking-[0.01em] text-[var(--gc-text)]">
-                        {match?.title || 'Match Highlights'}
-                      </h1>
-
-                      {match?.venue && (
-                        <p className="text-[var(--gc-text-2)] text-sm flex items-center gap-1.5">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-                            <circle cx="12" cy="10" r="3" />
-                          </svg>
-                          {match.venue}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {reelClips.length > 0 && (
-                        <button
-                          onClick={() => setShowReel(true)}
-                          className="flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-sm text-[var(--gc-bg)] transition-transform hover:scale-[1.01] active:scale-[0.98]"
-                          style={{ background: 'var(--gc-ochre)' }}
-                        >
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-                            <polygon points="5 3 19 12 5 21 5 3" />
-                          </svg>
-                          Play Highlight Reel
-                        </button>
-                      )}
-                      <button
-                        onClick={() => router.push(`/match/${id}/watch?tab=report`)}
-                        className="flex items-center gap-1.5 px-4 py-3 rounded-xl font-semibold text-xs text-[var(--gc-text)] bg-[var(--gc-raised)] hover:bg-[var(--gc-sunken)] border border-[var(--gc-border-strong)] transition-colors"
-                      >
-                        Match Report
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-                          <path d="m9 18 6-6-6-6" />
-                        </svg>
-                      </button>
-                    </div>
+                      </>
+                    )}
                   </div>
 
-                  {/* Compact Broadcast Stat Strip */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    {[
-                      { label: 'SIXES', value: sixesCount, ink: 'var(--gc-ochre-ink)', tint: 'var(--gc-ochre-tint)', border: 'var(--gc-ochre)' },
-                      { label: 'FOURS', value: foursCount, ink: 'var(--gc-green-ink)', tint: 'var(--gc-green-tint)', border: 'var(--gc-green)' },
-                      { label: 'WICKETS', value: wicketsCount, ink: 'var(--gc-live-ink)', tint: 'var(--gc-live-tint)', border: 'var(--gc-live)' },
-                      { label: 'REEL LENGTH', value: formatDuration(totalDurationSec), ink: 'var(--gc-text)', tint: 'var(--gc-raised)', border: 'var(--gc-border-strong)' },
-                    ].map((s) => (
-                      <div
-                        key={s.label}
-                        className="rounded-xl px-4 py-3 flex flex-col gap-0.5 border"
-                        style={{ background: s.tint, borderColor: `color-mix(in oklab, ${s.border} 35%, transparent)` }}
+                  <h1
+                    className="font-anton text-[clamp(32px,5.2vw,52px)] leading-[1.02] tracking-[0.01em] text-[var(--gc-text)]"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    {match?.title || 'Match Highlights'}
+                  </h1>
+
+                  {match?.venue && (
+                    <p className="text-sm text-[var(--gc-text-2)]">{match.venue}</p>
+                  )}
+
+                  <div className="flex items-center gap-3 flex-wrap pt-1">
+                    {reelClips.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowReel(true)}
+                        className="min-h-[46px] inline-flex items-center gap-2 px-6 rounded-xl bg-[var(--gc-ochre)] hover:brightness-95 text-[#0d111f] text-sm font-bold transition-transform active:scale-[0.98] whitespace-nowrap cursor-pointer"
                       >
-                        <span
-                          className="text-2xl sm:text-3xl leading-none tabular-nums"
-                          style={{
-                            color: s.ink,
-                            fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
-                            fontWeight: 700,
-                          }}
-                        >
-                          {s.value}
-                        </span>
-                        <span className="text-[10px] font-bold tracking-[0.1em] text-[var(--gc-text-3)]">
-                          {s.label}
-                        </span>
-                      </div>
-                    ))}
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                        Play Highlight Reel
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/match/${id}/watch?tab=report`)}
+                      className="min-h-[46px] inline-flex items-center gap-1.5 px-4 rounded-xl text-sm font-semibold text-[var(--gc-text)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] border border-[var(--gc-border)] transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      Match Report
+                    </button>
                   </div>
                 </div>
+
+                {/* Right 16:9 Featured Moment Preview */}
+                <button
+                  type="button"
+                  disabled={!featuredClip}
+                  onClick={() => featuredClip && setShowReel(true)}
+                  aria-label={featuredClip ? `Play highlight reel starting with ${featuredClip.label}` : 'No playable highlight video yet'}
+                  className={`group relative w-full min-h-[210px] lg:h-full rounded-2xl overflow-hidden border border-[var(--gc-border-strong)] bg-[#0b0e14] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)] ${
+                    featuredClip ? 'cursor-pointer' : 'cursor-default'
+                  }`}
+                >
+                  {featuredClip && !heroImgBroken ? (
+                    <img
+                      src={getYtThumbUrl(featuredClip.ytVideoId, 'hqdefault')}
+                      alt={featuredClip.label}
+                      referrerPolicy="no-referrer"
+                      onError={() => setHeroImgBroken(true)}
+                      className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full flex items-center justify-center"
+                      style={{ background: 'linear-gradient(135deg, #161b26 0%, #0b0e14 100%)' }}
+                    >
+                      <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="1.6">
+                        <polygon points="5 3 19 12 5 21 5 3" />
+                      </svg>
+                    </div>
+                  )}
+
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+
+                  {featuredClip && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <span className="w-14 h-14 rounded-full bg-white/95 text-[#0d111f] flex items-center justify-center shadow-xl transition-transform duration-200 group-hover:scale-105">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 p-4 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-[11px] font-semibold text-white/75">
+                        {featuredClip ? `Featured ${MOMENT_WORD[featuredClip.type] || 'Moment'}` : 'Match Vault'}
+                      </p>
+                      <p className="text-sm sm:text-base font-bold text-white truncate">
+                        {featuredClip ? featuredClip.label : 'No video moments captured yet'}
+                      </p>
+                    </div>
+                    {totalDurationSec > 0 && (
+                      <span className="text-xs font-semibold text-white tabular-nums shrink-0">
+                        {formatDuration(totalDurationSec)}
+                      </span>
+                    )}
+                  </div>
+                </button>
+              </section>
+
+              {/* Full-width hairline-divided 4-column stat strip */}
+              <section className="grid grid-cols-2 sm:grid-cols-4 border-y border-[var(--gc-border)] py-5 gap-y-5">
+                {[
+                  { label: 'Sixes', value: sixesCount, color: 'var(--gc-ochre-ink)' },
+                  { label: 'Fours', value: foursCount, color: 'var(--gc-green-ink)' },
+                  { label: 'Wickets', value: wicketsCount, color: 'var(--gc-live-ink)' },
+                  { label: 'Total Reel', value: formatDuration(totalDurationSec), color: 'var(--gc-text)' },
+                ].map((s, idx) => (
+                  <div
+                    key={s.label}
+                    className={`flex flex-col gap-1 px-2 sm:px-5 ${
+                      idx > 0 ? 'sm:border-l sm:border-[var(--gc-border)]' : 'sm:pl-0'
+                    }`}
+                  >
+                    <span
+                      className="text-3xl sm:text-4xl leading-none tabular-nums"
+                      style={{
+                        color: s.color,
+                        fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {s.value}
+                    </span>
+                    <span className="text-xs font-medium text-[var(--gc-text-3)]">{s.label}</span>
+                  </div>
+                ))}
               </section>
 
               <HighlightsFeed
