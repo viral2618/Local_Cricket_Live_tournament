@@ -1,17 +1,26 @@
 import crypto from 'node:crypto';
+import { getRedis } from '../notifications/redis';
+import { getJwtSecret } from './jwtSecret';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
+const STATE_TTL_SEC = Math.ceil(STATE_TTL_MS / 1000);
 const MAX_PENDING_STATES = 1000;
+const MAX_USED_JTIS = 2000;
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_SEC = Math.ceil(SESSION_TTL_MS / 1000);
 const MAX_SESSIONS = 5000;
+const REDIS_USED_JTI_PREFIX = 'yt:oauth:used:';
+const REDIS_SESSION_PREFIX = 'yt:oauth:session:';
 
 export const YT_STATE_COOKIE_NAME = 'yt_oauth_state_nonce';
 export const YT_SESSION_COOKIE_NAME = 'yt_oauth_session';
 export const YT_CALLBACK_PATH = '/api/youtube/callback';
+export const YT_COOKIE_SCOPE_PATH = '/api/youtube';
 
 export type OAuthFlowMode = 'popup' | 'redirect';
 
 interface PendingStateEntry {
+  jti: string;
   nonceHash: string;
   codeVerifier: string;
   expiresAt: number;
@@ -66,11 +75,83 @@ export interface YouTubeSession {
 
 const globalStore = globalThis as typeof globalThis & {
   __gcYtPendingStates?: Map<string, PendingStateEntry>;
+  __gcYtUsedJtis?: Set<string>;
   __gcYtSessions?: Map<string, YouTubeSession>;
+  __gcYtEphemeralSecret?: string;
 };
 
 const pendingStates = (globalStore.__gcYtPendingStates ??= new Map());
+const usedJtis = (globalStore.__gcYtUsedJtis ??= new Set());
 const sessions = (globalStore.__gcYtSessions ??= new Map());
+
+function getStateCipherKey(): Buffer {
+  let seed = '';
+  try {
+    seed = getJwtSecret();
+  } catch {
+    seed =
+      (process.env['GOOGLE_CLIENT_SECRET'] || '').trim() ||
+      (process.env['SUPABASE_SERVICE_KEY'] || '').trim() ||
+      (globalStore.__gcYtEphemeralSecret ??= crypto.randomBytes(32).toString('hex'));
+  }
+  return crypto.createHash('sha256').update(`${seed}:yt_oauth_state_v1`, 'utf8').digest();
+}
+
+function sealStateEntry(entry: PendingStateEntry): string {
+  const key = getStateCipherKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const plaintext = Buffer.from(JSON.stringify(entry), 'utf8');
+  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${base64Url(iv)}.${base64Url(tag)}.${base64Url(encrypted)}`;
+}
+
+function unsealStateToken(token: string): PendingStateEntry | null {
+  if (!token.startsWith('v1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 4) return null;
+  try {
+    const [, ivB64, tagB64, dataB64] = parts;
+    const iv = Buffer.from(ivB64, 'base64url');
+    const tag = Buffer.from(tagB64, 'base64url');
+    const data = Buffer.from(dataB64, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || data.length === 0) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getStateCipherKey(), iv);
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted) as Partial<PendingStateEntry>;
+    if (
+      typeof parsed?.jti !== 'string' ||
+      typeof parsed?.nonceHash !== 'string' ||
+      typeof parsed?.codeVerifier !== 'string' ||
+      typeof parsed?.expiresAt !== 'number'
+    ) {
+      return null;
+    }
+    return {
+      jti: parsed.jti,
+      nonceHash: parsed.nonceHash,
+      codeVerifier: parsed.codeVerifier,
+      expiresAt: parsed.expiresAt,
+      mode: parsed.mode === 'redirect' ? 'redirect' : 'popup',
+      returnTo: sanitizeReturnTo(parsed.returnTo),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function markJtiUsedInMemory(jti: string): boolean {
+  if (usedJtis.has(jti)) return false;
+  while (usedJtis.size >= MAX_USED_JTIS) {
+    const oldest = usedJtis.values().next().value;
+    if (!oldest) break;
+    usedJtis.delete(oldest);
+  }
+  usedJtis.add(jti);
+  return true;
+}
 
 export function getAppUrl(): string {
   const candidates = [
@@ -155,20 +236,31 @@ export function createOAuthStateWithPkce(options?: {
     pendingStates.delete(oldest);
   }
 
-  const state = crypto.randomBytes(32).toString('hex');
+  const jti = base64Url(crypto.randomBytes(16));
   const nonce = crypto.randomBytes(32).toString('hex');
   const codeVerifier = base64Url(crypto.randomBytes(32));
   const codeChallenge = base64Url(crypto.createHash('sha256').update(codeVerifier).digest());
 
-  pendingStates.set(state, {
+  const entry: PendingStateEntry = {
+    jti,
     nonceHash: sha256Hex(nonce),
     codeVerifier,
     expiresAt: now + STATE_TTL_MS,
     mode: options?.mode === 'redirect' ? 'redirect' : 'popup',
     returnTo: sanitizeReturnTo(options?.returnTo),
-  });
+  };
+
+  // Self-contained AES-256-GCM encrypted token survives server restarts seamlessly
+  const state = sealStateEntry(entry);
+  pendingStates.set(state, entry);
 
   return { state, nonce, codeChallenge };
+}
+
+function verifyNonceHash(entry: PendingStateEntry, cookieNonce: string): boolean {
+  const expected = Buffer.from(entry.nonceHash, 'utf8');
+  const actual = Buffer.from(sha256Hex(cookieNonce), 'utf8');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 export function consumeOAuthStateWithPkce(
@@ -178,16 +270,43 @@ export function consumeOAuthStateWithPkce(
   | { valid: true; codeVerifier: string; mode: OAuthFlowMode; returnTo: string }
   | { valid: false; mode?: OAuthFlowMode; returnTo?: string } {
   if (!incomingState || !cookieNonce) return { valid: false };
-  const entry = pendingStates.get(incomingState);
+  const entry = pendingStates.get(incomingState) ?? unsealStateToken(incomingState);
   if (!entry) return { valid: false };
-  pendingStates.delete(incomingState); // single-use
+  pendingStates.delete(incomingState);
   if (entry.expiresAt <= Date.now()) return { valid: false };
+  if (!markJtiUsedInMemory(entry.jti)) return { valid: false };
+  if (!verifyNonceHash(entry, cookieNonce)) return { valid: false };
 
-  const expected = Buffer.from(entry.nonceHash, 'utf8');
-  const actual = Buffer.from(sha256Hex(cookieNonce), 'utf8');
-  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-    return { valid: false };
+  return {
+    valid: true,
+    codeVerifier: entry.codeVerifier,
+    mode: entry.mode,
+    returnTo: entry.returnTo,
+  };
+}
+
+export async function consumeOAuthStateWithPkceAsync(
+  incomingState: string | undefined,
+  cookieNonce: string | undefined
+): Promise<
+  | { valid: true; codeVerifier: string; mode: OAuthFlowMode; returnTo: string }
+  | { valid: false; mode?: OAuthFlowMode; returnTo?: string }
+> {
+  if (!incomingState || !cookieNonce) return { valid: false };
+  const entry = pendingStates.get(incomingState) ?? unsealStateToken(incomingState);
+  if (!entry) return { valid: false };
+  pendingStates.delete(incomingState);
+  if (entry.expiresAt <= Date.now()) return { valid: false };
+  if (!verifyNonceHash(entry, cookieNonce)) return { valid: false };
+  if (!markJtiUsedInMemory(entry.jti)) return { valid: false };
+
+  try {
+    const claimed = await getRedis().set(`${REDIS_USED_JTI_PREFIX}${entry.jti}`, '1', 'EX', STATE_TTL_SEC, 'NX');
+    if (claimed === null) return { valid: false };
+  } catch {
+    // in-memory JTI check already enforced single-use
   }
+
   return {
     valid: true,
     codeVerifier: entry.codeVerifier,
@@ -200,7 +319,7 @@ export function peekOAuthStateMeta(
   incomingState: string | undefined
 ): { mode: OAuthFlowMode; returnTo: string } | null {
   if (!incomingState) return null;
-  const entry = pendingStates.get(incomingState);
+  const entry = pendingStates.get(incomingState) ?? unsealStateToken(incomingState);
   if (!entry || entry.expiresAt <= Date.now()) return null;
   return { mode: entry.mode, returnTo: entry.returnTo };
 }
@@ -220,6 +339,9 @@ export function saveYouTubeSession(sessionId: string, data: YouTubeSession): voi
     sessions.delete(oldest);
   }
   sessions.set(sessionId, data);
+  void getRedis()
+    .set(`${REDIS_SESSION_PREFIX}${sessionId}`, JSON.stringify(data), 'EX', SESSION_TTL_SEC)
+    .catch(() => {});
 }
 
 export function getYouTubeSession(sessionId: string | undefined): YouTubeSession | null {
@@ -233,8 +355,29 @@ export function getYouTubeSession(sessionId: string | undefined): YouTubeSession
   return entry;
 }
 
+export async function getYouTubeSessionAsync(sessionId: string | undefined): Promise<YouTubeSession | null> {
+  const mem = getYouTubeSession(sessionId);
+  if (mem) return mem;
+  if (!sessionId) return null;
+  try {
+    const raw = await getRedis().get(`${REDIS_SESSION_PREFIX}${sessionId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as YouTubeSession;
+    if (!parsed || typeof parsed.accessToken !== 'string' || Date.now() - (parsed.createdAt || 0) > SESSION_TTL_MS) {
+      void getRedis().del(`${REDIS_SESSION_PREFIX}${sessionId}`).catch(() => {});
+      return null;
+    }
+    sessions.set(sessionId, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function deleteYouTubeSession(sessionId: string | undefined): void {
-  if (sessionId) sessions.delete(sessionId);
+  if (!sessionId) return;
+  sessions.delete(sessionId);
+  void getRedis().del(`${REDIS_SESSION_PREFIX}${sessionId}`).catch(() => {});
 }
 
 export function renderOAuthCallbackHtml(

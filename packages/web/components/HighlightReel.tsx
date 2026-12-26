@@ -36,10 +36,11 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
   const clips = highlights.filter((h) => Boolean(h.ytVideoId));
   const playerRef = useRef<any>(null);
   const pollRef = useRef<number | null>(null);
-  const playerElId = useRef(`yt-reel-player-${Math.random().toString(36).slice(2, 8)}`);
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [paddingMode, setPaddingMode] = useState<ClipPaddingMode>('standard');
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [finishedAll, setFinishedAll] = useState(false);
   const [elapsed, setElapsed] = useState(0);
@@ -59,7 +60,6 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
   const seekRetriesRef = useRef(0);
   const loadStartedAtRef = useRef(0);
   const bugTimerRef = useRef<number | null>(null);
-  const loadTimerRef = useRef<number | null>(null);
   const hasClips = clips.length > 0;
 
   clipsRef.current = clips;
@@ -100,72 +100,97 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
   const loadClip = useCallback(
     (idx: number) => {
       const list = clipsRef.current;
-      if (!list.length || !playerRef.current) return;
+      if (!list.length) return;
       const safeIdx = Math.max(0, Math.min(list.length - 1, idx));
-      const clip = list[safeIdx];
-      if (!clip) return;
-      if (loadTimerRef.current !== null) {
-        window.clearTimeout(loadTimerRef.current);
-        loadTimerRef.current = null;
-      }
+      const isSameIdx = safeIdx === currentIdxRef.current;
       currentIdxRef.current = safeIdx;
-      setCurrentIdx(safeIdx);
       advancingRef.current = false;
       awaitingSeekRef.current = true;
       seekRetriesRef.current = 0;
       loadStartedAtRef.current = Date.now();
+      setCurrentIdx(safeIdx);
       setClipReady(false);
       setClipBlocked(false);
       setFinishedAll(false);
-      setFade(false);
       setElapsed(0);
-
-      const win = getHighlightWindow(clip, paddingModeRef.current);
-      loadTimerRef.current = window.setTimeout(() => {
-        loadTimerRef.current = null;
-        try {
-          playerRef.current?.loadVideoById?.({
-            videoId: clip.ytVideoId,
-            startSeconds: win.startSec,
-            endSeconds: win.endSec,
-          });
-        } catch {}
-        setFade(true);
-        flashBug();
-      }, 140);
+      setFade(false);
+      window.setTimeout(() => setFade(true), 80);
+      flashBug();
+      if (isSameIdx) {
+        setReloadNonce((n) => n + 1);
+      }
     },
     [flashBug]
   );
 
-  const startPolling = useCallback(
-    (player: any) => {
+  useEffect(() => {
+    let active = true;
+    ensureYouTubeIframeApi().then((ok) => {
+      if (active && ok) setYtReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  // Re-mount a fresh YT.Player whenever current clip or trim window changes so YouTube never
+  // ignores startSeconds or carries stale endSeconds/getCurrentTime from the previous clip.
+  useEffect(() => {
+    if (!ytReady || !hasClips || finishedAll) return;
+    const activeClip = clips[currentIdx];
+    if (!activeClip || !playerHostRef.current) return;
+    let cancelled = false;
+    const win = getHighlightWindow(activeClip, paddingMode);
+    const targetStart = win.startSec;
+    const targetEnd = win.endSec;
+    const targetDur = win.durationSec;
+
+    advancingRef.current = false;
+    awaitingSeekRef.current = true;
+    seekRetriesRef.current = 0;
+    loadStartedAtRef.current = Date.now();
+    setClipReady(false);
+    setClipBlocked(false);
+    setPlaying(false);
+    setElapsed(0);
+    flashBug();
+
+    const destroyPlayer = () => {
+      stopPolling();
+      try { playerRef.current?.destroy?.(); } catch {}
+      playerRef.current = null;
+      if (playerHostRef.current) {
+        playerHostRef.current.innerHTML = '';
+      }
+    };
+
+    const startPolling = (player: any) => {
       stopPolling();
       pollRef.current = window.setInterval(() => {
-        if (!player?.getCurrentTime) return;
-        const clip = clipsRef.current[currentIdxRef.current];
-        if (!clip) return;
-        const win = getHighlightWindow(clip, paddingModeRef.current);
+        if (cancelled || !player?.getCurrentTime) return;
+        const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
         const t = Number(player.getCurrentTime()) || 0;
+        const isLoading = pState === -1 || pState === 3 || pState === 5;
+        const elapsedLoad = Date.now() - loadStartedAtRef.current;
 
-        // Ignore stale timestamp or live-edge frame until YouTube confirms seeking inside [startSec, endSec]
         if (awaitingSeekRef.current) {
-          const nearStart = t >= Math.max(0, win.startSec - 1.5) && t < win.endSec - 0.4;
-          const elapsedLoad = Date.now() - loadStartedAtRef.current;
-          if (nearStart) {
+          if (elapsedLoad < 300 && t === 0 && targetStart > 2) return;
+          const nearStart = t >= Math.max(0, targetStart - 1.5) && t < targetEnd - 0.35;
+          if (nearStart && (pState === 1 || pState === 2 || elapsedLoad > 500)) {
             awaitingSeekRef.current = false;
             seekRetriesRef.current = 0;
             setClipBlocked(false);
             setClipReady(true);
-          } else if (elapsedLoad > 1600) {
-            if (seekRetriesRef.current < 4) {
+            setElapsed(Math.max(0, Math.min(targetDur, t - targetStart)));
+          } else if (isLoading && elapsedLoad < 14000) {
+            return;
+          } else if (elapsedLoad > 1800) {
+            if (seekRetriesRef.current < 5) {
               seekRetriesRef.current += 1;
               loadStartedAtRef.current = Date.now();
               try {
-                player.seekTo(win.startSec, true);
+                player.seekTo(targetStart, true);
                 player.playVideo();
               } catch {}
             } else {
-              // Live stream without seekable DVR — keep masked and never leak raw live feed
               try { player.pauseVideo(); } catch {}
               setPlaying(false);
               setClipReady(false);
@@ -177,14 +202,17 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
           }
         }
 
-        // Strict lower-bound clamp: if player jumps backward or to live edge, re-mask and pull back
-        if (t < Math.max(0, win.startSec - 1.5) || t > win.endSec + 1) {
+        if (t < Math.max(0, targetStart - 1.5) || t > targetEnd + 1) {
+          if (isLoading && elapsedLoad < 14000) return;
           awaitingSeekRef.current = true;
           setClipReady(false);
-          if (seekRetriesRef.current < 4) {
+          if (seekRetriesRef.current < 5) {
             seekRetriesRef.current += 1;
             loadStartedAtRef.current = Date.now();
-            try { player.seekTo(win.startSec, true); } catch {}
+            try {
+              player.seekTo(targetStart, true);
+              player.playVideo();
+            } catch {}
           } else {
             try { player.pauseVideo(); } catch {}
             setPlaying(false);
@@ -193,52 +221,36 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
           return;
         }
 
-        const rel = Math.max(0, Math.min(win.durationSec, t - win.startSec));
-        if (t >= win.startSec - 0.5) setElapsed(rel);
+        const rel = Math.max(0, Math.min(targetDur, t - targetStart));
+        if (t >= targetStart - 0.5) setElapsed(rel);
 
-        // Accurate cut bound tied to real YouTube playback time (immune to buffering drift)
-        if (t >= win.endSec - 0.2 && !advancingRef.current) {
+        if (t >= targetEnd - 0.2 && !advancingRef.current) {
           advancingRef.current = true;
           const nextIdx = currentIdxRef.current + 1;
           if (nextIdx >= clipsRef.current.length) {
             try { player.pauseVideo(); } catch {}
             setPlaying(false);
             setFinishedAll(true);
-            setElapsed(win.durationSec);
+            setElapsed(targetDur);
           } else {
             loadClip(nextIdx);
           }
         }
       }, 150);
-    },
-    [loadClip, stopPolling]
-  );
+    };
 
-  useEffect(() => {
-    let active = true;
-    ensureYouTubeIframeApi().then((ok) => {
-      if (active && ok) setYtReady(true);
-    });
-    return () => { active = false; };
-  }, []);
+    destroyPlayer();
+    const mountEl = document.createElement('div');
+    mountEl.className = 'w-full h-full';
+    playerHostRef.current.appendChild(mountEl);
 
-  useEffect(() => {
-    if (!ytReady || !hasClips) return;
-    const first = clipsRef.current[0];
-    if (!first) return;
-    const win = getHighlightWindow(first, paddingModeRef.current);
-    awaitingSeekRef.current = true;
-    seekRetriesRef.current = 0;
-    loadStartedAtRef.current = Date.now();
-    setClipReady(false);
-    setClipBlocked(false);
-
-    playerRef.current = new (window as any).YT.Player(playerElId.current, {
-      videoId: first.ytVideoId,
+    const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    playerRef.current = new (window as any).YT.Player(mountEl, {
+      videoId: activeClip.ytVideoId,
       playerVars: {
         autoplay: 1,
-        start: win.startSec,
-        end: win.endSec,
+        start: targetStart,
+        end: targetEnd,
         controls: 0,
         disablekb: 1,
         rel: 0,
@@ -246,18 +258,20 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
         playsinline: 1,
         iv_load_policy: 3,
         fs: 0,
+        enablejsapi: 1,
+        ...(origin ? { origin } : {}),
       },
       events: {
         onReady: (e: any) => {
+          if (cancelled) return;
           try {
-            e.target.seekTo(win.startSec, true);
+            e.target.seekTo(targetStart, true);
             e.target.playVideo();
           } catch {}
           startPolling(e.target);
-          flashBug();
         },
         onError: () => {
-          // Auto-skip unembeddable/deleted clip instead of stalling silently
+          if (cancelled) return;
           const nextIdx = currentIdxRef.current + 1;
           if (nextIdx < clipsRef.current.length) {
             loadClip(nextIdx);
@@ -267,24 +281,33 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
           }
         },
         onStateChange: (e: any) => {
+          if (cancelled) return;
           const YTState = (window as any).YT?.PlayerState;
           if (!YTState) return;
-          if (e.data === YTState.PLAYING) {
+          if (e.data === YTState.CUED) {
+            try {
+              e.target.seekTo(targetStart, true);
+              e.target.playVideo();
+            } catch {}
+          } else if (e.data === YTState.PLAYING) {
             const t = Number(e.target.getCurrentTime?.()) || 0;
-            const cur = clipsRef.current[currentIdxRef.current];
-            const curWin = cur ? getHighlightWindow(cur, paddingModeRef.current) : null;
-            if (curWin && (t >= Math.max(0, curWin.startSec - 1.5) && t < curWin.endSec - 0.35)) {
-              awaitingSeekRef.current = false;
-              seekRetriesRef.current = 0;
-              setClipBlocked(false);
-              setClipReady(true);
+            if (t < Math.max(0, targetStart - 1.5) || t >= targetEnd - 0.35) {
+              awaitingSeekRef.current = true;
+              setClipReady(false);
+              try { e.target.seekTo(targetStart, true); } catch {}
+              return;
             }
+            awaitingSeekRef.current = false;
+            seekRetriesRef.current = 0;
+            setClipBlocked(false);
+            setClipReady(true);
             setPlaying(true);
             setFinishedAll(false);
+            setElapsed(Math.max(0, Math.min(targetDur, t - targetStart)));
           } else if (e.data === YTState.PAUSED) {
             setPlaying(false);
           } else if (e.data === YTState.ENDED && !advancingRef.current) {
-            if (awaitingSeekRef.current && Date.now() - loadStartedAtRef.current < 1500) {
+            if (awaitingSeekRef.current && Date.now() - loadStartedAtRef.current < 2500) {
               return;
             }
             advancingRef.current = true;
@@ -301,22 +324,19 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
     });
 
     return () => {
-      stopPolling();
-      if (bugTimerRef.current !== null) window.clearTimeout(bugTimerRef.current);
-      if (loadTimerRef.current !== null) window.clearTimeout(loadTimerRef.current);
-      try { playerRef.current?.destroy?.(); } catch {}
-      playerRef.current = null;
+      cancelled = true;
+      if (bugTimerRef.current !== null) {
+        window.clearTimeout(bugTimerRef.current);
+        bugTimerRef.current = null;
+      }
+      destroyPlayer();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ytReady, hasClips]);
+  }, [ytReady, hasClips, finishedAll, currentIdx, paddingMode, reloadNonce, activeWindow.startSec, activeWindow.endSec, clips, flashBug, loadClip, stopPolling]);
 
   // Reload active clip smoothly when user changes Tight/Standard/Extended padding
   const changePadding = (mode: ClipPaddingMode) => {
     setPaddingMode(mode);
     paddingModeRef.current = mode;
-    if (playerRef.current && clipsRef.current[currentIdxRef.current]) {
-      loadClip(currentIdxRef.current);
-    }
   };
 
   const goNext = useCallback(() => {
@@ -334,11 +354,11 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
   }, [loadClip]);
 
   const togglePlay = () => {
-    if (!playerRef.current) return;
     if (finishedAll) {
       loadClip(0);
       return;
     }
+    if (!playerRef.current) return;
     if (playing) playerRef.current.pauseVideo();
     else playerRef.current.playVideo();
   };
@@ -551,7 +571,7 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
           style={{ aspectRatio: '16/9', maxHeight: '100%', opacity: fade ? 1 : 0, transition: 'opacity 0.18s ease' }}
         >
           <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
-            <div id={playerElId.current} className="w-full h-full" />
+            <div ref={playerHostRef} className="w-full h-full" />
           </div>
 
           {/* Poster / lock mask hides YouTube start controls and prevents flashing raw live frames */}

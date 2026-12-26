@@ -19,16 +19,17 @@ import {
 } from '../services/streamEpoch';
 import {
   YT_CALLBACK_PATH,
+  YT_COOKIE_SCOPE_PATH,
   YT_SESSION_COOKIE_NAME,
   YT_STATE_COOKIE_NAME,
   buildReturnToRedirectUrl,
-  consumeOAuthStateWithPkce,
+  consumeOAuthStateWithPkceAsync,
   createOAuthStateWithPkce,
   createSessionId,
   deleteYouTubeSession,
   getGoogleOAuthCredentials,
   getYouTubeRedirectUri,
-  getYouTubeSession,
+  getYouTubeSessionAsync,
   isAllowedRequestOrigin,
   parseCookieHeader,
   peekOAuthStateMeta,
@@ -59,49 +60,63 @@ const YOUTUBE_SCOPE = 'https://www.googleapis.com/auth/youtube';
 
 const LATENCY_SYNC_DELAY_SEC = LATENCY_DEFAULT_DELAY_SEC;
 
-function setSessionCookie(res: Response, sessionId: string) {
+function isHttpsReq(req: Request): boolean {
+  const fwdProto = req.headers['x-forwarded-proto'];
+  const proto = Array.isArray(fwdProto) ? fwdProto[0] : fwdProto;
+  if (typeof proto === 'string' && proto.trim()) {
+    return proto.split(',')[0].trim().toLowerCase() === 'https';
+  }
+  return Boolean(req.secure);
+}
+
+function setSessionCookie(req: Request, res: Response, sessionId: string) {
+  const isHttps = isHttpsReq(req);
   res.cookie(YT_SESSION_COOKIE_NAME, sessionId, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
 }
 
-function clearSessionCookie(res: Response) {
+function clearSessionCookie(req: Request, res: Response) {
+  const isHttps = isHttpsReq(req);
   res.clearCookie(YT_SESSION_COOKIE_NAME, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
     path: '/',
   });
 }
 
-function setStateCookie(res: Response, nonce: string) {
+function setStateCookie(req: Request, res: Response, nonce: string) {
+  const isHttps = isHttpsReq(req);
   res.cookie(YT_STATE_COOKIE_NAME, nonce, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    path: YT_CALLBACK_PATH,
+    secure: isHttps,
+    sameSite: isHttps ? 'none' : 'lax',
+    path: YT_COOKIE_SCOPE_PATH,
     maxAge: 10 * 60 * 1000,
   });
 }
 
-function clearStateCookie(res: Response) {
-  res.clearCookie(YT_STATE_COOKIE_NAME, {
+function clearStateCookie(req: Request, res: Response) {
+  const isHttps = isHttpsReq(req);
+  const baseOpts = {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    path: YT_CALLBACK_PATH,
-  });
+    secure: isHttps,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+  };
+  res.clearCookie(YT_STATE_COOKIE_NAME, { ...baseOpts, path: YT_COOKIE_SCOPE_PATH });
+  res.clearCookie(YT_STATE_COOKIE_NAME, { ...baseOpts, path: YT_CALLBACK_PATH });
 }
 
-function getSessionFromReq(req: Request): { sessionId: string; session: YouTubeSession } | null {
+async function getSessionFromReqAsync(req: Request): Promise<{ sessionId: string; session: YouTubeSession } | null> {
   const cookies = parseCookieHeader(req.headers.cookie);
   const sessionId = cookies[YT_SESSION_COOKIE_NAME];
   if (!sessionId) return null;
-  const session = getYouTubeSession(sessionId);
+  const session = await getYouTubeSessionAsync(sessionId);
   if (!session) return null;
   return { sessionId, session };
 }
@@ -257,7 +272,7 @@ router.get('/auth/url', authMiddleware, adminOnly, (req, res) => {
   const mode = req.query.mode === 'redirect' ? 'redirect' : 'popup';
   const returnTo = typeof req.query.returnTo === 'string' ? req.query.returnTo : '/admin/live';
   const { state, nonce, codeChallenge } = createOAuthStateWithPkce({ mode, returnTo });
-  setStateCookie(res, nonce);
+  setStateCookie(req, res, nonce);
 
   const params = new URLSearchParams({
     client_id: creds.clientId,
@@ -285,7 +300,7 @@ async function handleCallback(req: Request, res: Response) {
 
   const creds = getGoogleOAuthCredentials();
   if (!creds) {
-    clearStateCookie(res);
+    clearStateCookie(req, res);
     return res
       .status(400)
       .send(renderOAuthCallbackHtml(false, 'Google OAuth is not configured on the server.', stateMeta || undefined));
@@ -293,7 +308,7 @@ async function handleCallback(req: Request, res: Response) {
 
   const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
   if (oauthErr) {
-    clearStateCookie(res);
+    clearStateCookie(req, res);
     if (stateMeta?.mode === 'redirect') {
       return res.redirect(302, buildReturnToRedirectUrl(stateMeta.returnTo, false, oauthErr));
     }
@@ -303,9 +318,9 @@ async function handleCallback(req: Request, res: Response) {
   const code = typeof req.query.code === 'string' ? req.query.code : '';
   const cookies = parseCookieHeader(req.headers.cookie);
   const nonce = cookies[YT_STATE_COOKIE_NAME];
-  clearStateCookie(res);
+  clearStateCookie(req, res);
 
-  const check = consumeOAuthStateWithPkce(state, nonce);
+  const check = await consumeOAuthStateWithPkceAsync(state, nonce);
   if (!code || !check.valid) {
     if (stateMeta?.mode === 'redirect') {
       return res.redirect(
@@ -377,7 +392,7 @@ async function handleCallback(req: Request, res: Response) {
       createdAt: Date.now(),
     });
 
-    setSessionCookie(res, sessionId);
+    setSessionCookie(req, res, sessionId);
     if (check.mode === 'redirect') {
       return res.redirect(302, buildReturnToRedirectUrl(check.returnTo, true));
     }
@@ -400,7 +415,7 @@ router.get('/status', authMiddleware, adminOnly, async (req, res) => {
   const configured = Boolean(getGoogleOAuthCredentials());
   const redirectUri = getYouTubeRedirectUri();
 
-  const found = getSessionFromReq(req);
+  const found = await getSessionFromReqAsync(req);
   if (!found) {
     return res.json({ connected: false, configured, redirectUri });
   }
@@ -409,14 +424,14 @@ router.get('/status', authMiddleware, adminOnly, async (req, res) => {
     const token = await ensureFreshAccessToken(found.sessionId, found.session);
     if (!token) {
       deleteYouTubeSession(found.sessionId);
-      clearSessionCookie(res);
+      clearSessionCookie(req, res);
       return res.json({ connected: false, configured, redirectUri, reason: 'expired' });
     }
 
     const ch = await ytFetch(token, '/channels?part=snippet&mine=true');
     if (ch.status === 401) {
       deleteYouTubeSession(found.sessionId);
-      clearSessionCookie(res);
+      clearSessionCookie(req, res);
       return res.json({ connected: false, configured, redirectUri, reason: 'revoked' });
     }
 
@@ -499,13 +514,13 @@ router.get('/status', authMiddleware, adminOnly, async (req, res) => {
 // POST /api/youtube/go-live — create stream + broadcast + bind + attach to match (admin only)
 router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
-  const found = getSessionFromReq(req);
+  const found = await getSessionFromReqAsync(req);
   if (!found) return res.status(401).json({ error: 'Connect your YouTube account first.' });
 
   const token = await ensureFreshAccessToken(found.sessionId, found.session);
   if (!token) {
     deleteYouTubeSession(found.sessionId);
-    clearSessionCookie(res);
+    clearSessionCookie(req, res);
     return res.status(401).json({ error: 'YouTube session expired. Please reconnect.' });
   }
 
@@ -762,7 +777,7 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
 // GET /api/youtube/stream-status/:streamId — poll camera ingestion health (admin only)
 router.get('/stream-status/:streamId', authMiddleware, adminOnly, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  const found = getSessionFromReq(req);
+  const found = await getSessionFromReqAsync(req);
   if (!found) return res.status(401).json({ error: 'Not connected to YouTube.' });
   const token = await ensureFreshAccessToken(found.sessionId, found.session);
   if (!token) return res.status(401).json({ error: 'YouTube session expired.' });
@@ -790,7 +805,7 @@ router.get('/stream-status/:streamId', authMiddleware, adminOnly, async (req, re
 // POST /api/youtube/transition — state-aware transition (testing | live | complete) (admin only)
 router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
-  const found = getSessionFromReq(req);
+  const found = await getSessionFromReqAsync(req);
   if (!found) return res.status(401).json({ error: 'Not connected to YouTube.' });
   const token = await ensureFreshAccessToken(found.sessionId, found.session);
   if (!token) return res.status(401).json({ error: 'YouTube session expired.' });
@@ -1208,7 +1223,7 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
 // POST /api/youtube/disconnect (admin only)
 router.post('/disconnect', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
-  const found = getSessionFromReq(req);
+  const found = await getSessionFromReqAsync(req);
   if (found) {
     const tokenToRevoke = found.session.refreshToken || found.session.accessToken;
     fetch(`${GOOGLE_REVOKE_URL}?token=${encodeURIComponent(tokenToRevoke)}`, {
@@ -1216,7 +1231,7 @@ router.post('/disconnect', csrfProtection, authMiddleware, adminOnly, async (req
     }).catch(() => {});
     deleteYouTubeSession(found.sessionId);
   }
-  clearSessionCookie(res);
+  clearSessionCookie(req, res);
   logAdminAction({
     actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
     action: 'youtube.disconnect',

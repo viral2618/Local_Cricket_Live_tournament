@@ -58,6 +58,9 @@ async function proxyYouTube(
   }
   forwardHeaders.set('accept', request.headers.get('accept') || '*/*');
 
+  const isHttps = isHttpsRequest(request);
+  forwardHeaders.set('x-forwarded-proto', isHttps ? 'https' : 'http');
+
   let body: ArrayBuffer | undefined;
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     const buf = await request.arrayBuffer();
@@ -81,6 +84,11 @@ async function proxyYouTube(
       'Cache-Control': 'no-store',
     });
 
+    const location = upstream.headers.get('location');
+    if (location) {
+      responseHeaders.set('location', location);
+    }
+
     const setCookies =
       typeof upstream.headers.getSetCookie === 'function'
         ? upstream.headers.getSetCookie()
@@ -88,7 +96,6 @@ async function proxyYouTube(
           ? [upstream.headers.get('set-cookie') as string]
           : [];
 
-    const isHttps = isHttpsRequest(request);
     for (const rawCookie of setCookies) {
       if (!rawCookie) continue;
       // Strip any upstream Domain= so the cookie binds to the frontend origin (gullycast.dpdns.org)

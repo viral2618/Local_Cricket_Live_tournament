@@ -66,7 +66,7 @@ export default function IgReelStudio({
   const [videoElapsed, setVideoElapsed] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(true);
   const ytPlayerRef = useRef<any>(null);
-  const ytContainerIdRef = useRef(`gc-ig-yt-${Math.random().toString(36).slice(2, 8)}`);
+  const ytHostRef = useRef<HTMLDivElement | null>(null);
   const ytAdvancingRef = useRef(false);
   const ytAwaitingSeekRef = useRef(true);
   const ytLoadStartRef = useRef(0);
@@ -235,13 +235,22 @@ export default function IgReelStudio({
 
   // Real clipped YouTube video playback inside 9:16 vertical IG Reel stage
   useEffect(() => {
-    if (previewMode !== 'video' || !activeVideoClip || !activeVideoWin) {
+    const destroyYt = () => {
       try { ytPlayerRef.current?.destroy?.(); } catch {}
       ytPlayerRef.current = null;
+      if (ytHostRef.current) ytHostRef.current.innerHTML = '';
+    };
+
+    if (previewMode !== 'video' || !activeVideoClip || !activeVideoWin) {
+      destroyYt();
       return;
     }
     let cancelled = false;
     let pollId: number | null = null;
+    const targetStart = activeVideoWin.startSec;
+    const targetEnd = activeVideoWin.endSec;
+    const targetDur = activeVideoWin.durationSec;
+
     ytAdvancingRef.current = false;
     ytAwaitingSeekRef.current = true;
     ytLoadStartRef.current = Date.now();
@@ -251,25 +260,34 @@ export default function IgReelStudio({
     const startPoll = (player: any) => {
       if (pollId) window.clearInterval(pollId);
       pollId = window.setInterval(() => {
-        if (!player?.getCurrentTime) return;
+        if (cancelled || !player?.getCurrentTime) return;
         const state = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
         if (state === 2) return; // Never drift or advance while paused
         const t = Number(player.getCurrentTime()) || 0;
+        const isLoading = state === -1 || state === 3 || state === 5;
+        const elapsedLoad = Date.now() - ytLoadStartRef.current;
+
         if (ytAwaitingSeekRef.current) {
-          const near = t >= activeVideoWin.startSec - 1 && t < activeVideoWin.endSec - 0.5;
-          if (near) {
+          if (elapsedLoad < 300 && t === 0 && targetStart > 2) return;
+          const near = t >= Math.max(0, targetStart - 1.5) && t < targetEnd - 0.35;
+          if (near && (state === 1 || elapsedLoad > 500)) {
             ytAwaitingSeekRef.current = false;
-          } else if (Date.now() - ytLoadStartRef.current > 2600) {
-            ytAwaitingSeekRef.current = false;
-            try { player.seekTo(activeVideoWin.startSec, true); } catch {}
+          } else if (isLoading && elapsedLoad < 12000) {
+            return;
+          } else if (elapsedLoad > 1800) {
+            ytLoadStartRef.current = Date.now();
+            try {
+              player.seekTo(targetStart, true);
+              player.playVideo();
+            } catch {}
             return;
           } else {
             return;
           }
         }
-        const rel = Math.max(0, Math.min(activeVideoWin.durationSec, t - activeVideoWin.startSec));
-        if (t >= activeVideoWin.startSec - 0.5) setVideoElapsed(rel);
-        if (t >= activeVideoWin.endSec - 0.25 && !ytAdvancingRef.current) {
+        const rel = Math.max(0, Math.min(targetDur, t - targetStart));
+        if (t >= targetStart - 0.5) setVideoElapsed(rel);
+        if (t >= targetEnd - 0.25 && !ytAdvancingRef.current) {
           ytAdvancingRef.current = true;
           setVideoClipIdx((prev) => (prev + 1) % Math.max(1, playableClips.length));
         }
@@ -277,21 +295,16 @@ export default function IgReelStudio({
     };
 
     ensureYouTubeIframeApi().then((ok) => {
-      if (cancelled || !ok) return;
+      if (cancelled || !ok || !ytHostRef.current) return;
       const YT = (window as any).YT;
       if (!YT?.Player) return;
-      if (ytPlayerRef.current?.loadVideoById) {
-        try {
-          ytPlayerRef.current.loadVideoById({
-            videoId: activeVideoClip.highlight.ytVideoId,
-            startSeconds: activeVideoWin.startSec,
-            endSeconds: activeVideoWin.endSec,
-          });
-          startPoll(ytPlayerRef.current);
-          return;
-        } catch {}
-      }
-      ytPlayerRef.current = new YT.Player(ytContainerIdRef.current, {
+      destroyYt();
+      const mountEl = document.createElement('div');
+      mountEl.className = 'w-full h-full';
+      ytHostRef.current.appendChild(mountEl);
+
+      const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+      ytPlayerRef.current = new YT.Player(mountEl, {
         videoId: activeVideoClip.highlight.ytVideoId,
         playerVars: {
           autoplay: 1,
@@ -299,23 +312,40 @@ export default function IgReelStudio({
           modestbranding: 1,
           rel: 0,
           playsinline: 1,
-          start: activeVideoWin.startSec,
-          end: activeVideoWin.endSec,
+          enablejsapi: 1,
+          start: targetStart,
+          end: targetEnd,
+          ...(origin ? { origin } : {}),
         },
         events: {
           onReady: (ev: any) => {
             if (cancelled) return;
             try {
-              ev.target.seekTo(activeVideoWin.startSec, true);
+              ev.target.seekTo(targetStart, true);
               ev.target.playVideo();
             } catch {}
             startPoll(ev.target);
           },
           onStateChange: (ev: any) => {
             if (cancelled) return;
-            if (ev.data === 1) setVideoPlaying(true);
-            else if (ev.data === 2) setVideoPlaying(false);
-            else if (ev.data === 0 && !ytAdvancingRef.current) {
+            if (ev.data === 5) {
+              try {
+                ev.target.seekTo(targetStart, true);
+                ev.target.playVideo();
+              } catch {}
+            } else if (ev.data === 1) {
+              const t = Number(ev.target.getCurrentTime?.()) || 0;
+              if (t < Math.max(0, targetStart - 1.5) || t >= targetEnd - 0.35) {
+                ytAwaitingSeekRef.current = true;
+                try { ev.target.seekTo(targetStart, true); } catch {}
+              } else {
+                ytAwaitingSeekRef.current = false;
+              }
+              setVideoPlaying(true);
+            } else if (ev.data === 2) {
+              setVideoPlaying(false);
+            } else if (ev.data === 0 && !ytAdvancingRef.current) {
+              if (ytAwaitingSeekRef.current && Date.now() - ytLoadStartRef.current < 2500) return;
               ytAdvancingRef.current = true;
               setVideoClipIdx((prev) => (prev + 1) % Math.max(1, playableClips.length));
             }
@@ -327,15 +357,9 @@ export default function IgReelStudio({
     return () => {
       cancelled = true;
       if (pollId) window.clearInterval(pollId);
+      destroyYt();
     };
-  }, [previewMode, videoClipIdx, activeVideoClip?.highlight.id, activeVideoWin?.startSec, activeVideoWin?.endSec, playableClips.length]);
-
-  useEffect(() => {
-    return () => {
-      try { ytPlayerRef.current?.destroy?.(); } catch {}
-      ytPlayerRef.current = null;
-    };
-  }, []);
+  }, [previewMode, videoClipIdx, activeVideoClip?.highlight.id, activeVideoClip?.highlight.ytVideoId, activeVideoWin?.startSec, activeVideoWin?.endSec, activeVideoWin?.durationSec, playableClips.length]);
 
   // Live preview animation loop (Graphic Export mode)
   useEffect(() => {
@@ -671,7 +695,7 @@ export default function IgReelStudio({
 
                 {/* Actual Clipped YouTube Video Window */}
                 <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 w-full aspect-video bg-black z-0">
-                  <div id={ytContainerIdRef.current} className="w-full h-full" />
+                  <div ref={ytHostRef} className="w-full h-full" />
                 </div>
 
                 {/* Bottom Kinetic Caption + Scorebug Overlay */}

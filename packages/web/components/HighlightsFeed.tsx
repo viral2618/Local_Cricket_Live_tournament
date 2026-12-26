@@ -94,11 +94,18 @@ export function ClipPlayerModal({
   const [clipReady, setClipReady] = useState(false);
   const [clipBlocked, setClipBlocked] = useState(false);
 
+  const [reloadNonce, setReloadNonce] = useState(0);
+
   const playerRef = useRef<any>(null);
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const fallbackIframeRef = useRef<HTMLIFrameElement | null>(null);
   const awaitingSeekRef = useRef(true);
   const seekRetriesRef = useRef(0);
   const loadStartedAtRef = useRef(0);
-  const containerIdRef = useRef(`gc-clip-player-${Math.random().toString(36).slice(2, 8)}`);
+
+  useEffect(() => {
+    setIdx(safeInitial);
+  }, [safeInitial]);
 
   useEffect(() => {
     if (clips.length > 0 && idx >= clips.length) {
@@ -115,44 +122,63 @@ export function ClipPlayerModal({
   const hasPrev = idx > 0;
   const hasNext = idx < clips.length - 1;
 
-  // Initialize / switch YouTube IFrame API player with STRICT [startSec, endSec] bounds
+  // Initialize a clean YT.Player instance per clip with STRICT [startSec, endSec] bounds.
+  // Creating a fresh player per clip avoids YouTube IFrame API's same-videoId `loadVideoById` bug
+  // where startSeconds is ignored and stale endSeconds/getCurrentTime leak across moments.
   useEffect(() => {
-    if (!h) return;
+    if (!h || useIframeFallback) return;
     let cancelled = false;
     let pollId: number | null = null;
+    const targetStart = win.startSec;
+    const targetEnd = win.endSec;
+    const targetDur = win.durationSec;
 
     setEnded(false);
     setPlaying(false);
     setElapsed(0);
     setClipReady(false);
     setClipBlocked(false);
-    setUseIframeFallback(false);
     setPlayerError(null);
     awaitingSeekRef.current = true;
     seekRetriesRef.current = 0;
     loadStartedAtRef.current = Date.now();
 
+    const destroyCurrentPlayer = () => {
+      try { playerRef.current?.destroy?.(); } catch {}
+      playerRef.current = null;
+      if (playerHostRef.current) {
+        playerHostRef.current.innerHTML = '';
+      }
+    };
+
     const startWatching = (player: any) => {
       if (pollId) window.clearInterval(pollId);
       pollId = window.setInterval(() => {
-        if (!player?.getCurrentTime) return;
+        if (cancelled || !player?.getCurrentTime) return;
+        const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
         const t = Number(player.getCurrentTime()) || 0;
-        const curWin = winRef.current;
+        const isLoading = pState === -1 || pState === 3 || pState === 5;
+        const elapsedLoad = Date.now() - loadStartedAtRef.current;
 
         if (awaitingSeekRef.current) {
-          const nearStart = t >= Math.max(0, curWin.startSec - 1.5) && t < curWin.endSec - 0.4;
-          const elapsedLoad = Date.now() - loadStartedAtRef.current;
-          if (nearStart) {
+          // Ignore stale initial ticks before YT player finishes initializing new playerVars
+          if (elapsedLoad < 300 && t === 0 && targetStart > 2) return;
+          const nearStart = t >= Math.max(0, targetStart - 1.5) && t < targetEnd - 0.35;
+          if (nearStart && (pState === 1 || pState === 2 || elapsedLoad > 500)) {
             awaitingSeekRef.current = false;
             seekRetriesRef.current = 0;
             setClipBlocked(false);
             setClipReady(true);
-          } else if (elapsedLoad > 1600) {
-            if (seekRetriesRef.current < 4) {
+            setElapsed(Math.max(0, Math.min(targetDur, t - targetStart)));
+          } else if (isLoading && elapsedLoad < 14000) {
+            // Do not count retries while YouTube is actively buffering a DVR seek
+            return;
+          } else if (elapsedLoad > 1800) {
+            if (seekRetriesRef.current < 5) {
               seekRetriesRef.current += 1;
               loadStartedAtRef.current = Date.now();
               try {
-                player.seekTo(curWin.startSec, true);
+                player.seekTo(targetStart, true);
                 player.playVideo();
               } catch {}
             } else {
@@ -167,13 +193,17 @@ export function ClipPlayerModal({
           }
         }
 
-        if (t < Math.max(0, curWin.startSec - 1.5) || t > curWin.endSec + 1) {
+        if (t < Math.max(0, targetStart - 1.5) || t > targetEnd + 1) {
+          if (isLoading && elapsedLoad < 14000) return;
           awaitingSeekRef.current = true;
           setClipReady(false);
-          if (seekRetriesRef.current < 4) {
+          if (seekRetriesRef.current < 5) {
             seekRetriesRef.current += 1;
             loadStartedAtRef.current = Date.now();
-            try { player.seekTo(curWin.startSec, true); } catch {}
+            try {
+              player.seekTo(targetStart, true);
+              player.playVideo();
+            } catch {}
           } else {
             try { player.pauseVideo(); } catch {}
             setPlaying(false);
@@ -182,50 +212,38 @@ export function ClipPlayerModal({
           return;
         }
 
-        const rel = Math.max(0, Math.min(curWin.durationSec, t - curWin.startSec));
-        if (t >= curWin.startSec - 0.5) setElapsed(rel);
+        const rel = Math.max(0, Math.min(targetDur, t - targetStart));
+        if (t >= targetStart - 0.5) setElapsed(rel);
 
-        if (t >= curWin.endSec - 0.15) {
+        if (t >= targetEnd - 0.15) {
           try { player.pauseVideo(); } catch {}
           setPlaying(false);
           setEnded(true);
-          setElapsed(curWin.durationSec);
+          setElapsed(targetDur);
         }
       }, 150);
     };
 
     ensureYouTubeIframeApi().then((ok) => {
       if (cancelled) return;
-      if (!ok || !(window as any).YT?.Player) {
+      if (!ok || !(window as any).YT?.Player || !playerHostRef.current) {
         setUseIframeFallback(true);
         return;
       }
 
-      const existingIframeConnected = Boolean(playerRef.current?.getIframe?.()?.isConnected);
-      if (playerRef.current?.loadVideoById && existingIframeConnected) {
-        try {
-          playerRef.current.loadVideoById({
-            videoId: h.ytVideoId,
-            startSeconds: win.startSec,
-            endSeconds: win.endSec,
-          });
-          startWatching(playerRef.current);
-          return;
-        } catch {}
-      }
-
-      if (playerRef.current && !existingIframeConnected) {
-        try { playerRef.current.destroy?.(); } catch {}
-        playerRef.current = null;
-      }
+      destroyCurrentPlayer();
+      const mountEl = document.createElement('div');
+      mountEl.className = 'w-full h-full';
+      playerHostRef.current.appendChild(mountEl);
 
       try {
-        playerRef.current = new (window as any).YT.Player(containerIdRef.current, {
+        const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+        playerRef.current = new (window as any).YT.Player(mountEl, {
           videoId: h.ytVideoId,
           playerVars: {
             autoplay: 1,
-            start: win.startSec,
-            end: win.endSec,
+            start: targetStart,
+            end: targetEnd,
             controls: 0,
             disablekb: 1,
             rel: 0,
@@ -233,12 +251,14 @@ export function ClipPlayerModal({
             playsinline: 1,
             iv_load_policy: 3,
             fs: 0,
+            enablejsapi: 1,
+            ...(origin ? { origin } : {}),
           },
           events: {
             onReady: (e: any) => {
               if (cancelled) return;
               try {
-                e.target.seekTo(win.startSec, true);
+                e.target.seekTo(targetStart, true);
                 e.target.playVideo();
               } catch {}
               startWatching(e.target);
@@ -249,8 +269,7 @@ export function ClipPlayerModal({
                 window.clearInterval(pollId);
                 pollId = null;
               }
-              try { playerRef.current?.destroy?.(); } catch {}
-              playerRef.current = null;
+              destroyCurrentPlayer();
               setPlayerError('YouTube did not allow embedded playback for this clip.');
               setUseIframeFallback(true);
             },
@@ -258,43 +277,41 @@ export function ClipPlayerModal({
               if (cancelled) return;
               const YTState = (window as any).YT?.PlayerState;
               if (!YTState) return;
-              if (e.data === YTState.PLAYING) {
+              if (e.data === YTState.CUED) {
+                try {
+                  e.target.seekTo(targetStart, true);
+                  e.target.playVideo();
+                } catch {}
+              } else if (e.data === YTState.PLAYING) {
                 const t = Number(e.target.getCurrentTime?.()) || 0;
-                if (awaitingSeekRef.current) {
-                  if (t >= Math.max(0, winRef.current.startSec - 1.5) && t < winRef.current.endSec - 0.4) {
-                    awaitingSeekRef.current = false;
-                    seekRetriesRef.current = 0;
-                    setClipBlocked(false);
-                    setClipReady(true);
-                  } else {
-                    try { e.target.seekTo(winRef.current.startSec, true); } catch {}
-                    return;
-                  }
+                if (t < Math.max(0, targetStart - 1.5) || t >= targetEnd - 0.35) {
+                  awaitingSeekRef.current = true;
+                  setClipReady(false);
+                  try { e.target.seekTo(targetStart, true); } catch {}
+                  return;
                 }
-                if (t >= winRef.current.endSec - 0.2) {
-                  try { e.target.pauseVideo(); } catch {}
-                  setPlaying(false);
-                  setEnded(true);
-                } else {
-                  setEnded(false);
-                  setPlaying(true);
-                }
+                awaitingSeekRef.current = false;
+                seekRetriesRef.current = 0;
+                setClipBlocked(false);
+                setClipReady(true);
+                setEnded(false);
+                setPlaying(true);
+                setElapsed(Math.max(0, Math.min(targetDur, t - targetStart)));
               } else if (e.data === YTState.PAUSED) {
                 setPlaying(false);
               } else if (e.data === YTState.ENDED) {
-                if (awaitingSeekRef.current && Date.now() - loadStartedAtRef.current < 1500) {
+                if (awaitingSeekRef.current && Date.now() - loadStartedAtRef.current < 2500) {
                   return;
                 }
                 setPlaying(false);
                 setEnded(true);
-                setElapsed(winRef.current.durationSec);
+                setElapsed(targetDur);
               }
             },
           },
         });
       } catch {
-        try { playerRef.current?.destroy?.(); } catch {}
-        playerRef.current = null;
+        destroyCurrentPlayer();
         setUseIframeFallback(true);
       }
     });
@@ -302,15 +319,60 @@ export function ClipPlayerModal({
     return () => {
       cancelled = true;
       if (pollId) window.clearInterval(pollId);
+      destroyCurrentPlayer();
     };
-  }, [h?.id, h?.ytVideoId, win.startSec, win.endSec]);
+  }, [h?.id, h?.ytVideoId, win.startSec, win.endSec, reloadNonce, useIframeFallback]);
 
+  // Enforce seek & window bounds even on raw iframe fallback mode
   useEffect(() => {
-    return () => {
-      try { playerRef.current?.destroy?.(); } catch {}
-      playerRef.current = null;
+    if (!h || !useIframeFallback || playerError) return;
+    const targetStart = win.startSec;
+    const targetEnd = win.endSec;
+    const postCmd = (func: string, args: unknown[] = []) => {
+      try {
+        fallbackIframeRef.current?.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func, args }),
+          '*'
+        );
+      } catch {}
     };
-  }, []);
+    const sendInit = () => {
+      const w = fallbackIframeRef.current?.contentWindow;
+      if (!w) return;
+      try { w.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
+      postCmd('seekTo', [targetStart, true]);
+      postCmd('playVideo', []);
+    };
+    const onMsg = (ev: MessageEvent) => {
+      const w = fallbackIframeRef.current?.contentWindow;
+      if (!w || ev.source !== w) return;
+      let d: any = ev.data;
+      if (typeof d === 'string') {
+        try { d = JSON.parse(d); } catch { return; }
+      }
+      const rawTime = d?.info?.currentTime;
+      if (typeof rawTime === 'number' && Number.isFinite(rawTime)) {
+        if (rawTime < Math.max(0, targetStart - 1.5)) {
+          postCmd('seekTo', [targetStart, true]);
+        } else if (rawTime >= targetEnd - 0.15) {
+          postCmd('pauseVideo', []);
+          setEnded(true);
+          setPlaying(false);
+          setElapsed(win.durationSec);
+        }
+      }
+    };
+    window.addEventListener('message', onMsg);
+    const t1 = window.setTimeout(sendInit, 500);
+    const t2 = window.setTimeout(sendInit, 1400);
+    const poll = window.setInterval(() => postCmd('getCurrentTime', []), 350);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearInterval(poll);
+    };
+  }, [h?.id, win.startSec, win.endSec, win.durationSec, useIframeFallback, playerError, iframeReloadKey]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -330,11 +392,13 @@ export function ClipPlayerModal({
     awaitingSeekRef.current = true;
     seekRetriesRef.current = 0;
     loadStartedAtRef.current = Date.now();
-    if (!useIframeFallback && playerRef.current?.seekTo) {
+    if (!useIframeFallback && playerRef.current?.seekTo && !clipBlocked) {
       playerRef.current.seekTo(win.startSec, true);
       playerRef.current.playVideo();
     } else if (useIframeFallback) {
       setIframeReloadKey((k) => k + 1);
+    } else {
+      setReloadNonce((n) => n + 1);
     }
   };
 
@@ -465,7 +529,7 @@ export function ClipPlayerModal({
           {/* Keep YT.Player container permanently mounted so fallback <-> next clip never detaches the host DOM node */}
           <div className={useIframeFallback ? 'hidden' : 'absolute inset-0 w-full h-full'}>
             <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
-              <div id={containerIdRef.current} className="w-full h-full" />
+              <div ref={playerHostRef} className="w-full h-full" />
             </div>
 
             {(!clipReady || clipBlocked) && !ended && (
@@ -530,6 +594,7 @@ export function ClipPlayerModal({
               </div>
             ) : (
               <iframe
+                ref={fallbackIframeRef}
                 key={`${h.id}-${win.startSec}-${win.endSec}-${iframeReloadKey}`}
                 src={buildClipEmbedUrl(h.ytVideoId, win.startSec, win.endSec, {
                   controls: false,

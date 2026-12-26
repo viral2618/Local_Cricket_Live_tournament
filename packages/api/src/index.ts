@@ -4019,11 +4019,26 @@ io.on('connection', (socket) => {
         ? payload.ytVideoId.trim()
         : null;
     let incidentLabel = typeof payload?.incidentLabel === 'string' ? payload.incidentLabel.trim().slice(0, 80) : '';
+    let currentRawLiveEdge: number | null = null;
     try {
       const sInfo = await getCanonicalStreamInfo(matchId);
       if (!ytVideoId && sInfo.url) {
         const m = sInfo.url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
         if (m) ytVideoId = m[1];
+      }
+      if (sInfo.url) {
+        const [clock, epoch] = await Promise.all([
+          getMatchClockState(matchId),
+          getStreamEpoch(sInfo.url),
+        ]);
+        const currentUnifiedEdge = clock?.paused
+          ? Math.max(0, clock.frozenSec)
+          : epoch
+            ? Math.max(0, (Date.now() - epoch) / 1000)
+            : null;
+        if (currentUnifiedEdge !== null) {
+          currentRawLiveEdge = Math.max(0, currentUnifiedEdge - sInfo.offsetSec);
+        }
       }
       // 1) Explicit scorer-selected incident timestamp wins (e.g. "Last Wicket", "Last Ball", or manually nudged time)
       if (typeof payload?.incidentYtSeconds === 'number' && Number.isFinite(payload.incidentYtSeconds) && payload.incidentYtSeconds >= 0) {
@@ -4067,18 +4082,22 @@ io.on('connection', (socket) => {
           }
         }
       }
-      // 3) Final fallback: server live-edge clock minus appeal delay so viewers see the ball, not post-appeal chatter
-      if (ytSeconds === null && sInfo.url) {
-        const [epoch, delaySec] = await Promise.all([getStreamEpoch(sInfo.url), getStreamSyncDelay(sInfo.url)]);
-        if (epoch) {
-          const elapsed = Math.max(0, Math.floor((Date.now() - epoch) / 1000 + delaySec) - sInfo.offsetSec);
-          ytSeconds = Math.max(0, elapsed - 10);
-          if (!incidentLabel) incidentLabel = 'Appeal moment';
-        }
+      // 3) Final fallback: actual live-edge minus appeal delay so the clip lands cleanly inside live DVR
+      if (ytSeconds === null && currentRawLiveEdge !== null) {
+        ytSeconds = Math.max(0, Math.round(currentRawLiveEdge - 7));
+        if (!incidentLabel) incidentLabel = 'Appeal moment';
+      }
+      // Keep live DRS incidents inside the playable DVR window (score timeline includes future delaySec)
+      if (ytSeconds !== null && currentRawLiveEdge !== null && currentRawLiveEdge >= 8 && ytSeconds > currentRawLiveEdge - 3) {
+        ytSeconds = Math.max(0, Math.floor(currentRawLiveEdge - 3));
       }
     } catch {}
     const clipStartSec = ytSeconds !== null ? Math.max(0, ytSeconds - 5) : null;
-    const clipEndSec = clipStartSec !== null ? clipStartSec + 10 : null;
+    const rawClipEnd = clipStartSec !== null ? clipStartSec + 10 : null;
+    const clipEndSec =
+      rawClipEnd !== null && currentRawLiveEdge !== null && currentRawLiveEdge >= 8 && rawClipEnd > currentRawLiveEdge - 1
+        ? Math.max(clipStartSec! + 3, Math.floor(currentRawLiveEdge - 1))
+        : rawClipEnd;
     const res = startDrsReview(matchId, {
       id: uuidv4(),
       type: payload.type,

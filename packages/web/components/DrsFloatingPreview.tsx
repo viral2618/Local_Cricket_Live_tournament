@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DrsDecision, DrsReviewPublic } from '@/components/DrsOverlay';
-import { buildClipEmbedUrl, getYtThumbUrl } from '@/lib/highlightClip';
+import { buildClipEmbedUrl, ensureYouTubeIframeApi, getYtThumbUrl } from '@/lib/highlightClip';
 
 const DISPLAY = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
 const YT_ID_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -63,8 +63,10 @@ export default function DrsFloatingPreview({
   const [frameLocked, setFrameLocked] = useState<boolean>(false);
   const [clipBlocked, setClipBlocked] = useState<boolean>(false);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [useIframeFallback, setUseIframeFallback] = useState<boolean>(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const lastInfoAtRef = useRef<number>(0);
+  const playerHostRef = useRef<HTMLDivElement | null>(null);
+  const playerRef = useRef<any>(null);
   const lastLoopSeekAtRef = useRef<number>(0);
   const seekRetriesRef = useRef<number>(0);
   const frameLockedRef = useRef<boolean>(false);
@@ -73,6 +75,7 @@ export default function DrsFloatingPreview({
   const mutedRef = useRef(muted);
   const loopRef = useRef(loop);
   const pausedRef = useRef(paused);
+  const effectiveWinRef = useRef<{ startSec: number; endSec: number; durationSec: number } | null>(null);
 
   useEffect(() => { speedRef.current = speed; }, [speed]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
@@ -104,7 +107,18 @@ export default function DrsFloatingPreview({
     return null;
   }, [review.clipStartSec, review.clipEndSec, review.ytSeconds]);
 
-  const postYt = (func: string, args: unknown[] = []) => {
+  effectiveWinRef.current = clipWin;
+
+  const cmdYt = (func: string, args: unknown[] = []) => {
+    if (!useIframeFallback && playerRef.current) {
+      try {
+        const p = playerRef.current;
+        if (typeof p[func] === 'function') {
+          p[func](...args);
+          return;
+        }
+      } catch {}
+    }
     try {
       iframeRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: 'command', func, args }),
@@ -113,89 +127,103 @@ export default function DrsFloatingPreview({
     } catch {}
   };
 
-  const sendHandshake = () => {
-    const win = iframeRef.current?.contentWindow;
-    if (!win) return;
-    try { win.postMessage(JSON.stringify({ event: 'listening', id: 2, channel: 'widget' }), '*'); } catch {}
-    try { win.postMessage('{"event":"listening"}', '*'); } catch {}
-    try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
+  const applyEffectiveWindow = (rawDuration: number) => {
+    if (!clipWin) return clipWin;
+    let startSec = clipWin.startSec;
+    let endSec = clipWin.endSec;
+    // On live broadcasts, clamp window dynamically inside YouTube's seekable DVR duration
+    if (Number.isFinite(rawDuration) && rawDuration > 8) {
+      if (startSec > rawDuration - 3) {
+        startSec = Math.max(0, Math.floor(rawDuration - 8));
+      }
+      if (endSec > rawDuration - 0.5) {
+        endSec = Math.max(startSec + 3, Math.floor(rawDuration - 0.5));
+      }
+    }
+    const next = { startSec, endSec, durationSec: Math.max(3, endSec - startSec) };
+    effectiveWinRef.current = next;
+    return next;
   };
 
-  // Listen to YouTube iframe infoDelivery for strict [startSec, endSec] frame locking, slow-mo, and clean looping
+  // Mount dedicated YT.Player for live DVR / VOD DRS review clip with buffer-aware locking
   useEffect(() => {
-    if (!ytVideoId || !clipWin || minimized) return;
-    lastInfoAtRef.current = 0;
+    if (!ytVideoId || !clipWin || minimized || useIframeFallback) return;
+    let cancelled = false;
+    let pollId: number | null = null;
+
     lastLoopSeekAtRef.current = 0;
     seekRetriesRef.current = 0;
     speedAppliedOnPlayRef.current = null;
     frameLockedRef.current = false;
+    effectiveWinRef.current = clipWin;
     setFrameLocked(false);
     setClipBlocked(false);
     setClipSec(0);
     setPaused(false);
+    const mountedAt = Date.now();
 
-    const onMsg = (e: MessageEvent) => {
-      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
-      let d: any = e.data;
-      if (typeof d === 'string') {
-        try { d = JSON.parse(d); } catch { return; }
+    const destroyPlayer = () => {
+      if (pollId) {
+        window.clearInterval(pollId);
+        pollId = null;
       }
-      if (!d || typeof d !== 'object') return;
-      const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
-      if (!info) return;
+      try { playerRef.current?.destroy?.(); } catch {}
+      playerRef.current = null;
+      if (playerHostRef.current) playerHostRef.current.innerHTML = '';
+    };
 
-      const pState = info.playerState;
-      if (typeof pState === 'number') {
-        lastInfoAtRef.current = Date.now();
-        if (pState === 1) {
-          setPaused(false);
-          if (speedAppliedOnPlayRef.current !== speedRef.current) {
-            speedAppliedOnPlayRef.current = speedRef.current;
-            postYt('setPlaybackRate', [speedRef.current]);
-          }
-          if (mutedRef.current) postYt('mute', []);
-          else {
-            postYt('unMute', []);
-            postYt('setVolume', [100]);
-          }
-        } else if (pState === 2) {
-          setPaused(true);
-        } else if (pState === 0) {
-          if (loopRef.current && review.phase === 'reviewing') {
-            postYt('seekTo', [clipWin.startSec, true]);
-            postYt('setPlaybackRate', [speedRef.current]);
-            postYt('playVideo', []);
-            setClipSec(0);
-          } else {
-            postYt('pauseVideo', []);
-            setPaused(true);
-            setClipSec(clipWin.durationSec);
-          }
+    const applyAudioAndSpeed = (player: any) => {
+      try {
+        if (speedAppliedOnPlayRef.current !== speedRef.current) {
+          speedAppliedOnPlayRef.current = speedRef.current;
+          player.setPlaybackRate?.(speedRef.current);
         }
-      }
+        if (mutedRef.current) player.mute?.();
+        else {
+          player.unMute?.();
+          player.setVolume?.(100);
+        }
+      } catch {}
+    };
 
-      const rawTime = info.currentTime;
-      if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0) {
-        lastInfoAtRef.current = Date.now();
+    const startPoll = (player: any) => {
+      if (pollId) window.clearInterval(pollId);
+      pollId = window.setInterval(() => {
+        if (cancelled || !player?.getCurrentTime) return;
+        const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
+        const dur = typeof player.getDuration === 'function' ? Number(player.getDuration()) || 0 : 0;
+        const win = applyEffectiveWindow(dur) || clipWin;
+        const rawTime = Number(player.getCurrentTime()) || 0;
         const nowMs = Date.now();
-        const lowerBound = Math.max(0, clipWin.startSec - 0.75);
-        const upperBound = clipWin.endSec + 0.5;
+        const isLoading = pState === -1 || pState === 3 || pState === 5;
 
-        // Strict BOTH-sided window lock: never show frames before startSec or after endSec / live edge
-        if (rawTime < lowerBound || rawTime > upperBound) {
-          if (frameLockedRef.current) {
-            frameLockedRef.current = false;
-            setFrameLocked(false);
-          }
-          if (nowMs - lastLoopSeekAtRef.current > 1100) {
+        const lowerBound = Math.max(0, win.startSec - 1.5);
+        const upperBound = win.endSec + 1.2;
+
+        if (!frameLockedRef.current) {
+          if (nowMs - mountedAt < 350 && rawTime === 0 && win.startSec > 2) return;
+          const inside = rawTime >= lowerBound && rawTime < win.endSec - 0.25;
+          if (inside && (pState === 1 || pState === 2 || nowMs - mountedAt > 600)) {
+            frameLockedRef.current = true;
+            seekRetriesRef.current = 0;
+            setClipBlocked(false);
+            setFrameLocked(true);
+            applyAudioAndSpeed(player);
+            setClipSec(Math.max(0, Math.min(win.durationSec, rawTime - win.startSec)));
+          } else if (isLoading && nowMs - mountedAt < 16000) {
+            // Never abort or fail while YouTube DVR is buffering
+            return;
+          } else if (nowMs - lastLoopSeekAtRef.current > 1500) {
             lastLoopSeekAtRef.current = nowMs;
-            if (seekRetriesRef.current < 5) {
+            if (seekRetriesRef.current < 6) {
               seekRetriesRef.current += 1;
-              postYt('seekTo', [clipWin.startSec, true]);
-              postYt('setPlaybackRate', [speedRef.current]);
-              postYt('playVideo', []);
-            } else {
-              postYt('pauseVideo', []);
+              try {
+                player.seekTo(win.startSec, true);
+                player.playVideo();
+                applyAudioAndSpeed(player);
+              } catch {}
+            } else if (nowMs - mountedAt >= 16000) {
+              try { player.pauseVideo(); } catch {}
               setPaused(true);
               setClipBlocked(true);
             }
@@ -203,85 +231,223 @@ export default function DrsFloatingPreview({
           return;
         }
 
-        // Confirmed strictly inside [startSec, endSec]
-        if (!frameLockedRef.current) {
-          frameLockedRef.current = true;
-          seekRetriesRef.current = 0;
-          setClipBlocked(false);
-          setFrameLocked(true);
+        // Strict active playback window guard
+        if (rawTime < lowerBound || rawTime > upperBound) {
+          if (isLoading && nowMs - lastLoopSeekAtRef.current < 10000) return;
+          if (nowMs - lastLoopSeekAtRef.current > 1200) {
+            lastLoopSeekAtRef.current = nowMs;
+            if (seekRetriesRef.current < 5) {
+              seekRetriesRef.current += 1;
+              frameLockedRef.current = false;
+              setFrameLocked(false);
+              try {
+                player.seekTo(win.startSec, true);
+                player.playVideo();
+                applyAudioAndSpeed(player);
+              } catch {}
+            } else {
+              try { player.pauseVideo(); } catch {}
+              setPaused(true);
+              setClipBlocked(true);
+            }
+          }
+          return;
         }
 
-        const rel = Math.max(0, Math.min(clipWin.durationSec, rawTime - clipWin.startSec));
+        const rel = Math.max(0, Math.min(win.durationSec, rawTime - win.startSec));
         setClipSec(rel);
 
-        // End-of-clip boundary: either loop back to startSec or hard-pause at endSec
-        if (rawTime >= clipWin.endSec - 0.15 && !pausedRef.current) {
+        if (rawTime >= win.endSec - 0.15 && !pausedRef.current) {
           if (loopRef.current && review.phase === 'reviewing') {
             if (nowMs - lastLoopSeekAtRef.current > 900) {
               lastLoopSeekAtRef.current = nowMs;
-              postYt('seekTo', [clipWin.startSec, true]);
-              postYt('setPlaybackRate', [speedRef.current]);
-              postYt('playVideo', []);
+              try {
+                player.seekTo(win.startSec, true);
+                player.playVideo();
+                applyAudioAndSpeed(player);
+              } catch {}
               setClipSec(0);
             }
           } else {
-            postYt('pauseVideo', []);
+            try { player.pauseVideo(); } catch {}
             setPaused(true);
-            setClipSec(clipWin.durationSec);
+            setClipSec(win.durationSec);
           }
+        }
+      }, 200);
+    };
+
+    ensureYouTubeIframeApi().then((ok) => {
+      if (cancelled) return;
+      if (!ok || !(window as any).YT?.Player || !playerHostRef.current) {
+        setUseIframeFallback(true);
+        return;
+      }
+
+      destroyPlayer();
+      const mountEl = document.createElement('div');
+      mountEl.className = 'w-full h-full';
+      playerHostRef.current.appendChild(mountEl);
+
+      try {
+        const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+        playerRef.current = new (window as any).YT.Player(mountEl, {
+          videoId: ytVideoId,
+          playerVars: {
+            autoplay: 1,
+            mute: mutedRef.current ? 1 : 0,
+            start: clipWin.startSec,
+            end: clipWin.endSec,
+            controls: 0,
+            disablekb: 1,
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+            iv_load_policy: 3,
+            fs: 0,
+            enablejsapi: 1,
+            ...(origin ? { origin } : {}),
+          },
+          events: {
+            onReady: (e: any) => {
+              if (cancelled) return;
+              const dur = typeof e.target.getDuration === 'function' ? Number(e.target.getDuration()) || 0 : 0;
+              const win = applyEffectiveWindow(dur) || clipWin;
+              try {
+                if (mutedRef.current) e.target.mute();
+                e.target.seekTo(win.startSec, true);
+                e.target.playVideo();
+                applyAudioAndSpeed(e.target);
+              } catch {}
+              startPoll(e.target);
+            },
+            onError: () => {
+              if (cancelled) return;
+              destroyPlayer();
+              setClipBlocked(true);
+            },
+            onStateChange: (e: any) => {
+              if (cancelled) return;
+              const YTState = (window as any).YT?.PlayerState;
+              if (!YTState) return;
+              const dur = typeof e.target.getDuration === 'function' ? Number(e.target.getDuration()) || 0 : 0;
+              const win = applyEffectiveWindow(dur) || clipWin;
+              if (e.data === YTState.CUED) {
+                try {
+                  e.target.seekTo(win.startSec, true);
+                  e.target.playVideo();
+                } catch {}
+              } else if (e.data === YTState.PLAYING) {
+                setPaused(false);
+                applyAudioAndSpeed(e.target);
+                const t = Number(e.target.getCurrentTime?.()) || 0;
+                if (t >= Math.max(0, win.startSec - 1.5) && t < win.endSec - 0.25) {
+                  frameLockedRef.current = true;
+                  seekRetriesRef.current = 0;
+                  setClipBlocked(false);
+                  setFrameLocked(true);
+                  setClipSec(Math.max(0, Math.min(win.durationSec, t - win.startSec)));
+                } else {
+                  try { e.target.seekTo(win.startSec, true); } catch {}
+                }
+              } else if (e.data === YTState.PAUSED) {
+                setPaused(true);
+              } else if (e.data === YTState.ENDED) {
+                if (!frameLockedRef.current && Date.now() - mountedAt < 2500) return;
+                if (loopRef.current && review.phase === 'reviewing') {
+                  try {
+                    e.target.seekTo(win.startSec, true);
+                    e.target.playVideo();
+                  } catch {}
+                  setClipSec(0);
+                } else {
+                  setPaused(true);
+                  setClipSec(win.durationSec);
+                }
+              }
+            },
+          },
+        });
+      } catch {
+        destroyPlayer();
+        setUseIframeFallback(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      destroyPlayer();
+    };
+  }, [ytVideoId, clipWin, minimized, review.id, review.phase, reloadNonce, useIframeFallback]);
+
+  // Fallback iframe postMessage handshake when YT IFrame JS script isn't available
+  useEffect(() => {
+    if (!ytVideoId || !clipWin || minimized || !useIframeFallback) return;
+    frameLockedRef.current = false;
+    setFrameLocked(false);
+    setClipBlocked(false);
+    const mountedAt = Date.now();
+    const sendInit = () => {
+      const w = iframeRef.current?.contentWindow;
+      if (!w) return;
+      try { w.postMessage(JSON.stringify({ event: 'listening', id: 2, channel: 'widget' }), '*'); } catch {}
+      cmdYt('seekTo', [clipWin.startSec, true]);
+      cmdYt('playVideo', []);
+    };
+    const onMsg = (e: MessageEvent) => {
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
+      let d: any = e.data;
+      if (typeof d === 'string') {
+        try { d = JSON.parse(d); } catch { return; }
+      }
+      const info = d?.info || (d?.event === 'infoDelivery' ? d.info : null);
+      if (!info) return;
+      const dur = typeof info.duration === 'number' ? info.duration : 0;
+      const win = applyEffectiveWindow(dur) || clipWin;
+      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime)) {
+        const rawTime = info.currentTime;
+        if (rawTime >= Math.max(0, win.startSec - 1.5) && rawTime <= win.endSec + 1) {
+          if (!frameLockedRef.current) {
+            frameLockedRef.current = true;
+            setFrameLocked(true);
+            setClipBlocked(false);
+          }
+          setClipSec(Math.max(0, Math.min(win.durationSec, rawTime - win.startSec)));
+          if (rawTime >= win.endSec - 0.15 && !pausedRef.current) {
+            if (loopRef.current && review.phase === 'reviewing') {
+              cmdYt('seekTo', [win.startSec, true]);
+            } else {
+              cmdYt('pauseVideo', []);
+              setPaused(true);
+            }
+          }
+        } else if (Date.now() - mountedAt > 1200) {
+          cmdYt('seekTo', [win.startSec, true]);
         }
       }
     };
-
     window.addEventListener('message', onMsg);
-    const t1 = window.setTimeout(sendHandshake, 400);
-    const t2 = window.setTimeout(sendHandshake, 1100);
-    const blockTimer = window.setTimeout(() => {
-      if (!frameLockedRef.current) {
-        postYt('pauseVideo', []);
-        setClipBlocked(true);
-      }
-    }, 7500);
-    const poll = window.setInterval(() => {
-      if (document.visibilityState !== 'visible') return;
-      postYt('getCurrentTime', []);
-      if (Date.now() - lastInfoAtRef.current > 900) {
-        postYt('getPlayerState', []);
-      }
-    }, 250);
-
+    const t1 = window.setTimeout(sendInit, 450);
+    const t2 = window.setTimeout(sendInit, 1300);
+    const poll = window.setInterval(() => cmdYt('getCurrentTime', []), 250);
     return () => {
       window.removeEventListener('message', onMsg);
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.clearTimeout(blockTimer);
       window.clearInterval(poll);
     };
-  }, [ytVideoId, clipWin, minimized, review.id, review.phase, reloadNonce]);
+  }, [ytVideoId, clipWin, minimized, useIframeFallback, review.id, review.phase, reloadNonce]);
 
   // Apply speed & mute immediately on control change
   useEffect(() => {
     speedAppliedOnPlayRef.current = speed;
-    postYt('setPlaybackRate', [speed]);
-    if (muted) postYt('mute', []);
+    cmdYt('setPlaybackRate', [speed]);
+    if (muted) cmdYt('mute', []);
     else {
-      postYt('unMute', []);
-      postYt('setVolume', [100]);
+      cmdYt('unMute', []);
+      cmdYt('setVolume', [100]);
     }
   }, [speed, muted]);
-
-  // Fallback loop only if iframe never emits infoDelivery (prevents premature cutoffs during buffering)
-  useEffect(() => {
-    if (!loop || !ytVideoId || !clipWin || minimized || paused || review.phase !== 'reviewing') return;
-    const cycleMs = Math.max(4500, Math.round((clipWin.durationSec / Math.max(0.25, speed)) * 1000) + 2200);
-    const id = window.setInterval(() => {
-      if (lastInfoAtRef.current > 0 && Date.now() - lastInfoAtRef.current < 4000) return;
-      postYt('seekTo', [clipWin.startSec, true]);
-      postYt('setPlaybackRate', [speed]);
-      postYt('playVideo', []);
-    }, cycleMs);
-    return () => window.clearInterval(id);
-  }, [loop, ytVideoId, clipWin, speed, minimized, paused, review.phase, review.id]);
 
   const totalVotes = review.votes.out + review.votes.notOut;
   const outPct = totalVotes > 0 ? Math.round((review.votes.out / totalVotes) * 100) : 50;
@@ -298,52 +464,56 @@ export default function DrsFloatingPreview({
   }, [ytVideoId, clipWin]);
 
   const replayClip = () => {
+    const activeWin = effectiveWinRef.current || clipWin;
     setPaused(false);
     setClipBlocked(false);
     seekRetriesRef.current = 0;
     setClipSec(0);
-    if (ytVideoId && clipWin) {
-      if (!frameLockedRef.current) {
+    if (ytVideoId && activeWin) {
+      if (!frameLockedRef.current || clipBlocked) {
         setReloadNonce((n) => n + 1);
       } else {
-        postYt('seekTo', [clipWin.startSec, true]);
-        postYt('setPlaybackRate', [speed]);
-        postYt('playVideo', []);
+        cmdYt('seekTo', [activeWin.startSec, true]);
+        cmdYt('setPlaybackRate', [speed]);
+        cmdYt('playVideo', []);
       }
     }
-    if (clipWin && onReplayMainPlayer) {
-      onReplayMainPlayer(clipWin.startSec, clipWin.endSec, speed);
+    if (activeWin && onReplayMainPlayer) {
+      onReplayMainPlayer(activeWin.startSec, activeWin.endSec, speed);
     }
   };
 
   const togglePlayPause = () => {
-    if (!ytVideoId || !clipWin) return;
-    if (clipSec >= clipWin.durationSec - 0.15) {
+    const activeWin = effectiveWinRef.current || clipWin;
+    if (!ytVideoId || !activeWin) return;
+    if (clipSec >= activeWin.durationSec - 0.15) {
       replayClip();
       return;
     }
     if (paused) {
       setPaused(false);
-      postYt('setPlaybackRate', [speed]);
-      postYt('playVideo', []);
+      cmdYt('setPlaybackRate', [speed]);
+      cmdYt('playVideo', []);
     } else {
       setPaused(true);
-      postYt('pauseVideo', []);
+      cmdYt('pauseVideo', []);
     }
   };
 
   const nudgeClip = (deltaSec: number) => {
-    if (!ytVideoId || !clipWin) return;
-    const nextRel = Math.max(0, Math.min(clipWin.durationSec - 0.25, clipSec + deltaSec));
+    const activeWin = effectiveWinRef.current || clipWin;
+    if (!ytVideoId || !activeWin) return;
+    const nextRel = Math.max(0, Math.min(activeWin.durationSec - 0.25, clipSec + deltaSec));
     setClipSec(nextRel);
-    postYt('seekTo', [clipWin.startSec + nextRel, true]);
+    cmdYt('seekTo', [activeWin.startSec + nextRel, true]);
   };
 
   const scrubClip = (nextRel: number) => {
-    if (!ytVideoId || !clipWin) return;
-    const clamped = Math.max(0, Math.min(clipWin.durationSec - 0.2, nextRel));
+    const activeWin = effectiveWinRef.current || clipWin;
+    if (!ytVideoId || !activeWin) return;
+    const clamped = Math.max(0, Math.min(activeWin.durationSec - 0.2, nextRel));
     setClipSec(clamped);
-    postYt('seekTo', [clipWin.startSec + clamped, true]);
+    cmdYt('seekTo', [activeWin.startSec + clamped, true]);
   };
 
   const progressPct = clipWin ? Math.max(0, Math.min(100, (clipSec / clipWin.durationSec) * 100)) : 0;
@@ -439,17 +609,25 @@ export default function DrsFloatingPreview({
         {ytVideoId && clipWin ? (
           <div className="shrink-0 border-b border-white/12 bg-black">
             <div className="relative w-full aspect-video bg-black overflow-hidden">
-              <iframe
-                key={`${review.id}-${reloadNonce}`}
-                ref={iframeRef}
-                src={embedSrc}
-                onLoad={sendHandshake}
-                title={`DRS Review Clip ${fmtSec(clipWin.startSec)}-${fmtSec(clipWin.endSec)}`}
-                allow="autoplay; encrypted-media; picture-in-picture"
-                className={`w-full h-full border-0 pointer-events-none transition-opacity duration-200 ${
-                  frameLocked && !clipBlocked ? 'opacity-100' : 'opacity-0'
-                }`}
-              />
+              {useIframeFallback ? (
+                <iframe
+                  key={`${review.id}-${reloadNonce}`}
+                  ref={iframeRef}
+                  src={embedSrc}
+                  title={`DRS Review Clip ${fmtSec(clipWin.startSec)}-${fmtSec(clipWin.endSec)}`}
+                  allow="autoplay; encrypted-media; picture-in-picture"
+                  className={`w-full h-full border-0 pointer-events-none transition-opacity duration-200 ${
+                    frameLocked && !clipBlocked ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              ) : (
+                <div
+                  ref={playerHostRef}
+                  className={`w-full h-full pointer-events-none transition-opacity duration-200 ${
+                    frameLocked && !clipBlocked ? 'opacity-100' : 'opacity-0'
+                  }`}
+                />
+              )}
               {/* Mask overlay hides start controls & prevents flashing raw live video while locking window */}
               {(!frameLocked || clipBlocked) && (
                 <div className="absolute inset-0 z-10 flex items-center justify-center bg-black">
@@ -464,15 +642,26 @@ export default function DrsFloatingPreview({
                     {clipBlocked ? (
                       <>
                         <span className="text-[11px] font-semibold text-white leading-snug">
-                          Stream still live — cannot seek this window yet
+                          Could not lock live DVR clip — retry or watch on main feed
                         </span>
-                        <button
-                          type="button"
-                          onClick={replayClip}
-                          className="h-7 px-3 rounded-lg bg-[#f3c53a] text-[#111524] text-[10.5px] font-bold cursor-pointer"
-                        >
-                          Retry Clip
-                        </button>
+                        <div className="flex items-center gap-1.5 flex-wrap justify-center">
+                          <button
+                            type="button"
+                            onClick={replayClip}
+                            className="h-7 px-3 rounded-lg bg-[#f3c53a] text-[#111524] text-[10.5px] font-bold cursor-pointer"
+                          >
+                            Retry Clip
+                          </button>
+                          {onReplayMainPlayer && (
+                            <button
+                              type="button"
+                              onClick={() => onReplayMainPlayer(clipWin.startSec, clipWin.endSec, speed)}
+                              className="h-7 px-2.5 rounded-lg bg-white/15 text-white border border-white/25 text-[10.5px] font-semibold cursor-pointer"
+                            >
+                              Main Player
+                            </button>
+                          )}
+                        </div>
                       </>
                     ) : (
                       <>
@@ -570,7 +759,7 @@ export default function DrsFloatingPreview({
                 type="button"
                 onClick={() => {
                   setSpeed(r);
-                  postYt('setPlaybackRate', [r]);
+                  cmdYt('setPlaybackRate', [r]);
                   if (clipWin && onReplayMainPlayer && mode === 'viewer') {
                     onReplayMainPlayer(clipWin.startSec, clipWin.endSec, r);
                   }

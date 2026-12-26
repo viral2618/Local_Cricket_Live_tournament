@@ -582,14 +582,19 @@ export default function ReelsPage() {
     let lastInfoAt = 0;
     let lastState = -1;
     let lastKnownTime: number | null = null;
+    const mountAt = Date.now();
 
     const forceSeekStart = (reason: 'init' | 'loop' | 'clamp') => {
       const now = Date.now();
-      if (now - lastSeekAtRef.current < 900) return;
+      if (now - lastSeekAtRef.current < 1000) return;
+      const isBuffering = lastState === -1 || lastState === 3 || lastState === 5;
+      if (reason === 'clamp' && isBuffering && now - mountAt < 12000) {
+        return;
+      }
       lastSeekAtRef.current = now;
       if (reason === 'clamp') {
         seekRetriesRef.current += 1;
-        if (seekRetriesRef.current >= 5) {
+        if (seekRetriesRef.current >= 6) {
           // Stream appears to be live without DVR support OR ended mid-stream — never show raw live feed
           postYt('pauseVideo', []);
           setClipReadyId(null);
@@ -645,7 +650,7 @@ export default function ReelsPage() {
             setClipBlockedId(current.id);
           }
           return;
-        } else if (info.playerState === 1) {
+        } else if (info.playerState === 1 || info.playerState === 5) {
           if (mutedRef.current) postYt('mute', []);
           else {
             postYt('unMute', []);
@@ -711,12 +716,12 @@ export default function ReelsPage() {
       }
     }, 280);
 
-    // Hard safety cap: if YouTube iframe never confirms being inside [safeStart, safeEnd] within 7.5s, keep poster visible instead of flashing live/controls
+    // Hard safety cap: if YouTube iframe never confirms being inside [safeStart, safeEnd] within 14s, keep poster visible instead of flashing live/controls
     const guardTimer = window.setTimeout(() => {
       if (confirmedReadyIdRef.current !== current.id) {
         setClipBlockedId(current.id);
       }
-    }, 7500);
+    }, 14000);
 
     return () => {
       window.removeEventListener('message', onMessage);

@@ -1098,12 +1098,21 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
       }
       if (isYT) {
         const offsetToSub = detail.unified === true ? activeOffsetRef.current : 0;
+        const liveEdge = getYtLiveEdgeRaw();
         if (action === 'clip' && typeof detail.startSec === 'number' && Number.isFinite(detail.startSec)) {
-          const rawStart = Math.max(0, detail.startSec - offsetToSub);
-          const rawEnd =
+          let rawStart = Math.max(0, detail.startSec - offsetToSub);
+          let rawEnd =
             typeof detail.endSec === 'number' && Number.isFinite(detail.endSec)
               ? Math.max(rawStart + 2, detail.endSec - offsetToSub)
               : rawStart + 10;
+          if (liveEdge !== null && liveEdge > 8) {
+            if (rawStart > liveEdge - 3) {
+              rawStart = Math.max(0, Math.floor(liveEdge - 8));
+            }
+            if (rawEnd > liveEdge - 0.5) {
+              rawEnd = Math.max(rawStart + 3, Math.floor(liveEdge - 0.5));
+            }
+          }
           const targetRate = typeof detail.rate === 'number' ? detail.rate : 0.5;
           drsReplayRef.current = {
             active: true,
@@ -1122,7 +1131,10 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
         } else if (action === 'loop' && typeof detail.loop === 'boolean') {
           drsReplayRef.current = { ...drsReplayRef.current, loop: detail.loop };
         } else if (action === 'freeze' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
-          const rawSec = Math.max(0, detail.seconds - offsetToSub);
+          let rawSec = Math.max(0, detail.seconds - offsetToSub);
+          if (liveEdge !== null && liveEdge > 8 && rawSec > liveEdge - 1) {
+            rawSec = Math.max(0, Math.floor(liveEdge - 2));
+          }
           drsReplayRef.current = { ...drsReplayRef.current, active: true, loop: false };
           userPausedYtRef.current = true;
           ytPausedRef.current = true;
@@ -1135,7 +1147,10 @@ function VideoPlayerInner({ streams, scoreOverlay, reloadKey, matchId, viewerCou
             postYtCommand('pauseVideo', []);
           }, 220);
         } else if (action === 'seek' && typeof detail.seconds === 'number' && Number.isFinite(detail.seconds)) {
-          const rawSec = Math.max(0, detail.seconds - offsetToSub);
+          let rawSec = Math.max(0, detail.seconds - offsetToSub);
+          if (liveEdge !== null && liveEdge > 8 && rawSec > liveEdge - 1) {
+            rawSec = Math.max(0, Math.floor(liveEdge - 2));
+          }
           drsReplayRef.current = { ...drsReplayRef.current, active: true };
           userPausedYtRef.current = true;
           setYtPlaybackState(matchId, { seconds: rawSec + activeOffsetRef.current, source: 'yt' });

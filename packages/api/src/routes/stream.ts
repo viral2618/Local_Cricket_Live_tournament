@@ -21,7 +21,7 @@ import {
 } from '../services/streamEpoch';
 import {
   YT_SESSION_COOKIE_NAME,
-  getYouTubeSession,
+  getYouTubeSessionAsync,
   parseCookieHeader,
 } from '../services/youtubeOAuth';
 import ytdl from '@distube/ytdl-core';
@@ -50,7 +50,7 @@ async function detectAndSeedYtLatency(req: Request, rawUrl: string): Promise<voi
     const cookies = parseCookieHeader(req.headers.cookie);
     const sid = cookies[YT_SESSION_COOKIE_NAME];
     if (!sid) return;
-    const session = getYouTubeSession(sid);
+    const session = await getYouTubeSessionAsync(sid);
     if (!session?.accessToken || session.expiresAt <= Date.now()) return;
     const resp = await fetch(
       `https://www.googleapis.com/youtube/v3/liveBroadcasts?part=contentDetails&id=${encodeURIComponent(videoId)}`,

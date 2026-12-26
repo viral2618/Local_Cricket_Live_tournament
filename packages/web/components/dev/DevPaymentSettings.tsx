@@ -144,69 +144,69 @@ export function DevPaymentSettings({
   const sponsorShare = Math.max(0, adPrice - gcShare);
 
   return (
-    <div className="max-w-3xl mx-auto space-y-3">
+    <div className="max-w-3xl mx-auto space-y-4">
       <DevPanel
+        kicker="RESTRICTED CONFIG"
         title="Developer-Only Payment Setup (UPI ID & QR Scanner)"
         subtitle="Admins cannot edit these fields (403 locked). Every change is logged to audit & Issues timeline."
-        badge="DEV ONLY"
-        badgeTone="pink"
-        accent
+        meta="DEV ONLY"
+        metaTone="rose"
       >
         {loading ? (
-          <div className="h-[180px] rounded-[3px] bg-[#19212d] animate-pulse" />
+          <div className="h-[180px] rounded-lg bg-[#07080b] border border-white/[0.06] animate-pulse" />
         ) : (
           <form onSubmit={saveDetails} className="space-y-4">
             {!dbConfigured && (
-              <div className="rounded-[3px] border border-amber-400/40 bg-amber-400/10 p-2.5 font-mono text-[11px] text-amber-200">
+              <div className="rounded-lg border border-amber-400/35 bg-amber-400/10 p-3 font-mono text-[11px] text-amber-200">
                 Supabase DB is not configured in this preview environment. Configure SUPABASE_URL & SUPABASE_SERVICE_KEY on EC2 to persist changes.
               </div>
             )}
             {err && (
-              <div className="rounded-[3px] border border-pink-500/40 bg-pink-500/10 px-3 py-2 font-mono text-[11px] text-pink-300">
+              <div className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-mono text-[11px] text-rose-300">
                 {err}
               </div>
             )}
             {msg && (
-              <div className="rounded-[3px] border border-lime-400/40 bg-lime-400/10 px-3 py-2 font-mono text-[11px] text-lime-200">
+              <div className="rounded-lg border border-emerald-400/35 bg-emerald-400/10 px-3 py-2 font-mono text-[11px] text-emerald-200">
                 {msg}
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className="block font-mono text-[10px] uppercase tracking-wider text-[#94a3b8]">UPI ID (VPA)</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <label className="space-y-1.5">
+                <span className="block font-mono text-[10px] uppercase tracking-wider text-zinc-400">UPI ID (VPA)</span>
                 <input
                   type="text"
                   value={upiId}
                   onChange={(e) => setUpiId(e.target.value)}
                   placeholder="yourname@okicici"
-                  className="w-full rounded-[3px] border border-[#33435a] bg-[#141b25] px-3 py-2 font-mono text-[12px] text-[#f8fafc] placeholder:text-[#4e607a] focus:outline-none focus:border-cyan-400"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#06070a] px-3 py-2 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-amber-400/60"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="block font-mono text-[10px] uppercase tracking-wider text-[#94a3b8]">Payee Name</span>
+              <label className="space-y-1.5">
+                <span className="block font-mono text-[10px] uppercase tracking-wider text-zinc-400">Payee Name</span>
                 <input
                   type="text"
                   value={payeeName}
                   onChange={(e) => setPayeeName(e.target.value)}
                   placeholder="Gullycast"
                   maxLength={60}
-                  className="w-full rounded-[3px] border border-[#33435a] bg-[#141b25] px-3 py-2 font-mono text-[12px] text-[#f8fafc] placeholder:text-[#4e607a] focus:outline-none focus:border-cyan-400"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#06070a] px-3 py-2 font-mono text-[12px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-amber-400/60"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="block font-mono text-[10px] uppercase tracking-wider text-[#94a3b8]">Ad Price (₹)</span>
+              <label className="space-y-1.5">
+                <span className="block font-mono text-[10px] uppercase tracking-wider text-zinc-400">Ad Price (₹)</span>
                 <input
                   type="number"
                   min={49}
                   max={9999}
                   value={adPrice}
                   onChange={(e) => setAdPrice(Number(e.target.value) || 199)}
-                  className="w-full rounded-[3px] border border-[#33435a] bg-[#141b25] px-3 py-2 font-mono text-[12px] text-[#f8fafc] focus:outline-none focus:border-cyan-400"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#06070a] px-3 py-2 font-mono text-[12px] text-zinc-100 focus:outline-none focus:border-amber-400/60"
                 />
               </label>
-              <label className="space-y-1">
-                <span className="block font-mono text-[10px] uppercase tracking-wider text-[#94a3b8]">Gullycast Cut (%)</span>
+              <label className="space-y-1.5">
+                <span className="block font-mono text-[10px] uppercase tracking-wider text-zinc-400">Gullycast Cut (%)</span>
                 <input
                   type="number"
                   min={0}
@@ -218,30 +218,30 @@ export function DevPaymentSettings({
                     const n = Number(raw);
                     setGcCut(Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : 50);
                   }}
-                  className="w-full rounded-[3px] border border-[#33435a] bg-[#141b25] px-3 py-2 font-mono text-[12px] text-[#f8fafc] focus:outline-none focus:border-cyan-400"
+                  className="w-full rounded-lg border border-white/[0.1] bg-[#06070a] px-3 py-2 font-mono text-[12px] text-zinc-100 focus:outline-none focus:border-amber-400/60"
                 />
               </label>
             </div>
 
-            <div className="rounded-[3px] border border-[#2d3b50] bg-[#161e2a] p-3 flex flex-col sm:flex-row items-start sm:items-center gap-4">
+            <div className="rounded-xl border border-white/[0.08] bg-[#06070a] p-4 flex flex-col sm:flex-row items-start sm:items-center gap-4">
               {qrUrl ? (
                 <img
                   src={qrUrl}
                   alt="UPI QR Scanner"
-                  className="h-32 w-32 rounded-[4px] bg-white p-2 object-contain border border-[#3a4b63] shrink-0"
+                  className="h-32 w-32 rounded-lg bg-white p-2 object-contain border border-white/[0.16] shrink-0"
                 />
               ) : (
-                <div className="h-32 w-32 rounded-[4px] border border-dashed border-[#3a4b63] bg-[#121822] flex items-center justify-center font-mono text-[10px] text-[#64748b] text-center p-2 shrink-0">
+                <div className="h-32 w-32 rounded-lg border border-dashed border-white/[0.14] bg-[#0b0c10] flex items-center justify-center font-mono text-[10px] text-zinc-500 text-center p-2 shrink-0">
                   No QR Uploaded
                 </div>
               )}
               <div className="space-y-2 flex-1 min-w-0">
-                <div className="font-mono text-[11px] text-[#e2e8f0]">UPI Scanner Image (PNG / JPG / WebP, max 2MB)</div>
-                <p className="text-[11px] text-[#94a3b8] leading-relaxed">
+                <div className="font-mono text-[11px] text-zinc-200">UPI Scanner Image (PNG / JPG / WebP, max 2MB)</div>
+                <p className="text-[11px] text-zinc-400 leading-relaxed">
                   Uploaded image is strictly re-encoded to safe WebP on the server ({cloudinaryReady ? 'stored on Cloudinary CDN' : 'stored compressed safely'}).
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center px-3 py-1.5 rounded-[3px] border border-cyan-400/50 bg-cyan-400/15 hover:bg-cyan-400/25 font-mono text-[11px] text-cyan-200 cursor-pointer">
+                  <label className="inline-flex items-center px-3 py-1.5 rounded-lg border border-amber-400/40 bg-amber-400/15 hover:bg-amber-400/25 font-mono text-[11px] text-amber-200 cursor-pointer transition-colors">
                     <input
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
@@ -259,7 +259,7 @@ export function DevPaymentSettings({
                     <button
                       type="button"
                       onClick={() => setQrUrl('')}
-                      className="px-2.5 py-1.5 rounded-[3px] border border-[#3a4b63] bg-[#1a222f] font-mono text-[10px] text-[#cbd5e1] hover:text-pink-300 cursor-pointer"
+                      className="px-2.5 py-1.5 rounded-lg border border-white/[0.1] bg-[#0d0e13] font-mono text-[10px] text-zinc-300 hover:text-rose-300 cursor-pointer"
                     >
                       Clear
                     </button>
@@ -268,15 +268,15 @@ export function DevPaymentSettings({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[#2b374b]">
-              <div className="font-mono text-[11px] text-[#94a3b8]">
-                Split: <span className="text-lime-300">Gullycast ₹{gcShare}</span> · <span className="text-cyan-300">Sponsor ₹{sponsorShare}</span>
-                {updatedAt && <span className="block text-[9px] text-[#64748b] mt-0.5">Last saved: {new Date(updatedAt).toLocaleString('en-IN')}</span>}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/[0.07]">
+              <div className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                Split: <span className="text-emerald-400">Gullycast ₹{gcShare}</span> · <span className="text-amber-300">Sponsor ₹{sponsorShare}</span>
+                {updatedAt && <span className="block text-[10px] text-zinc-500 mt-0.5">Last saved: {new Date(updatedAt).toLocaleString('en-IN')}</span>}
               </div>
               <button
                 type="submit"
                 disabled={saving || !dbConfigured}
-                className="w-full sm:w-auto px-5 py-2.5 rounded-[3px] border border-lime-400/60 bg-lime-400/20 hover:bg-lime-400/30 disabled:opacity-40 font-mono text-[12px] font-semibold text-lime-100 cursor-pointer"
+                className="w-full sm:w-auto px-5 py-2.5 rounded-lg border border-emerald-400/45 bg-emerald-400/15 hover:bg-emerald-400/25 disabled:opacity-40 font-mono text-[12px] font-semibold text-emerald-200 cursor-pointer transition-colors"
               >
                 {saving ? 'Saving...' : 'Save Payment Settings'}
               </button>
