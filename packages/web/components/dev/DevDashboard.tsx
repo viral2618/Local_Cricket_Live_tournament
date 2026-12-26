@@ -166,11 +166,21 @@ function matchesLogFilters(entry: any, level: string, statusFilter: string, quer
   return true;
 }
 
-function computeHalfDelta(values: number[]): { text: string; up: boolean } {
-  if (values.length < 4) return { text: '0', up: true };
+function computeHalfDelta(
+  values: number[],
+  mode: 'sum' | 'avg' = 'sum',
+): { text: string; up: boolean } | null {
+  if (values.length < 4) return null;
   const mid = Math.floor(values.length / 2);
-  const prev = values.slice(0, mid).reduce((a, b) => a + b, 0);
-  const curr = values.slice(mid).reduce((a, b) => a + b, 0);
+  const first = values.slice(0, mid);
+  const second = values.slice(mid);
+  const calc = (arr: number[]) =>
+    mode === 'avg'
+      ? arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length)
+      : arr.reduce((a, b) => a + b, 0);
+  const prev = calc(first);
+  const curr = calc(second);
+  if (prev === 0 && curr === 0) return null;
   const diff = Math.round((curr - prev) * 10) / 10;
   return { text: formatCompact(Math.abs(diff)), up: diff >= 0 };
 }
@@ -270,6 +280,11 @@ export default function DevDashboard() {
     setGate((prev) => ({ ...prev, unlocked: false }));
     if (reason) setUnlockError(reason);
   }, [token]);
+
+  const handlePaymentAuthExpired = useCallback(
+    (msg?: string) => lockConsole(msg),
+    [lockConsole],
+  );
 
   // Gate 1 verification against /api/dev/status
   useEffect(() => {
@@ -747,7 +762,7 @@ export default function DevDashboard() {
     Number(issuesData?.topHealth?.connectedClients ?? kpis.connectedClients ?? 0) + 10,
   );
   const streamHealthPct =
-    kpis.totalMatches > 0 ? Math.min(100, Math.round((Math.max(1, kpis.liveMatches + kpis.upcomingMatches) / kpis.totalMatches) * 100)) : 100;
+    kpis.totalMatches > 0 ? Math.min(100, Math.round(((Number(kpis.liveMatches || 0) + Number(kpis.upcomingMatches || 0)) / kpis.totalMatches) * 100)) : 0;
   const liveConnectedClients = Number(issuesData?.topHealth?.connectedClients ?? kpis.connectedClients ?? 0);
   const liveRamPct = Number(issuesData?.topHealth?.ramPct ?? mem.usedPct ?? 0);
   const liveRamUsedMb = Number(issuesData?.topHealth?.ramUsedMb ?? mem.usedMb ?? 0);
@@ -755,13 +770,14 @@ export default function DevDashboard() {
 
   const reqVals = series.map((p) => Number(p.requests || 0));
   const pvVals = series.map((p) => Number(p.pageviews || 0));
+  const activePoints = series.filter((p) => Number(p.requests || 0) > 0);
   const latVals = series.map((p) => Number(p.avgLatencyMs || 0));
-  const errVals = series.map((p) => Number(p.s4xx || 0) + Number(p.s5xx || 0));
+  const errRateSeries = series.map((p) => Number(p.errorRate || 0));
 
-  const reqDelta = computeHalfDelta(reqVals);
-  const pvDelta = computeHalfDelta(pvVals);
-  const latDelta = computeHalfDelta(latVals);
-  const errDelta = computeHalfDelta(errVals);
+  const reqDelta = computeHalfDelta(reqVals, 'sum');
+  const pvDelta = computeHalfDelta(pvVals, 'sum');
+  const latDelta = computeHalfDelta(activePoints.map((p) => Number(p.avgLatencyMs || 0)), 'avg');
+  const errDelta = computeHalfDelta(activePoints.map((p) => Number(p.errorRate || 0)), 'avg');
 
   const okRequestsTotal = Number(kpis.s2xx || 0) + Number(kpis.s3xx || 0);
   const errRequestsTotal = Number(kpis.s4xx || 0) + Number(kpis.s5xx || 0);
@@ -822,21 +838,21 @@ export default function DevDashboard() {
 
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar matching Img 5 */}
+        {/* Top Bar matching Img 5 — cleanly fits mobile 360px through 1540px+ without collisions */}
         <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#070709]/92 backdrop-blur-md">
-          <div className="max-w-[1540px] mx-auto px-4 lg:px-6 h-14 flex items-center justify-between gap-4">
+          <div className="max-w-[1540px] mx-auto px-3 sm:px-4 lg:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
             {/* Workspace Name + Live Status */}
-            <div className="flex items-center gap-3 min-w-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
               <div className="flex items-center gap-2 shrink-0">
                 <span className="h-6 w-6 rounded-md border border-amber-400/40 bg-amber-400/15 flex items-center justify-center font-mono text-[10px] font-bold text-amber-300">
                   GC
                 </span>
-                <span className="text-[14px] font-semibold tracking-tight text-zinc-100 whitespace-nowrap">
+                <span className="text-[13px] sm:text-[14px] font-semibold tracking-tight text-zinc-100 whitespace-nowrap">
                   Gullycast Ops
                 </span>
               </div>
               <span className="hidden sm:inline text-zinc-700">|</span>
-              <div className="hidden sm:flex items-center gap-2 text-[11px] font-mono whitespace-nowrap">
+              <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono whitespace-nowrap">
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${
                     streamMode === 'live' && socketStatus === 'live'
@@ -855,15 +871,15 @@ export default function DevDashboard() {
                         : 'OFFLINE'
                     : 'MANUAL'}
                 </span>
-                <span className="text-zinc-700">·</span>
-                <span className="text-zinc-500 tabular-nums">{lastSyncedAt ? formatTimeShort(lastSyncedAt) : 'INIT'}</span>
-                <span className="text-zinc-700">·</span>
-                <span className="text-zinc-500 tabular-nums">{expiresMins}m</span>
+                <span className="hidden 2xl:inline text-zinc-700">·</span>
+                <span className="hidden 2xl:inline text-zinc-500 tabular-nums">{lastSyncedAt ? formatTimeShort(lastSyncedAt) : 'INIT'}</span>
+                <span className="hidden 2xl:inline text-zinc-700">·</span>
+                <span className="hidden 2xl:inline text-zinc-500 tabular-nums">{expiresMins}m</span>
               </div>
             </div>
 
-            {/* Centered Pill Navigation Tabs (Img 5 Amber Active Pill) */}
-            <nav className="hidden xl:flex items-center gap-1 min-w-0">
+            {/* Centered Compact Pill Navigation Tabs (fit cleanly at 1280px+ without squeezing left/right controls) */}
+            <nav className="hidden xl:flex items-center gap-0.5 min-w-0">
               {TABS.map((t) => {
                 const active = activeTab === t.key;
                 return (
@@ -871,16 +887,18 @@ export default function DevDashboard() {
                     key={t.key}
                     type="button"
                     onClick={() => setActiveTab(t.key)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 2xl:px-3 py-1.5 rounded-lg text-[12px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                       active
                         ? 'border border-amber-400/40 bg-amber-400/[0.12] text-amber-200'
                         : 'border border-transparent text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]'
                     }`}
                   >
-                    <TabSvgIcon tab={t.key} active={active} />
-                    <span>{t.label}</span>
+                    <span className="hidden 2xl:inline-flex">
+                      <TabSvgIcon tab={t.key} active={active} />
+                    </span>
+                    <span>{t.short}</span>
                     {t.key === 'issues' && liveIssueCount > 0 && (
-                      <span className="ml-0.5 font-mono text-[10px] text-rose-400 tabular-nums">
+                      <span className="font-mono text-[10px] text-rose-400 tabular-nums">
                         {liveIssueCount}
                       </span>
                     )}
@@ -890,7 +908,7 @@ export default function DevDashboard() {
             </nav>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <div className="hidden 2xl:flex items-center gap-2 mr-1 font-mono text-[10px] text-zinc-500">
                 <span>Redis:{services.redisConnected ? <b className="text-emerald-400 font-normal">OK</b> : <b className="text-amber-400 font-normal">FB</b>}</span>
                 <span>DB:{services.dbConfigured ? <b className="text-emerald-400 font-normal">OK</b> : <b className="text-rose-400 font-normal">OFF</b>}</span>
@@ -899,13 +917,13 @@ export default function DevDashboard() {
               <button
                 type="button"
                 onClick={() => setStreamMode((m) => (m === 'live' ? 'manual' : 'live'))}
-                className={`px-2.5 py-1.5 rounded-lg border font-mono text-[11px] cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2 sm:px-2.5 py-1.5 rounded-lg border font-mono text-[10px] sm:text-[11px] cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   streamMode === 'live'
                     ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300'
                     : 'border-white/[0.1] bg-[#0d0e13] text-zinc-300 hover:text-white'
                 }`}
               >
-                {streamMode === 'live' ? 'Live push' : 'Manual'}
+                {streamMode === 'live' ? 'Live' : 'Manual'}
               </button>
 
               {activeTab !== 'payment' && (
@@ -913,16 +931,16 @@ export default function DevDashboard() {
                   type="button"
                   onClick={() => void loadActiveData()}
                   disabled={syncing}
-                  className="px-2.5 py-1.5 rounded-lg border border-white/[0.1] bg-[#0d0e13] hover:bg-white/[0.06] text-[12px] font-medium text-zinc-200 cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                  className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-white/[0.1] bg-[#0d0e13] hover:bg-white/[0.06] text-[11px] sm:text-[12px] font-medium text-zinc-200 cursor-pointer disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
                 >
-                  {syncing ? 'Syncing...' : 'Refresh'}
+                  {syncing ? 'Sync...' : 'Refresh'}
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={() => lockConsole(undefined, true)}
-                className="px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-[12px] font-medium text-rose-300 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="px-2 sm:px-2.5 py-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-[11px] sm:text-[12px] font-medium text-rose-300 cursor-pointer transition-colors whitespace-nowrap shrink-0"
               >
                 Lock
               </button>
@@ -930,7 +948,7 @@ export default function DevDashboard() {
           </div>
 
           {/* Mobile / Tablet Secondary Pill Bar */}
-          <div className="xl:hidden border-t border-white/[0.06] px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
+          <div className="xl:hidden border-t border-white/[0.06] px-3 sm:px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
             {TABS.map((t) => {
               const active = activeTab === t.key;
               return (
@@ -1049,10 +1067,10 @@ export default function DevDashboard() {
                     totalRequests={Number(kpis.requests ?? 0)}
                     okCount={okRequestsTotal}
                     errCount={errRequestsTotal}
-                    successPct={Number(kpis.successRatePct ?? 100)}
+                    successPct={Number(kpis.successRatePct ?? 0)}
                     liveViewers={liveConnectedClients}
                     peakViewers={Number(watchdog.peakClients ?? 0)}
-                    viewerBars={series.map((p) => Number(p.viewers || p.requests || 0))}
+                    viewerBars={series.map((p) => Number(p.viewers || 0))}
                     avgLatencyMs={Number(kpis.avgLatencyMs ?? 0)}
                     p95LatencyMs={Number(kpis.p95LatencyMs ?? 0)}
                     ramPct={liveRamPct}
@@ -1061,12 +1079,12 @@ export default function DevDashboard() {
                   />
 
                   {/* Img 4 Halftone Bayer-Dithered Sparkline Row */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch">
                     <DitherSparkCard
                       title="API Requests"
                       value={formatCompact(kpis.requests ?? 0)}
-                      delta={reqDelta.text}
-                      deltaUp={reqDelta.up}
+                      delta={reqDelta?.text}
+                      deltaUp={reqDelta ? reqDelta.up : true}
                       sub={`${range} interval`}
                       values={reqVals}
                       tone="cobalt"
@@ -1074,8 +1092,8 @@ export default function DevDashboard() {
                     <DitherSparkCard
                       title="Pageviews"
                       value={formatCompact(kpis.windowPageviews ?? 0)}
-                      delta={pvDelta.text}
-                      deltaUp={pvDelta.up}
+                      delta={pvDelta?.text}
+                      deltaUp={pvDelta ? pvDelta.up : true}
                       sub={`${formatCompact(kpis.totalPageviews ?? 0)} total`}
                       values={pvVals}
                       tone="emerald"
@@ -1083,8 +1101,8 @@ export default function DevDashboard() {
                     <DitherSparkCard
                       title="Avg Latency"
                       value={`${kpis.avgLatencyMs ?? 0}ms`}
-                      delta={`${latDelta.text}ms`}
-                      deltaUp={!latDelta.up}
+                      delta={latDelta ? `${latDelta.text}ms` : undefined}
+                      deltaUp={latDelta ? !latDelta.up : true}
                       sub={`p95 tail: ${kpis.p95LatencyMs ?? 0}ms`}
                       values={latVals}
                       tone="violet"
@@ -1092,10 +1110,10 @@ export default function DevDashboard() {
                     <DitherSparkCard
                       title="Error Rate"
                       value={`${kpis.errorRatePct ?? 0}%`}
-                      delta={errDelta.text}
-                      deltaUp={!errDelta.up}
-                      sub={`${errRequestsTotal} errors in window`}
-                      values={errVals}
+                      delta={errDelta ? `${errDelta.text}%` : undefined}
+                      deltaUp={errDelta ? !errDelta.up : true}
+                      sub={`${errRequestsTotal} failed of ${Number(kpis.requests ?? 0)} req`}
+                      values={errRateSeries}
                       tone="crimson"
                     />
                   </div>
@@ -1220,67 +1238,99 @@ export default function DevDashboard() {
                     )}
                   </DevPanel>
 
-                  {/* Middle Row: Img 2 Watch Dial Trio + Img 6 Symmetric Stream Ribbon + Img 3 Cluster Gauges */}
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+                  {/* Middle Row: Balanced 6+6 Split (Img 6 Stream Ribbon + Route Table | Img 2 Watch Dials + Img 3 Gauges) */}
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
                     <DevPanel
-                      title="System & Reliability Dials"
-                      subtitle="Live watch telemetry rings"
-                      className="xl:col-span-5"
+                      title="Traffic Flow & Route Breakdown"
+                      subtitle="Smooth throughput stream & top endpoints"
+                      className="xl:col-span-6"
                     >
-                      <WatchDialCluster
-                        apiOkPct={Number(kpis.successRatePct ?? 100)}
-                        apiReqCount={Number(kpis.requests ?? 0)}
-                        ramPct={liveRamPct}
-                        ramDetail={`${liveRamUsedMb}/${mem.totalMb || 0} MiB`}
-                        matchPct={streamHealthPct}
-                        matchValue={`${kpis.liveMatches ?? 0}/${kpis.totalMatches ?? 0}`}
-                        matchCaption={`${devices.reduce((a, b) => a + (b.count || 0), 0)} device pings`}
-                      />
-                      <div className="mt-3 space-y-2">
-                        <SegmentedClusterBar
-                          label="Socket Load"
-                          valueText={`${liveConnectedClients} / ${maxVisitorScale}`}
-                          badgeNumber={kpis.liveMatches ?? 0}
-                          pct={(liveConnectedClients / maxVisitorScale) * 100}
-                          tone="emerald"
-                          modeTag={streamMode === 'live' ? 'LIVE' : 'MAN'}
+                      <div className="space-y-4">
+                        <StreamRibbonChart
+                          points={series}
+                          primaryKey="requests"
+                          secondaryKey="pageviews"
+                          height={196}
                         />
-                        <SegmentedClusterBar
-                          label="Swap & Tail Latency"
-                          valueText={`${mem.swapPct ?? 0}% swap · ${kpis.p95LatencyMs ?? 0}ms`}
-                          badgeNumber={Math.round(kpis.p95LatencyMs ?? 0)}
-                          pct={Math.min(100, ((kpis.p95LatencyMs ?? 0) / 1500) * 100)}
-                          tone={(kpis.p95LatencyMs ?? 0) >= 800 ? 'rose' : 'cobalt'}
-                          modeTag={range.toUpperCase()}
-                        />
+                        <div className="border-t border-white/[0.07] pt-3">
+                          <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-zinc-500 pb-2">
+                            <span>Top active routes</span>
+                            <span>Hits · Errors · Avg</span>
+                          </div>
+                          {endpoints.length === 0 ? (
+                            <div className="py-3 text-center font-mono text-[11px] text-zinc-500">
+                              No endpoint hits in this window
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-white/[0.06]">
+                              {endpoints.slice(0, 4).map((ep) => (
+                                <div key={ep.route} className="py-2 flex items-center justify-between gap-3 text-[12px]">
+                                  <span className="font-mono text-zinc-200 truncate">{ep.route}</span>
+                                  <span className="font-mono text-[11px] tabular-nums shrink-0 text-zinc-300">
+                                    <span className="text-emerald-400">{ep.count.toLocaleString('en-IN')}</span>
+                                    <span className="text-zinc-600 mx-1.5">·</span>
+                                    <span className={ep.errors > 0 ? 'text-rose-400' : 'text-zinc-500'}>{ep.errors} err</span>
+                                    <span className="text-zinc-600 mx-1.5">·</span>
+                                    <span className="text-zinc-400">{ep.avgMs}ms</span>
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </DevPanel>
 
                     <DevPanel
-                      title="Throughput Flow & Cluster Meters"
-                      subtitle="Traffic ribbon + radial cluster meters"
-                      className="xl:col-span-7"
+                      title="System & Cluster Meters"
+                      subtitle="Watch telemetry rings & radial load gauges"
+                      className="xl:col-span-6"
                     >
-                      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-                        <div className="md:col-span-8">
-                          <StreamRibbonChart
-                            points={series.length >= 2 ? series : [{ label: '0', requests: 1, pageviews: 1 }, { label: '1', requests: 1, pageviews: 1 }]}
-                            primaryKey="requests"
-                            secondaryKey="pageviews"
-                            height={188}
-                          />
+                      <div className="space-y-4">
+                        <WatchDialCluster
+                          apiOkPct={Number(kpis.requests || 0) > 0 ? Number(kpis.successRatePct ?? 100) : 100}
+                          apiReqCount={Number(kpis.requests ?? 0)}
+                          ramPct={liveRamPct}
+                          ramDetail={`${liveRamUsedMb}/${mem.totalMb || 0} MiB`}
+                          matchPct={streamHealthPct}
+                          matchValue={`${kpis.liveMatches ?? 0}/${kpis.totalMatches ?? 0}`}
+                          matchCaption={`${devices.reduce((a, b) => a + (b.count || 0), 0)} device pings`}
+                        />
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          <div className="rounded-xl border border-white/[0.06] bg-[#06070a] p-3">
+                            <ArcVisitorGauge
+                              value={liveConnectedClients}
+                              max={maxVisitorScale}
+                              label="Live sockets"
+                              sublabel={`Peak ${watchdog.peakClients ?? 0}`}
+                            />
+                          </div>
+                          <div className="rounded-xl border border-white/[0.06] bg-[#06070a] p-3">
+                            <SpeedometerGauge
+                              pct={liveRamPct}
+                              label="RAM pressure"
+                              detail={`${liveRamFreeMb} MiB free`}
+                            />
+                          </div>
                         </div>
-                        <div className="md:col-span-4 grid grid-cols-2 md:grid-cols-1 gap-3">
-                          <ArcVisitorGauge
-                            value={liveConnectedClients}
-                            max={maxVisitorScale}
-                            label="Live sockets"
-                            sublabel={`Peak ${watchdog.peakClients ?? 0}`}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <SegmentedClusterBar
+                            label="Socket Load"
+                            valueText={`${liveConnectedClients} / ${maxVisitorScale}`}
+                            badgeNumber={kpis.liveMatches ?? 0}
+                            pct={(liveConnectedClients / maxVisitorScale) * 100}
+                            tone="emerald"
+                            modeTag={streamMode === 'live' ? 'LIVE' : 'MAN'}
                           />
-                          <SpeedometerGauge
-                            pct={liveRamPct}
-                            label="RAM pressure"
-                            detail={`${liveRamFreeMb} MiB free`}
+                          <SegmentedClusterBar
+                            label="Tail Latency"
+                            valueText={`${mem.swapPct ?? 0}% swap · ${kpis.p95LatencyMs ?? 0}ms`}
+                            badgeNumber={Math.round(kpis.p95LatencyMs ?? 0)}
+                            pct={Math.min(100, ((kpis.p95LatencyMs ?? 0) / 1500) * 100)}
+                            tone={(kpis.p95LatencyMs ?? 0) >= 800 ? 'rose' : 'cobalt'}
+                            modeTag={range.toUpperCase()}
                           />
                         </div>
                       </div>
@@ -1378,7 +1428,7 @@ export default function DevDashboard() {
               apiBase={API_BASE}
               authToken={token}
               devToken={devToken}
-              onAuthExpired={(msg) => lockConsole(msg)}
+              onAuthExpired={handlePaymentAuthExpired}
             />
           )}
           {activeTab === 'audit' && (

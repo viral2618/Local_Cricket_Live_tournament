@@ -159,6 +159,8 @@ async function maybeSendAlert(key: string, subject: string, summaryLines: string
 }
 
 export function getWatchdogSnapshot(connectedClients = 0): WatchdogSnapshot {
+  const safeClients = Math.max(0, connectedClients);
+  if (safeClients > peakClients) peakClients = safeClients;
   pruneErrors(Date.now());
   const lastAlertAt: Record<string, string> = {};
   lastAlertSentAt.forEach((ts, key) => {
@@ -166,7 +168,7 @@ export function getWatchdogSnapshot(connectedClients = 0): WatchdogSnapshot {
   });
   return {
     memory: readMemorySnapshot(),
-    connectedClients,
+    connectedClients: safeClients,
     peakClients,
     recent5xxCount: errorTimestamps.length,
     uptimeSec: Math.round(process.uptime()),

@@ -32,7 +32,7 @@ export function ArcVisitorGauge({
 
   return (
     <div className="flex flex-col items-center justify-center h-full">
-      <svg viewBox="0 0 200 110" className="w-full max-w-[220px] overflow-visible">
+      <svg viewBox="0 0 200 116" className="w-full max-w-[205px]">
         <defs>
           <radialGradient id="gcClusterGlow" cx="50%" cy="90%" r="70%">
             <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.22" />
@@ -255,13 +255,13 @@ export function RadialRingGauge({
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-2">
-          <span className="font-mono text-[17px] font-semibold leading-none tabular-nums text-zinc-50">
+          <span className="font-mono text-[15px] font-semibold leading-none tabular-nums text-zinc-50">
             {centerValue}
           </span>
-          <span className="text-[9.5px] text-zinc-400 mt-1">{centerLabel}</span>
+          <span className="text-[9px] text-zinc-400 mt-1 truncate max-w-[72px]">{centerLabel}</span>
         </div>
       </div>
-      {caption && <span className="font-mono text-[10px] text-zinc-500 text-center tabular-nums">{caption}</span>}
+      {caption && <span className="font-mono text-[10px] text-zinc-500 text-center tabular-nums truncate max-w-full">{caption}</span>}
     </div>
   );
 }
@@ -275,6 +275,9 @@ export function WatchDialCluster({
   matchPct,
   matchValue,
   matchCaption,
+  thirdTitle = 'Matches',
+  thirdSub = 'Live/Tot',
+  thirdCenterLabel = 'Rooms',
 }: {
   apiOkPct: number;
   apiReqCount: number;
@@ -283,13 +286,16 @@ export function WatchDialCluster({
   matchPct: number;
   matchValue: string;
   matchCaption: string;
+  thirdTitle?: string;
+  thirdSub?: string;
+  thirdCenterLabel?: string;
 }) {
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center py-2">
-      <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050507] p-3">
-        <div className="w-full flex items-center justify-between text-[10px] font-mono text-zinc-400 mb-2">
-          <span className="text-lime-400">API OK</span>
-          <span>2xx/3xx</span>
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+      <div className="flex flex-col items-center justify-between rounded-xl border border-white/[0.06] bg-[#050507] p-3 min-w-0">
+        <div className="w-full flex items-center justify-between gap-1 text-[10px] font-mono text-zinc-400 mb-2">
+          <span className="text-lime-400 truncate">API OK</span>
+          <span className="shrink-0">2xx/3xx</span>
         </div>
         <RadialRingGauge
           pct={apiOkPct}
@@ -297,15 +303,16 @@ export function WatchDialCluster({
           centerLabel={`${apiReqCount} req`}
           color="#a3e635"
           secondaryColor="#2dd4bf"
-          size={98}
-          strokeWidth={8}
+          size={92}
+          strokeWidth={7.5}
+          caption={`${apiReqCount} total`}
         />
       </div>
 
-      <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050507] p-3">
-        <div className="w-full flex items-center justify-between text-[10px] font-mono text-zinc-400 mb-2">
-          <span className="text-rose-400">Memory</span>
-          <span>RAM</span>
+      <div className="flex flex-col items-center justify-between rounded-xl border border-white/[0.06] bg-[#050507] p-3 min-w-0">
+        <div className="w-full flex items-center justify-between gap-1 text-[10px] font-mono text-zinc-400 mb-2">
+          <span className="text-rose-400 truncate">Memory</span>
+          <span className="shrink-0">RAM</span>
         </div>
         <RadialRingGauge
           pct={ramPct}
@@ -313,25 +320,25 @@ export function WatchDialCluster({
           centerLabel="Used"
           color={ramPct >= 85 ? '#f43f5e' : '#f59e0b'}
           secondaryColor="#fb7185"
-          size={98}
-          strokeWidth={8}
+          size={92}
+          strokeWidth={7.5}
           caption={ramDetail}
         />
       </div>
 
-      <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#050507] p-3">
-        <div className="w-full flex items-center justify-between text-[10px] font-mono text-zinc-400 mb-2">
-          <span className="text-sky-400">Matches</span>
-          <span>Live/Tot</span>
+      <div className="flex flex-col items-center justify-between rounded-xl border border-white/[0.06] bg-[#050507] p-3 min-w-0">
+        <div className="w-full flex items-center justify-between gap-1 text-[10px] font-mono text-zinc-400 mb-2">
+          <span className="text-sky-400 truncate">{thirdTitle}</span>
+          <span className="shrink-0">{thirdSub}</span>
         </div>
         <RadialRingGauge
           pct={matchPct}
           centerValue={matchValue}
-          centerLabel="Rooms"
+          centerLabel={thirdCenterLabel}
           color="#38bdf8"
           secondaryColor="#8b5cf6"
-          size={98}
-          strokeWidth={8}
+          size={92}
+          strokeWidth={7.5}
           caption={matchCaption}
         />
       </div>

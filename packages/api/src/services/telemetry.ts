@@ -56,7 +56,7 @@ export interface TelemetryIssue {
   sinceEpochMs: number;
   lastSeenTs: string;
   lastSeenEpochMs: number;
-  probableCause: string; // Always phrased with "Shayad wajah:"
+  probableCause: string; // Always phrased with "Probable cause:"
   nextStep: string;
   labels: TelemetryLabels;
   timeline: IssueTimelineStep[];
@@ -636,6 +636,15 @@ export function startTelemetrySampler(getSample: () => { connectedClients: numbe
   if (typeof samplerTimer.unref === 'function') samplerTimer.unref();
 }
 
+export function touchViewerSample(connectedClients: number) {
+  const safeClients = Math.max(0, Number(connectedClients) || 0);
+  const nowMs = Date.now();
+  const minB = ensureBucket(minuteBuckets, getMinuteKey(nowMs), MAX_MIN_BUCKETS);
+  const hrB = ensureBucket(hourBuckets, getHourKey(nowMs), MAX_HOUR_BUCKETS);
+  if (safeClients > minB.viewersPeak) minB.viewersPeak = safeClients;
+  if (safeClients > hrB.viewersPeak) hrB.viewersPeak = safeClients;
+}
+
 function formatClock(epochMs: number): string {
   try {
     return new Date(epochMs).toLocaleTimeString('en-IN', {
@@ -662,13 +671,14 @@ function findNearestPriorChange(sinceEpochMs: number): ChangeEvent | null {
 function buildProbableCause(sinceEpochMs: number, fallbackCause: string): { text: string; change: ChangeEvent | null } {
   const ch = findNearestPriorChange(sinceEpochMs);
   if (ch && sinceEpochMs - ch.epochMs <= 30 * 60_000) {
+    const kindLabel = ch.kind === 'config' ? 'configuration change' : ch.kind === 'deploy' ? 'deployment' : 'server restart';
     return {
-      text: `Shayad wajah: ${formatClock(ch.epochMs)} ka ${ch.kind === 'config' ? 'settings badlaav' : ch.kind === 'deploy' ? 'deploy' : 'server restart'} (${ch.title})`,
+      text: `Probable cause: ${kindLabel} at ${formatClock(ch.epochMs)} (${ch.title})`,
       change: ch,
     };
   }
   return {
-    text: `Shayad wajah: ${fallbackCause}`,
+    text: `Probable cause: ${fallbackCause}`,
     change: ch,
   };
 }
@@ -686,7 +696,7 @@ function buildTimeline(
     steps.push({
       ts: change.ts,
       stage: 'change',
-      title: `Pehle kya badla: ${change.title}`,
+      title: `Prior system change: ${change.title}`,
       detail: change.detail,
     });
   }
@@ -699,8 +709,8 @@ function buildTimeline(
   steps.push({
     ts: new Date().toISOString(),
     stage: 'impact',
-    title: `Asar: lagbhag ${affectedUsers.toLocaleString('en-IN')} users`,
-    detail: `Total ${count.toLocaleString('en-IN')} occurrences grouped into 1 issue (${APP_LABELS.env} · ${APP_LABELS.version})`,
+    title: `Estimated impact: ~${affectedUsers.toLocaleString('en-IN')} user(s)`,
+    detail: `${count.toLocaleString('en-IN')} occurrence(s) grouped (${APP_LABELS.env} · ${APP_LABELS.version})`,
   });
   return steps;
 }
@@ -745,14 +755,14 @@ export function getIssuesSnapshot(context: {
     const priority: IssuePriority = isHigh ? 'High' : 'Medium';
     const cause = buildProbableCause(
       stats5m.earliestActive,
-      'traffic spike ya koi external API timeout ho raha ho',
+      'traffic spike, upstream API timeout, or repeated failing endpoint requests',
     );
     const affected = Math.max(1, Math.min(context.connectedClients || stats5m.errorCount, Math.round(stats5m.errorCount * 0.8 + context.connectedClients * 0.3)));
     issues.push({
       id: 'rule:error-rate-5m',
       kind: 'rule',
       priority,
-      title: `Error rate high hai (${stats5m.errorRatePct}% in 5m)`,
+      title: `High API error rate (${stats5m.errorRatePct}% in 5m)`,
       route: 'api/all',
       count: stats5m.errorCount,
       affectedUsersApprox: affected,
@@ -761,13 +771,13 @@ export function getIssuesSnapshot(context: {
       lastSeenTs: new Date(now).toISOString(),
       lastSeenEpochMs: now,
       probableCause: cause.text,
-      nextStep: isHigh ? 'Logs dekho ya pichle stable version pe rollback karo' : 'Top failing endpoint logs me check karo',
+      nextStep: isHigh ? 'Inspect Live Logs for failing endpoints or roll back the latest deployment' : 'Check top failing endpoints in the Errors & Sentry tab',
       labels: APP_LABELS,
       timeline: buildTimeline(
         cause.change,
         stats5m.earliestActive,
-        `5m error rate ${stats5m.errorRatePct}% tak gaya`,
-        `${stats5m.s5xx} server (5xx) aur ${stats5m.s4xx} client (4xx) errors out of ${stats5m.requests} requests`,
+        `5m error rate reached ${stats5m.errorRatePct}%`,
+        `${stats5m.s5xx} server (5xx) and ${stats5m.s4xx} client (4xx) errors out of ${stats5m.requests} requests`,
         affected,
         stats5m.errorCount,
       ),
@@ -777,13 +787,13 @@ export function getIssuesSnapshot(context: {
   // Rule 2: Health check failed 3 times consecutively
   if (consecutiveHealthFails >= RULE_THRESHOLDS.healthFailStreak) {
     const since = lastHealthFailAt || now;
-    const cause = buildProbableCause(since, 'Supabase, Redis ya memory pressure ki wajah se /health fail hua');
+    const cause = buildProbableCause(since, 'database, Redis, or memory pressure caused /health to fail');
     const affected = Math.max(1, context.connectedClients);
     issues.push({
       id: 'rule:health-check-fail',
       kind: 'rule',
       priority: 'High',
-      title: `Health check ${consecutiveHealthFails} baar lagataar fail`,
+      title: `Health check failed ${consecutiveHealthFails} consecutive times`,
       route: '/health',
       status: 503,
       count: consecutiveHealthFails,
@@ -793,12 +803,12 @@ export function getIssuesSnapshot(context: {
       lastSeenTs: new Date(now).toISOString(),
       lastSeenEpochMs: now,
       probableCause: cause.text,
-      nextStep: 'EC2 DB/Redis connection status aur PM2 logs turant check karo',
+      nextStep: 'Verify database and Redis connectivity and inspect server logs immediately',
       labels: APP_LABELS,
       timeline: buildTimeline(
         cause.change,
         since,
-        `Health check fail streak: ${consecutiveHealthFails}`,
+        `Health probe failure streak: ${consecutiveHealthFails}`,
         lastHealthFailDetail || 'Consecutive probe failures reached threshold',
         affected,
         consecutiveHealthFails,
@@ -815,13 +825,13 @@ export function getIssuesSnapshot(context: {
     if (staleSec > RULE_THRESHOLDS.scoreStaleSec) {
       const cause = buildProbableCause(
         lastUpd,
-        'scorer phone internet drop ya ball break ho sakta hai',
+        'scorer network drop or innings break during a live match',
       );
       issues.push({
         id: `rule:score-stale:${m.matchId}`,
         kind: 'rule',
         priority: 'High',
-        title: `Live score ${staleSec}s se update nahi hua`,
+        title: `Live score stalled for ${staleSec}s`,
         route: `/match/${m.matchId.slice(0, 8)}/watch`,
         count: 1,
         affectedUsersApprox: m.viewers,
@@ -830,13 +840,13 @@ export function getIssuesSnapshot(context: {
         lastSeenTs: new Date(now).toISOString(),
         lastSeenEpochMs: now,
         probableCause: cause.text,
-        nextStep: 'Scorer device connectivity check karo ya live logs dekho',
+        nextStep: 'Check scorer device connectivity or inspect live socket logs',
         labels: APP_LABELS,
         timeline: buildTimeline(
           cause.change,
           lastUpd,
-          'Score update ruk gaya',
-          `${m.title ? `${m.title} — ` : ''}last ball ${staleSec}s pehle aayi thi`,
+          'Score updates paused',
+          `${m.title ? `${m.title} — ` : ''}last ball recorded ${staleSec}s ago`,
           m.viewers,
           1,
         ),
@@ -846,12 +856,12 @@ export function getIssuesSnapshot(context: {
 
   // Rule 4: Slow API p95 latency > 1500ms
   if (stats5m.requests >= 5 && stats5m.p95Ms >= RULE_THRESHOLDS.p95Latency5mMs) {
-    const cause = buildProbableCause(stats5m.earliestActive, 'slow DB query ya heavy media/proxy request ho sakti hai');
+    const cause = buildProbableCause(stats5m.earliestActive, 'slow database query or heavy upstream proxy request');
     issues.push({
       id: 'rule:slow-latency',
       kind: 'rule',
       priority: 'Medium',
-      title: `App slow chal rahi hai (p95: ${stats5m.p95Ms}ms)`,
+      title: `Elevated API latency (p95: ${stats5m.p95Ms}ms)`,
       route: 'api/latency',
       count: stats5m.requests,
       affectedUsersApprox: Math.max(1, context.connectedClients),
@@ -860,12 +870,12 @@ export function getIssuesSnapshot(context: {
       lastSeenTs: new Date(now).toISOString(),
       lastSeenEpochMs: now,
       probableCause: cause.text,
-      nextStep: 'Charts / Traffic tab me sabse slow endpoint check karo',
+      nextStep: 'Inspect the slowest endpoints in the Traffic or Analytics tab',
       labels: APP_LABELS,
       timeline: buildTimeline(
         cause.change,
         stats5m.earliestActive,
-        `p95 latency ${stats5m.p95Ms}ms pahunch gaya`,
+        `p95 latency reached ${stats5m.p95Ms}ms`,
         `${stats5m.requests} requests observed in the last 5 minutes`,
         Math.max(1, context.connectedClients),
         stats5m.requests,
@@ -876,13 +886,13 @@ export function getIssuesSnapshot(context: {
   // Rule 5: EC2 Memory / Swap pressure
   if (context.ramPct >= RULE_THRESHOLDS.ramWarnPct || context.swapPct >= RULE_THRESHOLDS.swapWarnPct) {
     const isHigh = context.ramPct >= RULE_THRESHOLDS.ramHighPct;
-    const cause = buildProbableCause(now, 'zyada live sockets ya memory leak ho sakta hai');
+    const cause = buildProbableCause(now, 'elevated concurrent socket connections or high heap memory allocation');
     issues.push({
       id: 'rule:memory-pressure',
       kind: 'rule',
       priority: isHigh ? 'High' : 'Medium',
-      title: `Server RAM pressure high (${context.ramPct}% · Swap ${context.swapPct}%)`,
-      route: 'ec2/memory',
+      title: `High server memory pressure (${context.ramPct}% RAM · ${context.swapPct}% Swap)`,
+      route: 'system/memory',
       count: 1,
       affectedUsersApprox: Math.max(0, context.connectedClients),
       sinceTs: new Date(now).toISOString(),
@@ -890,12 +900,12 @@ export function getIssuesSnapshot(context: {
       lastSeenTs: new Date(now).toISOString(),
       lastSeenEpochMs: now,
       probableCause: cause.text,
-      nextStep: isHigh ? 'EC2 restart / scale ready rakho aur memory chart dekho' : 'RAM trend monitor karte raho',
+      nextStep: isHigh ? 'Prepare instance scale-up or graceful restart and inspect memory usage' : 'Continue monitoring RAM and swap trends',
       labels: APP_LABELS,
       timeline: buildTimeline(
         cause.change,
         now,
-        `Memory threshold cross (${context.ramPct}%)`,
+        `Memory threshold crossed (${context.ramPct}%)`,
         `Swap usage: ${context.swapPct}% · Connected sockets: ${context.connectedClients}`,
         Math.max(0, context.connectedClients),
         1,
@@ -918,10 +928,10 @@ export function getIssuesSnapshot(context: {
     const cause = buildProbableCause(
       g.firstSeen,
       g.status >= 500
-        ? 'backend route me unhandled error ya dependency failure'
+        ? 'unhandled backend exception or upstream dependency failure'
         : g.status === 401 || g.status === 403
-          ? 'expired login token ya unauthorised request'
-          : 'invalid user input ya missing resource',
+          ? 'expired auth token, invalid state, or unauthorized request'
+          : 'invalid request input or missing resource',
     );
     const affected = Math.max(g.affectedHashes.size, g.status >= 500 ? Math.min(context.connectedClients || 1, g.count) : 1);
     issues.push({
@@ -930,8 +940,8 @@ export function getIssuesSnapshot(context: {
       priority,
       title:
         g.status >= 500
-          ? `${g.route} pe server error (${g.status})`
-          : `${g.route} pe ${g.status} error`,
+          ? `Server error (${g.status}) on ${g.route}`
+          : `HTTP ${g.status} error on ${g.route}`,
       route: g.route,
       status: g.status,
       count: g.count,
@@ -943,8 +953,8 @@ export function getIssuesSnapshot(context: {
       probableCause: cause.text,
       nextStep:
         g.status >= 500
-          ? 'Logs tab me error details dekho ya pichle deploy pe rollback karo'
-          : 'Client request ya auth state baad me review karo',
+          ? 'Inspect error details in the Logs tab or verify the latest deployment'
+          : 'Review client request parameters or authentication state',
       labels: APP_LABELS,
       timeline: buildTimeline(
         cause.change,
@@ -969,16 +979,19 @@ export function getIssuesSnapshot(context: {
     generatedAt: new Date(now).toISOString(),
     health5m: {
       requests: stats5m.requests,
+      s4xx: stats5m.s4xx,
+      s5xx: stats5m.s5xx,
+      errorCount: stats5m.errorCount,
       errorRatePct: stats5m.errorRatePct,
       p95Ms: stats5m.p95Ms,
       consecutiveHealthFails,
     },
     rules: [
       { id: 'err_rate', label: 'Error rate > 5% (5 min)', active: stats5m.requests >= RULE_THRESHOLDS.errorRate5mMinReq && stats5m.errorRatePct > RULE_THRESHOLDS.errorRate5mPct, priority: 'High/Medium' },
-      { id: 'health_fail', label: 'Health check 3x lagataar fail', active: consecutiveHealthFails >= RULE_THRESHOLDS.healthFailStreak, priority: 'High' },
-      { id: 'score_stale', label: 'Live match score > 30s stale', active: issues.some((i) => i.id.startsWith('rule:score-stale:')), priority: 'High' },
+      { id: 'health_fail', label: 'Health check failed 3 consecutive times', active: consecutiveHealthFails >= RULE_THRESHOLDS.healthFailStreak, priority: 'High' },
+      { id: 'score_stale', label: 'Live match score stale > 30s', active: issues.some((i) => i.id.startsWith('rule:score-stale:')), priority: 'High' },
       { id: 'slow_p95', label: 'p95 latency >= 1500ms (5 min)', active: stats5m.requests >= 5 && stats5m.p95Ms >= RULE_THRESHOLDS.p95Latency5mMs, priority: 'Medium' },
-      { id: 'ram_swap', label: 'RAM >= 85% ya Swap >= 60%', active: context.ramPct >= RULE_THRESHOLDS.ramWarnPct || context.swapPct >= RULE_THRESHOLDS.swapWarnPct, priority: 'High/Medium' },
+      { id: 'ram_swap', label: 'RAM >= 85% or Swap >= 60%', active: context.ramPct >= RULE_THRESHOLDS.ramWarnPct || context.swapPct >= RULE_THRESHOLDS.swapWarnPct, priority: 'High/Medium' },
     ],
     recentChanges: changeEvents.slice(0, 8),
     summary: {

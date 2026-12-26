@@ -40,10 +40,9 @@ export function TrafficView({ data }: { data: any }) {
   const dailySignups: Array<{ label: string; count: number }> = data.dailySignups || [];
   const endpoints: any[] = data.endpoints || [];
 
-  const hourlyWithFallback = hourly.map((h) => ({
+  const hourlyReal = hourly.map((h) => ({
     label: h.label,
     views: Number(h.count || 0),
-    baseline: Math.max(0, Math.round(Number(h.count || 0) * 0.25)),
   }));
 
   return (
@@ -57,10 +56,9 @@ export function TrafficView({ data }: { data: any }) {
           className="lg:col-span-7"
         >
           <CapsuleStackedChart
-            data={hourlyWithFallback}
+            data={hourlyReal}
             series={[
               { key: 'views', label: 'Pageviews', color: '#34d399' },
-              { key: 'baseline', label: 'Trend base', color: '#8b5cf6' },
             ]}
             height={230}
           />

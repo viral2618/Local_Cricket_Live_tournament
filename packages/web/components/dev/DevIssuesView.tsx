@@ -103,8 +103,8 @@ export function DevIssuesView({
       </div>
 
       {/* Real-time 6-metric server health strip + Img 2/3 Watch/Cluster telemetry */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-7 grid grid-cols-2 sm:grid-cols-3 rounded-xl border border-white/[0.08] bg-[#0b0c10] divide-x divide-y divide-white/[0.06] overflow-hidden">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        <div className="xl:col-span-6 grid grid-cols-2 sm:grid-cols-3 rounded-xl border border-white/[0.08] bg-[#0b0c10] divide-x divide-y divide-white/[0.06] overflow-hidden">
           <div className="px-4 py-3.5">
             <div className="text-[11px] text-zinc-400">Server RAM</div>
             <div className={`font-mono text-[24px] font-semibold tabular-nums mt-1 ${ramPct >= 85 ? 'text-rose-400' : ramPct >= 70 ? 'text-amber-400' : 'text-zinc-50'}`}>
@@ -141,7 +141,7 @@ export function DevIssuesView({
               {errRate}%
             </div>
             <div className="font-mono text-[10px] text-zinc-500 mt-0.5 tabular-nums">
-              {health5m.requests ?? 0} req · {topHealth.recent5xxCount ?? 0} 5xx
+              {health5m.requests ?? 0} req · {Math.max(Number(topHealth.recent5xxCount ?? 0), Number(health5m.s5xx ?? 0))} 5xx
             </div>
           </div>
 
@@ -166,15 +166,18 @@ export function DevIssuesView({
           </div>
         </div>
 
-        <div className="xl:col-span-5 rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between gap-3">
+        <div className="xl:col-span-6 rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between gap-3">
           <WatchDialCluster
             apiOkPct={Math.max(0, Math.round((100 - errRate) * 10) / 10)}
             apiReqCount={Number(health5m.requests ?? 0)}
             ramPct={ramPct}
             ramDetail={`${topHealth.ramUsedMb ?? 0}/${topHealth.ramTotalMb ?? 0} MiB`}
-            matchPct={Math.min(100, Math.max(15, cpuPct || 25))}
+            matchPct={Math.min(100, Math.max(0, cpuPct))}
             matchValue={`${cpuPct}%`}
-            matchCaption={`${topHealth.cpuCount ?? 1} vCPU load`}
+            matchCaption={`${topHealth.cpuCount ?? 1} vCPU`}
+            thirdTitle="CPU"
+            thirdSub="Load"
+            thirdCenterLabel="1m util"
           />
           <SegmentedClusterBar
             label="5m Latency Budget"
@@ -314,7 +317,7 @@ export function DevIssuesView({
       {/* Issue Timeline Modal / Sheet */}
       {selectedIssue && (
         <div
-          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setSelectedIssue(null)}
         >
           <div

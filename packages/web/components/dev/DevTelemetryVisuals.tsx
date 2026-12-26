@@ -1,7 +1,34 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { DEV_COLORS, formatCompact } from './DevPanel';
+import { formatCompact } from './DevPanel';
+
+function clampY(y: number, minY: number, maxY: number): number {
+  return Math.max(minY, Math.min(maxY, y));
+}
+
+function buildSmoothCurveCommands(
+  pts: Array<{ x: number; y: number }>,
+  minY: number,
+  maxY: number,
+  tension = 0.22,
+): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) * tension;
+    const cp1y = clampY(p1.y + (p2.y - p0.y) * tension, minY, maxY);
+    const cp2x = p2.x - (p3.x - p1.x) * tension;
+    const cp2y = clampY(p2.y - (p3.y - p1.y) * tension, minY, maxY);
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
 
 /* ============================================================================
    1. BAYER-DITHERED HALFTONE SPARKLINE CARD (Reference Img 4)
@@ -36,9 +63,8 @@ export function DitherSparkCard({
 
   const cols = 48;
   const rows = 14;
-  const safeVals = values.length > 0 ? values : [0, 0, 0, 0];
+  const safeVals = values.length > 0 ? values : [0, 0];
 
-  // Resample input values smoothly across `cols` horizontal pixels
   const sampled = useMemo(() => {
     const out: number[] = [];
     for (let c = 0; c < cols; c++) {
@@ -46,15 +72,15 @@ export function DitherSparkCard({
       const lo = Math.floor(pos);
       const hi = Math.min(safeVals.length - 1, Math.ceil(pos));
       const frac = pos - lo;
-      const v = (Number(safeVals[lo] || 0) * (1 - frac)) + (Number(safeVals[hi] || 0) * frac);
-      out.push(v);
+      const v = Number(safeVals[lo] || 0) * (1 - frac) + Number(safeVals[hi] || 0) * frac;
+      out.push(Math.max(0, v));
     }
     return out;
   }, [safeVals]);
 
-  const maxV = Math.max(1, ...sampled);
+  const rawMax = Math.max(0, ...sampled);
+  const maxV = rawMax > 0 ? rawMax : 1;
 
-  // Classic 4x4 Bayer ordered dither threshold matrix (0..15)
   const bayer4 = [
     [0, 8, 2, 10],
     [12, 4, 14, 6],
@@ -64,9 +90,31 @@ export function DitherSparkCard({
 
   const dots = useMemo(() => {
     const rects: Array<{ x: number; y: number; fill: string; op: number }> = [];
+    if (rawMax === 0) {
+      for (let c = 0; c < cols; c++) {
+        rects.push({
+          x: c * 5,
+          y: (rows - 1) * 4,
+          fill: palette.mid,
+          op: 0.22,
+        });
+      }
+      return rects;
+    }
+
     for (let c = 0; c < cols; c++) {
-      const normH = sampled[c] / maxV;
-      const topRow = Math.max(0, Math.min(rows - 1, Math.round((1 - normH) * (rows - 2))));
+      const val = sampled[c];
+      if (val <= 0) {
+        rects.push({
+          x: c * 5,
+          y: (rows - 1) * 4,
+          fill: palette.low,
+          op: 0.35,
+        });
+        continue;
+      }
+      const normH = val / maxV;
+      const topRow = Math.max(0, Math.min(rows - 2, Math.round((1 - normH) * (rows - 2))));
       for (let r = topRow; r < rows; r++) {
         const depth = (r - topRow) / Math.max(1, rows - topRow);
         const density = 1 - depth * 0.72;
@@ -88,7 +136,7 @@ export function DitherSparkCard({
       }
     }
     return rects;
-  }, [sampled, maxV, palette]);
+  }, [sampled, rawMax, maxV, palette]);
 
   return (
     <div
@@ -104,12 +152,16 @@ export function DitherSparkCard({
             </span>
           )}
         </div>
-        <div className="flex items-baseline gap-2.5 mt-1">
-          <span className="font-mono text-[26px] font-semibold tracking-tight leading-none tabular-nums text-zinc-50">
+        <div className="flex items-baseline gap-2.5 mt-1 min-w-0">
+          <span className="font-mono text-[24px] sm:text-[26px] font-semibold tracking-tight leading-none tabular-nums text-zinc-50 truncate">
             {value}
           </span>
           {delta && (
-            <span className={`font-mono text-[11px] font-medium tabular-nums inline-flex items-center gap-0.5 ${deltaUp ? 'text-emerald-400' : 'text-rose-400'}`}>
+            <span
+              className={`font-mono text-[11px] font-medium tabular-nums inline-flex items-center gap-0.5 shrink-0 ${
+                deltaUp ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
               <span aria-hidden="true">{deltaUp ? '▲' : '▼'}</span>
               {delta}
             </span>
@@ -118,7 +170,7 @@ export function DitherSparkCard({
         {sub && <div className="font-mono text-[10px] text-zinc-500 mt-1 truncate">{sub}</div>}
       </div>
 
-      <div className="mt-3 relative h-[56px] w-full">
+      <div className="mt-3 relative h-[52px] w-full">
         <svg
           viewBox={`0 0 ${cols * 5} ${rows * 4}`}
           preserveAspectRatio="none"
@@ -159,11 +211,7 @@ export function DitherSparkCard({
 }
 
 /* ============================================================================
-   2. 4-CARD BENTO KPI ROW (Reference Img 5)
-   Card 1: Dual gradient split bar
-   Card 2: Green equalizer capsule bars
-   Card 3: Latency & Halftone Dot-Matrix Accent
-   Card 4: Golden-Amber Arc Gauge
+   2. 4-CARD BENTO KPI ROW (Reference Img 5 — 100% Real Data Only)
    ============================================================================ */
 export function BentoKpiRow({
   totalRequests,
@@ -192,61 +240,73 @@ export function BentoKpiRow({
   ramUsedMb: number;
   ramFreeMb: number;
 }) {
-  const safeSuccess = Math.max(0, Math.min(100, Number(successPct || 0)));
-  const safeErrPct = Math.max(0, Math.round((100 - safeSuccess) * 10) / 10);
+  const hasTraffic = totalRequests > 0;
+  const safeSuccess = hasTraffic ? Math.max(0, Math.min(100, Number(successPct || 0))) : 0;
+  const safeErrPct = hasTraffic ? Math.max(0, Math.round((100 - safeSuccess) * 10) / 10) : 0;
 
-  const eqSource = viewerBars.length > 0 ? viewerBars.slice(-8) : [2, 4, 3, 6, 5, 8, 6, 7];
-  const eqMax = Math.max(1, ...eqSource);
+  // Use strictly real viewer bucket values (zero synthetic bars!)
+  const realTail = viewerBars.slice(-8).map((v) => Math.max(0, Number(v) || 0));
+  const paddedBars =
+    realTail.length >= 8
+      ? realTail
+      : [...new Array(8 - realTail.length).fill(0), ...realTail];
+  if (liveViewers > (paddedBars[paddedBars.length - 1] || 0)) {
+    paddedBars[paddedBars.length - 1] = liveViewers;
+  }
+  const eqMax = Math.max(0, ...paddedBars);
 
   const safeRam = Math.max(0, Math.min(100, Number(ramPct || 0)));
   const arcLen = Math.PI * 36;
   const arcOffset = arcLen * (1 - safeRam / 100);
 
-  const latencyStatus =
-    p95LatencyMs >= 1000
+  const latencyStatus = !hasTraffic
+    ? { label: 'Idle · No traffic yet', cls: 'text-zinc-500' }
+    : p95LatencyMs >= 1000
       ? { label: 'High Latency Spike', cls: 'text-rose-400' }
       : p95LatencyMs >= 450
         ? { label: 'Moderate Load', cls: 'text-amber-400' }
         : { label: 'Running Efficiently', cls: 'text-emerald-400' };
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 items-stretch">
       {/* Card 1: Total Requests & Dual-Tone Split Bar */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between min-h-[124px]">
+      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between min-h-[132px] min-w-0">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] text-zinc-400">API Requests Processed</span>
-          <span className="font-mono text-[15px] font-semibold tabular-nums text-zinc-100">
+          <span className="text-[11px] text-zinc-400 truncate">API Requests Processed</span>
+          <span className="font-mono text-[15px] font-semibold tabular-nums text-zinc-100 shrink-0">
             {totalRequests.toLocaleString('en-IN')}
           </span>
         </div>
 
-        <div className="my-3 h-2.5 w-full rounded-full bg-zinc-900 overflow-hidden flex">
-          <div
-            className="h-full rounded-l-full"
-            style={{
-              width: `${Math.max(4, safeSuccess)}%`,
-              background: 'linear-gradient(90deg, #d946ef 0%, #f59e0b 100%)',
-            }}
-          />
-          {safeErrPct > 0 && (
+        <div className="my-3 h-2.5 w-full rounded-full bg-zinc-900/90 border border-white/[0.05] overflow-hidden flex">
+          {hasTraffic && okCount > 0 && (
             <div
-              className="h-full bg-rose-500/80"
-              style={{ width: `${Math.max(2, safeErrPct)}%` }}
+              className="h-full rounded-l-full"
+              style={{
+                width: `${Math.max(3, safeSuccess)}%`,
+                background: 'linear-gradient(90deg, #d946ef 0%, #f59e0b 100%)',
+              }}
+            />
+          )}
+          {hasTraffic && errCount > 0 && (
+            <div
+              className="h-full bg-rose-500/85"
+              style={{ width: `${Math.max(3, safeErrPct)}%` }}
             />
           )}
         </div>
 
         <div className="flex items-end justify-between gap-2 text-[10px]">
-          <div>
-            <div className="text-zinc-500">Healthy 2xx/3xx</div>
-            <div className="font-mono tabular-nums mt-0.5">
+          <div className="min-w-0">
+            <div className="text-zinc-500 truncate">Healthy 2xx/3xx</div>
+            <div className="font-mono tabular-nums mt-0.5 truncate">
               <span className="text-fuchsia-400 font-medium">({safeSuccess}%)</span>{' '}
               <span className="text-zinc-200 font-semibold">{okCount.toLocaleString('en-IN')}</span>
             </div>
           </div>
-          <div className="text-right">
-            <div className="text-zinc-500">Errors 4xx/5xx</div>
-            <div className="font-mono tabular-nums mt-0.5">
+          <div className="text-right min-w-0">
+            <div className="text-zinc-500 truncate">Errors 4xx/5xx</div>
+            <div className="font-mono tabular-nums mt-0.5 truncate">
               <span className="text-zinc-200 font-semibold">{errCount.toLocaleString('en-IN')}</span>{' '}
               <span className="text-rose-400">({safeErrPct}%)</span>
             </div>
@@ -254,18 +314,21 @@ export function BentoKpiRow({
         </div>
       </div>
 
-      {/* Card 2: Live Viewers & Emerald Equalizer Bars */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex items-end justify-between gap-3 min-h-[124px] relative overflow-hidden">
+      {/* Card 2: Live Viewers & Real Emerald Equalizer Bars */}
+      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex items-end justify-between gap-3 min-h-[132px] min-w-0 relative overflow-hidden">
         <div
-          className="pointer-events-none absolute inset-0 opacity-40"
+          className="pointer-events-none absolute inset-0 opacity-35"
           style={{
-            background: 'radial-gradient(80% 90% at 85% 95%, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
+            background:
+              liveViewers > 0
+                ? 'radial-gradient(80% 90% at 85% 95%, rgba(16, 185, 129, 0.2) 0%, transparent 70%)'
+                : 'radial-gradient(80% 90% at 85% 95%, rgba(255, 255, 255, 0.04) 0%, transparent 70%)',
           }}
         />
-        <div className="relative z-10 flex flex-col justify-between h-full">
+        <div className="relative z-10 flex flex-col justify-between h-full min-w-0">
           <div>
-            <div className="text-[11px] text-zinc-400">Live Sockets</div>
-            <div className="font-mono text-[10px] text-zinc-500 mt-0.5 tabular-nums">
+            <div className="text-[11px] text-zinc-400 truncate">Live Sockets</div>
+            <div className="font-mono text-[10px] text-zinc-500 mt-0.5 tabular-nums truncate">
               Peak {peakViewers.toLocaleString('en-IN')}
             </div>
           </div>
@@ -274,17 +337,21 @@ export function BentoKpiRow({
           </div>
         </div>
 
-        <div className="relative z-10 flex items-end gap-1.5 h-[68px] shrink-0">
-          {eqSource.map((v, i) => {
-            const hPct = Math.max(18, Math.round((Number(v || 0) / eqMax) * 100));
+        <div className="relative z-10 flex items-end gap-1.5 h-[64px] shrink-0" aria-label="Socket activity trend">
+          {paddedBars.map((v, i) => {
+            const isZero = eqMax === 0 || v <= 0;
+            const hPx = isZero ? 4 : Math.max(10, Math.round((v / eqMax) * 64));
             return (
               <div
                 key={i}
+                title={`${v} socket(s)`}
                 className="w-1.5 rounded-full transition-all duration-300"
                 style={{
-                  height: `${hPct}%`,
-                  background: 'linear-gradient(180deg, #34d399 0%, #059669 100%)',
-                  opacity: 0.55 + (i / eqSource.length) * 0.45,
+                  height: `${hPx}px`,
+                  background: isZero
+                    ? 'rgba(255, 255, 255, 0.12)'
+                    : 'linear-gradient(180deg, #34d399 0%, #059669 100%)',
+                  opacity: isZero ? 0.55 : 0.6 + (i / paddedBars.length) * 0.4,
                 }}
               />
             );
@@ -293,23 +360,26 @@ export function BentoKpiRow({
       </div>
 
       {/* Card 3: Latency Efficiency + Right Halftone Dot Matrix */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex items-center justify-between gap-3 min-h-[124px] relative overflow-hidden">
+      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex items-center justify-between gap-3 min-h-[132px] min-w-0 relative overflow-hidden">
         <div
-          className="pointer-events-none absolute inset-0 opacity-45"
+          className="pointer-events-none absolute inset-0 opacity-40"
           style={{
-            background: 'radial-gradient(75% 85% at 92% 55%, rgba(16, 185, 129, 0.22) 0%, transparent 72%)',
+            background:
+              p95LatencyMs >= 1000
+                ? 'radial-gradient(75% 85% at 92% 55%, rgba(244, 63, 94, 0.2) 0%, transparent 72%)'
+                : 'radial-gradient(75% 85% at 92% 55%, rgba(16, 185, 129, 0.2) 0%, transparent 72%)',
           }}
         />
         <div className="relative z-10 flex flex-col justify-between h-full min-w-0 flex-1">
           <div>
-            <div className="text-[11px] text-zinc-400">API Response Speed</div>
-            <div className={`text-[11px] font-medium mt-0.5 ${latencyStatus.cls}`}>
+            <div className="text-[11px] text-zinc-400 truncate">API Response Speed</div>
+            <div className={`text-[11px] font-medium mt-0.5 truncate ${latencyStatus.cls}`}>
               {latencyStatus.label}
             </div>
           </div>
-          <div className="flex items-end gap-5 mt-3">
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-1 mt-3">
             <div>
-              <div className="font-mono text-[22px] font-semibold leading-none tabular-nums text-zinc-50">
+              <div className="font-mono text-[20px] sm:text-[22px] font-semibold leading-none tabular-nums text-zinc-50">
                 {avgLatencyMs}ms
               </div>
               <div className="text-[10px] text-zinc-500 mt-1">Average</div>
@@ -324,18 +394,20 @@ export function BentoKpiRow({
         </div>
 
         {/* Halftone dot matrix grid fading from right */}
-        <div className="relative z-10 grid grid-cols-6 gap-1.5 shrink-0" aria-hidden="true">
+        <div className="relative z-10 hidden sm:grid grid-cols-6 gap-1 shrink-0" aria-hidden="true">
           {Array.from({ length: 42 }).map((_, idx) => {
             const col = idx % 6;
             const row = Math.floor(idx / 6);
             const active = (col * 3 + row * 5) % 4 !== 0 || col >= 3;
-            const op = ((col + 1) / 6) * (active ? 0.9 : 0.22);
+            const op = ((col + 1) / 6) * (active ? 0.85 : 0.2);
+            const dotBase = p95LatencyMs >= 1000 ? '#f43f5e' : '#10b981';
+            const dotHighlight = p95LatencyMs >= 1000 ? '#fda4af' : '#6ee7b7';
             return (
               <span
                 key={idx}
                 className="h-1.5 w-1.5 rounded-[1px]"
                 style={{
-                  backgroundColor: col >= 4 && row % 2 === 0 ? '#6ee7b7' : '#10b981',
+                  backgroundColor: col >= 4 && row % 2 === 0 ? dotHighlight : dotBase,
                   opacity: op,
                 }}
               />
@@ -345,25 +417,25 @@ export function BentoKpiRow({
       </div>
 
       {/* Card 4: Server RAM Golden-Amber Semi-Arc Gauge */}
-      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between min-h-[124px] relative overflow-hidden">
+      <div className="rounded-xl border border-white/[0.08] bg-[#0b0c10] p-4 flex flex-col justify-between min-h-[132px] min-w-0 relative overflow-hidden">
         <div
           className="pointer-events-none absolute inset-0 opacity-35"
           style={{
             background: 'radial-gradient(65% 75% at 50% 85%, rgba(245, 158, 11, 0.2) 0%, transparent 72%)',
           }}
         />
-        <div className="relative z-10 text-[11px] text-zinc-400">Server Memory Pressure</div>
+        <div className="relative z-10 text-[11px] text-zinc-400 truncate">Server Memory Pressure</div>
 
         <div className="relative z-10 flex items-end justify-between gap-2 mt-2">
-          <div>
+          <div className="min-w-0">
             <div className="text-[10px] text-zinc-500">Used</div>
-            <div className="font-mono text-[12px] font-semibold tabular-nums text-zinc-200">
+            <div className="font-mono text-[12px] font-semibold tabular-nums text-zinc-200 truncate">
               {ramUsedMb}M
             </div>
           </div>
 
           <div className="flex flex-col items-center shrink-0">
-            <svg viewBox="0 0 92 52" className="w-[88px] h-[48px] overflow-visible">
+            <svg viewBox="0 0 92 52" className="w-[80px] sm:w-[86px] h-[46px]">
               <path
                 d="M 10 46 A 36 36 0 0 1 82 46"
                 fill="none"
@@ -394,9 +466,9 @@ export function BentoKpiRow({
             </svg>
           </div>
 
-          <div className="text-right">
+          <div className="text-right min-w-0">
             <div className="text-[10px] text-zinc-500">Free</div>
-            <div className="font-mono text-[12px] font-semibold tabular-nums text-zinc-200">
+            <div className="font-mono text-[12px] font-semibold tabular-nums text-zinc-200 truncate">
               {ramFreeMb}M
             </div>
           </div>
@@ -431,13 +503,13 @@ export function ThermalStackedHistogram({
   const activeSeries = series.filter((s) => (visibleKeys ? visibleKeys[s.key] !== false : true));
   const points = data.length > 0 ? data : [];
 
-  const maxStack = useMemo(() => {
-    let m = 1;
+  const { maxStack, hasData } = useMemo(() => {
+    let m = 0;
     for (const pt of points) {
       const sum = activeSeries.reduce((acc, s) => acc + Math.max(0, Number(pt[s.key] || 0)), 0);
       if (sum > m) m = sum;
     }
-    return m;
+    return { maxStack: Math.max(1, m), hasData: m > 0 };
   }, [points, activeSeries]);
 
   if (points.length === 0) {
@@ -448,36 +520,39 @@ export function ThermalStackedHistogram({
     );
   }
 
-  const w = 840;
+  const w = 860;
+  const padX = 24;
   const padB = 22;
+  const plotW = w - padX * 2;
   const plotH = height - padB;
   const count = points.length;
-  const slotW = w / Math.max(1, count);
-  const barW = Math.max(3, Math.min(14, slotW * 0.62));
-  const xStepLabel = Math.max(1, Math.ceil(count / 16));
+  const slotW = plotW / Math.max(1, count);
+  const barW = Math.max(3, Math.min(13, slotW * 0.62));
+  const xStepLabel = Math.max(1, Math.ceil(count / 10));
+  const hoverRatio = hoverIdx !== null ? hoverIdx / Math.max(1, count - 1) : 0;
 
   return (
     <div className="relative w-full select-none" onMouseLeave={() => setHoverIdx(null)}>
       <svg
         viewBox={`0 0 ${w} ${height}`}
-        className="w-full h-auto block overflow-visible"
+        className="w-full h-auto block"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+          const ratio = Math.max(0, Math.min(0.999, (relX - padX) / Math.max(1, plotW)));
           setHoverIdx(Math.min(count - 1, Math.floor(ratio * count)));
         }}
       >
-        {/* Crisp vertical gridlines like Img 1 */}
         {points.map((pt, i) => {
-          const xCenter = i * slotW + slotW / 2;
+          const xCenter = padX + i * slotW + slotW / 2;
           const showTick = i % xStepLabel === 0 || i === count - 1;
           return (
             <g key={`grid-${i}`}>
-              {(i % Math.max(1, Math.floor(count / 24)) === 0) && (
+              {i % Math.max(1, Math.floor(count / 24)) === 0 && (
                 <line
                   x1={xCenter}
                   x2={xCenter}
-                  y1={0}
+                  y1={4}
                   y2={plotH}
                   stroke="rgba(255,255,255,0.06)"
                   strokeWidth={1}
@@ -487,7 +562,7 @@ export function ThermalStackedHistogram({
                 <text
                   x={xCenter}
                   y={height - 4}
-                  textAnchor="middle"
+                  textAnchor={i === 0 ? 'start' : i === count - 1 ? 'end' : 'middle'}
                   fill={hoverIdx === i ? '#f4f4f5' : '#71717a'}
                   fontSize="10"
                   fontFamily="monospace"
@@ -499,18 +574,19 @@ export function ThermalStackedHistogram({
           );
         })}
 
-        {/* Stacked thermal bars */}
+        <line x1={padX} x2={w - padX} y1={plotH} y2={plotH} stroke="rgba(255,255,255,0.1)" strokeWidth={1} />
+
         {points.map((pt, i) => {
-          const x = i * slotW + (slotW - barW) / 2;
+          const x = padX + i * slotW + (slotW - barW) / 2;
           let currentBottom = plotH;
           const isHover = hoverIdx === i;
           return (
-            <g key={`bar-${i}`} opacity={hoverIdx !== null && !isHover ? 0.52 : 1}>
+            <g key={`bar-${i}`} opacity={hoverIdx !== null && !isHover ? 0.5 : 1}>
               {activeSeries.map((s) => {
                 const raw = Math.max(0, Number(pt[s.key] || 0));
                 if (raw <= 0) return null;
                 const segH = Math.max(2, (raw / maxStack) * (plotH - 12));
-                const y = Math.max(0, currentBottom - segH);
+                const y = Math.max(2, currentBottom - segH);
                 currentBottom = y - 1;
                 return (
                   <rect
@@ -529,12 +605,22 @@ export function ThermalStackedHistogram({
         })}
       </svg>
 
+      {!hasData && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5">
+          <span className="rounded-md border border-white/[0.08] bg-[#0b0c10]/90 px-3 py-1 font-mono text-[11px] text-zinc-400">
+            Zero activity recorded in this window
+          </span>
+        </div>
+      )}
+
       {hoverIdx !== null && points[hoverIdx] && (
         <div
           className="pointer-events-none absolute top-2 z-20 rounded-lg border border-white/[0.14] bg-[#0c0d12]/95 px-3 py-2 text-[11px] font-mono shadow-2xl"
-          style={{
-            left: `${Math.min(78, Math.max(2, (hoverIdx / Math.max(1, count - 1)) * 84))}%`,
-          }}
+          style={
+            hoverRatio > 0.65
+              ? { right: `${Math.max(4, (1 - hoverRatio) * 92)}%` }
+              : { left: `${Math.max(4, hoverRatio * 92)}%` }
+          }
         >
           <div className="text-zinc-400 border-b border-white/[0.08] pb-1 mb-1">
             {points[hoverIdx].label || `#${hoverIdx + 1}`}
@@ -575,13 +661,13 @@ export function CapsuleStackedChart({
   const activeSeries = series.filter((s) => (visibleKeys ? visibleKeys[s.key] !== false : true));
   const points = data.length > 0 ? data : [];
 
-  const maxStack = useMemo(() => {
-    let m = 1;
+  const { maxStack, hasData } = useMemo(() => {
+    let m = 0;
     for (const pt of points) {
       const sum = activeSeries.reduce((acc, s) => acc + Math.max(0, Number(pt[s.key] || 0)), 0);
       if (sum > m) m = sum;
     }
-    return m;
+    return { maxStack: Math.max(1, m), hasData: m > 0 };
   }, [points, activeSeries]);
 
   if (points.length === 0) {
@@ -592,22 +678,26 @@ export function CapsuleStackedChart({
     );
   }
 
-  const w = 840;
-  const padB = 20;
+  const w = 860;
+  const padX = 24;
+  const padB = 22;
+  const plotW = w - padX * 2;
   const plotH = height - padB;
   const count = points.length;
-  const slotW = w / Math.max(1, count);
+  const slotW = plotW / Math.max(1, count);
   const barW = Math.max(4, Math.min(12, slotW * 0.56));
-  const xStep = Math.max(1, Math.ceil(count / 12));
+  const xStep = Math.max(1, Math.ceil(count / 10));
+  const hoverRatio = hoverIdx !== null ? hoverIdx / Math.max(1, count - 1) : 0;
 
   return (
     <div className="relative w-full select-none" onMouseLeave={() => setHoverIdx(null)}>
       <svg
         viewBox={`0 0 ${w} ${height}`}
-        className="w-full h-auto block overflow-visible"
+        className="w-full h-auto block"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
-          const ratio = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / Math.max(1, rect.width)));
+          const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+          const ratio = Math.max(0, Math.min(0.999, (relX - padX) / Math.max(1, plotW)));
           setHoverIdx(Math.min(count - 1, Math.floor(ratio * count)));
         }}
       >
@@ -618,17 +708,19 @@ export function CapsuleStackedChart({
           </linearGradient>
         </defs>
 
+        <line x1={padX} x2={w - padX} y1={plotH} y2={plotH} stroke="rgba(255,255,255,0.08)" strokeWidth={1} />
+
         {points.map((pt, i) => {
-          const x = i * slotW + (slotW - barW) / 2;
+          const x = padX + i * slotW + (slotW - barW) / 2;
           let currentBottom = plotH;
           const isHover = hoverIdx === i;
           return (
-            <g key={`cap-${i}`} opacity={hoverIdx !== null && !isHover ? 0.55 : 1}>
+            <g key={`cap-${i}`} opacity={hoverIdx !== null && !isHover ? 0.52 : 1}>
               {activeSeries.map((s, sIdx) => {
                 const raw = Math.max(0, Number(pt[s.key] || 0));
                 if (raw <= 0) return null;
                 const segH = Math.max(4, (raw / maxStack) * (plotH - 14));
-                const y = Math.max(0, currentBottom - segH);
+                const y = Math.max(2, currentBottom - segH);
                 currentBottom = y - 2.5;
                 const fill = sIdx === 0 ? 'url(#gcCapsuleBaseGrad)' : s.color;
                 return (
@@ -646,8 +738,8 @@ export function CapsuleStackedChart({
               {(i % xStep === 0 || i === count - 1) && (
                 <text
                   x={x + barW / 2}
-                  y={height - 3}
-                  textAnchor="middle"
+                  y={height - 4}
+                  textAnchor={i === 0 ? 'start' : i === count - 1 ? 'end' : 'middle'}
                   fill={isHover ? '#f4f4f5' : '#71717a'}
                   fontSize="10"
                   fontFamily="monospace"
@@ -660,12 +752,22 @@ export function CapsuleStackedChart({
         })}
       </svg>
 
+      {!hasData && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-5">
+          <span className="rounded-md border border-white/[0.08] bg-[#0b0c10]/90 px-3 py-1 font-mono text-[11px] text-zinc-400">
+            Zero activity recorded in this window
+          </span>
+        </div>
+      )}
+
       {hoverIdx !== null && points[hoverIdx] && (
         <div
           className="pointer-events-none absolute top-2 z-20 rounded-lg border border-white/[0.14] bg-[#0c0d12]/95 px-3 py-2 text-[11px] font-mono shadow-2xl"
-          style={{
-            left: `${Math.min(78, Math.max(2, (hoverIdx / Math.max(1, count - 1)) * 84))}%`,
-          }}
+          style={
+            hoverRatio > 0.65
+              ? { right: `${Math.max(4, (1 - hoverRatio) * 92)}%` }
+              : { left: `${Math.max(4, hoverRatio * 92)}%` }
+          }
         >
           <div className="text-zinc-400 border-b border-white/[0.08] pb-1 mb-1">
             {points[hoverIdx].label}
@@ -688,14 +790,14 @@ export function CapsuleStackedChart({
 }
 
 /* ============================================================================
-   5. MULTI-SERIES STACKED AREA HERO (Reference Img 5)
-   Rich layered fills (amber, cyan, indigo, rose, magenta) + dark floating tooltip
+   5. SMOOTH MULTI-SERIES STACKED AREA HERO (Reference Img 5)
+   Silky Cubic Bezier curves, rich layered fills, clamped floating tooltip
    ============================================================================ */
 export function MultiSeriesStackedArea({
   data,
   series,
   visibleKeys,
-  height = 250,
+  height = 256,
 }: {
   data: any[];
   series: MultiSeriesConfig[];
@@ -706,22 +808,23 @@ export function MultiSeriesStackedArea({
   const activeSeries = series.filter((s) => visibleKeys[s.key] !== false);
   const points = data.length > 0 ? data : [];
 
-  const { maxY, stackedPolygons } = useMemo(() => {
+  const w = 860;
+  const padL = 46;
+  const padR = 24;
+  const padT = 12;
+  const padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = height - padT - padB;
+
+  const { maxY, hasData, stackedPolygons } = useMemo(() => {
     if (points.length === 0 || activeSeries.length === 0) {
-      return { maxY: 1, stackedPolygons: [] as any[] };
+      return { maxY: 1, hasData: false, stackedPolygons: [] as any[] };
     }
     const totals = points.map((pt) =>
       activeSeries.reduce((sum, s) => sum + Math.max(0, Number(pt[s.key] || 0)), 0),
     );
-    const maxVal = Math.max(1, ...totals);
-
-    const w = 840;
-    const padL = 44;
-    const padR = 12;
-    const padT = 10;
-    const padB = 24;
-    const plotW = w - padL - padR;
-    const plotH = height - padT - padB;
+    const rawMax = Math.max(0, ...totals);
+    const maxVal = rawMax > 0 ? rawMax : 1;
 
     const xAt = (i: number) =>
       points.length <= 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
@@ -741,24 +844,22 @@ export function MultiSeriesStackedArea({
         cumulativePrev[i] = nextCum;
       }
 
-      const linePath = upperPts
-        .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-        .join(' ');
-      const lowerRev = [...lowerPts]
-        .reverse()
-        .map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-        .join(' ');
+      const topCurve = buildSmoothCurveCommands(upperPts, padT, padT + plotH, 0.2);
+      const botReversed = [...lowerPts].reverse();
+      const botCurveRaw = buildSmoothCurveCommands(botReversed, padT, padT + plotH, 0.2);
+      const botConnected = botCurveRaw.replace(/^M\s+([0-9.-]+)\s+([0-9.-]+)/, 'L $1 $2');
+
       layers.push({
         key: s.key,
         label: s.label,
         color: s.color,
-        path: `${linePath} ${lowerRev} Z`,
-        linePath,
+        path: `${topCurve} ${botConnected} Z`,
+        linePath: topCurve,
       });
     }
 
-    return { maxY: maxVal, stackedPolygons: layers };
-  }, [points, activeSeries, height]);
+    return { maxY: maxVal, hasData: rawMax > 0, stackedPolygons: layers };
+  }, [points, activeSeries, plotW, plotH]);
 
   if (points.length === 0 || activeSeries.length === 0) {
     return (
@@ -768,21 +869,15 @@ export function MultiSeriesStackedArea({
     );
   }
 
-  const w = 840;
-  const padL = 44;
-  const padR = 12;
-  const padT = 10;
-  const padB = 24;
-  const plotW = w - padL - padR;
-  const plotH = height - padT - padB;
-  const xStep = Math.max(1, Math.ceil(points.length / 10));
+  const xStep = Math.max(1, Math.ceil(points.length / 9));
   const yTicks = [0, 0.25, 0.5, 0.75, 1];
+  const hoverRatio = hoverIdx !== null ? hoverIdx / Math.max(1, points.length - 1) : 0;
 
   return (
     <div className="relative w-full select-none" onMouseLeave={() => setHoverIdx(null)}>
       <svg
         viewBox={`0 0 ${w} ${height}`}
-        className="w-full h-auto block overflow-visible"
+        className="w-full h-auto block"
         onMouseMove={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
@@ -792,20 +887,22 @@ export function MultiSeriesStackedArea({
       >
         {yTicks.map((t, i) => {
           const y = padT + plotH - t * plotH;
-          const val = Math.round(maxY * t);
+          const val = hasData ? Math.round(maxY * t) : t === 0 ? 0 : null;
           return (
             <g key={i}>
               <line x1={padL} x2={w - padR} y1={y} y2={y} stroke="rgba(255,255,255,0.06)" strokeWidth={1} />
-              <text x={padL - 8} y={y + 3} textAnchor="end" fill="#71717a" fontSize="9.5" fontFamily="monospace">
-                {formatCompact(val)}
-              </text>
+              {val !== null && (
+                <text x={padL - 8} y={y + 3} textAnchor="end" fill="#71717a" fontSize="9.5" fontFamily="monospace">
+                  {formatCompact(val)}
+                </text>
+              )}
             </g>
           );
         })}
 
         {stackedPolygons.map((layer) => (
           <g key={layer.key}>
-            <path d={layer.path} fill={layer.color} fillOpacity={0.78} />
+            <path d={layer.path} fill={layer.color} fillOpacity={0.76} />
             <path d={layer.linePath} fill="none" stroke={layer.color} strokeWidth={1.6} />
           </g>
         ))}
@@ -817,8 +914,8 @@ export function MultiSeriesStackedArea({
             <text
               key={`xlab-${i}`}
               x={x}
-              y={height - 5}
-              textAnchor="middle"
+              y={height - 6}
+              textAnchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
               fill={hoverIdx === i ? '#f4f4f5' : '#71717a'}
               fontSize="9.5"
               fontFamily="monospace"
@@ -841,12 +938,22 @@ export function MultiSeriesStackedArea({
         )}
       </svg>
 
+      {!hasData && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6">
+          <span className="rounded-md border border-white/[0.08] bg-[#0b0c10]/90 px-3 py-1 font-mono text-[11px] text-zinc-400">
+            Zero traffic recorded in this time window
+          </span>
+        </div>
+      )}
+
       {hoverIdx !== null && points[hoverIdx] && (
         <div
           className="pointer-events-none absolute top-3 z-20 rounded-xl border border-white/[0.14] bg-[#141311]/95 px-3.5 py-2.5 text-[11px] shadow-2xl backdrop-blur-md min-w-[164px]"
-          style={{
-            left: `${Math.min(72, Math.max(6, (hoverIdx / Math.max(1, points.length - 1)) * 78))}%`,
-          }}
+          style={
+            hoverRatio > 0.65
+              ? { right: `${Math.max(4, (1 - hoverRatio) * 86)}%` }
+              : { left: `${Math.max(4, hoverRatio * 86)}%` }
+          }
         >
           <div className="font-mono text-[10px] text-zinc-400 border-b border-white/[0.08] pb-1.5 mb-1.5">
             {points[hoverIdx].label}
@@ -871,56 +978,79 @@ export function MultiSeriesStackedArea({
 }
 
 /* ============================================================================
-   6. SYMMETRIC STREAMGRAPH RIBBON (Reference Img 6 — Sales Report Ribbon)
-   Centered glowing emerald/blue/indigo flow with 3 vertical milestone pill axes
+   6. SMOOTH SYMMETRIC STREAMGRAPH RIBBON (Reference Img 6 — 100% Real Data)
+   Smooth Bezier flow, real milestone pills, clean idle state when zero traffic
    ============================================================================ */
 export function StreamRibbonChart({
   points,
   primaryKey,
   secondaryKey,
-  height = 190,
+  height = 196,
 }: {
   points: Array<{ label: string; [key: string]: any }>;
   primaryKey: string;
   secondaryKey?: string;
   height?: number;
 }) {
-  const safePts = points.length >= 2 ? points : [{ label: '0', [primaryKey]: 1 }, { label: '1', [primaryKey]: 1 }];
-  const w = 680;
-  const cy = height / 2;
-  const maxHalfH = height * 0.36;
+  if (!points || points.length < 2) {
+    return (
+      <div className="h-[190px] flex items-center justify-center font-mono text-[11px] text-zinc-500 border border-dashed border-white/[0.08] rounded-lg bg-[#07080b]">
+        Waiting for multiple time buckets...
+      </div>
+    );
+  }
 
-  const vals = safePts.map((p) => {
-    const a = Math.max(0.2, Number(p[primaryKey] || 0));
-    const b = secondaryKey ? Math.max(0.1, Number(p[secondaryKey] || 0)) : a * 0.45;
-    return { a, b, total: a + b, label: p.label };
+  const w = 680;
+  const padX = 36;
+  const plotW = w - padX * 2;
+  const cy = height / 2;
+  const maxHalfH = height * 0.34;
+
+  const vals = points.map((p) => {
+    const a = Math.max(0, Number(p[primaryKey] || 0));
+    const b = secondaryKey ? Math.max(0, Number(p[secondaryKey] || 0)) : 0;
+    return { a, b, total: a + b, label: String(p.label || '') };
   });
-  const maxTot = Math.max(1, ...vals.map((v) => v.total));
+
+  const maxTot = Math.max(0, ...vals.map((v) => v.total));
+  if (maxTot === 0) {
+    return (
+      <div className="h-[190px] flex flex-col items-center justify-center gap-2 rounded-lg border border-white/[0.06] bg-[#06070a] px-4">
+        <div className="w-full h-[2px] rounded-full bg-gradient-to-r from-indigo-900/40 via-emerald-500/40 to-indigo-900/40" />
+        <span className="font-mono text-[11px] text-zinc-500">Zero throughput flow recorded in this window</span>
+      </div>
+    );
+  }
+
+  const xAt = (i: number) => padX + (i / Math.max(1, vals.length - 1)) * plotW;
 
   const buildBandPath = (scaleFactor: number) => {
     const topPts = vals.map((v, i) => {
-      const x = (i / Math.max(1, vals.length - 1)) * w;
-      const half = Math.max(3, (v.total / maxTot) * maxHalfH * scaleFactor);
-      return `${x.toFixed(1)},${(cy - half).toFixed(1)}`;
+      const half = v.total === 0 ? 1.2 : Math.max(3, (v.total / maxTot) * maxHalfH * scaleFactor);
+      return { x: xAt(i), y: cy - half };
     });
     const botPts = [...vals].reverse().map((v, idx) => {
       const origIdx = vals.length - 1 - idx;
-      const x = (origIdx / Math.max(1, vals.length - 1)) * w;
-      const half = Math.max(3, (v.total / maxTot) * maxHalfH * scaleFactor);
-      return `${x.toFixed(1)},${(cy + half).toFixed(1)}`;
+      const half = v.total === 0 ? 1.2 : Math.max(3, (v.total / maxTot) * maxHalfH * scaleFactor);
+      return { x: xAt(origIdx), y: cy + half };
     });
-    return `M ${topPts.join(' L ')} L ${botPts.join(' L ')} Z`;
+    const topCurve = buildSmoothCurveCommands(topPts, 28, cy, 0.24);
+    const botCurve = buildSmoothCurveCommands(botPts, cy, height - 28, 0.24);
+    const botConnected = botCurve.replace(/^M\s+([0-9.-]+)\s+([0-9.-]+)/, 'L $1 $2');
+    return `${topCurve} ${botConnected} Z`;
   };
 
-  const markerIndices = [
-    Math.floor((vals.length - 1) * 0.22),
-    Math.floor((vals.length - 1) * 0.5),
-    Math.floor((vals.length - 1) * 0.8),
-  ];
+  const markerIndices = Array.from(
+    new Set([
+      Math.floor((vals.length - 1) * 0.2),
+      Math.floor((vals.length - 1) * 0.5),
+      Math.floor((vals.length - 1) * 0.8),
+    ]),
+  );
 
   return (
     <div className="relative w-full">
-      <svg viewBox={`0 0 ${w} ${height}`} className="w-full h-auto block overflow-visible">
+      <svg viewBox={`0 0 ${w} ${height}`} className="w-full h-auto block">
         <defs>
           <linearGradient id="gcRibbonCenter" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#059669" />
@@ -937,15 +1067,15 @@ export function StreamRibbonChart({
           </linearGradient>
         </defs>
 
-        <path d={buildBandPath(1.0)} fill="url(#gcRibbonOuter)" fillOpacity={0.9} />
+        <path d={buildBandPath(1.0)} fill="url(#gcRibbonOuter)" fillOpacity={0.88} />
         <path d={buildBandPath(0.68)} fill="url(#gcRibbonMid)" fillOpacity={0.92} />
         <path d={buildBandPath(0.38)} fill="url(#gcRibbonCenter)" fillOpacity={0.98} />
 
         {markerIndices.map((idx, mIdx) => {
           const v = vals[idx] || vals[0];
-          const x = (idx / Math.max(1, vals.length - 1)) * w;
-          const rawPrimary = Number(safePts[idx]?.[primaryKey] || 0);
-          const rawSecondary = secondaryKey ? Number(safePts[idx]?.[secondaryKey] || 0) : Math.round(rawPrimary * 0.35);
+          const x = xAt(idx);
+          const rawPrimary = Math.max(0, Number(points[idx]?.[primaryKey] || 0));
+          const rawSecondary = secondaryKey ? Math.max(0, Number(points[idx]?.[secondaryKey] || 0)) : 0;
           return (
             <g key={mIdx}>
               <line
@@ -953,8 +1083,8 @@ export function StreamRibbonChart({
                 x2={x}
                 y1={24}
                 y2={height - 24}
-                stroke="rgba(255,255,255,0.45)"
-                strokeWidth={1.2}
+                stroke="rgba(255,255,255,0.42)"
+                strokeWidth={1.1}
               />
               <rect
                 x={x - 32}

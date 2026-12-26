@@ -25,6 +25,7 @@ import {
   pushLog,
   recordChangeEvent,
   recordPageview,
+  touchViewerSample,
 } from '../services/telemetry';
 
 interface SocketStatsProvider {
@@ -528,6 +529,7 @@ export async function verifyDevSocketAccess(input: {
 
 export function buildDevLiveIssuesPayload() {
   const connectedClients = socketStatsProvider.getConnectedClients();
+  touchViewerSample(connectedClients);
   const watchdog = getWatchdogSnapshot(connectedClients);
   const liveMatchIdsWithViewers = socketStatsProvider.getLiveMatchMeta
     ? socketStatsProvider.getLiveMatchMeta()
@@ -562,7 +564,7 @@ export function buildDevLiveIssuesPayload() {
       connectedClients,
       peakClients: watchdog.peakClients,
       uptimeSec: watchdog.uptimeSec,
-      recent5xxCount: watchdog.recent5xxCount,
+      recent5xxCount: Math.max(watchdog.recent5xxCount, snapshot.health5m.s5xx),
     },
     services: {
       dbConfigured: isSupabaseConfigured,
@@ -600,6 +602,7 @@ devConsoleRouter.get('/overview', devReadLimiter, async (req: Request, res: Resp
     if (cached) return res.json(cached);
 
     const connectedClients = socketStatsProvider.getConnectedClients();
+    touchViewerSample(connectedClients);
     const viewerMap = socketStatsProvider.getMatchViewerMap();
     const watchdog = getWatchdogSnapshot(connectedClients);
     const series = getTelemetrySeries(range);
