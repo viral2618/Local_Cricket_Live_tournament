@@ -2,14 +2,24 @@ import type { Server } from 'socket.io';
 
 let io: Server | null = null;
 export const DEV_CONSOLE_ROOM = 'dev:console';
+export const REELS_FEED_ROOM = 'reels:feed';
 
 export function setSocketServer(server: Server) {
   io = server;
 }
 
+export function getSocketServer(): Server | null {
+  return io;
+}
+
 export function emitToMatch(matchId: string, event: string, ...args: any[]) {
   if (!io || !matchId) return;
   io.to(`match:${matchId}`).emit(event, ...args);
+}
+
+export function emitToReels(event: string, ...args: any[]) {
+  if (!io) return;
+  io.to(REELS_FEED_ROOM).emit(event, ...args);
 }
 
 export function emitToAdmin(adminId: string, event: string, ...args: any[]) {
@@ -40,7 +50,7 @@ export function kickDevRoom(reason: string, exceptSocketId?: string) {
   }
 }
 
-export type StreamChangeReason = 'created' | 'updated' | 'deleted' | 'health';
+export type StreamChangeReason = 'created' | 'updated' | 'deleted' | 'health' | 'ended';
 
 const streamUrlInvalidators = new Set<(matchId: string) => void>();
 

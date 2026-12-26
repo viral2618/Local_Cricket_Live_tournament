@@ -89,6 +89,7 @@ export function enrichHighlight(h: RawHighlight): EnrichedHighlight {
 
 export function deoverlapHighlightWindows(list: EnrichedHighlight[]): EnrichedHighlight[] {
   if (list.length <= 1) return list;
+  const MIN_SEG_SEC = 3;
   const sorted = list
     .map((h, origIdx) => ({ h: { ...h }, origIdx }))
     .sort((a, b) => a.h.startSec - b.h.startSec || a.h.ytSeconds - b.h.ytSeconds || a.origIdx - b.origIdx);
@@ -97,15 +98,34 @@ export function deoverlapHighlightWindows(list: EnrichedHighlight[]): EnrichedHi
     const cur = sorted[i].h;
     const nxt = sorted[i + 1].h;
     if (!cur.ytVideoId || !nxt.ytVideoId || cur.ytVideoId !== nxt.ytVideoId) continue;
+
+    // If a prior split pushed nxt.startSec later than cur.startSec? Never happens if we keep cur/nxt monotonic,
+    // but clamp nxt.startSec >= cur.startSec first to guarantee monotone ordering.
+    if (nxt.startSec < cur.startSec) {
+      nxt.startSec = cur.startSec;
+      nxt.endSec = Math.max(nxt.startSec + MIN_SEG_SEC, nxt.endSec);
+      nxt.durationSec = Math.max(1, nxt.endSec - nxt.startSec);
+    }
+
     if (cur.endSec > nxt.startSec) {
-      // Split at the midpoint between the two moment timestamps so neither clip bleeds into the other
       const mid = Math.round((cur.ytSeconds + nxt.ytSeconds) / 2);
-      const minEnd = cur.startSec + 4;
-      const clampedMid = Math.max(minEnd, Math.min(nxt.endSec - 4, mid));
-      if (clampedMid >= minEnd && nxt.endSec - clampedMid >= 4) {
+      const minEnd = cur.startSec + MIN_SEG_SEC;
+      const maxStart = nxt.endSec - MIN_SEG_SEC;
+      if (minEnd <= maxStart) {
+        const clampedMid = Math.max(minEnd, Math.min(maxStart, mid));
         cur.endSec = clampedMid;
         cur.durationSec = Math.max(1, cur.endSec - cur.startSec);
         nxt.startSec = clampedMid;
+        nxt.durationSec = Math.max(1, nxt.endSec - nxt.startSec);
+      } else {
+        // Ultra-tight cluster (e.g. back-to-back 6s clips within 1s): partition combined span evenly when >= 6s
+        const spanStart = cur.startSec;
+        const spanEnd = Math.max(spanStart + MIN_SEG_SEC * 2, nxt.endSec);
+        const split = Math.floor((spanStart + spanEnd) / 2);
+        cur.endSec = split;
+        cur.durationSec = Math.max(1, cur.endSec - cur.startSec);
+        nxt.startSec = split;
+        nxt.endSec = spanEnd;
         nxt.durationSec = Math.max(1, nxt.endSec - nxt.startSec);
       }
     }

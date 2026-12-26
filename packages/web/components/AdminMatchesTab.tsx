@@ -131,7 +131,14 @@ export default function AdminMatchesTab({
       const res = await fetch(`${API}/api/matches/upload-team-logo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
       const json = await res.json(); if (!res.ok) throw new Error(json.error);
       const preview = URL.createObjectURL(file);
-      setLogoUploads(prev => ({ ...prev, [matchId]: { ...prev[matchId], uploading: false, ...(side === 'home' ? { homeTemp: json.temp_public_id, homePreview: preview } : { awayTemp: json.temp_public_id, awayPreview: preview }) } }));
+      setLogoUploads(prev => {
+        const cur = prev[matchId] || {};
+        const oldPreview = side === 'home' ? cur.homePreview : cur.awayPreview;
+        if (oldPreview && oldPreview.startsWith('blob:')) {
+          try { URL.revokeObjectURL(oldPreview); } catch {}
+        }
+        return { ...prev, [matchId]: { ...cur, uploading: false, ...(side === 'home' ? { homeTemp: json.temp_public_id, homePreview: preview } : { awayTemp: json.temp_public_id, awayPreview: preview }) } };
+      });
     } catch (e: any) { setErr(e.message); setLogoUploads(prev => ({ ...prev, [matchId]: { ...prev[matchId], uploading: false } })); }
   }
 
@@ -139,7 +146,10 @@ export default function AdminMatchesTab({
     const lu = logoUploads[matchId]; if (!lu || (!lu.homeTemp && !lu.awayTemp)) return;
     try {
       await apiFetch(`/api/matches/${matchId}`, { method: 'PATCH', body: JSON.stringify({ ...(lu.homeTemp ? { team_logo_home_temp: lu.homeTemp } : {}), ...(lu.awayTemp ? { team_logo_away_temp: lu.awayTemp } : {}) }) }, token || undefined);
+      if (lu.homePreview?.startsWith('blob:')) { try { URL.revokeObjectURL(lu.homePreview); } catch {} }
+      if (lu.awayPreview?.startsWith('blob:')) { try { URL.revokeObjectURL(lu.awayPreview); } catch {} }
       setMsg('Team logos saved!'); setLogoUploads(prev => ({ ...prev, [matchId]: { uploading: false } }));
+      onMatchesChanged();
     } catch (e: any) { setErr(e.message); }
   }
 
@@ -167,6 +177,8 @@ export default function AdminMatchesTab({
       setMTitle(''); setMVenue(''); setMDate(''); setMStatus('upcoming');
       setMTeamHome(''); setMTeamAway('');
       setMLogoHomeFile(null); setMLogoAwayFile(null);
+      if (mLogoHomePreview.startsWith('blob:')) { try { URL.revokeObjectURL(mLogoHomePreview); } catch {} }
+      if (mLogoAwayPreview.startsWith('blob:')) { try { URL.revokeObjectURL(mLogoAwayPreview); } catch {} }
       setMLogoHomePreview(''); setMLogoAwayPreview('');
       onMatchesChanged();
     } catch (e: any) { setErr(e.message); } finally { setMLoading(false); }
@@ -214,6 +226,7 @@ export default function AdminMatchesTab({
                 <input type="file" accept="image/*" className="hidden" onChange={e => {
                   const f = e.target.files?.[0];
                   if (!f) return;
+                  if (mLogoHomePreview.startsWith('blob:')) { try { URL.revokeObjectURL(mLogoHomePreview); } catch {} }
                   setMLogoHomeFile(f);
                   setMLogoHomePreview(URL.createObjectURL(f));
                 }} />
@@ -230,6 +243,7 @@ export default function AdminMatchesTab({
                 <input type="file" accept="image/*" className="hidden" onChange={e => {
                   const f = e.target.files?.[0];
                   if (!f) return;
+                  if (mLogoAwayPreview.startsWith('blob:')) { try { URL.revokeObjectURL(mLogoAwayPreview); } catch {} }
                   setMLogoAwayFile(f);
                   setMLogoAwayPreview(URL.createObjectURL(f));
                 }} />

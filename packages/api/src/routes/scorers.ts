@@ -4,6 +4,7 @@ import { authMiddleware } from '../middleware/auth';
 import { sendEmail, isEmailConfigured, type SendEmailResult } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
 import { logAdminAction } from '../services/auditLog';
+import { invalidateScorersMeCache } from './myScorers';
 
 const router = Router();
 
@@ -217,6 +218,7 @@ router.post('/', authMiddleware, adminOnly, async (req: any, res) => {
   }).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
+  invalidateScorersMeCache(data?.email);
   const emailStatus = await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req));
   logAdminAction({
     actor: String(req.user?.email || req.user?.id || 'admin'),
@@ -247,6 +249,7 @@ router.patch('/:id', authMiddleware, adminOnly, async (req: any, res) => {
   const { data, error } = await supabase.from('scorers').update(updates).eq('id', req.params.id).select().single();
   if (error) return res.status(400).json({ error: error.message });
 
+  invalidateScorersMeCache(data?.email);
   const shouldEmail = !!data.match_id && (updates.match_id !== undefined || updates.role !== undefined);
   const emailStatus = shouldEmail ? await sendAssignmentEmail(data as ScorerRow, webBaseUrl(req)) : null;
   logAdminAction({
@@ -274,13 +277,14 @@ router.post('/:id/resend', authMiddleware, adminOnly, async (req: any, res) => {
 
 // DELETE /api/admin/scorers/:id
 router.delete('/:id', authMiddleware, adminOnly, async (req: any, res) => {
-  const { data: existing } = await supabase.from('scorers').select('id, match_id').eq('id', req.params.id).single();
+  const { data: existing } = await supabase.from('scorers').select('id, match_id, email').eq('id', req.params.id).single();
   if (!existing) return res.status(404).json({ error: 'Scorer not found' });
   if (existing.match_id && !(await ownsMatch(existing.match_id, req.user.id))) {
     return res.status(403).json({ error: 'Forbidden' });
   }
   const { error } = await supabase.from('scorers').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
+  invalidateScorersMeCache(existing.email);
   logAdminAction({
     actor: String(req.user?.email || req.user?.id || 'admin'),
     action: 'scorer.delete',

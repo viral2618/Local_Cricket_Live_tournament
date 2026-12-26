@@ -46,7 +46,7 @@ function VerifyEmailContent() {
 
   useEffect(() => {
     if (!token) return;
-    apiFetch(`/api/auth/verify-email?token=${token}`)
+    apiFetch(`/api/auth/verify-email?token=${encodeURIComponent(token)}`)
       .then((data) => { setStatus('success'); setMessage(data.message); })
       .catch((err) => { setStatus('error'); setMessage(err.message); });
   }, [token]);

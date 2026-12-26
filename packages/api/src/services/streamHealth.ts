@@ -2,7 +2,8 @@ import http from 'http';
 import https from 'https';
 import { supabase } from './supabase';
 import { emitStreamsChanged, emitToMatch } from './socketHub';
-import { freezeMatchStreamClock, resumeMatchStreamClock } from './streamEpoch';
+import { resumeMatchStreamClock } from './streamEpoch';
+import { markStreamLive, terminateMatchStreams } from './streamLifecycle';
 import { resolvePinnedSafeTarget } from '../routes/stream';
 
 const CHECK_INTERVAL_MS = 20_000;
@@ -85,36 +86,17 @@ export async function checkLiveMatchStreams() {
       continue;
     }
     if (changed && s.match_id) {
-      emitStreamsChanged(s.match_id, 'health');
       if (state === 'offline') {
-        const hasAnotherActive = streams.some(
-          (other: any) => other.id !== s.id && other.match_id === s.match_id && other.is_active && other.health_state !== 'offline',
-        );
-        if (!hasAnotherActive) {
-          const frozen = await freezeMatchStreamClock(s.match_id, s.hls_url);
-          const now = Date.now();
-          emitToMatch(s.match_id, 'stream:epoch', {
-            epochMs: null,
-            serverNowMs: now,
-            url: s.hls_url,
-            delaySec: frozen.delaySec,
-            paused: true,
-            frozenSec: frozen.frozenSec,
-            epochSeconds: Math.floor(frozen.frozenSec),
-          });
-          emitToMatch(s.match_id, 'sync:state', {
-            matchId: s.match_id,
-            mode: 'hls',
-            serverNowMs: now,
-            epochMs: null,
-            delaySec: frozen.delaySec,
-            targetVideoSec: frozen.frozenSec,
-            paused: true,
-            frozenSec: frozen.frozenSec,
-          });
-          emitToMatch(s.match_id, 'stream:feed:offline', { matchId: s.match_id, reason: 'health_offline' });
-        }
+        await terminateMatchStreams(s.match_id, {
+          reason: 'health_offline',
+          streamId: s.id,
+          streamUrl: s.hls_url,
+          deactivateDbStreams: false,
+          checkRemainingStreams: true,
+        });
       } else if (ok && updates.is_active === true) {
+        emitStreamsChanged(s.match_id, 'health');
+        await markStreamLive(s.match_id, { streamId: s.id, streamUrl: s.hls_url });
         const resumed = await resumeMatchStreamClock(s.match_id, s.hls_url);
         const now = Date.now();
         emitToMatch(s.match_id, 'stream:epoch', {
@@ -137,6 +119,8 @@ export async function checkLiveMatchStreams() {
           frozenSec: resumed.resumedFromSec,
         });
         emitToMatch(s.match_id, 'stream:feed:online', { matchId: s.match_id, url: s.hls_url, resumedFromSec: resumed.resumedFromSec });
+      } else {
+        emitStreamsChanged(s.match_id, 'health');
       }
     }
     if (!ok) console.warn(`stream health: ${s.camera_name} ${state} (${fails}/${MAX_FAILS_BEFORE_OFFLINE})`);

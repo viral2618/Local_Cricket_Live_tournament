@@ -318,7 +318,7 @@ export default function AlertsPage() {
 
   const open = (a: Alert) => {
     markRead(a.id);
-    if (a.matchId) router.push(a.kind === 'end' ? `/match/${a.matchId}/score` : `/match/${a.matchId}/watch`);
+    if (a.matchId) router.push(a.kind === 'end' ? `/match/${a.matchId}/watch?tab=report` : `/match/${a.matchId}/watch`);
   };
 
   return (

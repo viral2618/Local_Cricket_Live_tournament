@@ -475,7 +475,12 @@ async function revokeDevApprovalGroup(adId: string): Promise<void> {
 async function getAdSettings() {
   const { data } = await supabase.from('settings').select('ad_price_inr,gullycast_cut_percent,upi_id,upi_qr_url,upi_payee_name').eq('id', 'app').maybeSingle();
   const price = Math.max(49, Math.min(9999, Number(data?.ad_price_inr) || 199));
-  const cut = Math.max(0, Math.min(100, Number(data?.gullycast_cut_percent) || 50));
+  const rawCut = data?.gullycast_cut_percent;
+  const parsedCut =
+    rawCut !== null && rawCut !== undefined && rawCut !== '' && Number.isFinite(Number(rawCut))
+      ? Number(rawCut)
+      : 50;
+  const cut = Math.max(0, Math.min(100, parsedCut));
   const rzp = getRazorpayConfig();
   const dev = getDeveloperApprovalConfig();
   return {

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { AdminCard, AdminSubHeader, inputCls, useAdminGuard } from '@/components/AdminShared';
 
-interface Turf { id: string; name: string; address: string; price_per_hour: number; opening_time: string; closing_time: string; lat?: number; lng?: number; created_at: string; }
+interface Turf { id: string; name: string; address: string; price_per_hour: number | null; opening_time: string; closing_time: string; lat?: number; lng?: number; created_at: string; }
 
 export default function TurfsPage() {
   const { token, isAdmin } = useAdminGuard();
@@ -32,7 +32,7 @@ export default function TurfsPage() {
     setLoading(true);
     try {
       const data = await apiFetch('/api/turfs', {}, token || undefined);
-      setTurfs(Array.isArray(data) ? data : []);
+      setTurfs(Array.isArray(data) ? data : Array.isArray(data?.turfs) ? data.turfs : []);
     } catch { setErr('Failed to load turfs'); }
     finally { setLoading(false); }
   }
@@ -119,7 +119,7 @@ export default function TurfsPage() {
                       <tr key={t.id} className="border-b border-[var(--gc-border)]/50 hover:bg-[var(--gc-raised)]/30 transition-colors">
                         <td className="py-3 pr-4 text-[var(--gc-text)] font-medium whitespace-nowrap">{t.name}</td>
                         <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm min-w-[180px]">{t.address}</td>
-                        <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums whitespace-nowrap">₹{t.price_per_hour}</td>
+                        <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums whitespace-nowrap">{t.price_per_hour != null ? `₹${t.price_per_hour}` : '—'}</td>
                         <td className="py-3 pr-4 text-[var(--gc-text-2)] text-sm tabular-nums whitespace-nowrap">{t.opening_time} – {t.closing_time}</td>
                         <td className="py-3 pr-4 whitespace-nowrap">
                           <span className={`text-[11px] font-semibold uppercase tracking-[0.04em] ${openNow ? 'text-[var(--gc-green-ink)]' : 'text-[var(--gc-text-3)]'}`}>

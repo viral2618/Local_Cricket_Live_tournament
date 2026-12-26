@@ -25,7 +25,7 @@ export default function TurfsPage() {
     setLoading(true);
     setError(false);
     apiFetch('/api/turfs')
-      .then(setTurfs)
+      .then((r) => setTurfs(Array.isArray(r) ? r : Array.isArray(r?.turfs) ? r.turfs : []))
       .catch(() => setError(true))
       .finally(() => setLoading(false));
     apiFetch('/api/growth/turf-kings')

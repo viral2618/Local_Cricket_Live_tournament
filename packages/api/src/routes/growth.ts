@@ -4,13 +4,19 @@ import sharp from 'sharp';
 import { v2 as cloudinary } from 'cloudinary';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
-import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
+import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
 import { authMiddleware } from '../middleware/auth';
+import {
+  extractYtVideoId,
+  getMatchStreamLifecycleMap,
+  isYtVideoMarkedEndedSync,
+  type MatchStreamLifecycleState,
+} from '../services/streamLifecycle';
 
 export const invalidateGrowthCache = () => {
   invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all');
-  invalidateL1ByPrefix('growth:reels:');
-  invalidateL1ByPrefix('growth:h2h:');
+  invalidateCacheByPrefix('growth:reels:');
+  invalidateCacheByPrefix('growth:h2h:');
 };
 
 cloudinary.config({
@@ -1077,6 +1083,20 @@ router.post('/card-unlocks/submit', authMiddleware, async (req, res) => {
   }
 });
 
+function parseCardUnlockReqId(rawId: unknown): { userId: string; slug: string; cardStyle: string } | null {
+  const id = String(rawId || '').trim();
+  const lastColon = id.lastIndexOf(':');
+  if (lastColon <= 0) return null;
+  const cardStyle = id.slice(lastColon + 1).trim();
+  const beforeLast = id.slice(0, lastColon);
+  const prevColon = beforeLast.lastIndexOf(':');
+  if (prevColon <= 0) return null;
+  const userId = beforeLast.slice(0, prevColon).trim();
+  const slug = beforeLast.slice(prevColon + 1).trim();
+  if (!userId || !slug || !cardStyle) return null;
+  return { userId, slug, cardStyle };
+}
+
 // GET /api/growth/card-unlock-requests — Admin reviews pending ₹20 / ₹50 card unlock payments
 router.get('/card-unlock-requests', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
@@ -1085,9 +1105,9 @@ router.get('/card-unlock-requests', authMiddleware, async (req, res) => {
     const ids = await client.smembers(CARD_UNLOCK_PENDING_SET);
     const requests: any[] = [];
     for (const id of ids || []) {
-      const parts = String(id).split(':');
-      if (parts.length < 3) continue;
-      const [userId, slug, cardStyle] = parts;
+      const parsedId = parseCardUnlockReqId(id);
+      if (!parsedId) continue;
+      const { userId, slug, cardStyle } = parsedId;
       const raw = await client.get(unlockKey(userId, slug, cardStyle));
       if (!raw) continue;
       try {
@@ -1107,12 +1127,12 @@ router.post('/card-unlock-requests/review', authMiddleware, async (req, res) => 
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const id = String(req.body?.id || '').trim();
   const action = String(req.body?.action || '').trim();
-  const parts = id.split(':');
-  if (parts.length < 3 || !['approve', 'reject'].includes(action)) {
+  const parsedId = parseCardUnlockReqId(id);
+  if (!parsedId || !['approve', 'reject'].includes(action)) {
     return res.status(400).json({ error: 'Valid id and action (approve|reject) required' });
   }
 
-  const [userId, slug, cardStyle] = parts;
+  const { userId, slug, cardStyle } = parsedId;
   const TTL = 60 * 60 * 24 * 365;
   try {
     const client = getRedis();
@@ -1121,12 +1141,16 @@ router.post('/card-unlock-requests/review', authMiddleware, async (req, res) => 
     if (!raw) return res.status(404).json({ error: 'Unlock request not found' });
     const record = JSON.parse(raw);
 
+    if (record.status === 'unlocked' && action === 'reject') {
+      return res.status(409).json({ error: 'This card unlock is already approved and cannot be rejected.' });
+    }
+
     if (action === 'approve') {
       const updated = {
         ...record,
         status: 'unlocked',
-        reviewedAt: new Date().toISOString(),
-        reviewedBy: String((req as any).user?.email || 'admin'),
+        reviewedAt: record.reviewedAt || new Date().toISOString(),
+        reviewedBy: record.reviewedBy || String((req as any).user?.email || 'admin'),
       };
       await client.set(key, JSON.stringify(updated), 'EX', TTL);
       await client.srem(CARD_UNLOCK_PENDING_SET, id);
@@ -1167,24 +1191,107 @@ interface ReelItem {
   endSec: number;
   durationSec: number;
   createdAt: string;
+  streamStatus: 'LIVE' | 'PAUSED' | 'ENDED';
+  isLiveStream: boolean;
+  streamingEnabled: boolean;
+  isRecorded: boolean;
+  streamEndedAt: number | null;
+  streamVersion: number;
 }
 
 const YT_ID_SIMPLE_RE = /^[A-Za-z0-9_-]{11}$/;
 
-async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[] }> {
-  if (!isSupabaseConfigured) return { reels: [], cities: [] };
+async function computeReelsFeed(): Promise<{
+  reels: ReelItem[];
+  cities: string[];
+  generatedAt: number;
+  endedMatchIds: string[];
+  endedYtVideoIds: string[];
+}> {
+  const generatedAt = Date.now();
+  if (!isSupabaseConfigured) {
+    return { reels: [], cities: [], generatedAt, endedMatchIds: [], endedYtVideoIds: [] };
+  }
   const reels: ReelItem[] = [];
   const citySet = new Set<string>();
+  const endedMatchIds = new Set<string>();
+  const endedYtVideoIds = new Set<string>();
 
   try {
     const { data: matches } = await supabase
       .from('matches')
-      .select('id, title, venue, status, match_date, reel_clips, created_at')
+      .select('id, title, venue, status, match_date, reel_clips, created_at, streaming_enabled')
       .eq('status', 'completed')
       .order('match_date', { ascending: false })
       .limit(60);
 
     const rows = Array.isArray(matches) ? matches : [];
+    const matchIds = rows.map((m: any) => String(m.id || '')).filter(Boolean);
+
+    // Inspect authoritative streams & Redis/RAM lifecycle state in parallel so ended/disabled streams never look active
+    const [activeStreamsRes, lifecycleMap] = await Promise.all([
+      matchIds.length > 0
+        ? supabase
+            .from('streams')
+            .select('match_id, hls_url, is_active, health_state')
+            .in('match_id', matchIds)
+            .eq('is_active', true)
+        : Promise.resolve({ data: [] as any[] }),
+      matchIds.length > 0
+        ? getMatchStreamLifecycleMap(matchIds)
+        : Promise.resolve(new Map<string, MatchStreamLifecycleState>()),
+    ]);
+
+    const activeStreamsByMatch = new Map<string, Array<{ hlsUrl: string; ytId: string }>>();
+    for (const s of (activeStreamsRes as any)?.data || []) {
+      const mid = String(s?.match_id || '');
+      if (!mid) continue;
+      const health = String(s?.health_state || 'ok').toLowerCase();
+      if (health === 'offline' || health === 'dead') continue;
+      const hlsUrl = String(s?.hls_url || '').trim();
+      if (!hlsUrl) continue;
+      const list = activeStreamsByMatch.get(mid) || [];
+      list.push({ hlsUrl, ytId: extractYtVideoId(hlsUrl) });
+      activeStreamsByMatch.set(mid, list);
+    }
+
+    const resolveReelStreamState = (matchRow: any, ytId: string) => {
+      const mid = String(matchRow?.id || '');
+      const lifecycle = lifecycleMap.get(mid);
+      const isCompleted = String(matchRow?.status || '') === 'completed';
+      const streamingEnabled = matchRow?.streaming_enabled !== false;
+      const activeList = activeStreamsByMatch.get(mid) || [];
+      const hasMatchingActiveStream = activeList.some((s) => !s.ytId || s.ytId === ytId);
+      const ytEndedExplicitly = isYtVideoMarkedEndedSync(ytId) || Boolean(lifecycle?.ytVideoIds?.includes(ytId) && lifecycle.status === 'ENDED');
+      const lifecycleEnded = lifecycle?.status === 'ENDED';
+      const isLiveStream = Boolean(
+        !isCompleted &&
+        streamingEnabled &&
+        hasMatchingActiveStream &&
+        lifecycle?.status === 'LIVE' &&
+        !ytEndedExplicitly
+      );
+      const streamStatus: 'LIVE' | 'PAUSED' | 'ENDED' = isLiveStream
+        ? 'LIVE'
+        : lifecycle?.status === 'PAUSED' && !isCompleted && streamingEnabled
+          ? 'PAUSED'
+          : 'ENDED';
+
+      if (streamStatus === 'ENDED' || isCompleted || !streamingEnabled || lifecycleEnded) {
+        if (mid) endedMatchIds.add(mid);
+        if (ytId) endedYtVideoIds.add(ytId);
+      }
+
+      return {
+        streamStatus,
+        isLiveStream,
+        streamingEnabled: !isCompleted && streamingEnabled && !lifecycleEnded,
+        isRecorded: isCompleted,
+        streamEndedAt: lifecycle?.endedAt ?? (isCompleted ? (Date.parse(String(matchRow?.match_date || matchRow?.created_at || '')) || null) : null),
+        streamVersion: lifecycle?.version ?? 0,
+      };
+    };
+
     const needFallbackIds: string[] = [];
 
     for (const m of rows) {
@@ -1199,6 +1306,7 @@ async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[]
         const startSec = typeof c?.startSec === 'number' && Number.isFinite(c.startSec) ? Math.max(0, Math.floor(c.startSec)) : Math.max(0, ytSeconds - 6);
         const endSec = typeof c?.endSec === 'number' && Number.isFinite(c.endSec) && c.endSec > startSec ? Math.ceil(c.endSec) : startSec + 10;
         const durationSec = Math.max(3, Math.min(20, endSec - startSec));
+        const streamMeta = resolveReelStreamState(m, ytId);
         citySet.add(city);
         reels.push({
           id: String(c?.id || `${m.id}-r-${i}`),
@@ -1216,6 +1324,7 @@ async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[]
           endSec: startSec + durationSec,
           durationSec,
           createdAt: String(c?.created_at || m.match_date || m.created_at || ''),
+          ...streamMeta,
         });
         addedForMatch++;
       }
@@ -1238,6 +1347,7 @@ async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[]
         const ytSeconds = Math.max(0, Math.round(Number((h as any)?.yt_seconds || 0)));
         const startSec = Math.max(0, ytSeconds - 6);
         const durationSec = 10;
+        const streamMeta = resolveReelStreamState(m, ytId);
         citySet.add(city);
         reels.push({
           id: String((h as any).id),
@@ -1255,6 +1365,7 @@ async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[]
           endSec: startSec + durationSec,
           durationSec,
           createdAt: String((h as any).created_at || ''),
+          ...streamMeta,
         });
       }
     }
@@ -1267,11 +1378,18 @@ async function computeReelsFeed(): Promise<{ reels: ReelItem[]; cities: string[]
     return priority(b.type) - priority(a.type);
   });
 
-  return { reels: reels.slice(0, 80), cities: Array.from(citySet).sort() };
+  return {
+    reels: reels.slice(0, 80),
+    cities: Array.from(citySet).sort(),
+    generatedAt,
+    endedMatchIds: Array.from(endedMatchIds),
+    endedYtVideoIds: Array.from(endedYtVideoIds),
+  };
 }
 
 // GET /api/growth/reels?city=&type=6|4|W&limit=40
 router.get('/reels', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const city = String(req.query.city || '').trim();
   const type = String(req.query.type || '').trim().toUpperCase();
   const limit = Math.max(1, Math.min(80, Number(req.query.limit) || 40));
@@ -1296,6 +1414,9 @@ router.get('/reels', async (req, res) => {
     city: city || 'all',
     type: type || 'ALL',
     cities: base.cities,
+    generatedAt: base.generatedAt,
+    endedMatchIds: base.endedMatchIds,
+    endedYtVideoIds: base.endedYtVideoIds,
     reels: list.slice(0, limit),
   });
 });

@@ -4,6 +4,7 @@ import { saveToken, removeToken, getTokensForMatch, getAllTokens, getTokensForUs
 import { sendPushToTokensDetailed, isFirebaseReady, getFirebaseInitError } from '../notifications/fcm';
 import { authMiddleware, adminOnly, AuthRequest } from '../middleware/auth';
 import { supabase } from '../services/supabase';
+import { getJwtSecret } from '../services/jwtSecret';
 
 const router = Router();
 
@@ -15,9 +16,9 @@ function withTimeout<T>(promise: Promise<T>, ms = 4000): Promise<T | null> {
 }
 
 function verifyOptionalUserId(authHeader?: string): string | undefined {
-  if (!authHeader?.startsWith('Bearer ') || !process.env.JWT_SECRET) return undefined;
+  if (!authHeader?.startsWith('Bearer ')) return undefined;
   try {
-    const decoded = jwt.verify(authHeader.slice(7), process.env.JWT_SECRET, {
+    const decoded = jwt.verify(authHeader.slice(7).trim(), getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'cricket-live',
       audience: 'cricket-live-client',

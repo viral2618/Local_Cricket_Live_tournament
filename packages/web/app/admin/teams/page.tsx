@@ -61,7 +61,9 @@ export default function TeamsPage() {
           squad: finalSquad,
         }),
       }, token || undefined);
-      setName(''); setCaptain(''); setLogoFile(null); setLogoPreview(''); setSquad(['', '', '']);
+      setName(''); setCaptain(''); setLogoFile(null);
+      if (logoPreview.startsWith('blob:')) { try { URL.revokeObjectURL(logoPreview); } catch {} }
+      setLogoPreview(''); setSquad(['', '', '']);
       setCreating(false);
       loadTeams();
     } catch (e: any) { setErr(e.message); setCreating(false); }
@@ -94,6 +96,7 @@ export default function TeamsPage() {
               <input type="file" accept="image/*" className="hidden" onChange={e => {
                 const f = e.target.files?.[0];
                 if (!f) return;
+                if (logoPreview.startsWith('blob:')) { try { URL.revokeObjectURL(logoPreview); } catch {} }
                 setLogoFile(f);
                 setLogoPreview(URL.createObjectURL(f));
               }} />

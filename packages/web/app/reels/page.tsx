@@ -5,9 +5,12 @@ import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import { Icon } from '@/components/Icon';
 import { EmptyState, PitchLoader } from '@/components/Ui';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, invalidateCache } from '@/lib/api';
+import { appSocket } from '@/lib/appSocket';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 import { buildClipEmbedUrl, formatTime, isTimeInClipWindow } from '@/lib/highlightClip';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
 interface ReelItem {
   id: string;
@@ -25,6 +28,19 @@ interface ReelItem {
   endSec: number;
   durationSec: number;
   createdAt: string;
+  streamStatus?: 'LIVE' | 'PAUSED' | 'ENDED';
+  isLiveStream?: boolean;
+  streamingEnabled?: boolean;
+  isRecorded?: boolean;
+  streamEndedAt?: number | null;
+  streamVersion?: number;
+}
+
+interface StreamLifecycleEntry {
+  status: 'LIVE' | 'PAUSED' | 'ENDED';
+  endedAt: number | null;
+  version: number;
+  reason?: string;
 }
 
 const TYPE_META: Record<string, { label: string; color: string; bg: string }> = {
@@ -62,6 +78,9 @@ export default function ReelsPage() {
   const [clipReadyId, setClipReadyId] = useState<string | null>(null);
   const [clipElapsed, setClipElapsed] = useState(0);
   const [clipBlockedId, setClipBlockedId] = useState<string | null>(null);
+  const [erroredClipIds, setErroredClipIds] = useState<Record<string, boolean>>({});
+  const [streamLifecycleByMatch, setStreamLifecycleByMatch] = useState<Record<string, StreamLifecycleEntry>>({});
+  const [endedYtIds, setEndedYtIds] = useState<Record<string, boolean>>({});
   const [clipReloadNonce, setClipReloadNonce] = useState(0);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [heartBurstId, setHeartBurstId] = useState<string | null>(null);
@@ -76,39 +95,330 @@ export default function ReelsPage() {
   const lastSeekAtRef = useRef<number>(0);
   const seekRetriesRef = useRef<number>(0);
   const confirmedReadyIdRef = useRef<string | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const fetchSeqRef = useRef<number>(0);
+  const cityRef = useRef(city);
+  const typeRef = useRef(type);
+  const activeReelRef = useRef<ReelItem | null>(null);
 
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
 
-  const loadReels = useCallback((nextCity: string, nextType: string) => {
-    setLoading(true);
-    setError(false);
-    const params = new URLSearchParams({ limit: '50' });
-    if (nextCity && nextCity !== 'all') params.set('city', nextCity);
-    if (nextType && nextType !== 'ALL') params.set('type', nextType);
-    apiFetch(`/api/growth/reels?${params.toString()}`, { cache: 'no-store' })
-      .then((res) => {
-        const list = Array.isArray(res?.reels) ? (res.reels as ReelItem[]) : [];
-        setReels(list);
-        if (Array.isArray(res?.cities)) setCities(res.cities);
-        setActiveIdx(0);
-        setClipReadyId(null);
-        setClipBlockedId(null);
-        setClipElapsed(0);
-        confirmedReadyIdRef.current = null;
-        if (feedRef.current) feedRef.current.scrollTop = 0;
-      })
-      .catch(() => {
-        setError(true);
-        setReels([]);
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  useEffect(() => {
+    cityRef.current = city;
+    typeRef.current = type;
+  }, [city, type]);
+
+  const loadReels = useCallback(
+    (nextCity: string, nextType: string, opts?: { preserveScroll?: boolean; silent?: boolean }) => {
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
+      const reqSeq = ++fetchSeqRef.current;
+
+      if (!opts?.silent) {
+        setLoading(true);
+        setError(false);
+      }
+
+      invalidateCache('/api/growth/reels');
+      const params = new URLSearchParams({ limit: '50' });
+      if (nextCity && nextCity !== 'all') params.set('city', nextCity);
+      if (nextType && nextType !== 'ALL') params.set('type', nextType);
+
+      apiFetch(`/api/growth/reels?${params.toString()}`, { cache: 'no-store', signal: controller.signal })
+        .then((res) => {
+          if (reqSeq !== fetchSeqRef.current) return;
+          const list = Array.isArray(res?.reels) ? (res.reels as ReelItem[]) : [];
+          setReels(list);
+          if (Array.isArray(res?.cities)) setCities(res.cities);
+
+          if (Array.isArray(res?.endedYtVideoIds)) {
+            setEndedYtIds((prev) => {
+              const next = { ...prev };
+              for (const vid of res.endedYtVideoIds) {
+                if (typeof vid === 'string' && vid) next[vid] = true;
+              }
+              return next;
+            });
+          }
+
+          setStreamLifecycleByMatch((prev) => {
+            const next = { ...prev };
+            if (Array.isArray(res?.endedMatchIds)) {
+              for (const mid of res.endedMatchIds) {
+                if (typeof mid === 'string' && mid && (!next[mid] || next[mid].version === 0)) {
+                  next[mid] = { status: 'ENDED', endedAt: next[mid]?.endedAt ?? null, version: next[mid]?.version ?? 0 };
+                }
+              }
+            }
+            for (const item of list) {
+              if (!item.matchId || !item.streamStatus) continue;
+              const serverVer = item.streamVersion ?? 0;
+              const cur = next[item.matchId];
+              // Guard against race conditions: never let an older version overwrite a newer terminal state
+              if (!cur || serverVer > cur.version || (item.streamStatus === 'ENDED' && cur.status !== 'ENDED')) {
+                next[item.matchId] = {
+                  status: item.streamStatus,
+                  endedAt: item.streamEndedAt ?? null,
+                  version: Math.max(serverVer, cur?.version ?? 0),
+                };
+              }
+            }
+            return next;
+          });
+
+          if (!opts?.preserveScroll) {
+            setActiveIdx(0);
+            setClipReadyId(null);
+            setClipBlockedId(null);
+            setClipElapsed(0);
+            confirmedReadyIdRef.current = null;
+            if (feedRef.current) feedRef.current.scrollTop = 0;
+          } else {
+            setActiveIdx((curIdx) => (list.length === 0 ? 0 : Math.min(curIdx, list.length - 1)));
+          }
+        })
+        .catch((err) => {
+          if (err?.name === 'AbortError' || reqSeq !== fetchSeqRef.current) return;
+          if (!opts?.silent) {
+            setError(true);
+            setReels([]);
+          }
+        })
+        .finally(() => {
+          if (reqSeq === fetchSeqRef.current && !opts?.silent) {
+            setLoading(false);
+          }
+        });
+    },
+    []
+  );
 
   useEffect(() => {
     loadReels(city, type);
   }, [city, type, loadReels]);
+
+  useEffect(() => {
+    return () => {
+      if (fetchAbortRef.current) fetchAbortRef.current.abort();
+      if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+    };
+  }, []);
+
+  // Real-time stream lifecycle synchronization for Reels (handles manual stop, match completion, unexpected disconnect & reconnect)
+  useEffect(() => {
+    const socket = appSocket(API_URL);
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let hasConnectedOnce = false;
+
+    const scheduleSilentRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        loadReels(cityRef.current, typeRef.current, { preserveScroll: true, silent: true });
+      }, 300);
+    };
+
+    const markEndedLocally = (payload: {
+      matchId?: string;
+      status?: string;
+      ytVideoId?: string | null;
+      ytVideoIds?: string[];
+      endedAt?: number | null;
+      version?: number;
+      reason?: string;
+    }) => {
+      const mid = String(payload?.matchId || '');
+      const ytList = [
+        ...(Array.isArray(payload?.ytVideoIds) ? payload.ytVideoIds : []),
+        ...(payload?.ytVideoId ? [payload.ytVideoId] : []),
+      ].filter((v): v is string => typeof v === 'string' && v.length > 0);
+
+      if (mid) {
+        setStreamLifecycleByMatch((prev) => {
+          const cur = prev[mid];
+          const incomingVer = typeof payload?.version === 'number' ? payload.version : (cur?.version ?? 0) + 1;
+          if (cur && cur.version > incomingVer) return prev;
+          return {
+            ...prev,
+            [mid]: {
+              status: 'ENDED',
+              endedAt: payload?.endedAt ?? cur?.endedAt ?? Date.now(),
+              version: incomingVer,
+              reason: payload?.reason,
+            },
+          };
+        });
+      }
+
+      if (ytList.length > 0) {
+        setEndedYtIds((prev) => {
+          const next = { ...prev };
+          for (const vid of ytList) next[vid] = true;
+          return next;
+        });
+      }
+
+      setReels((prev) =>
+        prev.map((item) => {
+          const matchHit = Boolean(mid && item.matchId === mid);
+          const ytHit = ytList.includes(item.ytVideoId);
+          if (!matchHit && !ytHit) return item;
+          return {
+            ...item,
+            streamStatus: 'ENDED',
+            isLiveStream: false,
+            streamingEnabled: false,
+            streamEndedAt: payload?.endedAt ?? item.streamEndedAt ?? Date.now(),
+            streamVersion: Math.max(item.streamVersion ?? 0, payload?.version ?? 0),
+          };
+        })
+      );
+
+      // If the currently visible reel was actively playing a non-recorded live stream that just ended, stop live playback immediately
+      const active = activeReelRef.current;
+      if (active) {
+        const hit = (mid && active.matchId === mid) || ytList.includes(active.ytVideoId);
+        if (hit && active.isRecorded === false) {
+          try {
+            activeIframeRef.current?.contentWindow?.postMessage(
+              JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }),
+              '*'
+            );
+          } catch {}
+          confirmedReadyIdRef.current = null;
+          setClipReadyId(null);
+          setClipBlockedId(active.id);
+        }
+      }
+
+      scheduleSilentRefresh();
+    };
+
+    const onConnect = () => {
+      socket.emit('reels:join');
+      if (hasConnectedOnce) {
+        // Reconcile immediately after socket reconnect so missed termination events are never stale
+        scheduleSilentRefresh();
+      }
+      hasConnectedOnce = true;
+    };
+
+    const onLifecycleSnapshot = (payload: {
+      lifecycles?: Array<{
+        matchId: string;
+        status: 'LIVE' | 'PAUSED' | 'ENDED' | 'NONE';
+        endedAt?: number | null;
+        ytVideoId?: string | null;
+        ytVideoIds?: string[];
+        version?: number;
+        reason?: string;
+      }>;
+    }) => {
+      const list = Array.isArray(payload?.lifecycles) ? payload.lifecycles : [];
+      if (list.length === 0) return;
+      for (const entry of list) {
+        if (entry.status === 'ENDED') {
+          markEndedLocally(entry);
+        } else if (entry.status === 'PAUSED' && entry.matchId) {
+          setStreamLifecycleByMatch((prev) => {
+            const cur = prev[entry.matchId];
+            if (cur && (cur.version > (entry.version ?? 0) || cur.status === 'ENDED')) return prev;
+            return {
+              ...prev,
+              [entry.matchId]: {
+                status: 'PAUSED',
+                endedAt: null,
+                version: entry.version ?? (cur?.version ?? 0) + 1,
+                reason: entry.reason,
+              },
+            };
+          });
+        }
+      }
+    };
+
+    const onLifecycle = (payload: {
+      matchId?: string;
+      status?: 'LIVE' | 'PAUSED' | 'ENDED' | 'NONE';
+      ytVideoId?: string | null;
+      ytVideoIds?: string[];
+      endedAt?: number | null;
+      version?: number;
+      reason?: string;
+    }) => {
+      if (!payload?.matchId) return;
+      if (payload.status === 'ENDED') {
+        markEndedLocally(payload);
+        return;
+      }
+      if (payload.status === 'PAUSED') {
+        setStreamLifecycleByMatch((prev) => {
+          const cur = prev[payload.matchId!];
+          const incomingVer = payload.version ?? (cur?.version ?? 0) + 1;
+          if (cur && (cur.version > incomingVer || cur.status === 'ENDED')) return prev;
+          return {
+            ...prev,
+            [payload.matchId!]: {
+              status: 'PAUSED',
+              endedAt: null,
+              version: incomingVer,
+              reason: payload.reason,
+            },
+          };
+        });
+        return;
+      }
+      if (payload.status === 'LIVE') {
+        setStreamLifecycleByMatch((prev) => {
+          const cur = prev[payload.matchId!];
+          const incomingVer = payload.version ?? (cur?.version ?? 0) + 1;
+          if (cur && cur.version > incomingVer) return prev;
+          return {
+            ...prev,
+            [payload.matchId!]: {
+              status: 'LIVE',
+              endedAt: null,
+              version: incomingVer,
+              reason: payload.reason,
+            },
+          };
+        });
+        if (payload.ytVideoId) {
+          setEndedYtIds((prev) => {
+            if (!prev[payload.ytVideoId!]) return prev;
+            const next = { ...prev };
+            delete next[payload.ytVideoId!];
+            return next;
+          });
+        }
+      }
+    };
+
+    const onStreamEnded = (payload: any) => markEndedLocally(payload);
+
+    socket.on('connect', onConnect);
+    socket.on('reels:lifecycle:snapshot', onLifecycleSnapshot);
+    socket.on('reels:lifecycle', onLifecycle);
+    socket.on('reels:stream-ended', onStreamEnded);
+    socket.on('stream:ended', onStreamEnded);
+    if (socket.connected) onConnect();
+
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      socket.off('connect', onConnect);
+      socket.off('reels:lifecycle:snapshot', onLifecycleSnapshot);
+      socket.off('reels:lifecycle', onLifecycle);
+      socket.off('reels:stream-ended', onStreamEnded);
+      socket.off('stream:ended', onStreamEnded);
+      socket.emit('reels:leave');
+      socket.disconnect();
+    };
+  }, [loadReels]);
 
   useEffect(() => {
     return () => {
@@ -218,6 +528,7 @@ export default function ReelsPage() {
   }, [activeIdx, jumpTo]);
 
   const current = reels[activeIdx] || null;
+  activeReelRef.current = current;
 
   const postYt = useCallback((func: string, args: unknown[] = []) => {
     try {
@@ -234,6 +545,7 @@ export default function ReelsPage() {
     try { win.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), '*'); } catch {}
     try { win.postMessage('{"event":"listening"}', '*'); } catch {}
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
+    try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'] }), '*'); } catch {}
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
   }, []);
 
@@ -257,12 +569,19 @@ export default function ReelsPage() {
     setClipReadyId(null);
     setClipBlockedId(null);
     setClipElapsed(0);
+    setErroredClipIds((prev) => {
+      if (!prev[current.id]) return prev;
+      const next = { ...prev };
+      delete next[current.id];
+      return next;
+    });
 
     const safeStart = Math.max(0, Math.floor(current.startSec));
     const safeEnd = Math.max(safeStart + 2, Math.ceil(current.endSec));
     const dur = Math.max(1, safeEnd - safeStart);
     let lastInfoAt = 0;
     let lastState = -1;
+    let lastKnownTime: number | null = null;
 
     const forceSeekStart = (reason: 'init' | 'loop' | 'clamp') => {
       const now = Date.now();
@@ -271,7 +590,7 @@ export default function ReelsPage() {
       if (reason === 'clamp') {
         seekRetriesRef.current += 1;
         if (seekRetriesRef.current >= 5) {
-          // Stream appears to be live without DVR support for this historical window — never show raw live feed
+          // Stream appears to be live without DVR support OR ended mid-stream — never show raw live feed
           postYt('pauseVideo', []);
           setClipReadyId(null);
           confirmedReadyIdRef.current = null;
@@ -296,6 +615,16 @@ export default function ReelsPage() {
         try { d = JSON.parse(d); } catch { return; }
       }
       if (!d || typeof d !== 'object') return;
+
+      if (d.event === 'onError') {
+        postYt('pauseVideo', []);
+        confirmedReadyIdRef.current = null;
+        setClipReadyId(null);
+        setErroredClipIds((prev) => ({ ...prev, [current.id]: true }));
+        setClipBlockedId(current.id);
+        return;
+      }
+
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
       if (!info) return;
 
@@ -303,10 +632,19 @@ export default function ReelsPage() {
         lastInfoAt = Date.now();
         lastState = info.playerState;
         if (info.playerState === 0) {
-          // Reached end -> loop straight back to clip start (NEVER restart video at 0:00)
-          seekRetriesRef.current = 0;
-          setClipElapsed(0);
-          forceSeekStart('loop');
+          // Only loop when playback actually reached inside/near the clip window; otherwise the broadcast itself ended or isn't available yet
+          const validClipEnd = lastKnownTime !== null && lastKnownTime >= Math.max(0, safeStart - 1);
+          if (validClipEnd && current.isRecorded !== false) {
+            seekRetriesRef.current = 0;
+            setClipElapsed(0);
+            forceSeekStart('loop');
+          } else {
+            postYt('pauseVideo', []);
+            confirmedReadyIdRef.current = null;
+            setClipReadyId(null);
+            setClipBlockedId(current.id);
+          }
+          return;
         } else if (info.playerState === 1) {
           if (mutedRef.current) postYt('mute', []);
           else {
@@ -320,6 +658,7 @@ export default function ReelsPage() {
       const rawTime = info.currentTime;
       if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0) {
         lastInfoAt = Date.now();
+        lastKnownTime = rawTime;
         const inside = isTimeInClipWindow(rawTime, safeStart, safeEnd, 1.5, 0.45);
 
         if (rawTime >= safeEnd - 0.15 && rawTime <= safeEnd + 1.2) {
@@ -624,8 +963,18 @@ export default function ReelsPage() {
                   const isLiked = Boolean(likedIds[r.id]);
                   const showBurst = heartBurstId === r.id;
                   const iframeKey = `${r.id}-${clipReloadNonce}`;
-                  const playerReady = isActive && clipReadyId === r.id;
-                  const clipBlocked = isActive && clipBlockedId === r.id;
+                  const lcState = streamLifecycleByMatch[r.matchId];
+                  const isStreamEnded = Boolean(
+                    lcState?.status === 'ENDED' ||
+                    endedYtIds[r.ytVideoId] ||
+                    r.streamStatus === 'ENDED' ||
+                    r.streamingEnabled === false ||
+                    r.isRecorded
+                  );
+                  const isUnplayableEndedLive = isStreamEnded && r.isRecorded === false;
+                  const playerReady = isActive && !isUnplayableEndedLive && clipReadyId === r.id;
+                  const clipBlocked = isActive && (clipBlockedId === r.id || isUnplayableEndedLive);
+                  const clipErrored = Boolean(erroredClipIds[r.id]);
                   const clipPct = isActive ? Math.max(0, Math.min(100, (clipElapsed / Math.max(1, r.durationSec)) * 100)) : 0;
 
                   return (
@@ -646,7 +995,7 @@ export default function ReelsPage() {
                       />
 
                       {/* Mount ONLY ONE active YouTube player (pointer-events-none keeps YouTube controls/live badge unreachable) */}
-                      {isActive && (
+                      {isActive && !isUnplayableEndedLive && (
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <div className="relative w-full aspect-video max-h-full overflow-hidden bg-black">
                             <iframe
@@ -680,19 +1029,33 @@ export default function ReelsPage() {
                                 {clipBlocked ? (
                                   <>
                                     <span className="px-3 py-1 rounded-full bg-black/75 border border-white/20 text-[11px] font-semibold text-white">
-                                      Stream still live — clip unlocks when broadcast ends
+                                      {isStreamEnded
+                                        ? clipErrored
+                                          ? 'Stream ended · Recorded clip still processing on YouTube'
+                                          : r.isRecorded
+                                            ? 'Recorded clip unavailable right now'
+                                            : 'Live broadcast ended'
+                                        : 'Stream still live — clip unlocks when broadcast ends'}
                                     </span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setClipBlockedId(null);
-                                        setClipReloadNonce((n) => n + 1);
-                                      }}
-                                      className="pointer-events-auto min-h-[30px] px-3 rounded-full bg-white text-black text-[11px] font-bold cursor-pointer active:scale-95 transition-transform"
-                                    >
-                                      Retry Clip
-                                    </button>
+                                    {(r.isRecorded || !isStreamEnded) && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setClipBlockedId(null);
+                                          setErroredClipIds((prev) => {
+                                            if (!prev[r.id]) return prev;
+                                            const next = { ...prev };
+                                            delete next[r.id];
+                                            return next;
+                                          });
+                                          setClipReloadNonce((n) => n + 1);
+                                        }}
+                                        className="pointer-events-auto min-h-[30px] px-3 rounded-full bg-white text-black text-[11px] font-bold cursor-pointer active:scale-95 transition-transform"
+                                      >
+                                        Retry Clip
+                                      </button>
+                                    )}
                                   </>
                                 ) : (
                                   <span className="w-7 h-7 rounded-full border-2 border-white/30 border-t-white animate-spin" />

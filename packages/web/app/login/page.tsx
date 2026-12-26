@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect, useRef, useCallback, Suspense } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { apiFetch } from '@/lib/api';
 import { Icon, Wordmark } from '@/components/Icon';
@@ -116,6 +117,7 @@ function AuthPageInner() {
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -215,8 +217,8 @@ function AuthPageInner() {
   const pwCount = pwStrength.filter(Boolean).length;
   const pwLabel = pwCount <= 1 ? 'Weak — add uppercase & number' : pwCount === 2 ? 'Medium — almost there' : 'Strong password';
 
-  function switchTab(t: Tab) { setTab(t); setMode('login'); setError(''); setInfo(''); setEmail(''); setPassword(''); }
-  function switchMode(m: Mode) { setMode(m); setError(''); setInfo(''); setEmail(''); setPassword(''); }
+  function switchTab(t: Tab) { setTab(t); setMode('login'); setError(''); setInfo(''); setEmail(''); setPassword(''); setInviteCode(''); }
+  function switchMode(m: Mode) { setMode(m); setError(''); setInfo(''); setEmail(''); setPassword(''); setInviteCode(''); }
 
   function fail(msg: string) { setError(msg); setShaking(true); }
 
@@ -233,7 +235,12 @@ function AuthPageInner() {
       } else if (mode === 'signup') {
         await apiFetch('/api/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ email: email.trim().toLowerCase(), password, role: isAdmin ? 'admin' : 'viewer' }),
+          body: JSON.stringify({
+            email: email.trim().toLowerCase(),
+            password,
+            role: isAdmin ? 'admin' : 'viewer',
+            ...(isAdmin ? { inviteCode: inviteCode.trim() } : {}),
+          }),
         });
         setInfo('Account created! Check your email to verify.');
       } else {
@@ -466,6 +473,27 @@ function AuthPageInner() {
               </div>
             )}
 
+            {isAdmin && mode === 'signup' && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="invite-code" className="gc-label">Organiser invite code</label>
+                <div className="relative gc-fwrap">
+                  <span className="gc-ficon absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    <Icon name="shield" size={15} />
+                  </span>
+                  <input
+                    id="invite-code"
+                    type="password"
+                    placeholder="Enter organiser invite code"
+                    autoComplete="off"
+                    value={inviteCode}
+                    onChange={e => setInviteCode(e.target.value)}
+                    required
+                    className="gc-input pl-9!"
+                  />
+                </div>
+              </div>
+            )}
+
             {/* the CTA — one loud button on the whole page; the arrow nudges on hover */}
             <button type="submit" disabled={loading} className={`${ctaClass} group w-full min-h-[50px]! px-6 text-[16px]! mt-1`}>
               {loading ? (
@@ -534,9 +562,9 @@ function AuthPageInner() {
 
             <p className="text-[12px] text-[var(--gc-text-3)]">
               By continuing, you agree to our{' '}
-              <span className="text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer transition-colors">Terms</span>
+              <Link href="/terms" className="text-[var(--gc-text-2)] hover:text-[var(--gc-text)] underline underline-offset-2 transition-colors">Terms</Link>
               {' & '}
-              <span className="text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer transition-colors">Privacy Policy</span>
+              <Link href="/privacy" className="text-[var(--gc-text-2)] hover:text-[var(--gc-text)] underline underline-offset-2 transition-colors">Privacy Policy</Link>
             </p>
           </div>
         </div>

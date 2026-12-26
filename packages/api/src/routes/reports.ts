@@ -67,6 +67,7 @@ router.get('/stats', authMiddleware, adminOnly, async (_req, res) => {
     supabase.from('users').select('id', { count: 'exact', head: true }).gte('created_at', weekAgo),
     loadAdTotalsForMatches([]),
   ]);
+  if (matchesRes.error) return res.status(500).json({ error: matchesRes.error.message });
   const matchRows = matchesRes.data || [];
   res.json({
     total_matches: matchRows.length,
@@ -80,12 +81,20 @@ router.get('/stats', authMiddleware, adminOnly, async (_req, res) => {
 
 // GET /api/admin/reports/recent
 router.get('/recent', authMiddleware, adminOnly, async (_req, res) => {
-  const [matchesRes, highlightsRes] = await Promise.all([
-    supabase.from('matches').select('id, title, status, created_at').order('created_at', { ascending: false }).limit(10),
-    supabase.from('highlights').select('match_id').limit(3000),
-  ]);
+  const matchesRes = await supabase
+    .from('matches')
+    .select('id, title, status, created_at')
+    .order('created_at', { ascending: false })
+    .limit(10);
+  if (matchesRes.error) return res.status(500).json({ error: matchesRes.error.message });
   const recentMatches = (matchesRes.data || []) as any[];
-  const adTotals = await loadAdTotalsForMatches(recentMatches.map((m) => m.id));
+  if (recentMatches.length === 0) return res.json([]);
+
+  const recentIds = recentMatches.map((m) => m.id);
+  const [highlightsRes, adTotals] = await Promise.all([
+    supabase.from('highlights').select('match_id').in('match_id', recentIds),
+    loadAdTotalsForMatches(recentIds),
+  ]);
   const clipCount: Record<string, number> = {};
   for (const h of highlightsRes.data || []) clipCount[h.match_id] = (clipCount[h.match_id] || 0) + 1;
   res.json(recentMatches.map((m: any) => {

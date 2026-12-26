@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
-import { invalidateHighlightsCache } from './highlights';
+import { buildHighlightPackage, finalizeMatchHighlights, invalidateHighlightsCache } from './highlights';
+import { emitToMatch } from '../services/socketHub';
 
 const router = Router();
 
@@ -58,11 +59,18 @@ router.patch('/:id', authMiddleware, adminOnly, async (req: any, res) => {
 router.delete('/:id', authMiddleware, adminOnly, async (req: any, res) => {
   const { data: existing } = await supabase.from('highlights').select('match_id').eq('id', req.params.id).single();
   if (!existing?.match_id) return res.status(404).json({ error: 'Highlight not found' });
-  const { data: matchRow } = await supabase.from('matches').select('created_by').eq('id', existing.match_id).single();
+  const { data: matchRow } = await supabase.from('matches').select('created_by, status').eq('id', existing.match_id).single();
   if (!matchRow || matchRow.created_by !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   const { error } = await supabase.from('highlights').delete().eq('id', req.params.id);
   if (error) return res.status(400).json({ error: error.message });
-  invalidateHighlightsCache(existing.match_id);
+  if (matchRow.status === 'completed') {
+    await finalizeMatchHighlights(existing.match_id, { clearIfEmpty: true });
+  } else {
+    invalidateHighlightsCache(existing.match_id);
+  }
+  const pkg = await buildHighlightPackage(existing.match_id);
+  emitToMatch(existing.match_id, 'highlight:package', pkg);
+  emitToMatch(existing.match_id, 'highlight:list', pkg.ready ? pkg.highlights : []);
   res.json({ success: true });
 });
 

@@ -16,6 +16,7 @@ import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 interface Props {
   highlights: Highlight[];
   matchTitle: string;
+  matchEnded?: boolean;
   onClose: () => void;
 }
 
@@ -31,7 +32,7 @@ function getCfg(type: string) {
   return TYPE_CONFIG[type] || TYPE_CONFIG['4'];
 }
 
-export default function HighlightReel({ highlights, matchTitle, onClose }: Props) {
+export default function HighlightReel({ highlights, matchTitle, matchEnded = true, onClose }: Props) {
   const clips = highlights.filter((h) => Boolean(h.ytVideoId));
   const playerRef = useRef<any>(null);
   const pollRef = useRef<number | null>(null);
@@ -65,7 +66,15 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   currentIdxRef.current = currentIdx;
   paddingModeRef.current = paddingMode;
 
-  const currentClip = clips[currentIdx];
+  useEffect(() => {
+    if (clips.length > 0 && currentIdx >= clips.length) {
+      const clamped = clips.length - 1;
+      setCurrentIdx(clamped);
+      currentIdxRef.current = clamped;
+    }
+  }, [clips.length, currentIdx]);
+
+  const currentClip = clips[currentIdx] ?? clips[0];
   const cfg = currentClip ? getCfg(currentClip.type) : null;
   const activeWindow = currentClip ? getHighlightWindow(currentClip, paddingMode) : { startSec: 0, endSec: 12, durationSec: 12 };
 
@@ -91,12 +100,16 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
   const loadClip = useCallback(
     (idx: number) => {
       const list = clipsRef.current;
-      const clip = list[idx];
-      if (!clip || !playerRef.current) return;
+      if (!list.length || !playerRef.current) return;
+      const safeIdx = Math.max(0, Math.min(list.length - 1, idx));
+      const clip = list[safeIdx];
+      if (!clip) return;
       if (loadTimerRef.current !== null) {
         window.clearTimeout(loadTimerRef.current);
         loadTimerRef.current = null;
       }
+      currentIdxRef.current = safeIdx;
+      setCurrentIdx(safeIdx);
       advancingRef.current = false;
       awaitingSeekRef.current = true;
       seekRetriesRef.current = 0;
@@ -117,8 +130,6 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
             endSeconds: win.endSec,
           });
         } catch {}
-        setCurrentIdx(idx);
-        currentIdxRef.current = idx;
         setFade(true);
         flashBug();
       }, 140);
@@ -556,7 +567,9 @@ export default function HighlightReel({ highlights, matchTitle, onClose }: Props
                 {clipBlocked ? (
                   <>
                     <p className="text-white text-sm font-semibold">
-                      Stream still live — clip unlocks when broadcast ends
+                      {matchEnded
+                        ? 'Recorded clip still processing on YouTube — try again shortly'
+                        : 'Stream still live — clip unlocks when broadcast ends'}
                     </p>
                     <div className="flex items-center gap-2">
                       <button

@@ -51,6 +51,7 @@ import {
 } from './services/ballPredict';
 import { supabase, isSupabaseConfigured, supabaseConfigIssue } from './services/supabase';
 import { authMiddleware } from './middleware/auth';
+import { getJwtSecret } from './services/jwtSecret';
 import notificationRoutes from './routes/notifications';
 import { initFirebase } from './notifications/fcm';
 import { initNotificationQueue, enqueueNotification } from './notifications/queue';
@@ -66,12 +67,30 @@ import {
   DEFAULT_YT_SYNC_DELAY_SEC, LATENCY_DEFAULT_DELAY_SEC,
   computeAutoYtSyncDelaySec, getStreamLatencyProfile,
 } from './services/streamEpoch';
-import { setSocketServer, onStreamCacheInvalidate, DEV_CONSOLE_ROOM, emitToDev, getDevRoomSize } from './services/socketHub';
 import {
+  setSocketServer,
+  onStreamCacheInvalidate,
+  DEV_CONSOLE_ROOM,
+  REELS_FEED_ROOM,
+  emitToDev,
+  getDevRoomSize,
+} from './services/socketHub';
+import {
+  getRelayContextForSocket,
+  getRelayTarget,
   startRelayForSocket,
   stopRelayForSocket,
   writeRelayChunk,
 } from './services/ytRtmpRelay';
+import {
+  getMatchStreamLifecycle,
+  getRecentEndedLifecycles,
+  markStreamLive,
+  pauseMatchStreams,
+  registerLifecycleCacheInvalidator,
+  scheduleRelayDisconnectGrace,
+  terminateMatchStreams,
+} from './services/streamLifecycle';
 import {
   getDrsStatePublic,
   hasDrsActivity,
@@ -110,6 +129,7 @@ sharp.concurrency(1);
 initApiSentry();
 initFirebase();
 initNotificationQueue();
+registerLifecycleCacheInvalidator(() => invalidateGrowthCache());
 
 // CWE-117: sanitize any value before logging â€” strips newline/CR chars
 const slog = (v: unknown): string => String(v ?? '').replace(/[\r\n]/g, '');
@@ -222,7 +242,7 @@ io.use((socket, next) => {
   const token = socket.handshake.auth?.token as string | undefined;
   if (token) {
     try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET!, {
+      const payload = jwt.verify(token, getJwtSecret(), {
         algorithms: ['HS256'],
         issuer: 'cricket-live',
         audience: 'cricket-live-client',
@@ -302,15 +322,12 @@ const rateLimitKey = (req: express.Request): string => {
   const auth = req.headers.authorization;
   if (auth && auth.startsWith('Bearer ')) {
     try {
-      const secret = process.env.JWT_SECRET;
-      if (secret) {
-        const decoded = jwt.verify(auth.slice(7), secret, {
-          algorithms: ['HS256'],
-          issuer: 'cricket-live',
-          audience: 'cricket-live-client',
-        }) as { id?: string };
-        if (decoded?.id) return `u:${decoded.id}`;
-      }
+      const decoded = jwt.verify(auth.slice(7).trim(), getJwtSecret(), {
+        algorithms: ['HS256'],
+        issuer: 'cricket-live',
+        audience: 'cricket-live-client',
+      }) as { id?: string };
+      if (decoded?.id) return `u:${decoded.id}`;
     } catch {
       // Invalid/expired token falls back to IP bucketing
     }
@@ -389,6 +406,7 @@ app.use((req, res, next) => {
     req.path.startsWith('/api/matches') ||
     req.path.startsWith('/api/streams') ||
     req.path.startsWith('/api/ad-break') ||
+    req.path.startsWith('/api/growth/reels') ||
     req.path.startsWith('/api/growth/my-claimed') ||
     req.path.startsWith('/api/growth/match-stats');
   if (isDynamicOrPrivate || req.method !== 'GET') {
@@ -1711,6 +1729,31 @@ io.on('connection', (socket) => {
         });
         socket.emit('stream:feed:offline', { matchId, url: sUrl || clock.activeUrl, frozenSec: clock.frozenSec, reason: 'clock_paused' });
       }
+      const lifecycle = await getMatchStreamLifecycle(matchId);
+      if (lifecycle) {
+        socket.emit('stream:lifecycle', lifecycle);
+        if (lifecycle.status === 'ENDED') {
+          socket.emit('stream:ended', {
+            matchId,
+            streamId: lifecycle.streamId,
+            url: lifecycle.streamUrl,
+            ytVideoId: lifecycle.ytVideoId,
+            ytVideoIds: lifecycle.ytVideoIds || [],
+            reason: lifecycle.reason || 'ended',
+            endedAt: lifecycle.endedAt,
+            version: lifecycle.version,
+          });
+          socket.emit('stream:feed:offline', {
+            matchId,
+            url: lifecycle.streamUrl || sUrl,
+            ytVideoId: lifecycle.ytVideoId,
+            frozenSec: clock?.frozenSec ?? 0,
+            reason: lifecycle.reason || 'ended',
+            ended: true,
+            version: lifecycle.version,
+          });
+        }
+      }
     } catch {}
     // Hydrate from DB if RAM is cold or empty, then send score.
     // Scorers always receive the real live score; viewers wait during an active No-Spoiler hold
@@ -2231,6 +2274,11 @@ io.on('connection', (socket) => {
       if (!meta || meta.status !== 'completed') {
         await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
         matchMetaCache.set(matchId, { title: matchTitle, status: 'completed', ts: Date.now() });
+        await terminateMatchStreams(matchId, {
+          reason: 'match_completed',
+          deactivateDbStreams: true,
+          forceEndAll: true,
+        });
         invalidateMatchesCache();
         invalidateGrowthCache();
         io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
@@ -2554,37 +2602,64 @@ io.on('connection', (socket) => {
       console.error('highlight:add â€” invalid matchId:', matchId);
       return;
     }
-    // Server-side absolute yt seconds from the persisted stream epoch.
+    // Server-side absolute yt seconds from the persisted stream epoch + pause-clock guard.
     // The admin's local clock is stale/unreliable (device drift, second tabs,
-    // refreshes) AND re-zeroing per match breaks a continuous feed â€” the epoch
+    // refreshes) AND re-zeroing per match breaks a continuous feed — the epoch
     // (marked once per stream URL) always wins when it exists.
     // Always anchor highlights to canonical Main Camera (graceful fallback if offline)
-    let ytSeconds = highlight.ytSeconds || 0;
+    let ytSeconds = Math.max(0, Math.round(Number(highlight.ytSeconds) || 0));
     let ytVideoId = (highlight.ytVideoId || '').trim();
-    const sInfo = await getCanonicalStreamInfo(matchId);
+    const [sInfo, clock] = await Promise.all([
+      getCanonicalStreamInfo(matchId),
+      getMatchClockState(matchId),
+    ]);
     const streamUrl = sInfo.url;
     if (streamUrl) {
-      if (!ytVideoId) {
-        const m = streamUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-        if (m) ytVideoId = m[1];
-      }
+      const m = streamUrl.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+      const canonicalYtId = m?.[1] || '';
       const [epoch, delaySec] = await Promise.all([getStreamEpoch(streamUrl), getStreamSyncDelay(streamUrl)]);
-      if (epoch) {
+      if (clock?.paused) {
+        const pausedElapsed = Math.max(0, clock.frozenSec + delaySec);
+        ytSeconds = Math.max(0, Math.round(pausedElapsed - sInfo.offsetSec));
+        if (canonicalYtId) ytVideoId = canonicalYtId;
+      } else if (epoch) {
         // Subtract camera segment offset so clips land on the exact second inside that recording!
         const unifiedElapsed = Math.max(0, (Date.now() - epoch) / 1000 + delaySec);
         ytSeconds = Math.max(0, Math.round(unifiedElapsed - sInfo.offsetSec));
+        if (canonicalYtId) ytVideoId = canonicalYtId;
+      } else if (!ytVideoId && canonicalYtId) {
+        ytVideoId = canonicalYtId;
       }
     }
+    const hlType = String(highlight.type || '').trim().toUpperCase();
+    const hlLabel = String(highlight.label || 'Highlight').slice(0, 120);
+    const hlBatter = String(highlight.batter || '').slice(0, 60);
+
+    // Prevent accidental double-tap / reconnect-retry duplicate highlights within 3 seconds at the exact same second
+    const existingList = getHighlights(matchId);
+    const dupRecent = existingList.some((h) => {
+      const ts = Date.parse(h.created_at || '');
+      return (
+        h.type === hlType &&
+        h.label === hlLabel &&
+        Math.abs((h.ytSeconds || 0) - ytSeconds) <= 1 &&
+        Number.isFinite(ts) &&
+        Date.now() - ts < 3000
+      );
+    });
+    if (dupRecent) {
+      return;
+    }
+
     // Save to Supabase — check DB errors so highlight failures are never silent.
     // Note: legacy schemas may enforce CHECK (type IN ('4','6','W')); skip noisy failure on NB/WD if rejected.
-    const hlType = String(highlight.type || '').trim().toUpperCase();
     const { data, error: hlInsertErr } = await supabase.from('highlights').insert({
       match_id: matchId,
       type: hlType,
-      label: String(highlight.label || 'Highlight').slice(0, 120),
+      label: hlLabel,
       yt_video_id: ytVideoId,
       yt_seconds: Math.max(0, Math.round(ytSeconds)),
-      batter: String(highlight.batter || '').slice(0, 60),
+      batter: hlBatter,
     }).select().single();
     if (hlInsertErr) {
       const isTypeCheck = /highlights_type_check|check constraint/i.test(hlInsertErr.message || '') && (hlType === 'NB' || hlType === 'WD');
@@ -2609,15 +2684,15 @@ io.on('connection', (socket) => {
     io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
   });
 
-  // Admin â€” edit a saved highlight (fix seconds / backfill videoId / relabel)
+  // Admin — edit a saved highlight (fix seconds / backfill videoId / relabel)
   socket.on('highlight:edit', async ({ matchId, id, patch }: { matchId: string; id: string; patch: { label?: string; yt_video_id?: string; yt_seconds?: number; batter?: string } }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('highlight:edit rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('highlight:edit rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId) || !id || !patch) {
-      console.error('highlight:edit â€” invalid payload');
+      console.error('highlight:edit — invalid payload');
       return;
     }
     const updates: Record<string, unknown> = {};
@@ -2637,26 +2712,36 @@ io.on('connection', (socket) => {
       ytVideoId: h.yt_video_id, ytSeconds: h.yt_seconds,
       batter: h.batter, created_at: h.created_at,
     }));
-    invalidateHighlightsCache(matchId);
+    const meta = await getMatchMeta(matchId);
+    if (meta?.status === 'completed') {
+      await finalizeMatchHighlights(matchId, { clearIfEmpty: true });
+    } else {
+      invalidateHighlightsCache(matchId);
+    }
     matchHighlights.set(matchId, list);
     const pkg = await buildHighlightPackage(matchId);
     io.to(`match:${matchId}`).emit('highlight:package', pkg);
     io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
   });
 
-  // Admin â€” delete a wrongly captured highlight
+  // Admin — delete a wrongly captured highlight
   socket.on('highlight:remove', async ({ matchId, id }: { matchId: string; id: string }) => {
     if (!isAdmin(socket) || !(await ownsMatch(matchId))) {
-      console.warn('highlight:remove rejected â€” not an authorised admin:', slog(socket.id), slog(matchId));
+      console.warn('highlight:remove rejected — not an authorised admin:', slog(socket.id), slog(matchId));
       return;
     }
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId) || !id) {
-      console.error('highlight:remove â€” invalid payload');
+      console.error('highlight:remove — invalid payload');
       return;
     }
     await supabase.from('highlights').delete().eq('id', id).eq('match_id', matchId);
-    invalidateHighlightsCache(matchId);
+    const meta = await getMatchMeta(matchId);
+    if (meta?.status === 'completed') {
+      await finalizeMatchHighlights(matchId, { clearIfEmpty: true });
+    } else {
+      invalidateHighlightsCache(matchId);
+    }
     const list = getHighlights(matchId).filter((h) => h.id !== id);
     matchHighlights.set(matchId, list);
     const pkg = await buildHighlightPackage(matchId);
@@ -2682,7 +2767,12 @@ io.on('connection', (socket) => {
     const targetId = recent?.[0]?.id;
     if (!targetId) return;
     await supabase.from('highlights').delete().eq('id', targetId).eq('match_id', matchId);
-    invalidateHighlightsCache(matchId);
+    const meta = await getMatchMeta(matchId);
+    if (meta?.status === 'completed') {
+      await finalizeMatchHighlights(matchId, { clearIfEmpty: true });
+    } else {
+      invalidateHighlightsCache(matchId);
+    }
     matchHighlights.set(matchId, getHighlights(matchId).filter((h) => h.id !== targetId));
     const pkg = await buildHighlightPackage(matchId);
     io.to(`match:${matchId}`).emit('highlight:package', pkg);
@@ -3016,6 +3106,7 @@ io.on('connection', (socket) => {
         return;
       }
       const resumed = await resumeMatchStreamClock(matchId, url);
+      await markStreamLive(matchId, { streamUrl: url });
       const nowHeal = Date.now();
       lastHealthyLiveEdgeByMatch.set(matchId, nowHeal);
       io.to(`match:${matchId}`).emit('stream:epoch', {
@@ -3235,34 +3326,22 @@ io.on('connection', (socket) => {
       if (recentlyHealthy && !hardEnd) return;
 
       const activeUrl = (await getActiveStreamUrl(matchId)) || (typeof clientUrl === 'string' ? clientUrl.slice(0, 300) : '');
+      if (hardEnd) {
+        await terminateMatchStreams(matchId, {
+          reason: reason || 'yt_ended',
+          streamUrl: activeUrl || undefined,
+          deactivateDbStreams: true,
+          checkRemainingStreams: true,
+        });
+        return;
+      }
+
       const frozen = await freezeMatchStreamClock(matchId, activeUrl);
       if (frozen.alreadyPaused) return;
-
-      const serverNowMs = Date.now();
-      io.to(`match:${matchId}`).emit('stream:epoch', {
-        epochMs: null,
-        serverNowMs,
-        url: frozen.url,
-        delaySec: frozen.delaySec,
-        paused: true,
-        frozenSec: frozen.frozenSec,
-        epochSeconds: Math.floor(frozen.frozenSec),
-      });
-      io.to(`match:${matchId}`).emit('sync:state', {
-        matchId,
-        mode: isYouTubeUrl(frozen.url) ? 'yt' : 'hls',
-        serverNowMs,
-        epochMs: null,
-        delaySec: frozen.delaySec,
-        targetVideoSec: frozen.frozenSec,
-        paused: true,
-        frozenSec: frozen.frozenSec,
-      });
-      io.to(`match:${matchId}`).emit('stream:feed:offline', {
-        matchId,
-        url: frozen.url,
-        frozenSec: frozen.frozenSec,
+      await pauseMatchStreams(matchId, {
         reason: reason || 'feed_stopped',
+        streamUrl: activeUrl || undefined,
+        emitOffline: true,
       });
     } catch {}
   });
@@ -3306,6 +3385,7 @@ io.on('connection', (socket) => {
       }
 
       const resumed = await resumeMatchStreamClock(matchId, activeUrl);
+      await markStreamLive(matchId, { streamUrl: activeUrl });
       io.to(`match:${matchId}`).emit('stream:epoch', {
         epochMs: resumed.epochMs,
         serverNowMs: now,
@@ -3437,6 +3517,19 @@ io.on('connection', (socket) => {
       : { epochMs: null, serverNowMs, url, delaySec, manualDelay, manual, calibrated: false, paused: false, frozenSec: null });
   });
 
+  // Reels feed subscription & immediate lifecycle sync on connect/reconnect
+  socket.on('reels:join', () => {
+    socket.join(REELS_FEED_ROOM);
+    socket.emit('reels:lifecycle:snapshot', {
+      lifecycles: getRecentEndedLifecycles(),
+      serverNowMs: Date.now(),
+    });
+  });
+
+  socket.on('reels:leave', () => {
+    socket.leave(REELS_FEED_ROOM);
+  });
+
   // Free built-in phone/browser camera -> YouTube Live RTMP relay (via FFmpeg, admin only)
   socket.on(
     'yt-relay:start',
@@ -3450,6 +3543,8 @@ io.on('connection', (socket) => {
         socket.emit('yt-relay:status', { state: 'error', bytesIn: 0, elapsedSec: 0, message: denied.error });
         return;
       }
+      const targetMeta = getRelayTarget(String(relayId || ''));
+      let liveNotified = false;
       const result = await startRelayForSocket({
         socketId: socket.id,
         relayId: String(relayId || ''),
@@ -3459,6 +3554,33 @@ io.on('connection', (socket) => {
         quality: quality === '720p' ? '720p' : '480p',
         onStatus: (status) => {
           socket.emit('yt-relay:status', status);
+          if (targetMeta?.matchId) {
+            if (status.state === 'live' && !liveNotified) {
+              liveNotified = true;
+              void markStreamLive(targetMeta.matchId, {
+                streamId: targetMeta.matchStreamId,
+                streamUrl: targetMeta.watchUrl,
+                ytVideoId: targetMeta.broadcastId,
+              });
+            } else if (status.state === 'stopped') {
+              void terminateMatchStreams(targetMeta.matchId, {
+                reason: 'manual_stop',
+                streamId: targetMeta.matchStreamId || undefined,
+                streamUrl: targetMeta.watchUrl,
+                ytVideoId: targetMeta.broadcastId,
+                deactivateDbStreams: true,
+                checkRemainingStreams: true,
+              });
+            } else if (status.state === 'error') {
+              scheduleRelayDisconnectGrace({
+                matchId: targetMeta.matchId,
+                streamId: targetMeta.matchStreamId || undefined,
+                streamUrl: targetMeta.watchUrl,
+                ytVideoId: targetMeta.broadcastId,
+                reason: 'broadcaster_disconnected',
+              });
+            }
+          }
         },
       });
       if (typeof ack === 'function') ack(result);
@@ -3474,9 +3596,20 @@ io.on('connection', (socket) => {
   });
 
   socket.on('yt-relay:stop', () => {
+    const relayCtx = getRelayContextForSocket(socket.id);
     const stopped = stopRelayForSocket(socket.id);
     if (stopped) {
       socket.emit('yt-relay:status', { state: 'stopped', bytesIn: 0, elapsedSec: 0, message: 'Stopped streaming.' });
+    }
+    if (relayCtx?.matchId) {
+      void terminateMatchStreams(relayCtx.matchId, {
+        reason: 'manual_stop',
+        streamId: relayCtx.matchStreamId || undefined,
+        streamUrl: relayCtx.watchUrl,
+        ytVideoId: relayCtx.broadcastId,
+        deactivateDbStreams: true,
+        checkRemainingStreams: true,
+      });
     }
   });
 
@@ -3577,6 +3710,11 @@ io.on('connection', (socket) => {
     clearDrsVoteBroadcast(matchId);
     clearDrsMatch(matchId);
     clearMatchPredictions(matchId);
+    await terminateMatchStreams(matchId, {
+      reason: 'match_completed',
+      deactivateDbStreams: true,
+      forceEndAll: true,
+    });
     invalidateHighlightsCache(matchId);
     invalidateMatchesCache();
     invalidateGrowthCache();
@@ -3722,6 +3860,11 @@ io.on('connection', (socket) => {
     const resetTitle = matchTitle || (await supabase.from('matches').select('title').eq('id', matchId).single()).data?.title || 'Match';
     await supabase.from('matches').update({ status: 'completed' }).eq('id', matchId);
     matchMetaCache.set(matchId, { title: resetTitle, status: 'completed', ts: Date.now() });
+    await terminateMatchStreams(matchId, {
+      reason: 'match_completed',
+      deactivateDbStreams: true,
+      forceEndAll: true,
+    });
     invalidateMatchesCache();
     invalidateGrowthCache();
     io.to(`match:${matchId}`).emit('match:update', { matchId, status: 'completed' });
@@ -4132,7 +4275,17 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
+    const relayCtx = getRelayContextForSocket(socket.id);
     stopRelayForSocket(socket.id);
+    if (relayCtx?.matchId) {
+      scheduleRelayDisconnectGrace({
+        matchId: relayCtx.matchId,
+        streamId: relayCtx.matchStreamId || undefined,
+        streamUrl: relayCtx.watchUrl,
+        ytVideoId: relayCtx.broadcastId,
+        reason: 'broadcaster_disconnected',
+      });
+    }
     const affectedViewerMatches = removeSocketFromAllViewers(socket.id);
     for (const mid of affectedViewerMatches) {
       broadcastViewerCount(mid);

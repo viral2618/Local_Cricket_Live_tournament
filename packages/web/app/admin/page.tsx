@@ -304,28 +304,45 @@ export default function AdminPage() {
   }
   async function uploadAllSlots() {
     const API = process.env.NEXT_PUBLIC_API_URL || '';
+    setErr('');
+    let uploadedCount = 0;
     await Promise.all(adSlots.map(async (slot, i) => {
       if (slot.tempId || slot.saved) return;
       setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, uploading: true } : s));
       try {
         const form = new FormData(); form.append('image', slot.file);
         const res = await fetch(`${API}/api/advertisements/upload-temp`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
-        const json = await res.json(); if (!res.ok) throw new Error(json.error);
+        const json = await res.json(); if (!res.ok) throw new Error(json.error || 'Upload failed');
+        uploadedCount++;
         setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, tempId: json.temp_public_id, uploading: false } : s));
-      } catch (e: any) { setErr(e.message); setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, uploading: false } : s)); }
+      } catch (e: any) { setErr(e?.message || 'Image upload failed'); setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, uploading: false } : s)); }
     }));
-    setMsg('Images uploaded. Add title/link, then save.');
+    if (uploadedCount > 0) {
+      setMsg('Images uploaded. Add title/link, then save.');
+    }
   }
   async function saveAllAds() {
-    setAdSaving(true); setErr(''); let saved = 0;
+    setAdSaving(true); setErr(''); setMsg('');
+    const savedIndices = new Set<number>();
     await Promise.all(adSlots.map(async (slot, i) => {
       if (!slot.tempId || !slot.title.trim() || slot.saved) return;
       try {
-        await apiFetch('/api/advertisements', { method: 'POST', body: JSON.stringify({ temp_public_id: slot.tempId, title: slot.title, link_url: slot.link, sponsor_name: slot.sponsor, match_id: slot.matchId || null, display_order: ads.length + i }) }, token || undefined);
-        setAdSlots(prev => prev.map((s, j) => j === i ? { ...s, saved: true } : s)); saved++;
-      } catch (e: any) { setErr(e.message); }
+        await apiFetch('/api/advertisements', { method: 'POST', body: JSON.stringify({ temp_public_id: slot.tempId, title: slot.title.trim(), link_url: slot.link, sponsor_name: slot.sponsor, match_id: slot.matchId || null, display_order: ads.length + i }) }, token || undefined);
+        savedIndices.add(i);
+      } catch (e: any) { setErr(e?.message || 'Failed to save ad'); }
     }));
-    setMsg(`${saved} ad${saved > 1 ? 's' : ''} saved`); setAdSlots([]); loadAds(); setAdSaving(false);
+    if (savedIndices.size > 0) {
+      setMsg(`${savedIndices.size} ad${savedIndices.size > 1 ? 's' : ''} saved`);
+      setAdSlots(prev => prev.filter((slot, idx) => {
+        if (savedIndices.has(idx)) {
+          try { URL.revokeObjectURL(slot.preview); } catch {}
+          return false;
+        }
+        return true;
+      }));
+      loadAds();
+    }
+    setAdSaving(false);
   }
   async function toggleAd(id: string, current: boolean) {
     try { await apiFetch(`/api/advertisements/${id}`, { method: 'PATCH', body: JSON.stringify({ is_active: !current }) }, token || undefined); loadAds(); }

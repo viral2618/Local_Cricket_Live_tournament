@@ -6,6 +6,9 @@ interface RelayTarget {
   streamKey: string;
   broadcastId: string;
   streamId: string;
+  matchId?: string;
+  matchStreamId?: string | null;
+  watchUrl?: string;
   ownerUserId?: string;
   createdAt: number;
 }
@@ -74,6 +77,9 @@ export function registerRelayTarget(input: {
   streamKey: string;
   broadcastId: string;
   streamId: string;
+  matchId?: string;
+  matchStreamId?: string | null;
+  watchUrl?: string;
   ownerUserId?: string;
 }): string | null {
   pruneExpiredTargets();
@@ -88,6 +94,9 @@ export function registerRelayTarget(input: {
     streamKey,
     broadcastId: String(input.broadcastId || ''),
     streamId: String(input.streamId || ''),
+    matchId: input.matchId ? String(input.matchId) : undefined,
+    matchStreamId: input.matchStreamId ?? null,
+    watchUrl: input.watchUrl ? String(input.watchUrl) : undefined,
     ownerUserId: input.ownerUserId ? String(input.ownerUserId) : undefined,
     createdAt: Date.now(),
   });
@@ -102,6 +111,12 @@ export function getRelayTarget(relayId: string): RelayTarget | null {
 
 export function getActiveRelayForSocket(socketId: string): ActiveRelay | null {
   return activeRelays.get(socketId) || null;
+}
+
+export function getRelayContextForSocket(socketId: string): RelayTarget | null {
+  const active = activeRelays.get(socketId);
+  if (!active) return null;
+  return getRelayTarget(active.relayId);
 }
 
 export interface StartRelayResult {

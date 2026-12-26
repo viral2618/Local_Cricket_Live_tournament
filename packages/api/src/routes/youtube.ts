@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { supabase } from '../services/supabase';
+import { getJwtSecret } from '../services/jwtSecret';
 import { emitStreamsChanged, emitToMatch } from '../services/socketHub';
 import { invalidateStreamsCache } from './stream';
 import { invalidateMatchesCache } from './matches';
@@ -39,6 +40,7 @@ import { isFfmpegAvailable, registerRelayTarget } from '../services/ytRtmpRelay'
 import { authMiddleware } from '../middleware/auth';
 import { csrfProtection } from '../middleware/csrf';
 import { logAdminAction } from '../services/auditLog';
+import { markStreamLive, terminateMatchStreams } from '../services/streamLifecycle';
 
 const router = Router();
 
@@ -118,9 +120,7 @@ function readOptionalAdminUser(req: Request): { id: string; role: string } | nul
   if (!header?.startsWith('Bearer ')) return null;
   const token = header.slice(7);
   try {
-    const secret = process.env['JWT_SECRET'];
-    if (!secret) return null;
-    const payload = jwt.verify(token, secret, {
+    const payload = jwt.verify(token.trim(), getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'cricket-live',
       audience: 'cricket-live-client',
@@ -687,6 +687,11 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
           }
           invalidateStreamsCache(String(matchId));
           emitStreamsChanged(String(matchId), 'created');
+          await markStreamLive(String(matchId), {
+            streamId: matchStreamId,
+            streamUrl: watchUrl,
+            ytVideoId: broadcastId,
+          });
           const resumed = clockPausedResumed ?? await resumeMatchStreamClock(String(matchId), watchUrl);
           const nowMs = Date.now();
           emitToMatch(String(matchId), 'stream:epoch', {
@@ -720,6 +725,9 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
       streamKey,
       broadcastId,
       streamId,
+      matchId: matchId ? String(matchId) : undefined,
+      matchStreamId,
+      watchUrl,
       ownerUserId,
     });
     logAdminAction({
@@ -847,11 +855,12 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
             emitToMatch(mid, 'match:update', { matchId: mid, streaming_enabled: true });
           }
           if (existingSelf) {
-            if (!existingSelf.is_active) {
-              await supabase.from('streams').update({ is_active: true }).eq('id', existingSelf.id);
-              invalidateStreamsCache(mid);
-              emitStreamsChanged(mid, 'updated');
-            }
+            await supabase
+              .from('streams')
+              .update({ is_active: true, health_state: 'ok', health_fails: 0 })
+              .eq('id', existingSelf.id);
+            invalidateStreamsCache(mid);
+            emitStreamsChanged(mid, 'updated');
             attached = true;
           } else {
             const key = safeCamera.toLowerCase().replace(/\s+/g, '_');
@@ -874,6 +883,7 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
             }
           }
           if (attached) {
+            await markStreamLive(mid, { streamUrl: watchUrl, ytVideoId: safeBroadcastId });
             const clock = await getMatchClockState(mid);
             const resumed = clock
               ? await resumeMatchStreamClock(mid, watchUrl)
@@ -994,9 +1004,69 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
     }
   }
 
+  async function finalizeBroadcastTermination(): Promise<boolean> {
+    const admin = readOptionalAdminUser(req);
+    const affected = new Map<string, string[]>(); // matchId -> streamIds
+    if (matchId && admin?.role === 'admin') {
+      const { data: mRow } = await supabase
+        .from('matches')
+        .select('id, created_by')
+        .eq('id', String(matchId))
+        .maybeSingle();
+      if (mRow && (mRow as any).created_by === admin.id) {
+        affected.set(String(matchId), []);
+      }
+    }
+    if (admin?.role === 'admin') {
+      const { data: matchedStreams } = await supabase
+        .from('streams')
+        .select('id, match_id, hls_url, stream_key')
+        .or(`hls_url.ilike.%${safeBroadcastId}%,stream_key.eq.yt_${safeBroadcastId}`);
+      const candidateMatchIds = Array.from(
+        new Set((matchedStreams || []).map((s: any) => String(s.match_id || '')).filter(Boolean))
+      );
+      if (candidateMatchIds.length > 0) {
+        const { data: ownedMatches } = await supabase
+          .from('matches')
+          .select('id')
+          .in('id', candidateMatchIds)
+          .eq('created_by', admin.id);
+        const ownedSet = new Set((ownedMatches || []).map((m: any) => String(m.id)));
+        for (const s of matchedStreams || []) {
+          const mid = String((s as any).match_id || '');
+          if (!ownedSet.has(mid)) continue;
+          const list = affected.get(mid) || [];
+          list.push(String((s as any).id));
+          affected.set(mid, list);
+        }
+      }
+    }
+    let endedAny = false;
+    for (const [mid, streamIds] of affected.entries()) {
+      if (streamIds.length > 0) {
+        await supabase
+          .from('streams')
+          .update({ is_active: false, health_state: 'offline' })
+          .in('id', streamIds)
+          .eq('match_id', mid);
+      }
+      await terminateMatchStreams(mid, {
+        reason: 'youtube_complete',
+        streamId: streamIds[0],
+        streamUrl: watchUrl,
+        ytVideoId: safeBroadcastId,
+        deactivateDbStreams: true,
+        checkRemainingStreams: true,
+      });
+      endedAny = true;
+    }
+    return endedAny;
+  }
+
   if (broadcastStatus === 'complete') {
     if (currentLife === 'complete') {
-      return res.json({ broadcastId: safeBroadcastId, lifeCycleStatus: 'complete' });
+      const ended = await finalizeBroadcastTermination();
+      return res.json({ broadcastId: safeBroadcastId, lifeCycleStatus: 'complete', streamEnded: ended });
     }
     if (currentLife === 'created' || currentLife === 'ready') {
       return res.status(400).json({
@@ -1105,8 +1175,11 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
   }
 
   let attached = false;
+  let streamEnded = false;
   if (broadcastStatus === 'live') {
     attached = await ensureStreamAttachedAndSynced(effectiveLatency);
+  } else if (broadcastStatus === 'complete') {
+    streamEnded = await finalizeBroadcastTermination();
   }
 
   const finalLife = tr.data?.status?.lifeCycleStatus || broadcastStatus;
@@ -1121,6 +1194,7 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
     lifeCycleStatus: finalLife,
     streamStatus: latestStreamStatus,
     attached,
+    streamEnded,
     retryRecommended: finalLife === 'liveStarting',
     message:
       broadcastStatus === 'live'

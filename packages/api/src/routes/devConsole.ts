@@ -8,6 +8,7 @@ import { v2 as cloudinary } from 'cloudinary';
 import { Router, Request, Response, NextFunction } from 'express';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { authMiddleware, AuthRequest } from '../middleware/auth';
+import { getJwtSecret } from '../services/jwtSecret';
 import { getRedis, isRedisConfigured, isRedisConnected } from '../notifications/redis';
 import { getWatchdogSnapshot, getLastErrorSample } from '../services/watchdog';
 import { isEmailConfigured } from '../services/email';
@@ -478,7 +479,7 @@ export async function verifyDevSocketAccess(input: {
     return { ok: false, error: 'Authentication required.' };
   }
   try {
-    const authPayload = jwt.verify(authToken, process.env.JWT_SECRET!, {
+    const authPayload = jwt.verify(authToken, getJwtSecret(), {
       algorithms: ['HS256'],
       issuer: 'cricket-live',
       audience: 'cricket-live-client',

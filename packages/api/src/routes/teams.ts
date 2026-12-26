@@ -52,12 +52,20 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
   const short = typeof short_name === 'string' && short_name.trim()
     ? short_name.trim().slice(0, 10).toUpperCase()
     : name.trim().slice(0, 3).toUpperCase();
+  let safeLogoUrl: string | null = null;
+  if (typeof logo_url === 'string' && logo_url.trim()) {
+    const trimmedLogo = logo_url.trim();
+    if (!/^https?:\/\//i.test(trimmedLogo)) {
+      return res.status(400).json({ error: 'logo_url must start with http:// or https://' });
+    }
+    safeLogoUrl = trimmedLogo;
+  }
   const { data, error } = await supabase.from('teams').insert({
     name: name.trim(),
     short_name: short,
     captain: typeof captain === 'string' ? captain.trim().slice(0, 100) : '',
     squad: players,
-    logo_url: typeof logo_url === 'string' && logo_url.startsWith('http') ? logo_url : null,
+    logo_url: safeLogoUrl,
   }).select().single();
   if (error) return res.status(400).json({ error: error.message });
   res.status(201).json(data);
@@ -84,9 +92,18 @@ router.get('/:id', authMiddleware, adminOnly, async (req, res) => {
 // PATCH /api/admin/teams/:id
 router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
   const updates: any = {};
-  if (typeof req.body.name === 'string') updates.name = req.body.name.trim().slice(0, 100);
+  if (typeof req.body.name === 'string') {
+    const trimmedName = req.body.name.trim().slice(0, 100);
+    if (!trimmedName) return res.status(400).json({ error: 'Team name cannot be empty' });
+    updates.name = trimmedName;
+  }
   if (typeof req.body.captain === 'string') updates.captain = req.body.captain.trim().slice(0, 100);
-  if (Array.isArray(req.body.squad)) updates.squad = req.body.squad.filter((p: any) => typeof p === 'string').slice(0, 30);
+  if (Array.isArray(req.body.squad)) {
+    updates.squad = req.body.squad
+      .filter((p: any) => typeof p === 'string' && p.trim())
+      .map((p: string) => p.trim())
+      .slice(0, 30);
+  }
   if (req.body.logo_url === null || req.body.logo_url === '') {
     updates.logo_url = null;
   } else if (typeof req.body.logo_url === 'string') {

@@ -506,7 +506,7 @@ function TurfCard({ turf, king }: { turf: Turf; king?: TurfKing | null }) {
         )}
 
         <div className="gch-tgo">
-          <span className="price tabular-nums">&#8377;{turf.price_per_hour}</span>
+          <span className="price tabular-nums">{turf.price_per_hour != null ? `₹${turf.price_per_hour}` : 'On request'}</span>
           <a href={directions} target="_blank" rel="noreferrer" aria-label={`Directions to ${turf.name}`}>Directions</a>
           <Link href="/turfs">On map<span className="sr-only"> for {turf.name}</span></Link>
         </div>

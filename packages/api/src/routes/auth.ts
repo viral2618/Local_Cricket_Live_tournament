@@ -9,6 +9,7 @@ import { removeAllTokensForUser } from '../notifications/redis';
 import { sendEmail, isEmailConfigured } from '../services/email';
 import { webBaseUrl } from '../services/webUrl';
 import { parseCookieHeader } from '../services/youtubeOAuth';
+import { getJwtSecret } from '../services/jwtSecret';
 
 const OAUTH_HANDOFF_COOKIE = 'gc_oauth_handoff';
 const OAUTH_HANDOFF_TTL_MS = 2 * 60 * 1000;
@@ -99,7 +100,7 @@ function normalizeEmail(raw: string): string {
 }
 
 function resetSecretFor(passwordHash: string): string {
-  return `${process.env.JWT_SECRET!}:reset:${passwordHash || ''}`;
+  return `${getJwtSecret()}:reset:${passwordHash || ''}`;
 }
 
 function signResetToken(userId: string, email: string, passwordHash: string): string {
@@ -137,7 +138,7 @@ function resetEmailHtml(resetUrl: string): string {
 }
 
 function signToken(payload: object) {
-  return jwt.sign(payload, process.env.JWT_SECRET!, {
+  return jwt.sign(payload, getJwtSecret(), {
     expiresIn: '10d',
     algorithm: 'HS256',
     issuer: 'cricket-live',

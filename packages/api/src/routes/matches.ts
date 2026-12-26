@@ -7,13 +7,15 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
 import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
-import { emitToMatch, emitStreamsChanged } from '../services/socketHub';
+import { emitToMatch, emitStreamsChanged, getSocketServer } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
 import { invalidateStreamsCache } from './stream';
 import { invalidateHighlightsCache } from './highlights';
-import { freezeMatchStreamClock, isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
+import { isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
 import { logAdminAction } from '../services/auditLog';
-import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
+import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
+import { markStreamLive, terminateMatchStreams } from '../services/streamLifecycle';
+import { enqueueMatchHighlightJob } from '../services/highlightJobQueue';
 
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
@@ -50,7 +52,7 @@ export function invalidateMatchesCache(matchId?: string) {
     invalidateCache(MATCHES_LIST_CACHE_KEY, matchRowCacheKey(matchId));
   } else {
     invalidateCache(MATCHES_LIST_CACHE_KEY);
-    invalidateL1ByPrefix('match:row:');
+    invalidateCacheByPrefix('match:row:');
   }
 }
 
@@ -416,11 +418,18 @@ const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/
   if (error) return res.status(400).json({ error: error.message });
   if (status === 'completed') {
     await finalizeMatchHighlights(req.params.id);
+    await terminateMatchStreams(req.params.id, {
+      reason: 'match_completed',
+      deactivateDbStreams: true,
+      forceEndAll: true,
+    });
     invalidateMatchesCache(req.params.id);
+    invalidateHighlightsCache(req.params.id);
     const readyPkg = await buildHighlightPackage(req.params.id);
     emitToMatch(req.params.id, 'highlight:package', readyPkg);
     emitToMatch(req.params.id, 'highlight:list', readyPkg.highlights);
     emitToMatch(req.params.id, 'highlights:ready', { matchId: req.params.id, total: readyPkg.highlights.length });
+    void enqueueMatchHighlightJob(req.params.id, getSocketServer() ?? undefined);
     enqueueNotification({ type: 'match_ended', matchId: req.params.id, matchTitle: data.title });
   } else {
     invalidateMatchesCache(req.params.id);
@@ -435,36 +444,15 @@ const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/
     match_date: data.match_date,
   });
   if (streaming_enabled !== undefined) {
-    emitStreamsChanged(req.params.id, 'updated');
     const now = Date.now();
-    if (streaming_enabled === false) {
-      const { data: activeRows } = await supabase
-        .from('streams')
-        .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
-        .eq('match_id', req.params.id)
-        .eq('is_active', true);
-      const { stream } = pickCanonicalStream(activeRows || []);
-      const frozen = await freezeMatchStreamClock(req.params.id, stream?.hls_url ? String(stream.hls_url) : undefined);
-      emitToMatch(req.params.id, 'stream:epoch', {
-        epochMs: null,
-        serverNowMs: now,
-        url: frozen.url,
-        delaySec: frozen.delaySec,
-        paused: true,
-        frozenSec: frozen.frozenSec,
-        epochSeconds: Math.floor(frozen.frozenSec),
+    if (streaming_enabled === false && status !== 'completed') {
+      await terminateMatchStreams(req.params.id, {
+        reason: 'stream_disabled',
+        deactivateDbStreams: false,
+        forceEndAll: true,
       });
-      emitToMatch(req.params.id, 'sync:state', {
-        matchId: req.params.id,
-        mode: isYouTubeUrl(frozen.url) ? 'yt' : 'hls',
-        serverNowMs: now,
-        epochMs: null,
-        delaySec: frozen.delaySec,
-        targetVideoSec: frozen.frozenSec,
-        paused: true,
-        frozenSec: frozen.frozenSec,
-      });
-    } else if (streaming_enabled === true) {
+    } else if (streaming_enabled === true && status !== 'completed') {
+      emitStreamsChanged(req.params.id, 'updated');
       const { data: activeRows } = await supabase
         .from('streams')
         .select('id, camera_name, rtmp_key, hls_url, is_active, health_state')
@@ -472,6 +460,9 @@ const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/
         .eq('is_active', true);
       const { stream } = pickCanonicalStream(activeRows || []);
       const url = stream?.hls_url ? String(stream.hls_url) : '';
+      if (url) {
+        await markStreamLive(req.params.id, { streamId: stream?.id, streamUrl: url });
+      }
       const resumed = await resumeMatchStreamClock(req.params.id, url);
       emitToMatch(req.params.id, 'stream:epoch', {
         epochMs: resumed.epochMs,
@@ -561,6 +552,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
     .eq('id', matchId)
     .eq('created_by', userId);
   if (error) return res.status(400).json({ error: error.message });
+
+  await terminateMatchStreams(matchId, {
+    reason: 'stream_deleted',
+    deactivateDbStreams: false,
+    forceEndAll: true,
+  });
 
   invalidateMatchesCache(matchId);
   invalidateStreamsCache(matchId);

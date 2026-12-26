@@ -261,6 +261,7 @@ export default function ProfilePage() {
       quickNote('Photo must be smaller than 8 MB.');
       return;
     }
+    const prevPhotoUrl = profilePhotoUrl;
     const previewBlob = URL.createObjectURL(file);
     setProfilePhotoUrl(previewBlob);
     setPhotoUploading(true);
@@ -280,8 +281,10 @@ export default function ProfilePage() {
       setProfilePhotoUrl(json.photoUrl);
       quickNote('Profile photo updated');
     } catch (err: any) {
+      setProfilePhotoUrl(prevPhotoUrl);
       quickNote(err?.message || 'Could not save profile photo');
     } finally {
+      try { URL.revokeObjectURL(previewBlob); } catch {}
       setPhotoUploading(false);
     }
   }

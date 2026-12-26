@@ -3,7 +3,8 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enrichHighlight, deoverlapHighlightWindows, summarizeHighlights, EnrichedHighlight } from '../utils/highlightClip';
 import { getMatchHighlightJob } from '../services/highlightJobQueue';
-import { getOrSetCached, invalidateCache, invalidateL1ByPrefix } from '../services/routeCache';
+import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
+import { emitToMatch } from '../services/socketHub';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
@@ -13,8 +14,19 @@ const router = Router();
 const highlightCacheKey = (matchId: string) => `highlights:${matchId}`;
 
 export function invalidateHighlightsCache(matchId?: string) {
-  if (matchId) invalidateCache(highlightCacheKey(matchId));
-  else invalidateL1ByPrefix('highlights:');
+  if (matchId) {
+    invalidateCache(
+      highlightCacheKey(matchId),
+      `match:row:${matchId}`,
+      'matches:list',
+      'growth:reels:all'
+    );
+  } else {
+    invalidateCacheByPrefix('highlights:');
+    invalidateCacheByPrefix('match:row:');
+    invalidateCache('matches:list', 'growth:reels:all');
+  }
+  invalidateCacheByPrefix('growth:reels:');
 }
 
 function mapRawHighlight(h: any, idx: number): EnrichedHighlight {
@@ -41,6 +53,26 @@ function latestTs(list: EnrichedHighlight[]): number {
   return max;
 }
 
+function deduplicateAndOrderHighlights(list: EnrichedHighlight[]): EnrichedHighlight[] {
+  const seen = new Set<string>();
+  const unique: EnrichedHighlight[] = [];
+  for (const h of list) {
+    const key = h.ytVideoId
+      ? `${h.ytVideoId}:${h.ytSeconds}:${h.type}:${h.label}`
+      : `id:${h.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(h);
+  }
+  unique.sort((a, b) => {
+    const ta = Date.parse(a.created_at || '') || 0;
+    const tb = Date.parse(b.created_at || '') || 0;
+    if (ta !== tb) return ta - tb;
+    return a.ytSeconds - b.ytSeconds;
+  });
+  return deoverlapHighlightWindows(unique);
+}
+
 export async function loadMatchHighlightsWithFallback(matchId: string): Promise<EnrichedHighlight[]> {
   const { data } = await supabase
     .from('highlights')
@@ -49,7 +81,7 @@ export async function loadMatchHighlightsWithFallback(matchId: string): Promise<
     .order('created_at', { ascending: true });
 
   if (data && data.length > 0) {
-    return deoverlapHighlightWindows(data.map((h: any, i: number) => mapRawHighlight(h, i)));
+    return deduplicateAndOrderHighlights(data.map((h: any, i: number) => mapRawHighlight(h, i)));
   }
 
   // Load both archived sources so we always return the FRESHEST match recording (never stale old streams!)
@@ -87,10 +119,10 @@ export async function loadMatchHighlightsWithFallback(matchId: string): Promise<
 
   if (reelList.length > 0 && summaryList.length > 0) {
     const picked = latestTs(reelList) >= latestTs(summaryList) ? reelList : summaryList;
-    return deoverlapHighlightWindows(picked);
+    return deduplicateAndOrderHighlights(picked);
   }
-  if (reelList.length > 0) return deoverlapHighlightWindows(reelList);
-  if (summaryList.length > 0) return deoverlapHighlightWindows(summaryList);
+  if (reelList.length > 0) return deduplicateAndOrderHighlights(reelList);
+  if (summaryList.length > 0) return deduplicateAndOrderHighlights(summaryList);
 
   return [];
 }
@@ -113,9 +145,12 @@ async function findMatchYtVideoId(matchId: string): Promise<string> {
   return '';
 }
 
-export async function finalizeMatchHighlights(matchId: string): Promise<EnrichedHighlight[]> {
+export async function finalizeMatchHighlights(
+  matchId: string,
+  opts?: { clearIfEmpty?: boolean }
+): Promise<EnrichedHighlight[]> {
   try {
-    let enriched = deoverlapHighlightWindows(await loadMatchHighlightsWithFallback(matchId));
+    let enriched = deduplicateAndOrderHighlights(await loadMatchHighlightsWithFallback(matchId));
     if (enriched.some((h) => !h.ytVideoId)) {
       const fallbackYtId = await findMatchYtVideoId(matchId);
       if (fallbackYtId) {
@@ -137,7 +172,7 @@ export async function finalizeMatchHighlights(matchId: string): Promise<Enriched
         created_at: h.created_at,
       }));
 
-    if (reelClips.length > 0) {
+    if (reelClips.length > 0 || opts?.clearIfEmpty) {
       await supabase.from('matches').update({ reel_clips: reelClips }).eq('id', matchId);
     }
     invalidateHighlightsCache(matchId);
@@ -266,21 +301,28 @@ router.post('/:matchId', authMiddleware, async (req: AuthedReq, res: Response, n
   if (matchRow.created_by !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
   const { type, label, ytVideoId, ytSeconds, batter } = req.body || {};
   if (!type || !label) return res.status(400).json({ error: 'type and label required' });
+  let resolvedYtId = typeof ytVideoId === 'string' ? ytVideoId.trim().slice(0, 24) : '';
+  if (!resolvedYtId) {
+    resolvedYtId = await findMatchYtVideoId(matchId);
+  }
   const { data, error } = await supabase
     .from('highlights')
     .insert({
       match_id: matchId,
-      type: String(type).slice(0, 12),
+      type: String(type).toUpperCase().slice(0, 12),
       label: String(label).slice(0, 120),
-      yt_video_id: typeof ytVideoId === 'string' ? ytVideoId.trim().slice(0, 24) : '',
+      yt_video_id: resolvedYtId,
       yt_seconds: Number.isFinite(Number(ytSeconds)) ? Math.max(0, Math.round(Number(ytSeconds))) : 0,
       batter: typeof batter === 'string' ? batter.trim().slice(0, 60) : '',
     })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  invalidateHighlightsCache(req.params.matchId);
-  const enriched = enrichHighlight({
+  await finalizeMatchHighlights(matchId);
+  const pkg = await buildHighlightPackage(matchId);
+  emitToMatch(matchId, 'highlight:package', pkg);
+  emitToMatch(matchId, 'highlight:list', pkg.ready ? pkg.highlights : []);
+  const enriched = pkg.highlights.find((h) => h.id === data.id) || enrichHighlight({
     id: data.id,
     type: data.type,
     label: data.label,

@@ -691,7 +691,7 @@ export default function YouTubeGoLivePanel({
         lifeCycleStatus: nextLife,
       }));
 
-      if (data.attached || (broadcastStatus === 'live' && nextLife === 'live')) {
+      if (data.attached || (broadcastStatus === 'live' && nextLife === 'live') || broadcastStatus === 'complete' || data.streamEnded) {
         onStreamCreated();
       }
       if (broadcastStatus === 'complete' && camLive) {

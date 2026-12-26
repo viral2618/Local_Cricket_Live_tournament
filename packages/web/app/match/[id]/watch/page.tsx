@@ -307,7 +307,7 @@ function WatchPageContent() {
       queueRefresh();
       setStreamReloadKey(k => k + 1);
     };
-    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null; reason?: string }) => {
+    const onFeedOffline = (payload: { matchId?: string; frozenSec?: number | null; reason?: string; ended?: boolean }) => {
       if (payload?.matchId && payload.matchId !== id) return;
       if (
         payload?.reason === 'yt_stall' ||
@@ -321,6 +321,14 @@ function WatchPageContent() {
       if (typeof payload?.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
         setPausedFrozenSec(payload.frozenSec);
       }
+      if (payload?.ended) {
+        queueRefresh();
+      }
+    };
+    const onStreamEnded = (payload: { matchId?: string }) => {
+      if (payload?.matchId && payload.matchId !== id) return;
+      setFeedOffline(true);
+      queueRefresh();
     };
     const onFeedOnline = (payload: { matchId?: string }) => {
       if (payload?.matchId && payload.matchId !== id) return;
@@ -332,9 +340,9 @@ function WatchPageContent() {
         setStreamReloadKey((k) => k + 1);
       }
     };
-    const onClockPayload = (payload: { matchId?: string; paused?: boolean; frozenSec?: number | null; epochMs?: number | null }) => {
+    const onClockPayload = (payload: { matchId?: string; paused?: boolean; ended?: boolean; frozenSec?: number | null; epochMs?: number | null }) => {
       if (payload?.matchId && payload.matchId !== id) return;
-      if (payload?.paused) {
+      if (payload?.paused || payload?.ended) {
         setFeedOffline(true);
         if (typeof payload.frozenSec === 'number' && Number.isFinite(payload.frozenSec)) {
           setPausedFrozenSec(payload.frozenSec);
@@ -355,6 +363,7 @@ function WatchPageContent() {
     socket.on('match:update', onMatchUpdate);
     socket.on('stream:reload', onStreamReload);
     socket.on('stream:feed:offline', onFeedOffline);
+    socket.on('stream:ended', onStreamEnded);
     socket.on('stream:feed:online', onFeedOnline);
     socket.on('stream:epoch', onClockPayload);
     socket.on('sync:state', onClockPayload);
@@ -367,6 +376,7 @@ function WatchPageContent() {
       socket.off('match:update', onMatchUpdate);
       socket.off('stream:reload', onStreamReload);
       socket.off('stream:feed:offline', onFeedOffline);
+      socket.off('stream:ended', onStreamEnded);
       socket.off('stream:feed:online', onFeedOnline);
       socket.off('stream:epoch', onClockPayload);
       socket.off('sync:state', onClockPayload);

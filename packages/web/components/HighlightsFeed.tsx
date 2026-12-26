@@ -73,13 +73,16 @@ function getCfg(type: string) {
 export function ClipPlayerModal({
   clips,
   initialIndex,
+  matchEnded = true,
   onClose,
 }: {
   clips: Highlight[];
   initialIndex: number;
+  matchEnded?: boolean;
   onClose: () => void;
 }) {
-  const [idx, setIdx] = useState(initialIndex);
+  const safeInitial = clips.length > 0 ? Math.max(0, Math.min(clips.length - 1, initialIndex)) : 0;
+  const [idx, setIdx] = useState(safeInitial);
   const [downloading, setDownloading] = useState(false);
   const [ended, setEnded] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -96,9 +99,16 @@ export function ClipPlayerModal({
   const seekRetriesRef = useRef(0);
   const loadStartedAtRef = useRef(0);
   const containerIdRef = useRef(`gc-clip-player-${Math.random().toString(36).slice(2, 8)}`);
-  const h = clips[idx];
-  const cfg = getCfg(h.type);
-  const win = getHighlightWindow(h);
+
+  useEffect(() => {
+    if (clips.length > 0 && idx >= clips.length) {
+      setIdx(clips.length - 1);
+    }
+  }, [clips.length, idx]);
+
+  const h = clips[idx] ?? clips[0];
+  const cfg = getCfg(h?.type || '4');
+  const win = h ? getHighlightWindow(h) : { startSec: 0, endSec: 12, durationSec: 12 };
   const winRef = useRef(win);
   winRef.current = win;
 
@@ -107,6 +117,7 @@ export function ClipPlayerModal({
 
   // Initialize / switch YouTube IFrame API player with STRICT [startSec, endSec] bounds
   useEffect(() => {
+    if (!h) return;
     let cancelled = false;
     let pollId: number | null = null;
 
@@ -190,7 +201,8 @@ export function ClipPlayerModal({
         return;
       }
 
-      if (playerRef.current?.loadVideoById) {
+      const existingIframeConnected = Boolean(playerRef.current?.getIframe?.()?.isConnected);
+      if (playerRef.current?.loadVideoById && existingIframeConnected) {
         try {
           playerRef.current.loadVideoById({
             videoId: h.ytVideoId,
@@ -200,6 +212,11 @@ export function ClipPlayerModal({
           startWatching(playerRef.current);
           return;
         } catch {}
+      }
+
+      if (playerRef.current && !existingIframeConnected) {
+        try { playerRef.current.destroy?.(); } catch {}
+        playerRef.current = null;
       }
 
       try {
@@ -228,6 +245,12 @@ export function ClipPlayerModal({
             },
             onError: () => {
               if (cancelled) return;
+              if (pollId) {
+                window.clearInterval(pollId);
+                pollId = null;
+              }
+              try { playerRef.current?.destroy?.(); } catch {}
+              playerRef.current = null;
               setPlayerError('YouTube did not allow embedded playback for this clip.');
               setUseIframeFallback(true);
             },
@@ -270,6 +293,8 @@ export function ClipPlayerModal({
           },
         });
       } catch {
+        try { playerRef.current?.destroy?.(); } catch {}
+        playerRef.current = null;
         setUseIframeFallback(true);
       }
     });
@@ -278,7 +303,7 @@ export function ClipPlayerModal({
       cancelled = true;
       if (pollId) window.clearInterval(pollId);
     };
-  }, [h.id, h.ytVideoId, win.startSec, win.endSec]);
+  }, [h?.id, h?.ytVideoId, win.startSec, win.endSec]);
 
   useEffect(() => {
     return () => {
@@ -390,6 +415,8 @@ export function ClipPlayerModal({
     }
   }
 
+  if (!h) return null;
+
   return (
     <div
       className="fixed inset-0 z-[200] flex items-center justify-center p-2.5 sm:p-6 bg-black/88 backdrop-blur-md"
@@ -435,9 +462,61 @@ export function ClipPlayerModal({
 
         {/* 16:9 Locked Clip Stage */}
         <div className="relative w-full bg-black" style={{ aspectRatio: '16/9' }}>
-          {useIframeFallback ? (
+          {/* Keep YT.Player container permanently mounted so fallback <-> next clip never detaches the host DOM node */}
+          <div className={useIframeFallback ? 'hidden' : 'absolute inset-0 w-full h-full'}>
+            <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
+              <div id={containerIdRef.current} className="w-full h-full" />
+            </div>
+
+            {(!clipReady || clipBlocked) && !ended && (
+              <div className="absolute inset-0 z-[15] bg-black flex items-center justify-center">
+                <img
+                  src={getYtThumbUrl(h.ytVideoId)}
+                  alt={h.label}
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 w-full h-full object-cover opacity-75"
+                />
+                <div className="relative z-10 flex flex-col items-center gap-2.5 px-5 py-4 rounded-xl bg-black/78 border border-white/15 text-center max-w-xs">
+                  {clipBlocked ? (
+                    <>
+                      <p className="text-white text-xs font-semibold leading-snug">
+                        {matchEnded
+                          ? 'Recorded clip still processing on YouTube — try again shortly'
+                          : 'Stream still live — clip unlocks when broadcast ends'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={replayClip}
+                        className="min-h-[38px] px-4 rounded-xl bg-white text-[#0d111f] text-xs font-bold cursor-pointer"
+                      >
+                        Retry Clip
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                      <span className="text-white/85 text-xs font-medium tabular-nums">
+                        Locking clip {formatClipRange(win.startSec, win.endSec)}…
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {!ended && clipReady && !clipBlocked && (
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={playing ? 'Pause clip' : 'Play clip'}
+                className="absolute inset-0 z-10 w-full h-full cursor-pointer bg-transparent"
+              />
+            )}
+          </div>
+
+          {useIframeFallback && (
             playerError ? (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center bg-black/95">
+              <div className="absolute inset-0 z-[18] flex flex-col items-center justify-center gap-3 p-6 text-center bg-black/95">
                 <p className="text-white/80 text-sm max-w-xs">{playerError}</p>
                 <a
                   href={`https://www.youtube.com/watch?v=${h.ytVideoId}&t=${win.startSec}s`}
@@ -457,59 +536,10 @@ export function ClipPlayerModal({
                   autoplay: true,
                   origin: typeof window !== 'undefined' ? window.location.origin : undefined,
                 })}
-                className="absolute inset-0 w-full h-full border-0 pointer-events-none"
+                className="absolute inset-0 z-[18] w-full h-full border-0 pointer-events-none"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               />
             )
-          ) : (
-            <div className="absolute inset-0 w-full h-full">
-              <div className={`w-full h-full pointer-events-none transition-opacity duration-200 ${clipReady && !clipBlocked ? 'opacity-100' : 'opacity-0'}`}>
-                <div id={containerIdRef.current} className="w-full h-full" />
-              </div>
-
-              {(!clipReady || clipBlocked) && !ended && (
-                <div className="absolute inset-0 z-[15] bg-black flex items-center justify-center">
-                  <img
-                    src={getYtThumbUrl(h.ytVideoId)}
-                    alt={h.label}
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover opacity-75"
-                  />
-                  <div className="relative z-10 flex flex-col items-center gap-2.5 px-5 py-4 rounded-xl bg-black/78 border border-white/15 text-center max-w-xs">
-                    {clipBlocked ? (
-                      <>
-                        <p className="text-white text-xs font-semibold leading-snug">
-                          Stream still live — clip unlocks when broadcast ends
-                        </p>
-                        <button
-                          type="button"
-                          onClick={replayClip}
-                          className="min-h-[38px] px-4 rounded-xl bg-white text-[#0d111f] text-xs font-bold cursor-pointer"
-                        >
-                          Retry Clip
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <span className="w-6 h-6 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                        <span className="text-white/85 text-xs font-medium tabular-nums">
-                          Locking clip {formatClipRange(win.startSec, win.endSec)}…
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {!ended && clipReady && !clipBlocked && (
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  aria-label={playing ? 'Pause clip' : 'Play clip'}
-                  className="absolute inset-0 z-10 w-full h-full cursor-pointer bg-transparent"
-                />
-              )}
-            </div>
           )}
 
           {clipNotice && (
@@ -652,7 +682,7 @@ export function ClipPlayerModal({
   );
 }
 
-// ── Redesigned 16:9 Broadcast Moment Card ────────────────────────────────
+// ── Broadcast 16:9 Highlight Video Card ──────────────────────────────────
 function HighlightCard({
   h,
   orderNumber,
@@ -677,48 +707,48 @@ function HighlightCard({
       onClick={onPlay}
       aria-label={`${h.label}${h.batter ? ` by ${h.batter}` : ''}`}
       className={`group flex flex-col gap-2.5 text-left w-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-ochre)] ${
-        playable ? 'cursor-pointer' : 'cursor-default opacity-75'
+        playable ? 'cursor-pointer' : 'cursor-default opacity-70'
       }`}
     >
-      {/* 16:9 Thumbnail Frame */}
-      <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-[#0c1017] border border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] transition-colors">
+      {/* 16:9 Video Thumbnail Frame */}
+      <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-[var(--gc-sunken)] border border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] transition-colors duration-150">
         {playable && !imgFailed ? (
           <img
             src={getYtThumbUrl(h.ytVideoId, 'hqdefault')}
-            alt={h.label}
+            alt={`${cfg.label}: ${h.label}`}
             referrerPolicy="no-referrer"
             loading="lazy"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
           />
         ) : (
-          <div
-            className="w-full h-full flex items-center justify-center"
-            style={{ background: 'linear-gradient(135deg, #161b26 0%, #0b0e14 100%)' }}
-          >
+          <div className="w-full h-full flex flex-col items-center justify-center gap-1 bg-[var(--gc-surface)]">
             <span
-              className="text-3xl font-extrabold text-white/30"
+              className="text-3xl font-bold text-[var(--gc-text-3)]"
               style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif' }}
             >
               {cfg.label.toUpperCase()}
             </span>
+            <span className="text-[11px] font-medium text-[var(--gc-text-3)]">
+              {playable ? 'Preview unavailable' : 'Timestamp only'}
+            </span>
           </div>
         )}
 
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/78 via-black/15 to-transparent" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/15 to-transparent" />
 
-        {/* Centered Play Affordance */}
+        {/* Centered Play Trigger */}
         {playable && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-85 group-hover:opacity-100 transition-opacity">
-            <span className="w-11 h-11 rounded-full bg-black/65 border border-white/25 text-white flex items-center justify-center backdrop-blur-sm transition-transform duration-200 group-hover:scale-105">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-90 group-hover:opacity-100 transition-opacity duration-150">
+            <span className="w-11 h-11 rounded-full bg-black/70 border border-white/25 text-white flex items-center justify-center transition-transform duration-150 group-hover:scale-105">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" className="ml-0.5" aria-hidden="true">
                 <polygon points="5 3 19 12 5 21 5 3" />
               </svg>
             </span>
           </div>
         )}
 
-        {/* Crisp bottom metadata strip */}
+        {/* Crisp bottom overlay metadata */}
         <div className="pointer-events-none absolute inset-x-3 bottom-2.5 flex items-center justify-between gap-2">
           <span
             className="px-2 py-0.5 rounded-[5px] text-[11px] font-extrabold tracking-[0.04em] uppercase"
@@ -732,7 +762,7 @@ function HighlightCard({
         </div>
       </div>
 
-      {/* Unboxed Editorial Caption */}
+      {/* Unboxed Editorial Metadata */}
       <div className="flex flex-col gap-0.5 px-0.5 min-w-0">
         <p className="text-sm font-bold text-[var(--gc-text)] truncate group-hover:text-[var(--gc-ochre-ink)] transition-colors">
           {h.label}
@@ -754,108 +784,216 @@ function HighlightCard({
 }
 
 // ── Main Highlights Feed ─────────────────────────────────────────────────
+export type HighlightCategoryKey = 'match' | 'best' | '6' | '4' | 'W' | 'recent';
+
 interface Props {
   highlights: Highlight[];
   foursCount: number;
   sixesCount: number;
   wicketsCount: number;
+  matchEnded?: boolean;
 }
 
-export default function HighlightsFeed({ highlights, foursCount, sixesCount, wicketsCount }: Props) {
-  const [filter, setFilter] = useState<'all' | '6' | '4' | 'W'>('all');
+export default function HighlightsFeed({ highlights, foursCount, sixesCount, wicketsCount, matchEnded = true }: Props) {
+  const [category, setCategory] = useState<HighlightCategoryKey>('match');
   const [sortOrder, setSortOrder] = useState<'match' | 'latest'>('match');
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [activeQueue, setActiveQueue] = useState<{ clips: Highlight[]; index: number } | null>(null);
 
-  const filtered = filter === 'all' ? highlights : highlights.filter((h) => h.type === filter);
-  const displayList = sortOrder === 'latest' ? filtered.slice().reverse() : filtered;
+  // Best Moments ranks wickets & sixes first while preserving natural order within tiers
+  const impactScore = (t: string) => (t === 'W' ? 3 : t === '6' ? 2 : t === '4' ? 1 : 0);
+  const bestMomentsList = highlights
+    .filter((h) => h.type === 'W' || h.type === '6')
+    .slice()
+    .sort((a, b) => impactScore(b.type) - impactScore(a.type));
+
+  const recentHighlightsList = highlights.slice().reverse();
+
+  const effectiveBase = (() => {
+    switch (category) {
+      case 'best':
+        return bestMomentsList;
+      case '6':
+        return highlights.filter((h) => h.type === '6');
+      case '4':
+        return highlights.filter((h) => h.type === '4');
+      case 'W':
+        return highlights.filter((h) => h.type === 'W');
+      case 'recent':
+        return recentHighlightsList;
+      case 'match':
+      default:
+        return highlights;
+    }
+  })();
+
+  const displayList =
+    category === 'recent'
+      ? effectiveBase
+      : sortOrder === 'latest'
+        ? effectiveBase.slice().reverse()
+        : effectiveBase;
+
   const playableQueue = displayList.filter((h) => Boolean(h.ytVideoId));
+  const recentSpotlight = highlights.length >= 4 && category === 'match' && sortOrder === 'match'
+    ? highlights.filter((h) => Boolean(h.ytVideoId)).slice(-3).reverse()
+    : [];
 
-  const FILTERS = [
-    { key: 'all' as const, label: 'All Moments', count: highlights.length },
-    { key: '6' as const, label: 'Sixes', count: sixesCount },
-    { key: '4' as const, label: 'Fours', count: foursCount },
-    { key: 'W' as const, label: 'Wickets', count: wicketsCount },
+  const CATEGORIES: { key: HighlightCategoryKey; label: string; count: number }[] = [
+    { key: 'match', label: 'Match Highlights', count: highlights.length },
+    { key: 'best', label: 'Best Moments', count: bestMomentsList.length },
+    { key: '6', label: 'Sixes', count: sixesCount },
+    { key: '4', label: 'Fours', count: foursCount },
+    { key: 'W', label: 'Wickets', count: wicketsCount },
+    { key: 'recent', label: 'Recent Highlights', count: Math.min(highlights.length, recentHighlightsList.length) },
   ];
+
+  const activeCategoryLabel = CATEGORIES.find((c) => c.key === category)?.label || 'Match Highlights';
+
+  const openClipFrom = (queue: Highlight[], clipId: string) => {
+    const idx = queue.findIndex((c) => c.id === clipId);
+    if (idx >= 0) setActiveQueue({ clips: queue, index: idx });
+  };
 
   return (
     <>
-      {activeIndex !== null && playableQueue[activeIndex] && (
+      {activeQueue && activeQueue.clips[activeQueue.index] && (
         <ClipPlayerModal
-          clips={playableQueue}
-          initialIndex={activeIndex}
-          onClose={() => setActiveIndex(null)}
+          clips={activeQueue.clips}
+          initialIndex={activeQueue.index}
+          matchEnded={matchEnded}
+          onClose={() => setActiveQueue(null)}
         />
       )}
 
-      <section className="flex flex-col gap-5">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+      <section className="flex flex-col gap-6">
+        {/* Category Switcher + Ordering */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            role="tablist"
+            aria-label="Highlight categories"
+            className="flex items-center gap-1 p-1 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)] overflow-x-auto no-scrollbar max-w-full"
+          >
+            {CATEGORIES.map((c) => {
+              const active = category === c.key;
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setCategory(c.key);
+                    setActiveQueue(null);
+                  }}
+                  className={`min-h-[38px] shrink-0 px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-[var(--gc-surface)] text-[var(--gc-text)] border border-[var(--gc-border-strong)]'
+                      : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)] border border-transparent'
+                  }`}
+                >
+                  <span>{c.label}</span>
+                  <span className="tabular-nums opacity-70">{c.count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {category !== 'recent' && (
+            <button
+              type="button"
+              onClick={() => setSortOrder((o) => (o === 'match' ? 'latest' : 'match'))}
+              className="min-h-[40px] px-3.5 rounded-lg text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] bg-[var(--gc-surface)] border border-[var(--gc-border)] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+            >
+              {sortOrder === 'match' ? 'Order: Match Flow' : 'Order: Latest First'}
+            </button>
+          )}
+        </div>
+
+        {/* Recent Highlights Quick Shelf when viewing full Match Highlights */}
+        {recentSpotlight.length > 0 && (
+          <div className="flex flex-col gap-3 pb-2 border-b border-[var(--gc-border)]">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline gap-2.5">
+                <h2
+                  className="text-xl leading-none tracking-[0.02em] text-[var(--gc-text)]"
+                  style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
+                >
+                  Recent Highlights
+                </h2>
+                <span className="text-xs text-[var(--gc-text-3)]">Latest moments from the match</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCategory('recent')}
+                className="min-h-[36px] text-xs font-semibold text-[var(--gc-ochre-ink)] hover:underline underline-offset-4 whitespace-nowrap cursor-pointer"
+              >
+                View all recent
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              {recentSpotlight.map((h) => (
+                <HighlightCard
+                  key={`recent-${h.id}`}
+                  h={h}
+                  orderNumber={Math.max(1, highlights.findIndex((item) => item.id === h.id) + 1)}
+                  onPlay={() => openClipFrom(recentSpotlight, h.id)}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Section Header */}
+        <div className="flex items-baseline justify-between gap-3">
           <div className="flex items-baseline gap-2.5">
             <h2
               className="text-2xl leading-none tracking-[0.02em] text-[var(--gc-text)]"
               style={{ fontFamily: 'var(--font-gc-display), Barlow Condensed, sans-serif', fontWeight: 700 }}
             >
-              Key Moments
+              {activeCategoryLabel}
             </h2>
             <span className="text-xs font-medium text-[var(--gc-text-3)] tabular-nums">
-              {filtered.length} clip{filtered.length === 1 ? '' : 's'}
+              {displayList.length} clip{displayList.length === 1 ? '' : 's'}
             </span>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setSortOrder((o) => (o === 'match' ? 'latest' : 'match'))}
-            className="min-h-[38px] px-3 rounded-lg text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] bg-[var(--gc-surface)] border border-[var(--gc-border)] transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {sortOrder === 'match' ? 'Order: Match Flow' : 'Order: Latest First'}
-          </button>
         </div>
 
-        {/* Interactive Filter Tabs */}
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)] overflow-x-auto no-scrollbar w-fit max-w-full">
-          {FILTERS.map((f) => {
-            const active = filter === f.key;
-            return (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => {
-                  setFilter(f.key);
-                  setActiveIndex(null);
-                }}
-                className={`min-h-[36px] shrink-0 px-3.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer flex items-center gap-1.5 ${
-                  active
-                    ? 'bg-[var(--gc-surface)] text-[var(--gc-text)] shadow-sm border border-[var(--gc-border)]'
-                    : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)] border border-transparent'
-                }`}
-              >
-                <span>{f.label}</span>
-                <span className="tabular-nums opacity-70">{f.count}</span>
-              </button>
-            );
-          })}
-        </div>
-
+        {/* Empty State vs Video Grid */}
         {displayList.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 gap-3 text-center rounded-2xl border border-dashed border-[var(--gc-border-strong)] bg-[var(--gc-surface)]">
-            <p className="text-sm font-medium text-[var(--gc-text-2)]">
+          <div className="flex flex-col items-center justify-center py-14 px-6 gap-3 text-center rounded-2xl border border-dashed border-[var(--gc-border-strong)] bg-[var(--gc-surface)]">
+            <p className="text-sm font-semibold text-[var(--gc-text)]">
               {highlights.length === 0
-                ? 'No YouTube highlight clips were recorded for this match yet.'
-                : 'No highlight clips match this filter.'}
+                ? 'No highlight clips captured yet'
+                : `No clips in ${activeCategoryLabel}`}
             </p>
+            <p className="text-xs text-[var(--gc-text-3)] max-w-sm">
+              {highlights.length === 0
+                ? 'Clips are automatically created from boundaries and wickets when a YouTube live stream is synced to the match.'
+                : 'Try another category tab or view all captured match highlights.'}
+            </p>
+            {highlights.length > 0 && category !== 'match' && (
+              <button
+                type="button"
+                onClick={() => setCategory('match')}
+                className="min-h-[40px] mt-1 px-4 rounded-lg bg-[var(--gc-raised)] hover:bg-[var(--gc-sunken)] border border-[var(--gc-border)] text-xs font-semibold text-[var(--gc-text)] cursor-pointer transition-colors"
+              >
+                Show Match Highlights
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-6">
             {displayList.map((h, i) => {
-              const orderNumber = sortOrder === 'match' ? i + 1 : displayList.length - i;
-              const qIdx = h.ytVideoId ? playableQueue.findIndex((p) => p.id === h.id) : -1;
+              const orderNumber =
+                category === 'recent' || sortOrder === 'latest'
+                  ? displayList.length - i
+                  : i + 1;
               return (
                 <HighlightCard
                   key={h.id}
                   h={h}
                   orderNumber={orderNumber}
-                  onPlay={() => {
-                    if (qIdx >= 0) setActiveIndex(qIdx);
-                  }}
+                  onPlay={() => openClipFrom(playableQueue, h.id)}
                 />
               );
             })}
@@ -865,3 +1003,4 @@ export default function HighlightsFeed({ highlights, foursCount, sixesCount, wic
     </>
   );
 }
+

@@ -57,8 +57,8 @@ export default function SettingsPage() {
       setUpiId(s.upi_id || '');
       setUpiPayee(s.upi_payee_name || 'Gullycast');
       setUpiQrUrl(s.upi_qr_url || '');
-      setAdPrice(Number(s.ad_price_inr) || 199);
-      setGcCut(Number(s.gullycast_cut_percent) || 50);
+      setAdPrice(s.ad_price_inr != null && Number.isFinite(Number(s.ad_price_inr)) ? Number(s.ad_price_inr) : 199);
+      setGcCut(s.gullycast_cut_percent != null && Number.isFinite(Number(s.gullycast_cut_percent)) ? Number(s.gullycast_cut_percent) : 50);
       if (s.splash_theme === 'daylight' || s.splash_theme === 'dusk') {
         setSplashTheme(s.splash_theme);
         applySplashTheme(s.splash_theme);
