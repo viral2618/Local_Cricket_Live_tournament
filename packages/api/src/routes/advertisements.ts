@@ -1,26 +1,24 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import multer from 'multer';
-import sharp from 'sharp';
-import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { getRedis } from '../notifications/redis';
 import { getOrSetCached, invalidateCache } from '../services/routeCache';
 import { emitToAdmin } from '../services/socketHub';
 import { sendEmail, isEmailConfigured } from '../services/email';
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import {
+  discardTempImage,
+  isTempImagePublicId,
+  moveImageToTemp,
+  promoteTempImage,
+  stageImageToTemp,
+} from '../services/cloudinaryImageTemp';
 
 const router = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RZP_QR_ID_RE = /^qr_[a-zA-Z0-9]+$/;
 const RZP_PAYMENT_ID_RE = /^pay_[a-zA-Z0-9]+$/;
-const TEMP_PUBLIC_ID_RE = /^cricket-live\/advertisements\/temp\/[a-zA-Z0-9_-]+$/;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const QR_TTL_SECONDS = 24 * 60 * 60;
 const QR_LOCK_TTL_SECONDS = 15;
@@ -284,23 +282,6 @@ function adminOnly(req: any, res: any) {
   return true;
 }
 
-async function uploadToCloudinary(buffer: Buffer, folder: string, publicId?: string) {
-  const webpBuffer = await sharp(buffer)
-    .resize({ width: 1200, withoutEnlargement: true })
-    .webp({ quality: 80 })
-    .toBuffer();
-
-  return new Promise<{ url: string; public_id: string }>((resolve, reject) => {
-    const opts: Record<string, unknown> = { folder, resource_type: 'image', format: 'webp' };
-    if (publicId) opts.public_id = publicId;
-    const stream = cloudinary.uploader.upload_stream(opts, (err, result) => {
-      if (err || !result) return reject(err);
-      resolve({ url: result.secure_url, public_id: result.public_id });
-    });
-    stream.end(webpBuffer);
-  });
-}
-
 const DEV_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const UTR_RE = /^[A-Za-z0-9][A-Za-z0-9-]{7,39}$/;
 const DEV_APPROVAL_TTL_SECONDS = 72 * 60 * 60;
@@ -509,11 +490,26 @@ router.post('/upload-temp', authMiddleware, upload.single('image'), async (req, 
   if (!adminOnly(req, res)) return;
   if (!req.file) return res.status(400).json({ error: 'Image required' });
   try {
-    const result = await uploadToCloudinary(req.file.buffer, 'cricket-live/advertisements/temp');
+    const result = await stageImageToTemp(req.file.buffer, 'advertisements', {
+      width: 1200,
+      withoutEnlargement: true,
+      quality: 80,
+    });
     res.json({ temp_public_id: result.public_id, temp_url: result.url });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// Best-effort cleanup when an admin removes or replaces an unsaved staged banner
+router.post('/discard-temp', authMiddleware, async (req, res) => {
+  if (!adminOnly(req, res)) return;
+  const tempId = req.body?.temp_public_id;
+  if (!isTempImagePublicId(tempId, 'advertisements')) {
+    return res.status(400).json({ error: 'Invalid temporary image reference' });
+  }
+  const result = await discardTempImage(tempId, 'advertisements');
+  res.json(result);
 });
 
 router.get('/payment-config', authMiddleware, async (_req, res) => {
@@ -865,18 +861,17 @@ router.post('/', authMiddleware, async (req, res) => {
   const { temp_public_id, title, link_url, display_order, sponsor_name, match_id, tournament_id } = req.body;
   if (!temp_public_id || !title) return res.status(400).json({ error: 'temp_public_id and title required' });
   const tempId = String(temp_public_id).trim();
-  if (!TEMP_PUBLIC_ID_RE.test(tempId)) {
+  if (!isTempImagePublicId(tempId, 'advertisements')) {
     return res.status(400).json({ error: 'Invalid uploaded image reference' });
   }
   const safeLink = sanitizeAdLinkUrl(link_url);
   if (!safeLink.ok) return res.status(400).json({ error: safeLink.error });
   try {
     const settings = await getAdSettings();
-    const fileName = tempId.split('/').pop();
-    const moveResult = await cloudinary.uploader.rename(tempId, `cricket-live/advertisements/${fileName}`, { overwrite: true });
+    const moveResult = await promoteTempImage(tempId, 'advertisements');
     const { data, error } = await supabase.from('advertisements').insert({
       title: String(title).slice(0, 120),
-      image_url: moveResult.secure_url,
+      image_url: moveResult.url,
       cloudinary_public_id: moveResult.public_id,
       link_url: safeLink.value,
       display_order: display_order ?? 0,
@@ -892,7 +887,8 @@ router.post('/', authMiddleware, async (req, res) => {
       payment_note: '',
     }).select().single();
     if (error) {
-      await cloudinary.uploader.destroy(moveResult.public_id).catch(() => {});
+      // Return promoted image to temp/ so DB error never orphans a permanent asset
+      void moveImageToTemp(moveResult.public_id, 'advertisements');
       return res.status(400).json({ error: error.message });
     }
     res.status(201).json(normalizeAd(data));
@@ -1471,17 +1467,43 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (!adminOnly(req, res)) return;
   const adId = String(req.params.id || '').trim();
   if (!UUID_RE.test(adId)) return res.status(400).json({ error: 'Invalid ad ID' });
-  const { title, link_url, is_active, display_order, sponsor_name, match_id, tournament_id } = req.body;
-  if (is_active === true) {
-    const { data: existing, error: readErr } = await supabase.from('advertisements').select('payment_status').eq('id', adId).eq('created_by', (req as any).user.id).maybeSingle();
+  const { title, link_url, is_active, display_order, sponsor_name, match_id, tournament_id, temp_public_id } = req.body;
+  let oldPublicId: string | null = null;
+  if (is_active === true || temp_public_id) {
+    const { data: existing, error: readErr } = await supabase
+      .from('advertisements')
+      .select('payment_status, cloudinary_public_id')
+      .eq('id', adId)
+      .eq('created_by', (req as any).user.id)
+      .maybeSingle();
     if (readErr || !existing) return res.status(404).json({ error: 'Ad not found' });
-    if (existing.payment_status !== 'paid') return res.status(400).json({ error: 'Payment approval required before activating ad' });
+    if (is_active === true && existing.payment_status !== 'paid') {
+      return res.status(400).json({ error: 'Payment approval required before activating ad' });
+    }
+    oldPublicId = existing.cloudinary_public_id || null;
   }
   const updates: Record<string, unknown> = {};
+  let promotedPublicId: string | null = null;
+  if (temp_public_id) {
+    if (!isTempImagePublicId(String(temp_public_id).trim(), 'advertisements')) {
+      return res.status(400).json({ error: 'Invalid temporary image reference' });
+    }
+    try {
+      const moved = await promoteTempImage(String(temp_public_id).trim(), 'advertisements');
+      updates.image_url = moved.url;
+      updates.cloudinary_public_id = moved.public_id;
+      promotedPublicId = moved.public_id;
+    } catch (e: any) {
+      return res.status(500).json({ error: e?.message || 'Failed to finalize banner image' });
+    }
+  }
   if (title !== undefined) updates.title = String(title).slice(0, 120);
   if (link_url !== undefined) {
     const safeLink = sanitizeAdLinkUrl(link_url);
-    if (!safeLink.ok) return res.status(400).json({ error: safeLink.error });
+    if (!safeLink.ok) {
+      if (promotedPublicId) void moveImageToTemp(promotedPublicId, 'advertisements');
+      return res.status(400).json({ error: safeLink.error });
+    }
     updates.link_url = safeLink.value;
   }
   if (is_active !== undefined) updates.is_active = !!is_active;
@@ -1491,7 +1513,14 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if (tournament_id !== undefined) updates.tournament_id = tournament_id || null;
   if (!Object.keys(updates).length) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase.from('advertisements').update(updates).eq('id', adId).eq('created_by', (req as any).user.id).select().single();
-  if (error) return res.status(400).json({ error: error.message });
+  if (error) {
+    if (promotedPublicId) void moveImageToTemp(promotedPublicId, 'advertisements');
+    return res.status(400).json({ error: error.message });
+  }
+  // Move replaced banner image to temp/ for 24h safety window before cleanup
+  if (promotedPublicId && oldPublicId && oldPublicId !== promotedPublicId) {
+    void moveImageToTemp(oldPublicId, 'advertisements');
+  }
   invalidateAdsCache();
   res.json(normalizeAd(data));
 });
@@ -1501,9 +1530,12 @@ router.delete('/:id', authMiddleware, async (req, res) => {
   const adId = String(req.params.id || '').trim();
   if (!UUID_RE.test(adId)) return res.status(400).json({ error: 'Invalid ad ID' });
   const { data } = await supabase.from('advertisements').select('cloudinary_public_id').eq('id', adId).eq('created_by', (req as any).user.id).single();
-  if (data?.cloudinary_public_id) await cloudinary.uploader.destroy(data.cloudinary_public_id).catch(() => {});
   const { error } = await supabase.from('advertisements').delete().eq('id', adId).eq('created_by', (req as any).user.id);
   if (error) return res.status(400).json({ error: error.message });
+  // Move deleted ad banner to temp/ so 24h cron permanently removes it after grace period
+  if (data?.cloudinary_public_id) {
+    void moveImageToTemp(data.cloudinary_public_id, 'advertisements');
+  }
   await clearCachedQr(adId);
   invalidateAdsCache();
   res.json({ success: true });

@@ -297,8 +297,18 @@ export default function AdminPage() {
     const remaining = 10 - ads.length;
     const picked = Array.from(files).slice(0, remaining);
     if (!picked.length) { setErr('Max 10 ads allowed.'); return; }
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
     setAdSlots(prev => {
-      prev.forEach(s => { try { URL.revokeObjectURL(s.preview); } catch {} });
+      prev.forEach(s => {
+        try { URL.revokeObjectURL(s.preview); } catch {}
+        if (s.tempId && !s.saved) {
+          void fetch(`${API}/api/advertisements/discard-temp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ temp_public_id: s.tempId }),
+          }).catch(() => {});
+        }
+      });
       return picked.map(file => ({ file, preview: URL.createObjectURL(file), title: '', link: '', sponsor: '', matchId: adMatchId || '', tempId: '', uploading: false, saved: false }));
     });
   }

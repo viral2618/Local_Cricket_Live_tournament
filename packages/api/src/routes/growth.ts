@@ -1,7 +1,5 @@
 import { Router } from 'express';
 import multer from 'multer';
-import sharp from 'sharp';
-import { v2 as cloudinary } from 'cloudinary';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
 import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
@@ -12,18 +10,17 @@ import {
   isYtVideoMarkedEndedSync,
   type MatchStreamLifecycleState,
 } from '../services/streamLifecycle';
+import {
+  moveImageToTemp,
+  promoteTempImage,
+  stageImageToTemp,
+} from '../services/cloudinaryImageTemp';
 
 export const invalidateGrowthCache = () => {
   invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all');
   invalidateCacheByPrefix('growth:reels:');
   invalidateCacheByPrefix('growth:h2h:');
 };
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
 
 const router = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,47 +50,6 @@ function isCloudinaryConfigured(): boolean {
     process.env.CLOUDINARY_API_KEY &&
     process.env.CLOUDINARY_API_SECRET
   );
-}
-
-async function compressAndUploadWebp(
-  buffer: Buffer,
-  folder: string,
-  publicId: string,
-  square = false
-): Promise<{ url: string; publicId: string; bytes: number }> {
-  if (!isCloudinaryConfigured()) {
-    throw new Error('Cloudinary is not configured on the server');
-  }
-  const pipeline = sharp(buffer).rotate();
-  const webpBuffer = square
-    ? await pipeline
-        .resize({ width: 512, height: 512, fit: 'cover', position: 'attention', withoutEnlargement: true })
-        .webp({ quality: 80 })
-        .toBuffer()
-    : await pipeline
-        .resize({ width: 640, height: 800, fit: 'inside', withoutEnlargement: true })
-        .webp({ quality: 80 })
-        .toBuffer();
-
-  const uploaded = await new Promise<{ url: string; publicId: string }>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
-      {
-        folder,
-        public_id: publicId,
-        resource_type: 'image',
-        format: 'webp',
-        overwrite: true,
-        invalidate: true,
-      },
-      (err, result) => {
-        if (err || !result?.secure_url) return reject(err || new Error('Cloudinary upload failed'));
-        resolve({ url: result.secure_url, publicId: result.public_id });
-      }
-    );
-    stream.end(webpBuffer);
-  });
-
-  return { ...uploaded, bytes: webpBuffer.length };
 }
 
 async function getJsonMap(key: string): Promise<Record<string, string>> {
@@ -633,26 +589,40 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
       }
     }
 
-    const uploaded = await compressAndUploadWebp(req.file.buffer, 'cricket-live/players', `player-${slug}`, false);
-    memoryPlayerPhotos.set(slug, uploaded.url);
     const [photoMap, pubIdMap] = await Promise.all([
       getJsonMap(PHOTO_HASH_KEY),
       getJsonMap(PHOTO_PUBID_HASH_KEY),
     ]);
-    photoMap[slug] = uploaded.url;
-    pubIdMap[slug] = uploaded.publicId;
+    const prevPubId = pubIdMap[slug] || null;
+    const targetLeaf = `player-${slug}-${Date.now()}`;
+    const staged = await stageImageToTemp(req.file.buffer, 'players', {
+      width: 640,
+      height: 800,
+      fit: 'inside',
+      withoutEnlargement: true,
+      quality: 80,
+      rotate: true,
+    });
+    const promoted = await promoteTempImage(staged.public_id, 'players', targetLeaf);
+    memoryPlayerPhotos.set(slug, promoted.url);
+    photoMap[slug] = promoted.url;
+    pubIdMap[slug] = promoted.public_id;
     const LONG_TTL = 60 * 60 * 24 * 365;
     await Promise.allSettled([
       client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', LONG_TTL),
       client.set(PHOTO_PUBID_HASH_KEY, JSON.stringify(pubIdMap), 'EX', LONG_TTL),
     ]);
+    // Move previous player photo to temp/ for 24h safety window before auto-cleanup
+    if (prevPubId && prevPubId !== promoted.public_id) {
+      void moveImageToTemp(prevPubId, 'players');
+    }
     invalidateGrowthCache();
 
     return res.json({
       ok: true,
       slug,
-      photoUrl: uploaded.url,
-      sizeKb: Math.max(1, Math.round(uploaded.bytes / 1024)),
+      photoUrl: promoted.url,
+      sizeKb: Math.max(1, Math.round(staged.bytes / 1024)),
       format: 'webp',
     });
   } catch (e: any) {
@@ -688,7 +658,7 @@ router.delete('/player-photo/:slug', authMiddleware, async (req, res) => {
     ]);
     const pubId = pubIdMap[slug] || null;
     if (pubId && isCloudinaryConfigured()) {
-      await cloudinary.uploader.destroy(pubId, { invalidate: true }).catch(() => {});
+      void moveImageToTemp(pubId, 'players');
     }
     delete photoMap[slug];
     delete pubIdMap[slug];
@@ -718,13 +688,27 @@ router.post('/my-photo', authMiddleware, (req, res, next) => {
 
   try {
     const safeUserId = userId.replace(/[^a-zA-Z0-9_-]/g, '');
-    const uploaded = await compressAndUploadWebp(req.file.buffer, 'cricket-live/profiles', `user-${safeUserId}`, true);
-    memoryUserPhotos.set(userId, uploaded.url);
     const client = getRedis();
+    const prevPubId = await client.get(`${USER_PHOTO_PUBID_PREFIX}${userId}`).catch(() => null);
+    const staged = await stageImageToTemp(req.file.buffer, 'profiles', {
+      width: 512,
+      height: 512,
+      fit: 'cover',
+      position: 'attention',
+      withoutEnlargement: true,
+      quality: 80,
+      rotate: true,
+    });
+    const promoted = await promoteTempImage(staged.public_id, 'profiles', `user-${safeUserId}-${Date.now()}`);
+    memoryUserPhotos.set(userId, promoted.url);
     await Promise.allSettled([
-      client.set(`${USER_PHOTO_PREFIX}${userId}`, uploaded.url),
-      client.set(`${USER_PHOTO_PUBID_PREFIX}${userId}`, uploaded.publicId),
+      client.set(`${USER_PHOTO_PREFIX}${userId}`, promoted.url),
+      client.set(`${USER_PHOTO_PUBID_PREFIX}${userId}`, promoted.public_id),
     ]);
+    // Move previous profile avatar to temp/ for 24h safety window before auto-cleanup
+    if (prevPubId && prevPubId !== promoted.public_id) {
+      void moveImageToTemp(prevPubId, 'profiles');
+    }
 
     // If user owns a claimed player handle, also mirror the photo onto their leaderboard card if none exists yet
     try {
@@ -735,8 +719,8 @@ router.post('/my-photo', authMiddleware, (req, res, next) => {
         if (slug) {
           const photoMap = await getJsonMap(PHOTO_HASH_KEY);
           if (!photoMap[slug]) {
-            photoMap[slug] = uploaded.url;
-            memoryPlayerPhotos.set(slug, uploaded.url);
+            photoMap[slug] = promoted.url;
+            memoryPlayerPhotos.set(slug, promoted.url);
             await client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', 60 * 60 * 24 * 365);
             invalidateGrowthCache();
           }
@@ -746,8 +730,8 @@ router.post('/my-photo', authMiddleware, (req, res, next) => {
 
     return res.json({
       ok: true,
-      photoUrl: uploaded.url,
-      sizeKb: Math.max(1, Math.round(uploaded.bytes / 1024)),
+      photoUrl: promoted.url,
+      sizeKb: Math.max(1, Math.round(staged.bytes / 1024)),
       format: 'webp',
     });
   } catch (e: any) {

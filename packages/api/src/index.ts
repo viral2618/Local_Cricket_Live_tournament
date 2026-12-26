@@ -28,6 +28,7 @@ import {
   recoverStaleHighlightJobs,
   shutdownHighlightWorker,
 } from './services/highlightJobQueue';
+import { cleanExpiredTempImages, DEFAULT_TEMP_MAX_AGE_MS } from './services/cloudinaryImageTemp';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
 import reelsSocialRoutes from './routes/reelsSocial';
@@ -4354,25 +4355,24 @@ io.on('connection', (socket) => {
   });
 });
 
-// â”€â”€ Cron: Delete temp images every 24 hours â”€â”€
-async function cleanTempFolders() {
-  const folders = ['cricket-live/advertisements/temp', 'cricket-live/team-logos/temp'];
-  for (const folder of folders) {
-    try {
-      const result = await cloudinary.api.resources({ type: 'upload', prefix: folder, max_results: 500 });
-      if (result.resources?.length) {
-        const ids = result.resources.map((r: any) => r.public_id);
-        await cloudinary.api.delete_resources(ids);
-        console.log(`Cleaned ${ids.length} temp images from ${folder}`);
-      }
-    } catch (e: any) {
-      console.error(`Temp cleanup failed for ${folder}:`, e.message);
-    }
-  }
-}
+// ── Cron: Clean expired (>24h) Cloudinary temp images safely across all folders ──
+const TEMP_CLEANUP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000; // check every 6h for items >24h old
+const TEMP_CLEANUP_BOOT_DELAY_MS = 2 * 60 * 1000; // non-blocking startup sweep 2 min after boot
 
-const TWENTY_FOUR_HOURS = 24 * 60 * 60 * 1000;
-setInterval(cleanTempFolders, TWENTY_FOUR_HOURS);
+const runTempImageCleanup = () => {
+  void cleanExpiredTempImages({
+    maxAgeMs: DEFAULT_TEMP_MAX_AGE_MS,
+    useLock: true,
+  }).catch((e: any) => {
+    console.error('[TempImage] Scheduled cleanup error:', e?.message || e);
+  });
+};
+
+const tempCleanupBootTimer = setTimeout(runTempImageCleanup, TEMP_CLEANUP_BOOT_DELAY_MS);
+if (typeof tempCleanupBootTimer.unref === 'function') tempCleanupBootTimer.unref();
+
+const tempCleanupInterval = setInterval(runTempImageCleanup, TEMP_CLEANUP_CHECK_INTERVAL_MS);
+if (typeof tempCleanupInterval.unref === 'function') tempCleanupInterval.unref();
 
 // â”€â”€ Global error handler (P0) â€” must be last middleware, AFTER all routes â”€â”€
 // Any unhandled route error â†’ JSON response instead of raw HTML crash page

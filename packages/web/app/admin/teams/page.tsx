@@ -37,15 +37,15 @@ export default function TeamsPage() {
 
   async function createTeam(e: React.FormEvent) {
     e.preventDefault(); setErr(''); setCreating(true);
+    const API = process.env.NEXT_PUBLIC_API_URL || '';
+    let tempLogoPublicId = '';
     try {
-      const API = process.env.NEXT_PUBLIC_API_URL || '';
-      let logoUrl = '';
       if (logoFile) {
         const form = new FormData(); form.append('logo', logoFile);
         const res = await fetch(`${API}/api/admin/teams/upload-logo`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: form });
         const json = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(json.error || 'Logo upload failed');
-        logoUrl = json.logo_url || '';
+        tempLogoPublicId = json.temp_public_id || '';
       }
       const cleanedSquad = squad.map(p => p.trim()).filter(Boolean).slice(0, MAX_TEAM_PLAYERS);
       const effectiveCaptain = captain.trim() || cleanedSquad[0] || '';
@@ -57,7 +57,7 @@ export default function TeamsPage() {
         body: JSON.stringify({
           name: name.trim(),
           captain: effectiveCaptain,
-          logo_url: logoUrl || undefined,
+          temp_logo_public_id: tempLogoPublicId || undefined,
           squad: finalSquad,
         }),
       }, token || undefined);
@@ -66,7 +66,17 @@ export default function TeamsPage() {
       setLogoPreview(''); setSquad(['', '', '']);
       setCreating(false);
       loadTeams();
-    } catch (e: any) { setErr(e.message); setCreating(false); }
+    } catch (e: any) {
+      if (tempLogoPublicId) {
+        void fetch(`${API}/api/admin/teams/discard-temp-logo`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ temp_public_id: tempLogoPublicId }),
+        }).catch(() => {});
+      }
+      setErr(e.message);
+      setCreating(false);
+    }
   }
 
   if (!isAdmin) return null;

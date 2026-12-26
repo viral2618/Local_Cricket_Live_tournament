@@ -1,8 +1,6 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
-import sharp from 'sharp';
-import { v2 as cloudinary } from 'cloudinary';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
@@ -16,31 +14,16 @@ import { logAdminAction } from '../services/auditLog';
 import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
 import { markStreamLive, terminateMatchStreams } from '../services/streamLifecycle';
 import { enqueueMatchHighlightJob } from '../services/highlightJobQueue';
-
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET,
-});
+import {
+  discardTempImage,
+  extractCloudinaryPublicIdFromUrl,
+  isTempImagePublicId,
+  moveImageToTemp,
+  promoteTempImage,
+  stageImageToTemp,
+} from '../services/cloudinaryImageTemp';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
-
-async function uploadLogoToCloudinary(buffer: Buffer, folder: string) {
-  const webpBuffer = await sharp(buffer)
-    .resize({ width: 200, height: 200, fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .webp({ quality: 85 })
-    .toBuffer();
-  return new Promise<{ url: string; public_id: string }>((resolve, reject) => {
-    const stream = cloudinary.uploader.upload_stream(
-      { folder, resource_type: 'image', format: 'webp' },
-      (err, result) => {
-        if (err || !result) return reject(err);
-        resolve({ url: result.secure_url, public_id: result.public_id });
-      }
-    );
-    stream.end(webpBuffer);
-  });
-}
 
 const router = Router();
 
@@ -316,11 +299,28 @@ router.post('/upload-team-logo', authMiddleware, upload.single('logo'), async (r
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   if (!req.file) return res.status(400).json({ error: 'Logo image required' });
   try {
-    const result = await uploadLogoToCloudinary(req.file.buffer, 'cricket-live/team-logos/temp');
+    const result = await stageImageToTemp(req.file.buffer, 'team-logos', {
+      width: 200,
+      height: 200,
+      fit: 'contain',
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+      quality: 85,
+    });
     res.json({ temp_public_id: result.public_id, temp_url: result.url });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
+});
+
+// POST /api/matches/discard-temp-logo — best-effort cleanup when user swaps/clears unsaved staged logo
+router.post('/discard-temp-logo', authMiddleware, async (req, res) => {
+  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  const tempId = req.body?.temp_public_id;
+  if (!isTempImagePublicId(tempId, 'team-logos')) {
+    return res.status(400).json({ error: 'Invalid temporary logo identifier' });
+  }
+  const result = await discardTempImage(tempId, 'team-logos');
+  res.json(result);
 });
 
 // POST /api/matches — admin only
@@ -359,7 +359,6 @@ router.patch('/:id', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { status, title, venue, match_date, streaming_enabled, team_logo_home_temp, team_logo_away_temp, team_home, team_away } = req.body;
 const VALID_MATCH_STATUSES = new Set(['upcoming', 'live', 'completed', 'abandoned', 'cancelled']);
-const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/;
 
   const updates: Record<string, unknown> = {};
   if (status !== undefined) {
@@ -384,28 +383,53 @@ const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/
   }
   // team_home/team_away are UUID FK columns — skip string values, use team_logo fields instead
 
+  // Fetch existing logo public IDs before overwriting so replaced logos move to temp/ (24h grace + auto-clean)
+  let prevHomeLogoId: string | null = null;
+  let prevAwayLogoId: string | null = null;
+  const promotedLogoIds: string[] = [];
+  if (team_logo_home_temp || team_logo_away_temp) {
+    const { data: existingMatch } = await supabase
+      .from('matches')
+      .select('team_logo_home, team_logo_home_public_id, team_logo_away, team_logo_away_public_id')
+      .eq('id', req.params.id)
+      .eq('created_by', (req as any).user.id)
+      .maybeSingle();
+    if (existingMatch) {
+      prevHomeLogoId =
+        existingMatch.team_logo_home_public_id ||
+        extractCloudinaryPublicIdFromUrl(existingMatch.team_logo_home, 'team-logos');
+      prevAwayLogoId =
+        existingMatch.team_logo_away_public_id ||
+        extractCloudinaryPublicIdFromUrl(existingMatch.team_logo_away, 'team-logos');
+    }
+  }
+
   // Migrate temp logos to main folder (strict prefix allowlist prevents arbitrary Cloudinary rename)
   if (team_logo_home_temp) {
-    if (typeof team_logo_home_temp !== 'string' || !TEMP_LOGO_ID_RE.test(team_logo_home_temp)) {
+    if (!isTempImagePublicId(team_logo_home_temp, 'team-logos')) {
       return res.status(400).json({ error: 'Invalid temporary home logo identifier' });
     }
     try {
-      const fileName = team_logo_home_temp.split('/').pop()!;
-      const moved = await cloudinary.uploader.rename(team_logo_home_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
-      updates.team_logo_home = moved.secure_url;
+      const moved = await promoteTempImage(team_logo_home_temp, 'team-logos');
+      updates.team_logo_home = moved.url;
       updates.team_logo_home_public_id = moved.public_id;
+      promotedLogoIds.push(moved.public_id);
     } catch (e: any) { return res.status(500).json({ error: e.message }); }
   }
   if (team_logo_away_temp) {
-    if (typeof team_logo_away_temp !== 'string' || !TEMP_LOGO_ID_RE.test(team_logo_away_temp)) {
+    if (!isTempImagePublicId(team_logo_away_temp, 'team-logos')) {
       return res.status(400).json({ error: 'Invalid temporary away logo identifier' });
     }
     try {
-      const fileName = team_logo_away_temp.split('/').pop()!;
-      const moved = await cloudinary.uploader.rename(team_logo_away_temp, `cricket-live/team-logos/${fileName}`, { overwrite: true });
-      updates.team_logo_away = moved.secure_url;
+      const moved = await promoteTempImage(team_logo_away_temp, 'team-logos');
+      updates.team_logo_away = moved.url;
       updates.team_logo_away_public_id = moved.public_id;
-    } catch (e: any) { return res.status(500).json({ error: e.message }); }
+      promotedLogoIds.push(moved.public_id);
+    } catch (e: any) {
+      // Roll back newly promoted home logo to temp if away logo promotion fails
+      for (const pid of promotedLogoIds) void moveImageToTemp(pid, 'team-logos');
+      return res.status(500).json({ error: e.message });
+    }
   }
   if (Object.keys(updates).length === 0) return res.status(400).json({ error: 'Nothing to update' });
   const { data, error } = await supabase
@@ -415,7 +439,16 @@ const TEMP_LOGO_ID_RE = /^cricket-live\/team-logos\/temp\/[A-Za-z0-9_-]{1,120}$/
     .eq('created_by', (req as any).user.id)
     .select()
     .single();
-  if (error) return res.status(400).json({ error: error.message });
+  if (error) {
+    for (const pid of promotedLogoIds) void moveImageToTemp(pid, 'team-logos');
+    return res.status(400).json({ error: error.message });
+  }
+  if (team_logo_home_temp && prevHomeLogoId && prevHomeLogoId !== updates.team_logo_home_public_id) {
+    void moveImageToTemp(prevHomeLogoId, 'team-logos');
+  }
+  if (team_logo_away_temp && prevAwayLogoId && prevAwayLogoId !== updates.team_logo_away_public_id) {
+    void moveImageToTemp(prevAwayLogoId, 'team-logos');
+  }
   if (status === 'completed') {
     await finalizeMatchHighlights(req.params.id);
     await terminateMatchStreams(req.params.id, {

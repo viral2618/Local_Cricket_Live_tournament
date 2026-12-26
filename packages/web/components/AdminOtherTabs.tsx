@@ -422,6 +422,18 @@ export function AdminAdsTab({
     } catch {}
   }
 
+  function discardTempBanner(tempPublicId?: string) {
+    if (!tempPublicId) return;
+    void fetch(`${API}/api/advertisements/discard-temp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ temp_public_id: tempPublicId }),
+    }).catch(() => {});
+  }
+
   async function handleDesignerUpload(file: File, meta: { sponsor: string; title: string; link: string }) {
     const form = new FormData();
     form.append('image', file);
@@ -451,6 +463,7 @@ export function AdminAdsTab({
     });
     const saveJson = await saveRes.json().catch(() => ({}));
     if (!saveRes.ok) {
+      discardTempBanner(upJson.temp_public_id);
       throw new Error(saveJson.error || 'Could not save banner ad');
     }
     quickNote('Banner saved! Pay via UPI QR and submit the UTR for developer approval.');
@@ -710,7 +723,7 @@ export function AdminAdsTab({
             <div key={i} className="flex flex-col sm:flex-row gap-3 bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-xl p-3">
               <div className="flex items-start justify-between gap-2 sm:block shrink-0">
                 <div className="relative w-24 h-16 sm:w-20 sm:h-14 rounded-lg overflow-hidden flex-shrink-0"><img src={slot.preview} alt="" className="w-full h-full object-cover" />{slot.uploading && <div className="absolute inset-0 bg-black/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" className="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg></div>}{slot.saved && <div className="absolute inset-0 bg-[var(--gc-green)]/60 flex items-center justify-center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5"><polyline points="20 6 9 17 4 12"/></svg></div>}</div>
-                <button onClick={() => setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i))} aria-label="Remove banner" className="sm:hidden w-8 h-8 rounded-lg grid place-items-center text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+                <button onClick={() => { if (slot.tempId && !slot.saved) discardTempBanner(slot.tempId); setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i)); }} aria-label="Remove banner" className="sm:hidden w-8 h-8 rounded-lg grid place-items-center text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
               </div>
               <div className="grid sm:grid-cols-2 gap-2 flex-1 min-w-0">
                 <input placeholder="Sponsor name" value={slot.sponsor} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,sponsor:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0" />
@@ -718,7 +731,7 @@ export function AdminAdsTab({
                 <select value={slot.matchId} disabled={slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,matchId:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0"><option value="">All matches</option>{matches.map((m:any)=> <option key={m.id} value={m.id}>{m.title}</option>)}</select>
                 <input placeholder="Click URL (optional)" value={slot.link} disabled={!slot.tempId || slot.saved} onChange={e => setAdSlots((prev:any[]) => prev.map((s:any,j:number)=> j===i?{...s,link:e.target.value}:s))} className="min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-lg px-3 py-1.5 text-xs text-[var(--gc-text)] outline-none focus:border-[var(--gc-ochre)] disabled:opacity-40 min-w-0" />
               </div>
-              <button onClick={() => setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i))} aria-label="Remove banner" className="hidden sm:block text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] transition-colors flex-shrink-0 self-start mt-1 cursor-pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+              <button onClick={() => { if (slot.tempId && !slot.saved) discardTempBanner(slot.tempId); setAdSlots((prev:any[]) => prev.filter((_:any,j:number)=> j!==i)); }} aria-label="Remove banner" className="hidden sm:block text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] transition-colors flex-shrink-0 self-start mt-1 cursor-pointer"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
             </div>
           ))}
           {adSlots.some((s:any)=>s.tempId && !s.saved) && <button onClick={onSaveAllAds} disabled={adSaving || adSlots.filter((s:any)=>s.tempId && !s.saved).every((s:any)=>!s.title.trim())} className="w-full min-h-[44px] py-2.5 rounded-xl bg-[var(--gc-ochre)] hover:opacity-85 text-black font-bold text-sm transition-all disabled:opacity-40 cursor-pointer">{adSaving ? 'Saving...' : `Save ${adSlots.filter((s:any)=>s.tempId && s.title.trim() && !s.saved).length} ad(s)`}</button>}
