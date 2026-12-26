@@ -22,9 +22,17 @@ import streamRoutes, { invalidateStreamsCache } from './routes/stream';
 import matchRoutes, { invalidateMatchesCache, setLiveScoreProvider, setSyncInfoProvider, setMatchDeletedHandler } from './routes/matches';
 import highlightRoutes, { invalidateHighlightsCache, buildHighlightPackage, finalizeMatchHighlights } from './routes/highlights';
 import { enrichHighlight, deoverlapHighlightWindows } from './utils/highlightClip';
-import { enqueueMatchHighlightJob } from './services/highlightJobQueue';
+import {
+  cancelJobsForHighlight,
+  enqueueMatchHighlightJob,
+  recoverStaleHighlightJobs,
+  shutdownHighlightWorker,
+} from './services/highlightJobQueue';
 import summaryRoutes from './routes/summaries';
 import reelRoutes from './routes/reel';
+import reelsSocialRoutes from './routes/reelsSocial';
+import manualClipRoutes from './routes/manualClips';
+import monetizationRoutes from './routes/monetization';
 import youtubeRoutes from './routes/youtube';
 import advertisementRoutes from './routes/advertisements';
 import turfRoutes from './routes/turfs';
@@ -270,7 +278,11 @@ app.use(cors((req, cb) => {
 app.use(express.json({
   limit: '50kb',
   verify: (req: any, _res, buf) => {
-    if (req.originalUrl && String(req.originalUrl).startsWith('/api/advertisements/webhook/razorpay')) {
+    const urlStr = req.originalUrl ? String(req.originalUrl) : '';
+    if (
+      urlStr.startsWith('/api/advertisements/webhook/razorpay') ||
+      urlStr.startsWith('/api/monetization/webhook/razorpay')
+    ) {
       req.rawBody = Buffer.from(buf);
     }
   },
@@ -408,7 +420,9 @@ app.use((req, res, next) => {
     req.path.startsWith('/api/ad-break') ||
     req.path.startsWith('/api/growth/reels') ||
     req.path.startsWith('/api/growth/my-claimed') ||
-    req.path.startsWith('/api/growth/match-stats');
+    req.path.startsWith('/api/growth/match-stats') ||
+    req.path.startsWith('/api/clips') ||
+    req.path.startsWith('/api/monetization');
   if (isDynamicOrPrivate || req.method !== 'GET') {
     res.setHeader('Cache-Control', 'no-store');
   } else {
@@ -423,6 +437,9 @@ app.use('/api/matches', matchRoutes);
 app.use('/api/highlights', highlightRoutes);
 app.use('/api/summaries', summaryRoutes);
 app.use('/api/reel', reelRoutes);
+app.use('/api/reels', reelsSocialRoutes);
+app.use('/api/clips', manualClipRoutes);
+app.use('/api/monetization', monetizationRoutes);
 app.use('/api/youtube', youtubeRoutes);
 app.use('/api/advertisements', advertisementRoutes);
 app.use('/api/turfs', turfRoutes);
@@ -2702,6 +2719,7 @@ io.on('connection', (socket) => {
     if (patch.batter !== undefined) updates.batter = String(patch.batter).slice(0, 40);
     if (Object.keys(updates).length === 0) return;
     await supabase.from('highlights').update(updates).eq('id', id).eq('match_id', matchId);
+    void cancelJobsForHighlight(id, matchId);
     const { data } = await supabase
       .from('highlights')
       .select('id, type, label, yt_video_id, yt_seconds, batter , created_at')
@@ -2736,6 +2754,7 @@ io.on('connection', (socket) => {
       return;
     }
     await supabase.from('highlights').delete().eq('id', id).eq('match_id', matchId);
+    void cancelJobsForHighlight(id, matchId);
     const meta = await getMatchMeta(matchId);
     if (meta?.status === 'completed') {
       await finalizeMatchHighlights(matchId, { clearIfEmpty: true });
@@ -2767,6 +2786,7 @@ io.on('connection', (socket) => {
     const targetId = recent?.[0]?.id;
     if (!targetId) return;
     await supabase.from('highlights').delete().eq('id', targetId).eq('match_id', matchId);
+    void cancelJobsForHighlight(targetId, matchId);
     const meta = await getMatchMeta(matchId);
     if (meta?.status === 'completed') {
       await finalizeMatchHighlights(matchId, { clearIfEmpty: true });
@@ -4461,6 +4481,7 @@ if (require.main === module) {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[Shutdown] received ${signal}`);
+    try { await shutdownHighlightWorker(); } catch {}
     try { await flushLiveScores(signal); } catch (e) { console.error('[Shutdown] flush failed', e); }
     try { await closeRedis(); } catch {}
     try { io.close(); } catch {}
@@ -4473,6 +4494,7 @@ if (require.main === module) {
   server.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`API server running on http://0.0.0.0:${PORT}`);
     startApiRuntime();
+    void recoverStaleHighlightJobs();
   });
 }
 

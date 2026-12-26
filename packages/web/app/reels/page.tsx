@@ -9,6 +9,8 @@ import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 import { buildClipEmbedUrl, formatTime, isTimeInClipWindow } from '@/lib/highlightClip';
+import { useAuthStore } from '@/store/authStore';
+import ReelEngagementDrawer from '@/components/ReelEngagementDrawer';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
@@ -34,6 +36,8 @@ interface ReelItem {
   isRecorded?: boolean;
   streamEndedAt?: number | null;
   streamVersion?: number;
+  provider?: 'cloudinary' | 'youtube_embed';
+  clipUrl?: string;
 }
 
 interface StreamLifecycleEntry {
@@ -82,9 +86,14 @@ export default function ReelsPage() {
   const [streamLifecycleByMatch, setStreamLifecycleByMatch] = useState<Record<string, StreamLifecycleEntry>>({});
   const [endedYtIds, setEndedYtIds] = useState<Record<string, boolean>>({});
   const [clipReloadNonce, setClipReloadNonce] = useState(0);
+  const authToken = useAuthStore((s) => s.token);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const [bookmarkedIds, setBookmarkedIds] = useState<Record<string, boolean>>({});
+  const [mp4FailedIds, setMp4FailedIds] = useState<Record<string, boolean>>({});
+  const [drawerState, setDrawerState] = useState<{ reelId: string; label: string; mode: 'comments' | 'report' } | null>(null);
   const [heartBurstId, setHeartBurstId] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
+  const viewedIdsRef = useRef<Set<string>>(new Set());
 
   const feedRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLElement | null)[]>([]);
@@ -446,7 +455,17 @@ export default function ReelsPage() {
       } catch {}
       return next;
     });
-  }, []);
+    if (authToken && (!forceOn || !likedIds[id])) {
+      apiFetch(`/api/reels/${encodeURIComponent(id)}/like`, { method: 'POST' }, authToken).catch(() => {});
+    }
+  }, [authToken, likedIds]);
+
+  const toggleBookmark = useCallback((id: string) => {
+    setBookmarkedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    if (authToken) {
+      apiFetch(`/api/reels/${encodeURIComponent(id)}/bookmark`, { method: 'POST' }, authToken).catch(() => {});
+    }
+  }, [authToken]);
 
   const triggerHeartBurst = useCallback((id: string) => {
     toggleLike(id, true);
@@ -548,6 +567,16 @@ export default function ReelsPage() {
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'] }), '*'); } catch {}
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
   }, []);
+
+  // Duplicate-safe hourly view ping when active reel settles
+  useEffect(() => {
+    if (!current?.id || viewedIdsRef.current.has(current.id)) return;
+    const t = window.setTimeout(() => {
+      viewedIdsRef.current.add(current.id);
+      apiFetch(`/api/reels/${encodeURIComponent(current.id)}/view`, { method: 'POST' }, authToken || undefined).catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [current?.id, authToken]);
 
   // Mute/unmute live via postMessage — zero iframe reload, zero YouTube controls flash
   useEffect(() => {
@@ -999,23 +1028,45 @@ export default function ReelsPage() {
                         className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-50 pointer-events-none transform-gpu"
                       />
 
-                      {/* Mount ONLY ONE active YouTube player (pointer-events-none keeps YouTube controls/live badge unreachable) */}
+                      {/* Dual-provider playback: Cloudinary MP4 primary when available, seamless YouTube iframe fallback */}
                       {isActive && !isUnplayableEndedLive && (
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="relative w-full aspect-video max-h-full overflow-hidden bg-black">
-                            <iframe
-                              key={iframeKey}
-                              ref={activeIframeRef}
-                              src={embedUrlFor(r)}
-                              title={r.label}
-                              allow="autoplay; encrypted-media; picture-in-picture"
-                              onLoad={sendYtHandshake}
-                              className={`w-full h-full border-0 pointer-events-none transition-opacity duration-200 ${
-                                playerReady ? 'opacity-100' : 'opacity-0'
-                              }`}
+                        r.provider === 'cloudinary' && r.clipUrl && r.clipUrl.startsWith('https://') && !mp4FailedIds[r.id] ? (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black">
+                            <video
+                              key={`mp4-${r.id}`}
+                              src={r.clipUrl}
+                              poster={thumb}
+                              autoPlay
+                              loop
+                              muted={muted}
+                              playsInline
+                              preload="auto"
+                              onCanPlay={() => setClipReadyId(r.id)}
+                              onTimeUpdate={(e) => setClipElapsed(e.currentTarget.currentTime || 0)}
+                              onError={() => {
+                                setMp4FailedIds((prev) => ({ ...prev, [r.id]: true }));
+                                setClipReadyId(null);
+                              }}
+                              className="w-full h-full object-contain bg-black"
                             />
                           </div>
-                        </div>
+                        ) : (
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <div className="relative w-full aspect-video max-h-full overflow-hidden bg-black">
+                              <iframe
+                                key={iframeKey}
+                                ref={activeIframeRef}
+                                src={embedUrlFor(r)}
+                                title={r.label}
+                                allow="autoplay; encrypted-media; picture-in-picture"
+                                onLoad={sendYtHandshake}
+                                className={`w-full h-full border-0 pointer-events-none transition-opacity duration-200 ${
+                                  playerReady ? 'opacity-100' : 'opacity-0'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        )
                       )}
 
                       {/* Crisp poster overlay sits ON TOP until YouTube confirms playback is strictly inside [startSec, endSec] (eliminates start controls & live flash!) */}
@@ -1196,6 +1247,52 @@ export default function ReelsPage() {
 
                           <button
                             type="button"
+                            onClick={() => setDrawerState({ reelId: r.id, label: r.label, mode: 'comments' })}
+                            aria-label="Open comments"
+                            className="flex flex-col items-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <span className="w-[42px] h-[42px] rounded-full grid place-items-center text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
+                              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+                              </svg>
+                            </span>
+                            <span className="text-[11px] font-medium text-white drop-shadow">
+                              Chat
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleBookmark(r.id)}
+                            aria-label={bookmarkedIds[r.id] ? 'Remove bookmark' : 'Bookmark reel'}
+                            className="flex flex-col items-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <span className="w-[42px] h-[42px] rounded-full grid place-items-center text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
+                              <svg width="22" height="22" viewBox="0 0 24 24" fill={bookmarkedIds[r.id] ? '#f59e0b' : 'none'} stroke={bookmarkedIds[r.id] ? '#f59e0b' : '#ffffff'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                              </svg>
+                            </span>
+                            <span className="text-[11px] font-medium text-white drop-shadow">
+                              {bookmarkedIds[r.id] ? 'Saved' : 'Save'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDrawerState({ reelId: r.id, label: r.label, mode: 'report' })}
+                            aria-label="Report reel"
+                            className="flex flex-col items-center gap-1 cursor-pointer active:scale-90 transition-transform"
+                          >
+                            <span className="w-[38px] h-[38px] rounded-full grid place-items-center text-white/90 drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
+                              <Icon name="alert" size={19} strokeWidth={1.9} />
+                            </span>
+                            <span className="text-[10.5px] font-medium text-white/85 drop-shadow">
+                              Report
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => openWhatsAppShare({
                               label: r.label,
                               matchTitle: r.matchTitle,
@@ -1345,6 +1442,14 @@ export default function ReelsPage() {
           </div>
         )}
       </main>
+      {drawerState && (
+        <ReelEngagementDrawer
+          reelId={drawerState.reelId}
+          reelLabel={drawerState.label}
+          mode={drawerState.mode}
+          onClose={() => setDrawerState(null)}
+        />
+      )}
     </AppShell>
   );
 }
