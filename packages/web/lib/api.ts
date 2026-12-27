@@ -10,6 +10,7 @@ const CACHE_TTL: Record<string, number> = {
   '/api/matches/': 30_000,     // 30s — single match
   '/api/matches': 20_000,      // 20s — matches list
   '/api/highlights/': 20_000,  // 20s — highlights
+  '/api/growth/reels': 30_000, // 30s — reels feed (Socket.IO handles live lifecycle changes)
   '/api/streams/': 15_000,     // 15s — streams
   '/api/turfs': 120_000,       // 120s — turf catalog
   '/api/summaries/': 60_000,   // 60s — completed match summary

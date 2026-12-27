@@ -1,18 +1,60 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
 import { Icon } from '@/components/Icon';
-import { EmptyState, PitchLoader } from '@/components/Ui';
+import { EmptyState } from '@/components/Ui';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
 import { buildClipEmbedUrl, formatTime, isTimeInClipWindow } from '@/lib/highlightClip';
 import { useAuthStore } from '@/store/authStore';
-import ReelEngagementDrawer from '@/components/ReelEngagementDrawer';
+
+// Lazy-load comments/report drawer so its JS bundle never blocks initial Reels render
+const ReelEngagementDrawer = dynamic(() => import('@/components/ReelEngagementDrawer'), {
+  ssr: false,
+});
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
+
+function ReelsSkeleton() {
+  return (
+    <div className="relative mx-auto w-full lg:max-w-[1160px] lg:h-[calc(100dvh-64px)] lg:px-6 lg:py-3 flex items-center justify-center lg:gap-7">
+      <div className="relative w-full lg:w-auto lg:aspect-[9/16] h-[calc(100dvh-74px-env(safe-area-inset-bottom))] lg:h-[calc(100dvh-88px)] lg:max-h-[820px] lg:min-w-[360px] bg-[#0b0e18] lg:rounded-[16px] overflow-hidden">
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="w-full aspect-video bg-white/[0.06] animate-pulse" />
+        </div>
+        <div className="absolute top-4 inset-x-3.5 flex items-center justify-between">
+          <div className="h-5 w-16 rounded-full bg-white/15 animate-pulse" />
+          <div className="flex gap-1.5">
+            <div className="w-9 h-9 rounded-full bg-white/12 animate-pulse" />
+            <div className="lg:hidden w-9 h-9 rounded-full bg-white/12 animate-pulse" />
+          </div>
+        </div>
+        <div className="absolute bottom-4 inset-x-3.5 flex items-end justify-between gap-3">
+          <div className="flex-1 space-y-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-full bg-white/15 animate-pulse shrink-0" />
+              <div className="space-y-1.5 flex-1">
+                <div className="h-3.5 w-32 rounded bg-white/15 animate-pulse" />
+                <div className="h-2.5 w-24 rounded bg-white/10 animate-pulse" />
+              </div>
+            </div>
+            <div className="h-3.5 w-3/4 rounded bg-white/12 animate-pulse" />
+            <div className="h-3 w-1/2 rounded bg-white/10 animate-pulse" />
+          </div>
+          <div className="flex flex-col items-center gap-4 pb-1">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="w-9 h-9 rounded-full bg-white/12 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 interface ReelItem {
   id: string;
@@ -80,7 +122,6 @@ export default function ReelsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [clipReadyId, setClipReadyId] = useState<string | null>(null);
-  const [clipElapsed, setClipElapsed] = useState(0);
   const [clipBlockedId, setClipBlockedId] = useState<string | null>(null);
   const [erroredClipIds, setErroredClipIds] = useState<Record<string, boolean>>({});
   const [streamLifecycleByMatch, setStreamLifecycleByMatch] = useState<Record<string, StreamLifecycleEntry>>({});
@@ -88,16 +129,19 @@ export default function ReelsPage() {
   const [clipReloadNonce, setClipReloadNonce] = useState(0);
   const authToken = useAuthStore((s) => s.token);
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const likedIdsRef = useRef<Record<string, boolean>>({});
   const [bookmarkedIds, setBookmarkedIds] = useState<Record<string, boolean>>({});
   const [mp4FailedIds, setMp4FailedIds] = useState<Record<string, boolean>>({});
   const [drawerState, setDrawerState] = useState<{ reelId: string; label: string; mode: 'comments' | 'report' } | null>(null);
   const [heartBurstId, setHeartBurstId] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
+  const [lowPowerMode, setLowPowerMode] = useState(false);
   const viewedIdsRef = useRef<Set<string>>(new Set());
 
   const feedRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<(HTMLElement | null)[]>([]);
   const activeIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const mutedRef = useRef(muted);
   const lastTapRef = useRef<{ id: string; at: number } | null>(null);
   const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -109,6 +153,19 @@ export default function ReelsPage() {
   const cityRef = useRef(city);
   const typeRef = useRef(type);
   const activeReelRef = useRef<ReelItem | null>(null);
+  const expandedFullRef = useRef<Set<string>>(new Set());
+  const prefetchedThumbsRef = useRef<Set<string>>(new Set());
+
+  // Respect layout.tsx low-end / reduced-motion flag to skip expensive full-screen blur filters
+  useEffect(() => {
+    try {
+      setLowPowerMode(document.documentElement.dataset.frost === 'off');
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    likedIdsRef.current = likedIds;
+  }, [likedIds]);
 
   useEffect(() => {
     mutedRef.current = muted;
@@ -119,8 +176,75 @@ export default function ReelsPage() {
     typeRef.current = type;
   }, [city, type]);
 
+  const setProgressScale = useCallback((ratio: number) => {
+    const el = progressBarRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(1, ratio));
+    el.style.transform = `scaleX(${clamped.toFixed(4)})`;
+  }, []);
+
+  const applyFeedPayload = useCallback(
+    (res: any, opts?: { preserveScroll?: boolean }) => {
+      const list = Array.isArray(res?.reels) ? (res.reels as ReelItem[]) : [];
+      setReels(list);
+      if (Array.isArray(res?.cities)) setCities(res.cities);
+
+      if (Array.isArray(res?.endedYtVideoIds)) {
+        setEndedYtIds((prev) => {
+          const next = { ...prev };
+          for (const vid of res.endedYtVideoIds) {
+            if (typeof vid === 'string' && vid) next[vid] = true;
+          }
+          return next;
+        });
+      }
+
+      setStreamLifecycleByMatch((prev) => {
+        const next = { ...prev };
+        if (Array.isArray(res?.endedMatchIds)) {
+          for (const mid of res.endedMatchIds) {
+            if (typeof mid === 'string' && mid && (!next[mid] || next[mid].version === 0)) {
+              next[mid] = { status: 'ENDED', endedAt: next[mid]?.endedAt ?? null, version: next[mid]?.version ?? 0 };
+            }
+          }
+        }
+        for (const item of list) {
+          if (!item.matchId || !item.streamStatus) continue;
+          const serverVer = item.streamVersion ?? 0;
+          const cur = next[item.matchId];
+          // Guard against race conditions: never let an older version overwrite a newer terminal state
+          if (!cur || serverVer > cur.version || (item.streamStatus === 'ENDED' && cur.status !== 'ENDED')) {
+            next[item.matchId] = {
+              status: item.streamStatus,
+              endedAt: item.streamEndedAt ?? null,
+              version: Math.max(serverVer, cur?.version ?? 0),
+            };
+          }
+        }
+        return next;
+      });
+
+      if (!opts?.preserveScroll) {
+        setActiveIdx(0);
+        setClipReadyId(null);
+        setClipBlockedId(null);
+        setProgressScale(0);
+        confirmedReadyIdRef.current = null;
+        if (feedRef.current) feedRef.current.scrollTop = 0;
+      } else {
+        setActiveIdx((curIdx) => (list.length === 0 ? 0 : Math.min(curIdx, list.length - 1)));
+      }
+      return list;
+    },
+    [setProgressScale]
+  );
+
   const loadReels = useCallback(
-    (nextCity: string, nextType: string, opts?: { preserveScroll?: boolean; silent?: boolean }) => {
+    (
+      nextCity: string,
+      nextType: string,
+      opts?: { preserveScroll?: boolean; silent?: boolean; forceFresh?: boolean; limit?: number }
+    ) => {
       if (fetchAbortRef.current) {
         fetchAbortRef.current.abort();
       }
@@ -133,62 +257,35 @@ export default function ReelsPage() {
         setError(false);
       }
 
-      invalidateCache('/api/growth/reels');
-      const params = new URLSearchParams({ limit: '50' });
+      const filterKey = `${nextCity}|${nextType}`;
+      const limit = opts?.limit ?? 50;
+      const params = new URLSearchParams({ limit: String(limit) });
       if (nextCity && nextCity !== 'all') params.set('city', nextCity);
       if (nextType && nextType !== 'ALL') params.set('type', nextType);
+      const url = `/api/growth/reels?${params.toString()}`;
 
-      apiFetch(`/api/growth/reels?${params.toString()}`, { cache: 'no-store', signal: controller.signal })
+      if (opts?.forceFresh) {
+        invalidateCache('/api/growth/reels');
+      }
+
+      apiFetch(url, { ...(opts?.forceFresh ? { cache: 'no-store' } : {}), signal: controller.signal })
         .then((res) => {
           if (reqSeq !== fetchSeqRef.current) return;
-          const list = Array.isArray(res?.reels) ? (res.reels as ReelItem[]) : [];
-          setReels(list);
-          if (Array.isArray(res?.cities)) setCities(res.cities);
-
-          if (Array.isArray(res?.endedYtVideoIds)) {
-            setEndedYtIds((prev) => {
-              const next = { ...prev };
-              for (const vid of res.endedYtVideoIds) {
-                if (typeof vid === 'string' && vid) next[vid] = true;
-              }
-              return next;
-            });
-          }
-
-          setStreamLifecycleByMatch((prev) => {
-            const next = { ...prev };
-            if (Array.isArray(res?.endedMatchIds)) {
-              for (const mid of res.endedMatchIds) {
-                if (typeof mid === 'string' && mid && (!next[mid] || next[mid].version === 0)) {
-                  next[mid] = { status: 'ENDED', endedAt: next[mid]?.endedAt ?? null, version: next[mid]?.version ?? 0 };
+          const list = applyFeedPayload(res, { preserveScroll: opts?.preserveScroll });
+          // Two-phase progressive load: if initial fast batch saturated limit, silently hydrate full 50 in background
+          if (limit < 50 && list.length >= limit && !expandedFullRef.current.has(filterKey)) {
+            expandedFullRef.current.add(filterKey);
+            const fullParams = new URLSearchParams({ limit: '50' });
+            if (nextCity && nextCity !== 'all') fullParams.set('city', nextCity);
+            if (nextType && nextType !== 'ALL') fullParams.set('type', nextType);
+            apiFetch(`/api/growth/reels?${fullParams.toString()}`)
+              .then((fullRes) => {
+                if (reqSeq !== fetchSeqRef.current) return;
+                if (Array.isArray(fullRes?.reels) && fullRes.reels.length > list.length) {
+                  applyFeedPayload(fullRes, { preserveScroll: true });
                 }
-              }
-            }
-            for (const item of list) {
-              if (!item.matchId || !item.streamStatus) continue;
-              const serverVer = item.streamVersion ?? 0;
-              const cur = next[item.matchId];
-              // Guard against race conditions: never let an older version overwrite a newer terminal state
-              if (!cur || serverVer > cur.version || (item.streamStatus === 'ENDED' && cur.status !== 'ENDED')) {
-                next[item.matchId] = {
-                  status: item.streamStatus,
-                  endedAt: item.streamEndedAt ?? null,
-                  version: Math.max(serverVer, cur?.version ?? 0),
-                };
-              }
-            }
-            return next;
-          });
-
-          if (!opts?.preserveScroll) {
-            setActiveIdx(0);
-            setClipReadyId(null);
-            setClipBlockedId(null);
-            setClipElapsed(0);
-            confirmedReadyIdRef.current = null;
-            if (feedRef.current) feedRef.current.scrollTop = 0;
-          } else {
-            setActiveIdx((curIdx) => (list.length === 0 ? 0 : Math.min(curIdx, list.length - 1)));
+              })
+              .catch(() => {});
           }
         })
         .catch((err) => {
@@ -204,11 +301,11 @@ export default function ReelsPage() {
           }
         });
     },
-    []
+    [applyFeedPayload]
   );
 
   useEffect(() => {
-    loadReels(city, type);
+    loadReels(city, type, { limit: 16 });
   }, [city, type, loadReels]);
 
   useEffect(() => {
@@ -228,7 +325,7 @@ export default function ReelsPage() {
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
-        loadReels(cityRef.current, typeRef.current, { preserveScroll: true, silent: true });
+        loadReels(cityRef.current, typeRef.current, { preserveScroll: true, silent: true, forceFresh: true });
       }, 300);
     };
 
@@ -455,10 +552,10 @@ export default function ReelsPage() {
       } catch {}
       return next;
     });
-    if (authToken && (!forceOn || !likedIds[id])) {
+    if (authToken && (!forceOn || !likedIdsRef.current[id])) {
       apiFetch(`/api/reels/${encodeURIComponent(id)}/like`, { method: 'POST' }, authToken).catch(() => {});
     }
-  }, [authToken, likedIds]);
+  }, [authToken]);
 
   const toggleBookmark = useCallback((id: string) => {
     setBookmarkedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -578,35 +675,56 @@ export default function ReelsPage() {
     return () => window.clearTimeout(t);
   }, [current?.id, authToken]);
 
+  const currentId = current?.id ?? null;
+  const currentStartSec = current?.startSec ?? 0;
+  const currentEndSec = current?.endSec ?? 0;
+  const currentIsRecorded = current?.isRecorded;
+
   // Mute/unmute live via postMessage — zero iframe reload, zero YouTube controls flash
   useEffect(() => {
-    if (!current) return;
+    if (!currentId) return;
     if (muted) {
       postYt('mute', []);
     } else {
       postYt('unMute', []);
       postYt('setVolume', [100]);
     }
-  }, [muted, current, postYt]);
+  }, [muted, currentId, postYt]);
+
+  // Warm the next 2 reel posters in browser cache so swiping feels instantaneous with zero black flash
+  useEffect(() => {
+    if (typeof window === 'undefined' || reels.length === 0) return;
+    const candidates = [reels[activeIdx + 1], reels[activeIdx + 2]].filter(Boolean);
+    for (const r of candidates) {
+      if (!r?.ytVideoId) continue;
+      const posterUrl = `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg`;
+      if (prefetchedThumbsRef.current.has(posterUrl)) continue;
+      prefetchedThumbsRef.current.add(posterUrl);
+      const img = new window.Image();
+      img.decoding = 'async';
+      img.referrerPolicy = 'no-referrer';
+      img.src = posterUrl;
+    }
+  }, [activeIdx, reels]);
 
   // Strict active clip window controller: cuts live DVR streams to [startSec, endSec] and hides YouTube controls until locked
   useEffect(() => {
-    if (!current) return;
+    if (!currentId) return;
     confirmedReadyIdRef.current = null;
     seekRetriesRef.current = 0;
     lastSeekAtRef.current = 0;
     setClipReadyId(null);
     setClipBlockedId(null);
-    setClipElapsed(0);
+    setProgressScale(0);
     setErroredClipIds((prev) => {
-      if (!prev[current.id]) return prev;
+      if (!prev[currentId]) return prev;
       const next = { ...prev };
-      delete next[current.id];
+      delete next[currentId];
       return next;
     });
 
-    const safeStart = Math.max(0, Math.floor(current.startSec));
-    const safeEnd = Math.max(safeStart + 2, Math.ceil(current.endSec));
+    const safeStart = Math.max(0, Math.floor(currentStartSec));
+    const safeEnd = Math.max(safeStart + 2, Math.ceil(currentEndSec));
     const dur = Math.max(1, safeEnd - safeStart);
     let lastInfoAt = 0;
     let lastState = -1;
@@ -628,7 +746,7 @@ export default function ReelsPage() {
           postYt('pauseVideo', []);
           setClipReadyId(null);
           confirmedReadyIdRef.current = null;
-          setClipBlockedId(current.id);
+          setClipBlockedId(currentId);
           return;
         }
       }
@@ -654,8 +772,8 @@ export default function ReelsPage() {
         postYt('pauseVideo', []);
         confirmedReadyIdRef.current = null;
         setClipReadyId(null);
-        setErroredClipIds((prev) => ({ ...prev, [current.id]: true }));
-        setClipBlockedId(current.id);
+        setErroredClipIds((prev) => ({ ...prev, [currentId]: true }));
+        setClipBlockedId(currentId);
         return;
       }
 
@@ -668,15 +786,15 @@ export default function ReelsPage() {
         if (info.playerState === 0) {
           // Only loop when playback actually reached inside/near the clip window; otherwise the broadcast itself ended or isn't available yet
           const validClipEnd = lastKnownTime !== null && lastKnownTime >= Math.max(0, safeStart - 1);
-          if (validClipEnd && current.isRecorded !== false) {
+          if (validClipEnd && currentIsRecorded !== false) {
             seekRetriesRef.current = 0;
-            setClipElapsed(0);
+            setProgressScale(0);
             forceSeekStart('loop');
           } else {
             postYt('pauseVideo', []);
             confirmedReadyIdRef.current = null;
             setClipReadyId(null);
-            setClipBlockedId(current.id);
+            setClipBlockedId(currentId);
           }
           return;
         } else if (info.playerState === 1 || info.playerState === 5) {
@@ -698,14 +816,14 @@ export default function ReelsPage() {
         if (rawTime >= safeEnd - 0.15 && rawTime <= safeEnd + 1.2) {
           // Clean end-of-clip loop
           seekRetriesRef.current = 0;
-          setClipElapsed(0);
+          setProgressScale(0);
           forceSeekStart('loop');
           return;
         }
 
         if (!inside) {
           // Live stream jumped to live edge OR started at 0:00 — keep masked & clamp back to exact clip start!
-          if (confirmedReadyIdRef.current === current.id) {
+          if (confirmedReadyIdRef.current === currentId) {
             confirmedReadyIdRef.current = null;
             setClipReadyId(null);
           }
@@ -713,13 +831,13 @@ export default function ReelsPage() {
           return;
         }
 
-        // Confirmed inside exact clip window!
+        // Confirmed inside exact clip window! Update progress rail directly via GPU scaleX (zero React re-renders!)
         seekRetriesRef.current = 0;
         const rel = Math.max(0, Math.min(dur, rawTime - safeStart));
-        setClipElapsed(rel);
-        if (lastState === 1 && confirmedReadyIdRef.current !== current.id) {
-          confirmedReadyIdRef.current = current.id;
-          setClipReadyId(current.id);
+        setProgressScale(rel / dur);
+        if (lastState === 1 && confirmedReadyIdRef.current !== currentId) {
+          confirmedReadyIdRef.current = currentId;
+          setClipReadyId(currentId);
           setClipBlockedId(null);
         }
       }
@@ -729,26 +847,26 @@ export default function ReelsPage() {
     const t1 = window.setTimeout(() => {
       sendYtHandshake();
       forceSeekStart('init');
-    }, 350);
+    }, 180);
     const t2 = window.setTimeout(() => {
       sendYtHandshake();
-      if (confirmedReadyIdRef.current !== current.id) forceSeekStart('init');
-    }, 1150);
+      if (confirmedReadyIdRef.current !== currentId) forceSeekStart('init');
+    }, 700);
 
     // Poll player state + currentTime tightly so clip cuts accurately and never leaks live
     const poll = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       postYt('getCurrentTime', []);
       postYt('getPlayerState', []);
-      if (Date.now() - lastInfoAt > 4000) {
+      if (Date.now() - lastInfoAt > 3500) {
         sendYtHandshake();
       }
-    }, 280);
+    }, 300);
 
     // Hard safety cap: if YouTube iframe never confirms being inside [safeStart, safeEnd] within 14s, keep poster visible instead of flashing live/controls
     const guardTimer = window.setTimeout(() => {
-      if (confirmedReadyIdRef.current !== current.id) {
-        setClipBlockedId(current.id);
+      if (confirmedReadyIdRef.current !== currentId) {
+        setClipBlockedId(currentId);
       }
     }, 14000);
 
@@ -759,7 +877,7 @@ export default function ReelsPage() {
       window.clearTimeout(guardTimer);
       window.clearInterval(poll);
     };
-  }, [current, postYt, sendYtHandshake, clipReloadNonce]);
+  }, [currentId, currentStartSec, currentEndSec, currentIsRecorded, postYt, sendYtHandshake, clipReloadNonce, setProgressScale]);
 
   const embedUrlFor = useMemo(
     () => (r: ReelItem) => {
@@ -781,9 +899,7 @@ export default function ReelsPage() {
       {/* Cancel AppShell mobile pt-5 so Reels sit edge-to-edge like Instagram Reels */}
       <main className="-mt-5 lg:mt-0 w-full bg-black lg:bg-[var(--gc-bg)]">
         {loading ? (
-          <div className="flex items-center justify-center min-h-[calc(100dvh-74px-env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-64px)] px-4">
-            <PitchLoader text="Loading reels…" sub="Gathering turf highlights" />
-          </div>
+          <ReelsSkeleton />
         ) : error ? (
           <div className="flex items-center justify-center min-h-[calc(100dvh-74px-env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-64px)] px-4 bg-[var(--gc-bg)]">
             <EmptyState
@@ -916,7 +1032,7 @@ export default function ReelsPage() {
                           Reels
                         </span>
                         {activeFilterCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-white/18 backdrop-blur-md text-[10.5px] font-semibold text-white">
+                          <span className="px-2 py-0.5 rounded-full bg-black/55 text-[10.5px] font-semibold text-white">
                             {type !== 'ALL' ? TYPE_FILTERS.find((f) => f.key === type)?.label : ''}
                             {type !== 'ALL' && city !== 'all' ? ' · ' : ''}
                             {city !== 'all' ? city : ''}
@@ -929,7 +1045,7 @@ export default function ReelsPage() {
                           type="button"
                           onClick={() => setMuted((v) => !v)}
                           aria-label={muted ? 'Unmute clip' : 'Mute clip'}
-                          className="w-[38px] h-[38px] rounded-full bg-black/38 backdrop-blur-md text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
+                          className="w-[38px] h-[38px] rounded-full bg-black/58 text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
                         >
                           <Icon name={muted ? 'volX' : 'vol'} size={17} />
                         </button>
@@ -938,7 +1054,7 @@ export default function ReelsPage() {
                           onClick={() => setShowFilters((v) => !v)}
                           aria-label="Filter reels"
                           aria-expanded={showFilters}
-                          className="lg:hidden relative w-[38px] h-[38px] rounded-full bg-black/38 backdrop-blur-md text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
+                          className="lg:hidden relative w-[38px] h-[38px] rounded-full bg-black/58 text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
                         >
                           <Icon name="filter" size={17} />
                           {activeFilterCount > 0 && (
@@ -949,7 +1065,7 @@ export default function ReelsPage() {
                     </div>
 
                     {showFilters && (
-                      <div className="lg:hidden flex items-center gap-1.5 flex-wrap rounded-[14px] bg-black/68 backdrop-blur-xl p-2 border border-white/15">
+                      <div className="lg:hidden flex items-center gap-1.5 flex-wrap rounded-[14px] bg-black/85 p-2 border border-white/15">
                         {TYPE_FILTERS.map((f) => {
                           const active = type === f.key;
                           return (
@@ -990,10 +1106,27 @@ export default function ReelsPage() {
                 </div>
 
                 {reels.map((r, idx) => {
+                  const distance = Math.abs(idx - activeIdx);
                   const isActive = idx === activeIdx;
-                  const isNear = Math.abs(idx - activeIdx) <= 1;
+                  const isNear = distance <= 1;
+                  const isRendered = distance <= 2;
+
+                  // Windowed virtualization: far off-screen slides stay lightweight empty snap placeholders (massive mobile RAM & GPU savings!)
+                  if (!isRendered) {
+                    return (
+                      <section
+                        key={r.id}
+                        data-idx={idx}
+                        ref={(el) => { cardRefs.current[idx] = el; }}
+                        className="relative w-full h-full snap-start snap-always bg-black"
+                        aria-hidden="true"
+                      />
+                    );
+                  }
+
                   const meta = metaFor(r.type);
                   const thumb = `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg`;
+                  const miniThumb = `https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg`;
                   const isLiked = Boolean(likedIds[r.id]);
                   const showBurst = heartBurstId === r.id;
                   const iframeKey = `${r.id}-${clipReloadNonce}`;
@@ -1009,7 +1142,6 @@ export default function ReelsPage() {
                   const playerReady = isActive && !isUnplayableEndedLive && clipReadyId === r.id;
                   const clipBlocked = isActive && (clipBlockedId === r.id || isUnplayableEndedLive);
                   const clipErrored = Boolean(erroredClipIds[r.id]);
-                  const clipPct = isActive ? Math.max(0, Math.min(100, (clipElapsed / Math.max(1, r.durationSec)) * 100)) : 0;
 
                   return (
                     <section
@@ -1018,15 +1150,23 @@ export default function ReelsPage() {
                       ref={(el) => { cardRefs.current[idx] = el; }}
                       className="relative w-full h-full snap-start snap-always overflow-hidden bg-black select-none"
                     >
-                      {/* Ambient blurred backdrop fills 9:16 seamlessly without cutting off the 16:9 cricket pitch */}
-                      <img
-                        src={thumb}
-                        alt=""
-                        aria-hidden="true"
-                        referrerPolicy="no-referrer"
-                        loading={isNear ? 'eager' : 'lazy'}
-                        className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-50 pointer-events-none transform-gpu"
-                      />
+                      {/* Lightweight ambient backdrop: uses smaller mqdefault (4× fewer pixels), skipped on low-end/offscreen slides */}
+                      {isNear && !lowPowerMode ? (
+                        <img
+                          src={miniThumb}
+                          alt=""
+                          aria-hidden="true"
+                          referrerPolicy="no-referrer"
+                          decoding="async"
+                          loading={isActive ? 'eager' : 'lazy'}
+                          className="absolute inset-0 w-full h-full object-cover scale-115 blur-xl opacity-45 pointer-events-none"
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          className="absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(45,56,101,0.55),#000_72%)] pointer-events-none"
+                        />
+                      )}
 
                       {/* Dual-provider playback: Cloudinary MP4 primary when available, seamless YouTube iframe fallback */}
                       {isActive && !isUnplayableEndedLive && (
@@ -1042,7 +1182,11 @@ export default function ReelsPage() {
                               playsInline
                               preload="auto"
                               onCanPlay={() => setClipReadyId(r.id)}
-                              onTimeUpdate={(e) => setClipElapsed(e.currentTarget.currentTime || 0)}
+                              onTimeUpdate={(e) => {
+                                const v = e.currentTarget;
+                                const total = v.duration && Number.isFinite(v.duration) ? v.duration : Math.max(1, r.durationSec);
+                                setProgressScale((v.currentTime || 0) / total);
+                              }}
                               onError={() => {
                                 setMp4FailedIds((prev) => ({ ...prev, [r.id]: true }));
                                 setClipReadyId(null);
@@ -1077,6 +1221,8 @@ export default function ReelsPage() {
                               src={thumb}
                               alt={r.label}
                               referrerPolicy="no-referrer"
+                              decoding="async"
+                              fetchPriority={isActive ? 'high' : 'auto'}
                               loading={isNear ? 'eager' : 'lazy'}
                               className="absolute inset-0 w-full h-full object-cover"
                             />
@@ -1202,7 +1348,7 @@ export default function ReelsPage() {
                           <div className="flex items-center gap-2 mt-2.5">
                             <Link
                               href={`/match/${r.matchId}/watch?tab=report`}
-                              className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 rounded-full bg-white/16 hover:bg-white/25 backdrop-blur-md text-white text-[11.5px] font-semibold transition-colors whitespace-nowrap"
+                              className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11.5px] font-semibold transition-colors whitespace-nowrap"
                             >
                               Scorecard
                             </Link>
@@ -1344,9 +1490,11 @@ export default function ReelsPage() {
                           >
                             <span className="w-[34px] h-[34px] rounded-[8px] border-2 border-white/85 overflow-hidden bg-black/70 shadow-lg">
                               <img
-                                src={thumb}
+                                src={miniThumb}
                                 alt=""
                                 referrerPolicy="no-referrer"
+                                loading="lazy"
+                                decoding="async"
                                 className="w-full h-full object-cover"
                               />
                             </span>
@@ -1357,15 +1505,16 @@ export default function ReelsPage() {
                         </div>
                       </div>
 
-                      {/* Thin IG-style bottom clip duration rail */}
+                      {/* Thin IG-style bottom clip duration rail — GPU scaleX via ref (zero React re-renders!) */}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] z-20 bg-white/18"
+                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2.5px] z-20 bg-white/18 overflow-hidden"
                       >
                         {isActive && (
                           <div
-                            className="h-full bg-white/95 transition-[width] duration-200 ease-linear"
-                            style={{ width: `${clipPct}%` }}
+                            ref={progressBarRef}
+                            className="h-full w-full bg-white/95 origin-left will-change-transform transition-transform duration-200 ease-linear"
+                            style={{ transform: 'scaleX(0)' }}
                           />
                         )}
                       </div>
@@ -1412,6 +1561,7 @@ export default function ReelsPage() {
                       key={`q-${r.id}`}
                       type="button"
                       onClick={() => jumpTo(idx)}
+                      style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 60px' }}
                       className={`w-full text-left px-3 py-2.5 flex items-center gap-2.5 cursor-pointer transition-colors ${
                         active ? 'bg-[var(--gc-raised)]' : 'hover:bg-[var(--gc-sunken)]'
                       }`}
@@ -1421,6 +1571,8 @@ export default function ReelsPage() {
                           src={`https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg`}
                           alt=""
                           referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
                           className="w-full h-full object-cover"
                         />
                       </div>

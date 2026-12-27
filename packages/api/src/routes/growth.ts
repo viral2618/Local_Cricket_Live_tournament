@@ -1373,7 +1373,8 @@ async function computeReelsFeed(): Promise<{
 
 // GET /api/growth/reels?city=&type=6|4|W&limit=40
 router.get('/reels', async (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  // Real-time stream lifecycle changes arrive over Socket.IO, so short SWR HTTP caching cuts repeat load latency to 0ms safely
+  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
   const city = String(req.query.city || '').trim();
   const type = String(req.query.type || '').trim().toUpperCase();
   const limit = Math.max(1, Math.min(80, Number(req.query.limit) || 40));
@@ -1381,7 +1382,7 @@ router.get('/reels', async (req, res) => {
   const { value: base, source } = await getOrSetCached(
     'growth:reels:all',
     computeReelsFeed,
-    { l1TtlSec: 30, l2TtlSec: 120, shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0 }
+    { l1TtlSec: 45, l2TtlSec: 180, shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0 }
   );
   res.setHeader('X-Cache', source);
 
