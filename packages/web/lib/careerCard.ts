@@ -1898,12 +1898,12 @@ function drawCurvedSpineCardPath(
   curveSide: 'right' | 'left'
 ) {
   const cutW = w * 0.36;
-  const cutH = h * 0.36;
+  const cutH = h * 0.31;
   ctx.beginPath();
   if (curveSide === 'right') {
     ctx.moveTo(x + r, y);
     ctx.lineTo(x + w - cutW, y);
-    ctx.bezierCurveTo(x + w - cutW * 0.18, y, x + w, y + cutH * 0.25, x + w, y + cutH);
+    ctx.bezierCurveTo(x + w - cutW * 0.14, y, x + w, y + cutH * 0.18, x + w, y + cutH);
     ctx.lineTo(x + w, y + h - r);
     ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
     ctx.lineTo(x + r, y + h);
@@ -1919,29 +1919,44 @@ function drawCurvedSpineCardPath(
     ctx.lineTo(x + r, y + h);
     ctx.quadraticCurveTo(x, y + h, x, y + h - r);
     ctx.lineTo(x, y + cutH);
-    ctx.bezierCurveTo(x, y + cutH * 0.25, x + cutW * 0.18, y, x + cutW, y);
+    ctx.bezierCurveTo(x, y + cutH * 0.18, x + cutW * 0.14, y, x + cutW, y);
   }
   ctx.closePath();
 }
 
-function drawGullyWaveEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, bg: string, fg: string) {
+/** Crisp geometric GullyCast "G" circular monogram emblem (replaces any wave icon). */
+function drawGullyGEmblem(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  bg: string,
+  fg: string
+) {
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   ctx.fillStyle = bg;
   ctx.fill();
 
+  const strokeW = Math.max(2.6, radius * 0.27);
+  const gR = radius * 0.5;
   ctx.strokeStyle = fg;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(2.5, radius * 0.16);
-  [-0.36, 0, 0.36].forEach((offset, idx) => {
-    const span = radius * (idx === 1 ? 0.56 : 0.44);
-    const py = cy + offset * radius * 0.9;
-    ctx.beginPath();
-    ctx.moveTo(cx - span, py + radius * 0.12);
-    ctx.quadraticCurveTo(cx, py - radius * 0.16, cx + span, py + radius * 0.08);
-    ctx.stroke();
-  });
+  ctx.lineWidth = strokeW;
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+
+  // Bold circular "G" opening cleanly at upper-right
+  ctx.beginPath();
+  ctx.arc(cx, cy, gR, 0.04 * Math.PI, 1.76 * Math.PI, false);
+  ctx.stroke();
+
+  // Sharp horizontal crossbar completing the GullyCast "G"
+  ctx.beginPath();
+  ctx.moveTo(cx - gR * 0.04, cy + gR * 0.04);
+  ctx.lineTo(cx + gR + strokeW * 0.44, cy + gR * 0.04);
+  ctx.stroke();
+
   ctx.restore();
 }
 
@@ -1949,88 +1964,109 @@ function drawVerticalRibbonSpine(
   ctx: CanvasRenderingContext2D,
   spineX: number,
   spineY: number,
-  spineW: number,
+  topW: number,
+  narrowW: number,
   spineH: number,
   side: 'left' | 'right',
   stops: [string, string, string],
   inkColor: string,
-  rank: number,
   scoreValue: string,
-  labelTop = 'GULLYCAST',
-  ordinalRankLabel?: string
+  labelTop = 'GULLY2026',
+  ordinalRankLabel?: string,
+  alpha = 1
 ) {
   ctx.save();
+  ctx.globalAlpha = alpha;
   const spineGrad = ctx.createLinearGradient(0, spineY, 0, spineY + spineH);
   spineGrad.addColorStop(0, stops[0]);
-  spineGrad.addColorStop(0.52, stops[1]);
+  spineGrad.addColorStop(0.5, stops[1]);
   spineGrad.addColorStop(1, stops[2]);
   ctx.fillStyle = spineGrad;
 
-  // Curved S-flare near bottom of vertical headline segment matching reference cards
+  // Wider upper tab curving smoothly inward via S-curve to a sleeker lower strip
+  const shoulderStartY = spineY + spineH * 0.34;
+  const shoulderEndY = spineY + spineH * 0.43;
   ctx.beginPath();
   if (side === 'left') {
-    const flareEndY = spineY + spineH * 0.36;
     ctx.moveTo(spineX, spineY);
-    ctx.lineTo(spineX + spineW + 24, spineY);
-    ctx.lineTo(spineX + spineW + 24, flareEndY - 36);
-    ctx.quadraticCurveTo(spineX + spineW + 22, flareEndY + 8, spineX + spineW, flareEndY + 42);
-    ctx.lineTo(spineX + spineW, spineY + spineH);
+    ctx.lineTo(spineX + topW, spineY);
+    ctx.lineTo(spineX + topW, shoulderStartY);
+    ctx.bezierCurveTo(
+      spineX + topW,
+      shoulderStartY + (shoulderEndY - shoulderStartY) * 0.52,
+      spineX + narrowW,
+      shoulderStartY + (shoulderEndY - shoulderStartY) * 0.48,
+      spineX + narrowW,
+      shoulderEndY
+    );
+    ctx.lineTo(spineX + narrowW, spineY + spineH);
     ctx.lineTo(spineX, spineY + spineH);
   } else {
-    const flareEndY = spineY + spineH * 0.36;
-    ctx.moveTo(spineX - 24, spineY);
-    ctx.lineTo(spineX + spineW, spineY);
-    ctx.lineTo(spineX + spineW, spineY + spineH);
-    ctx.lineTo(spineX, spineY + spineH);
-    ctx.lineTo(spineX, flareEndY + 42);
-    ctx.quadraticCurveTo(spineX - 22, flareEndY + 8, spineX - 24, flareEndY - 36);
+    const rightEdge = spineX + topW;
+    ctx.moveTo(spineX, spineY);
+    ctx.lineTo(rightEdge, spineY);
+    ctx.lineTo(rightEdge, spineY + spineH);
+    ctx.lineTo(rightEdge - narrowW, spineY + spineH);
+    ctx.lineTo(rightEdge - narrowW, shoulderEndY);
+    ctx.bezierCurveTo(
+      rightEdge - narrowW,
+      shoulderStartY + (shoulderEndY - shoulderStartY) * 0.48,
+      spineX,
+      shoulderStartY + (shoulderEndY - shoulderStartY) * 0.52,
+      spineX,
+      shoulderStartY
+    );
   }
   ctx.closePath();
   ctx.fill();
 
-  const centerColX = side === 'left' ? spineX + spineW * 0.56 : spineX + spineW * 0.44;
-  drawGullyWaveEmblem(ctx, centerColX, spineY + 48, 22, inkColor, stops[0]);
+  const topCenterX = side === 'left' ? spineX + topW * 0.52 : spineX + topW * 0.48;
+  const botCenterX = side === 'left' ? spineX + narrowW * 0.5 : spineX + topW - narrowW * 0.5;
 
-  // Vertical text rotated +90 deg (reads cleanly top-to-bottom along spine)
-  const topMaxSpan = Math.max(120, spineH * 0.34 - 92);
+  // Bold GullyCast "G" circular logo at top of spine
+  drawGullyGEmblem(ctx, topCenterX, spineY + 56, 25, inkColor, stops[0]);
+
+  // Giant ultra-condensed vertical masthead along upper tab
+  const topMaxSpan = Math.max(120, shoulderStartY - spineY - 102);
   ctx.save();
-  ctx.translate(centerColX, spineY + 90);
+  ctx.translate(topCenterX, spineY + 96);
   ctx.rotate(Math.PI / 2);
   ctx.fillStyle = inkColor;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 44px ${DISPLAY_FONT}`;
+  ctx.font = `900 46px ${DISPLAY_FONT}`;
   ctx.fillText(labelTop, 0, 0, topMaxSpan);
   ctx.restore();
 
+  // Subtle tracked vertical player rank label in lower strip
   ctx.save();
-  ctx.translate(spineX + spineW * 0.5, spineY + spineH * 0.65);
+  ctx.translate(botCenterX, spineY + spineH * 0.65);
   ctx.rotate(Math.PI / 2);
   ctx.fillStyle = inkColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `800 18px ${BODY_FONT}`;
-  ctx.fillText(ordinalRankLabel || `TOP PLAYER N°${rank}`, 0, 0, spineH * 0.3);
+  ctx.font = `800 17px ${BODY_FONT}`;
+  ctx.fillText(ordinalRankLabel || 'TOP PLAYER', 0, 0, spineH * 0.3);
   ctx.restore();
 
-  // Hairline divider on spine above bottom score
+  // Crisp hairline separator across lower strip above bottom impact number
   ctx.strokeStyle = inkColor;
-  ctx.globalAlpha = 0.25;
+  ctx.globalAlpha = 0.24 * alpha;
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(spineX + 26, spineY + spineH - 134);
-  ctx.lineTo(spineX + spineW - 26, spineY + spineH - 134);
+  ctx.moveTo(botCenterX - narrowW * 0.24, spineY + spineH - 134);
+  ctx.lineTo(botCenterX + narrowW * 0.24, spineY + spineH - 134);
   ctx.stroke();
-  ctx.globalAlpha = 1;
+  ctx.globalAlpha = alpha;
 
   ctx.save();
-  ctx.translate(spineX + spineW * 0.5, spineY + spineH - 64);
+  ctx.translate(botCenterX, spineY + spineH - 66);
   ctx.rotate(Math.PI / 2);
   ctx.fillStyle = inkColor;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `900 26px ${BODY_FONT}`;
-  ctx.fillText(scoreValue, 0, 0, 112);
+  ctx.font = `900 24px ${BODY_FONT}`;
+  ctx.fillText(scoreValue, 0, 0, 108);
   ctx.restore();
 
   ctx.restore();
@@ -2053,115 +2089,106 @@ function drawNoPhotoWrappedCard(
   const impact = Math.round(safeCardNum(player.impactScore));
   const runs = Math.round(safeCardNum(player.runs));
   const matches = Math.round(safeCardNum(player.matches));
-  const sixes = Math.round(safeCardNum(player.sixes));
-  const fours = Math.round(safeCardNum(player.fours));
-  const wickets = Math.round(safeCardNum(player.wickets));
-  const bestScore = Math.round(safeCardNum(player.bestScore));
   const safeName = (player.name || '').trim() || 'Player';
   const safeCity = (player.city || '').trim() || 'Local';
   const tier: RankTierInfo = getPlayerRankTier(impact);
-  const role = getPlayerRoleTitle(player);
   const isObsidian = variant === 'obsidian';
 
-  // Outer ambient canvas backdrop matching screenshots 1A & 1B
-  const bg = ctx.createRadialGradient(W * 0.5, H * 0.42, 60, W * 0.5, H * 0.5, H * 0.78);
+  // Outer studio ambient backdrop
+  const bg = ctx.createRadialGradient(W * 0.5, H * 0.26, 40, W * 0.5, H * 0.5, H * 0.85);
   if (isObsidian) {
-    bg.addColorStop(0, '#271E48');
-    bg.addColorStop(0.55, '#13121B');
-    bg.addColorStop(1, '#090A0F');
+    bg.addColorStop(0, '#2B2050');
+    bg.addColorStop(0.45, '#13121B');
+    bg.addColorStop(1, '#08090D');
   } else {
-    bg.addColorStop(0, '#2B2B38');
-    bg.addColorStop(0.65, '#1C1D24');
+    bg.addColorStop(0, '#32304C');
+    bg.addColorStop(0.55, '#1D1D25');
     bg.addColorStop(1, '#121318');
   }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Top "Nº {rank}" indicator
-  ctx.fillStyle = '#9A97EA';
-  ctx.font = `900 40px ${BODY_FONT}`;
+  if (isObsidian) {
+    const botGlow = ctx.createRadialGradient(W * 0.72, H * 0.94, 30, W * 0.72, H * 0.94, W * 0.55);
+    botGlow.addColorStop(0, 'rgba(99, 102, 241, 0.28)');
+    botGlow.addColorStop(1, 'rgba(9, 10, 15, 0)');
+    ctx.fillStyle = botGlow;
+    ctx.fillRect(0, 0, W, H);
+  }
+  drawStardustSpeckles(ctx, 20, 20, W - 40, H - 40, '#FFFFFF', 140, rank * 37 + 11);
+
+  // Centered top rank headline
+  ctx.fillStyle = '#9D9AE8';
+  ctx.font = isObsidian ? `900 42px ${BODY_FONT}` : `600 42px ${BODY_FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(isObsidian ? `Nº ${rank}` : `N.º ${rank}`, W / 2, 92);
 
-  const cx = 128;
-  const cy = 166;
-  const cw = 804;
-  const ch = 1042;
+  // Single standalone centered card (zero peeking card behind it)
+  const cw = 788;
+  const ch = 1024;
+  const cx = (W - cw) / 2;
+  const cy = 168;
   const radius = 38;
 
-  // Stacked peeking layer behind main card (shifted +26x, +18y just like screenshot)
+  // Clean soft ambient drop shadow
   ctx.save();
-  drawRoundedBox(ctx, cx + 26, cy + 16, cw, ch, radius);
-  const peekGrad = ctx.createLinearGradient(cx + 26, cy + 16, cx + 26, cy + ch + 16);
-  if (isObsidian) {
-    peekGrad.addColorStop(0, '#787CF2');
-    peekGrad.addColorStop(0.55, '#93B4F5');
-    peekGrad.addColorStop(1, '#F6CE70');
-  } else {
-    peekGrad.addColorStop(0, '#F5E8C0');
-    peekGrad.addColorStop(0.5, '#C4DDE8');
-    peekGrad.addColorStop(1, '#98B4AC');
-  }
-  ctx.fillStyle = peekGrad;
-  ctx.fill();
-  // Mini peeking emblem at top-right corner
-  drawGullyWaveEmblem(ctx, cx + cw - 34, cy + 88, 22, '#0B0C10', isObsidian ? '#8E94F4' : '#F5E8C0');
-  ctx.restore();
-
-  // Subtle shadow behind main foreground card
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.58)';
-  ctx.shadowBlur = 42;
-  ctx.shadowOffsetX = -10;
-  ctx.shadowOffsetY = 18;
+  ctx.shadowColor = 'rgba(0,0,0,0.62)';
+  ctx.shadowBlur = 46;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 22;
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'right');
-  ctx.fillStyle = isObsidian ? '#0B0C10' : '#4E53BE';
+  ctx.fillStyle = isObsidian ? '#0D0E10' : '#5856C4';
   ctx.fill();
   ctx.restore();
 
-  // Main foreground card clipped to curved silhouette
+  // Clip main foreground card
   ctx.save();
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'right');
   ctx.clip();
 
   if (isObsidian) {
-    ctx.fillStyle = '#0B0C10';
+    ctx.fillStyle = '#0D0E10';
     ctx.fillRect(cx, cy, cw, ch);
-    drawStardustSpeckles(ctx, cx + 100, cy + 40, cw - 110, ch - 80, '#E8C563', 420, rank * 97 + runs);
+    // Warm golden stardust diagonal shimmer matching obsidian reference card
+    drawStardustSpeckles(ctx, cx + 80, cy + 40, cw - 90, ch - 80, '#E8C563', 520, rank * 97 + runs);
+    drawStardustSpeckles(ctx, cx + 100, cy + 280, cw - 200, 420, '#FBE294', 240, rank * 53 + impact);
   } else {
-    const bodyGrad = ctx.createRadialGradient(cx + cw * 0.72, cy + ch * 0.24, 60, cx + cw * 0.42, cy + ch * 0.52, cw * 1.1);
-    bodyGrad.addColorStop(0, '#6B74D6');
-    bodyGrad.addColorStop(0.45, '#5150C2');
-    bodyGrad.addColorStop(0.82, '#4A3BB4');
-    bodyGrad.addColorStop(1, '#3D48B0');
+    // Rich periwinkle-indigo -> royal violet atmospheric gradient matching cosmic reference card
+    const bodyGrad = ctx.createRadialGradient(cx + cw * 0.72, cy + ch * 0.16, 40, cx + cw * 0.42, cy + ch * 0.56, cw * 1.15);
+    bodyGrad.addColorStop(0, '#7B82D4');
+    bodyGrad.addColorStop(0.38, '#5E58C6');
+    bodyGrad.addColorStop(0.76, '#5D48C4');
+    bodyGrad.addColorStop(1, '#4946AE');
     ctx.fillStyle = bodyGrad;
     ctx.fillRect(cx, cy, cw, ch);
-    drawStardustSpeckles(ctx, cx + 100, cy + 40, cw - 110, ch - 80, '#E2E8F0', 360, rank * 83 + impact);
+    drawStardustSpeckles(ctx, cx + 80, cy + 160, cw - 120, ch - 260, '#F1F5F9', 420, rank * 83 + impact);
   }
 
-  // Left vertical gradient spine
-  const spineW = 114;
+  // Seamless left vertical gradient ribbon spine with S-curve pinch
+  const topSpineW = 122;
+  const botSpineW = 84;
   drawVerticalRibbonSpine(
     ctx,
     cx,
     cy,
-    spineW,
+    topSpineW,
+    botSpineW,
     ch,
     'left',
-    isObsidian ? ['#FBD378', '#8EBDF6', '#83AA3E'] : ['#878FE0', '#7B74D6', '#8FB2AF'],
+    isObsidian ? ['#FBD87F', '#8DB8EE', '#7CA63B'] : ['#9197DD', '#887AD1', '#97C0AF'],
     '#0C0E14',
-    rank,
     String(impact),
-    'GULLYCAST',
-    `TOP PLAYER Nº${rank}`
+    'GULLY2026',
+    `TOP PLAYER Nº${rank}`,
+    isObsidian ? 1 : 0.88
   );
 
-  // Main Card Content (right of spine)
-  const rx = cx + spineW + 52;
-  const rw = cw - spineW - 92;
+  // Main Right Content Column
+  const rx = cx + topSpineW + 40;
+  const rw = cw - topSpineW - 84;
 
-  // Player Name (giant crisp tight display headline; auto-splits ultra-long multi-word names)
+  // Giant bold Player Name (clean tight headline; auto-splits long multi-word names)
   const nameWords = safeName.split(/\s+/).filter(Boolean);
   let nameLine1 = safeName;
   let nameLine2 = '';
@@ -2176,58 +2203,61 @@ function drawNoPhotoWrappedCard(
   ctx.textBaseline = 'alphabetic';
   if (nameLine2) {
     const face = isObsidian ? DISPLAY_FONT : BODY_FONT;
-    const wt = isObsidian ? '900' : '700';
+    const wt = isObsidian ? '900' : '600';
     const nSize = Math.min(
-      fitText(ctx, nameLine1, rw, 102, 34, face, wt),
-      fitText(ctx, nameLine2, rw, 102, 34, face, wt)
+      fitText(ctx, nameLine1, rw, 98, 34, face, wt),
+      fitText(ctx, nameLine2, rw, 98, 34, face, wt)
     );
     ctx.font = `${wt} ${nSize}px ${face}`;
-    ctx.fillText(nameLine1, rx, cy + 258, rw);
-    ctx.fillText(nameLine2, rx, cy + 362, rw);
+    ctx.fillText(nameLine1, rx, cy + 256, rw);
+    ctx.fillText(nameLine2, rx, cy + 356, rw);
   } else {
-    const nSize = fitText(ctx, nameLine1, rw, 114, 34, DISPLAY_FONT, '900');
-    ctx.font = `900 ${nSize}px ${DISPLAY_FONT}`;
-    ctx.fillText(nameLine1, rx, cy + 332, rw);
+    const face = isObsidian ? DISPLAY_FONT : BODY_FONT;
+    const wt = isObsidian ? '900' : '600';
+    const nSize = fitText(ctx, nameLine1, rw, 112, 34, face, wt);
+    ctx.font = `${wt} ${nSize}px ${face}`;
+    ctx.fillText(nameLine1, rx, cy + 322, rw);
   }
 
-  // Crisp horizontal divider rule
-  const divY = cy + 452;
-  ctx.strokeStyle = 'rgba(255,255,255,0.68)';
-  ctx.lineWidth = 2;
+  // Crisp thin horizontal rule
+  const divY = cy + 448;
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(rx, divY);
-  ctx.lineTo(cx + cw - 42, divY);
+  ctx.lineTo(cx + cw - 46, divY);
   ctx.stroke();
 
-  // 2x2 Stat Grid matching exact screenshot positions & tracked labels with non-overlapping max widths
+  // Clean 2×2 Stat Grid matching exact reference spacing
   const col2X = rx + rw * 0.54;
   const col1MaxW = rw * 0.5 - 12;
   const col2MaxW = rw * 0.46;
-  const row1Y = divY + 62;
-  const row2Y = divY + 232;
+  const row1Y = divY + 60;
+  const row2Y = divY + 226;
 
   const drawStatCell = (sx: number, sy: number, maxW: number, label: string, val: string, subVal?: string) => {
-    ctx.fillStyle = 'rgba(255,255,255,0.74)';
-    ctx.font = `700 17px ${BODY_FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.78)';
+    ctx.font = `700 16px ${BODY_FONT}`;
     ctx.textAlign = 'left';
     ctx.fillText(label, sx, sy, maxW);
 
+    const valWeight = isObsidian ? '800' : '600';
     const valFitW = subVal ? maxW * 0.64 : maxW;
-    const valSize = fitText(ctx, val, valFitW, 54, 28, BODY_FONT, '800');
+    const valSize = fitText(ctx, val, valFitW, 56, 28, BODY_FONT, valWeight);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = `800 ${valSize}px ${BODY_FONT}`;
+    ctx.font = `${valWeight} ${valSize}px ${BODY_FONT}`;
     ctx.fillText(val, sx, sy + 64, valFitW);
     if (subVal) {
       const vw = Math.min(valFitW, ctx.measureText(val).width);
       ctx.fillStyle = 'rgba(255,255,255,0.76)';
-      ctx.font = `700 ${Math.min(32, Math.round(valSize * 0.62))}px ${BODY_FONT}`;
+      ctx.font = `600 ${Math.min(30, Math.round(valSize * 0.58))}px ${BODY_FONT}`;
       ctx.fillText(subVal, sx + vw + 4, sy + 62, Math.max(40, maxW - vw - 4));
     }
   };
 
   drawStatCell(rx, row1Y, col1MaxW, 'HOME GROUND', safeCity.slice(0, 14));
   drawStatCell(col2X, row1Y, col2MaxW, 'MATCHES PLAYED', String(matches));
-  drawStatCell(rx, row2Y, col1MaxW, 'TOTAL RUNS', String(runs));
+  drawStatCell(rx, row2Y, col1MaxW, 'RUNS SCORED', String(runs));
   drawStatCell(
     col2X,
     row2Y,
@@ -2237,51 +2267,43 @@ function drawNoPhotoWrappedCard(
     tier.nextPoints ? `/${tier.nextPoints}` : '/MAX'
   );
 
-  // Bottom signature box (Rank Tier Crest square thumbnail + Role / Tier badge)
-  const footY = cy + ch - 188;
-  const thumbSize = 128;
-  drawRoundedBox(ctx, rx, footY, thumbSize, thumbSize, 14);
-  ctx.fillStyle = isObsidian ? '#151821' : '#0B0D14';
+  // Minimal bottom corner: small crisp Rank Tier Crest logo only (no achievement clutter)
+  const footY = cy + ch - 178;
+  const thumbSize = 114;
+  drawRoundedBox(ctx, rx, footY, thumbSize, thumbSize, 10);
+  ctx.fillStyle = isObsidian ? '#16181F' : '#0A0B10';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  drawRankTierCrestOnCanvas(ctx, tier, rx + thumbSize / 2, footY + thumbSize / 2, 42);
+  drawRankTierCrestOnCanvas(ctx, tier, rx + thumbSize / 2, footY + thumbSize / 2, 34);
 
-  const metaX = rx + thumbSize + 28;
-  const metaMaxW = Math.max(120, rw - thumbSize - 30);
+  // Subtle single-line tier label beside small emblem
+  const metaX = rx + thumbSize + 24;
+  const metaMaxW = Math.max(120, rw - thumbSize - 24);
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(255,255,255,0.72)';
-  ctx.font = `700 17px ${BODY_FONT}`;
-  ctx.fillText('COMPETITIVE TIER & ROLE', metaX, footY + 48, metaMaxW);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  ctx.font = `700 15px ${BODY_FONT}`;
+  ctx.fillText('RANK TIER', metaX, footY + 46, metaMaxW);
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 34px ${BODY_FONT}`;
-  ctx.fillText(`${tier.label} · ${role}`, metaX, footY + 92, metaMaxW);
-
-  ctx.fillStyle = tier.inkColor;
-  ctx.font = `700 19px ${BODY_FONT}`;
-  ctx.fillText(
-    `${sixes}×6  ·  ${fours}×4  ·  ${wickets}W  ·  Best ${bestScore}*`,
-    metaX,
-    footY + 124,
-    metaMaxW
-  );
+  ctx.font = `${isObsidian ? '800' : '600'} 32px ${BODY_FONT}`;
+  ctx.fillText(tier.label, metaX, footY + 86, metaMaxW);
 
   ctx.restore();
 
-  // Outer card rim highlight
+  // Crisp subtle perimeter border highlight
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'right');
-  ctx.strokeStyle = isObsidian ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.24)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = isObsidian ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Bottom attribution
-  ctx.fillStyle = 'rgba(255,255,255,0.52)';
-  ctx.font = `700 19px ${BODY_FONT}`;
+  // Subtle micro site footer
+  ctx.fillStyle = 'rgba(255,255,255,0.36)';
+  ctx.font = `600 17px ${BODY_FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText(`${originUrl.replace(/^https?:\/\//, '')}  ·  ${tier.label.toUpperCase()} COLLECTOR CARD`, W / 2, H - 56);
+  ctx.fillText(originUrl.replace(/^https?:\/\//, ''), W / 2, H - 52);
 }
 
 function drawChromeMaskEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number, rot: number) {
@@ -2290,10 +2312,10 @@ function drawChromeMaskEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: num
   ctx.rotate(rot);
   ctx.scale(scale, scale);
 
-  // Sculpted cobalt chrome visor/mask matching screenshot 2C
-  ctx.shadowColor = 'rgba(0,0,0,0.6)';
-  ctx.shadowBlur = 16;
-  ctx.shadowOffsetY = 8;
+  // Sculpted glossy cobalt-chrome theatrical mask matching Phantom Chrome reference
+  ctx.shadowColor = 'rgba(0,0,0,0.68)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 9;
 
   ctx.beginPath();
   ctx.moveTo(0, -64);
@@ -2304,26 +2326,37 @@ function drawChromeMaskEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: num
   ctx.bezierCurveTo(-62, -26, -46, -64, 0, -64);
   ctx.closePath();
 
-  const maskGrad = ctx.createLinearGradient(-46, -56, 50, 56);
-  maskGrad.addColorStop(0, '#F8FAFC');
-  maskGrad.addColorStop(0.24, '#60A5FA');
-  maskGrad.addColorStop(0.5, '#1D4ED8');
-  maskGrad.addColorStop(0.76, '#0F172A');
-  maskGrad.addColorStop(1, '#38BDF8');
+  const maskGrad = ctx.createLinearGradient(-48, -58, 52, 58);
+  maskGrad.addColorStop(0, '#FFFFFF');
+  maskGrad.addColorStop(0.2, '#60A5FA');
+  maskGrad.addColorStop(0.45, '#1D4ED8');
+  maskGrad.addColorStop(0.68, '#0F172A');
+  maskGrad.addColorStop(0.84, '#38BDF8');
+  maskGrad.addColorStop(1, '#FDE68A');
   ctx.fillStyle = maskGrad;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Sharp dual eye cutouts
+  // Subtle brow ridge specular highlight
   ctx.shadowBlur = 0;
-  ctx.fillStyle = '#070B14';
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(-20, -10, 13, 7, 0.28, 0, Math.PI * 2);
+  ctx.moveTo(-36, -28);
+  ctx.quadraticCurveTo(-18, -36, -4, -22);
+  ctx.moveTo(36, -28);
+  ctx.quadraticCurveTo(18, -36, 4, -22);
+  ctx.stroke();
+
+  // Sharp dual eye cutouts
+  ctx.fillStyle = '#060912';
+  ctx.beginPath();
+  ctx.ellipse(-20, -10, 13, 6.8, 0.3, 0, Math.PI * 2);
   ctx.fill();
   ctx.beginPath();
-  ctx.ellipse(20, -10, 13, 7, -0.28, 0, Math.PI * 2);
+  ctx.ellipse(20, -10, 13, 6.8, -0.3, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.restore();
@@ -2352,107 +2385,122 @@ function drawPhotoWrappedCard(
   const isPhantom = variant === 'phantom';
 
   // Outer studio frame
-  const bg = ctx.createRadialGradient(W * 0.5, H * 0.45, 70, W * 0.5, H * 0.5, H * 0.8);
+  const bg = ctx.createRadialGradient(W * 0.5, H * 0.35, 60, W * 0.5, H * 0.5, H * 0.85);
   if (isHalo) {
-    bg.addColorStop(0, '#222138');
-    bg.addColorStop(0.6, '#14151D');
+    bg.addColorStop(0, '#252340');
+    bg.addColorStop(0.55, '#13141C');
     bg.addColorStop(1, '#090A10');
   } else {
-    bg.addColorStop(0, '#241B40');
-    bg.addColorStop(0.55, '#12131A');
-    bg.addColorStop(1, '#08090D');
+    bg.addColorStop(0, '#261C46');
+    bg.addColorStop(0.5, '#101118');
+    bg.addColorStop(1, '#07080C');
   }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
-  drawStardustSpeckles(ctx, 40, 40, W - 80, H - 80, '#CBD5E1', 260, rank * 71 + 19);
+  if (isPhantom) {
+    const botGlow = ctx.createRadialGradient(W * 0.82, H * 0.94, 30, W * 0.82, H * 0.94, W * 0.55);
+    botGlow.addColorStop(0, 'rgba(245, 198, 92, 0.24)');
+    botGlow.addColorStop(1, 'rgba(9, 10, 15, 0)');
+    ctx.fillStyle = botGlow;
+    ctx.fillRect(0, 0, W, H);
+  }
+  drawStardustSpeckles(ctx, 30, 30, W - 60, H - 60, '#CBD5E1', 260, rank * 71 + 19);
 
-  // Header Typography (matching 2A "Nº 1" vs 2B/2C "Your top player" + stats summary)
+  // Header Typography
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (isHalo) {
     ctx.fillStyle = '#9D9AE8';
     ctx.font = `900 44px ${BODY_FONT}`;
-    ctx.fillText(`Nº ${rank}`, W / 2, 102);
+    ctx.fillText(`Nº ${rank}`, W / 2, 98);
   } else {
-    ctx.fillStyle = '#A7A2EE';
+    ctx.fillStyle = '#AEA9F0';
     ctx.font = `900 50px ${BODY_FONT}`;
-    ctx.fillText(rank === 1 ? 'Your #1 star' : `Ground Rank #${rank}`, W / 2, 82);
+    ctx.fillText(rank === 1 ? 'Your top player' : `Ground Rank #${rank}`, W / 2, 82);
     ctx.fillStyle = 'rgba(255,255,255,0.84)';
     ctx.font = `600 24px ${BODY_FONT}`;
     ctx.fillText(
-      `Scored ${runs} runs & ${wickets} wkts across ${matches} matches.`,
+      `You scored ${runs} runs & ${wickets} wickets`,
       W / 2,
-      142,
-      W - 96
+      132,
+      W - 108
+    );
+    ctx.fillText(
+      `across ${matches} matches this season.`,
+      W / 2,
+      162,
+      W - 108
     );
   }
 
-  const cx = 148;
-  const cy = isHalo ? 186 : 210;
   const cw = 784;
   const ch = 996;
+  const cx = (W - cw) / 2;
+  const cy = isHalo ? 182 : 212;
   const radius = 38;
 
   // Drop shadow behind card
   ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.62)';
+  ctx.shadowColor = 'rgba(0,0,0,0.66)';
   ctx.shadowBlur = 46;
   ctx.shadowOffsetY = 20;
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'left');
-  ctx.fillStyle = '#0B0C10';
+  ctx.fillStyle = '#0A0B0F';
   ctx.fill();
   ctx.restore();
 
-  // Clip main foreground card (top-left curved corner + RIGHT vertical spine)
+  // Clip main foreground card (sweeping top-left curve + RIGHT vertical spine)
   ctx.save();
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'left');
   ctx.clip();
 
   if (isHalo) {
     const haloGrad = ctx.createLinearGradient(cx + 80, cy, cx + cw * 0.55, cy + ch);
-    haloGrad.addColorStop(0, '#FCE3A9');
-    haloGrad.addColorStop(0.26, '#9095E2');
-    haloGrad.addColorStop(0.62, '#4A4EB7');
-    haloGrad.addColorStop(1, '#4C43B8');
+    haloGrad.addColorStop(0, '#FCE7AF');
+    haloGrad.addColorStop(0.28, '#9FA3E8');
+    haloGrad.addColorStop(0.64, '#5658C8');
+    haloGrad.addColorStop(1, '#4C3FB5');
     ctx.fillStyle = haloGrad;
     ctx.fillRect(cx, cy, cw, ch);
-    drawStardustSpeckles(ctx, cx + 20, cy + 400, cw - 120, ch - 420, '#FFFFFF', 240, rank * 51 + 7);
+    drawStardustSpeckles(ctx, cx + 20, cy + 440, cw - 120, ch - 460, '#FFFFFF', 260, rank * 51 + 7);
   } else {
-    ctx.fillStyle = '#0A0B0F';
+    ctx.fillStyle = isPhantom ? '#090A0C' : '#0B0C0E';
     ctx.fillRect(cx, cy, cw, ch);
     if (isPhantom) {
-      drawStardustSpeckles(ctx, cx + 20, cy + 120, cw - 130, ch - 180, '#F1F5F9', 300, rank * 41 + 9);
+      drawStardustSpeckles(ctx, cx + 20, cy + 120, cw - 130, ch - 180, '#F1F5F9', 360, rank * 41 + 9);
     }
   }
 
-  // Right vertical gradient spine
-  const spineW = 112;
+  // Right vertical gradient spine with S-curve pinch
+  const topSpineW = 120;
+  const botSpineW = 84;
   const spineStops: [string, string, string] = isHalo
-    ? ['#FBE4AD', '#9D9AE6', '#BCE2DC']
+    ? ['#FBEAC2', '#A4A4E6', '#B5DFCF']
     : isPhantom
-      ? ['#7B74E4', '#9FC0F5', '#F7D07A']
-      : ['#8C84E8', '#A6B0F0', '#CAE6FA'];
+      ? ['#8177E6', '#9FC8F5', '#F9D078']
+      : ['#8A80E8', '#B2C8F2', '#C9ECF0'];
 
   drawVerticalRibbonSpine(
     ctx,
-    cx + cw - spineW,
+    cx + cw - topSpineW,
     cy,
-    spineW,
+    topSpineW,
+    botSpineW,
     ch,
     'right',
     spineStops,
     '#0C0E14',
-    rank,
     String(impact),
-    'GULLYCAST',
-    `#${rank} TOP PLAYER`
+    'GULLY2026',
+    `#${rank} TOP PLAYER`,
+    isHalo ? 0.9 : 1
   );
 
-  // Centered Circular Silver-Ringed Portrait
-  const pDiam = 408;
+  // Centered Circular Metallic-Ringed Portrait
+  const pDiam = 424;
   const pR = pDiam / 2;
-  const pCx = cx + (cw - spineW) * 0.5 + 8;
-  const pCy = cy + 270;
+  const pCx = cx + (cw - topSpineW) * 0.5 + 8;
+  const pCy = cy + 278;
 
   ctx.save();
   ctx.beginPath();
@@ -2462,12 +2510,11 @@ function drawPhotoWrappedCard(
   if (img) {
     drawCoverImage(ctx, img, pCx - pR, pCy - pR, pDiam, pDiam, 0.16);
   } else {
-    // Crisp high-contrast disc with cobalt electric bolt mark / rank emblem when no photo uploaded
-    ctx.fillStyle = isHalo ? '#F8FAFC' : '#12151F';
+    ctx.fillStyle = isHalo ? '#F8FAFC' : '#131620';
     ctx.fillRect(pCx - pR, pCy - pR, pDiam, pDiam);
 
     if (isHalo) {
-      // Stylized geometric sports double-bolt emblem matching Zéon Squad aesthetic
+      // Crisp geometric electric double-bolt emblem on pure white disc
       const boltGrad = ctx.createLinearGradient(pCx - 110, pCy - 70, pCx + 110, pCy + 70);
       boltGrad.addColorStop(0, '#38BDF8');
       boltGrad.addColorStop(0.55, '#0284C7');
@@ -2492,32 +2539,33 @@ function drawPhotoWrappedCard(
       ctx.closePath();
       ctx.fill();
     } else {
-      drawRankTierCrestOnCanvas(ctx, tier, pCx, pCy - 16, 108);
+      drawGullyGEmblem(ctx, pCx, pCy - 24, 72, '#1F2433', '#A7B5F8');
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
-      ctx.font = `900 44px ${DISPLAY_FONT}`;
+      ctx.font = `900 42px ${DISPLAY_FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(initials, pCx, pCy + 112);
+      ctx.fillText(initials, pCx, pCy + 104);
     }
   }
   ctx.restore();
 
-  // Metallic silver perimeter ring around circular portrait
+  // Brushed metallic silver bezel ring around portrait
   const ringGrad = ctx.createLinearGradient(pCx - pR, pCy - pR, pCx + pR, pCy + pR);
   ringGrad.addColorStop(0, '#FFFFFF');
-  ringGrad.addColorStop(0.45, '#CBD5E1');
-  ringGrad.addColorStop(1, '#64748B');
+  ringGrad.addColorStop(0.35, '#CBD5E1');
+  ringGrad.addColorStop(0.68, '#64748B');
+  ringGrad.addColorStop(1, '#E2E8F0');
   ctx.strokeStyle = ringGrad;
-  ctx.lineWidth = 7;
+  ctx.lineWidth = 8.5;
   ctx.beginPath();
   ctx.arc(pCx, pCy, pR, 0, Math.PI * 2);
   ctx.stroke();
 
   // Bold Condensed Player Name below portrait
   const contentX = cx + 48;
-  const contentMaxW = cw - spineW - 86;
-  const nameY = cy + 654;
-  const nSize = fitText(ctx, safeName, contentMaxW, 104, 34, DISPLAY_FONT, '900');
+  const contentMaxW = cw - topSpineW - 86;
+  const nameY = cy + 656;
+  const nSize = fitText(ctx, safeName, contentMaxW, 102, 34, DISPLAY_FONT, '900');
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -2526,85 +2574,74 @@ function drawPhotoWrappedCard(
   } else if (isPhantom) {
     const nGrad = ctx.createLinearGradient(contentX, 0, contentX + contentMaxW, 0);
     nGrad.addColorStop(0, '#FFFFFF');
-    nGrad.addColorStop(0.6, '#E2E8F0');
-    nGrad.addColorStop(1, '#C4B5FD');
+    nGrad.addColorStop(0.58, '#E2E8F0');
+    nGrad.addColorStop(1, '#DDD6FE');
     ctx.fillStyle = nGrad;
   } else {
-    ctx.fillStyle = '#B7B1F4';
+    ctx.fillStyle = '#B3ACF2';
   }
   ctx.font = `900 ${nSize}px ${DISPLAY_FONT}`;
   ctx.fillText(safeName, contentX, nameY, contentMaxW);
 
-  // Horizontal rule
+  // Crisp thin horizontal rule
   const divY = cy + 728;
-  ctx.strokeStyle = 'rgba(255,255,255,0.68)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(contentX, divY);
-  ctx.lineTo(cx + cw - spineW - 40, divY);
+  ctx.lineTo(cx + cw - topSpineW - 38, divY);
   ctx.stroke();
 
-  // Two-column bottom stat section matching screenshots 2A, 2B, 2C
+  // Clean 2-column bottom stats (NO loud achievement pill banner)
   const c2X = contentX + contentMaxW * 0.44;
   const col1MaxW = contentMaxW * 0.41;
-  const col2MaxW = Math.max(120, cx + cw - spineW - 96 - c2X);
+  const col2MaxW = Math.max(120, cx + cw - topSpineW - 102 - c2X);
   const statLabelY = divY + 56;
-  const statValY = divY + 126;
+  const statValY = divY + 128;
 
-  ctx.fillStyle = 'rgba(255,255,255,0.78)';
-  ctx.font = `800 18px ${BODY_FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.font = `800 17px ${BODY_FONT}`;
   ctx.fillText(isHalo ? 'RUNS · SIXES' : 'STRIKE RATE', contentX, statLabelY, col1MaxW);
-  ctx.fillText(isHalo ? 'GROUND RANK' : 'IMPACT POINTS', c2X, statLabelY, col2MaxW);
+  ctx.fillText(isHalo ? 'WORLD RANK' : 'IMPACT PTS', c2X, statLabelY, col2MaxW);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `900 58px ${BODY_FONT}`;
   ctx.fillText(isHalo ? `${runs} · ${sixes}` : `${strikeRate.toFixed(0)}`, contentX, statValY, col1MaxW);
   ctx.fillText(isHalo ? `#${rank}` : impact.toLocaleString(), c2X, statValY, col2MaxW);
 
-  // Micro badge pill beneath second stat (e.g. "VERIFIED" or tier code like "TIED" in 2B/2C)
-  const pillText =
-    player.claimStatus === 'verified' || player.claimed
-      ? `${tier.shortLabel} · VERIFIED`
-      : tier.label.toUpperCase();
-  ctx.font = `800 13px ${BODY_FONT}`;
-  const pillW = Math.min(200, ctx.measureText(pillText).width + 22);
-  drawRoundedBox(ctx, c2X, statValY + 18, pillW, 24, 12);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.fillStyle = '#0B0C10';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(pillText, c2X + pillW / 2, statValY + 30);
-
-  // Small rank crest nested top-right of stats area
-  drawRankTierCrestOnCanvas(ctx, tier, cx + cw - spineW - 58, divY + 92, 30);
+  // Small clean Rank Tier logo emblem only (no achievement badge text/pill)
+  drawRankTierCrestOnCanvas(ctx, tier, cx + cw - topSpineW - 56, divY + 104, 24);
 
   ctx.restore();
 
-  // Card border outline
+  // Crisp outer rim highlight
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'left');
-  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
-  // Floating 4-point chrome sparkles overlapping border & portrait ring (exact match to 2A/2B)
-  drawChromeSparkle(ctx, cx + cw - 118, cy + 54, 48);
-  drawChromeSparkle(ctx, cx + 68, cy + 394, 52);
-  drawChromeSparkle(ctx, cx + cw - 122, cy + ch - 46, 54);
-  drawChromeSparkle(ctx, cx + 126, cy + 318, 22);
-  drawChromeSparkle(ctx, pCx + 42, cy + 540, 26);
+  // Floating 4-point chrome sparkles overlapping border & portrait ring
+  drawChromeSparkle(ctx, cx + cw - 122, cy + 48, 46);
+  drawChromeSparkle(ctx, cx + 68, cy + 394, 50);
+  drawChromeSparkle(ctx, cx + cw - 124, cy + ch - 44, 52);
+  drawChromeSparkle(ctx, cx + 128, cy + 318, 22);
+  drawChromeSparkle(ctx, pCx + 42, cy + 544, 26);
+  // Outer ambient micro stars around frame
+  drawChromeSparkle(ctx, 74, cy + 120, 18);
+  drawChromeSparkle(ctx, W - 72, cy + 360, 20);
+  drawChromeSparkle(ctx, 96, cy + ch - 110, 22);
 
   if (isPhantom) {
     // Signature sculpted cobalt chrome masks overlapping top-right, left ring & bottom-right corners
-    drawChromeMaskEmblem(ctx, cx + cw - 164, cy + 72, 0.94, 0.24);
+    drawChromeMaskEmblem(ctx, cx + cw - 166, cy + 72, 0.94, 0.24);
     drawChromeMaskEmblem(ctx, cx + 52, cy + 408, 1.02, -0.32);
     drawChromeMaskEmblem(ctx, cx + cw - 178, cy + ch - 78, 0.98, 0.28);
   }
 
-  ctx.fillStyle = 'rgba(255,255,255,0.52)';
-  ctx.font = `700 18px ${BODY_FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.36)';
+  ctx.font = `600 17px ${BODY_FONT}`;
   ctx.textAlign = 'center';
-  ctx.fillText(`${originUrl.replace(/^https?:\/\//, '')}  ·  ${tier.label.toUpperCase()} COLLECTOR CARD`, W / 2, H - 52);
+  ctx.fillText(originUrl.replace(/^https?:\/\//, ''), W / 2, H - 48);
 }
 
 function drawSolarEclipseCard(
@@ -2616,91 +2653,89 @@ function drawSolarEclipseCard(
   originUrl: string
 ) {
   const impact = Math.round(safeCardNum(player.impactScore));
-  const runs = Math.round(safeCardNum(player.runs));
-  const wickets = Math.round(safeCardNum(player.wickets));
   const safeName = (player.name || '').trim() || 'Player';
   const tier: RankTierInfo = getPlayerRankTier(impact);
 
-  // Full-bleed blazing crimson -> tangerine -> warm gold diagonal solar aura (exact 1:1 match to image_73e2c72c.png)
-  ctx.fillStyle = '#180B08';
+  // Full-bleed fiery crimson -> tangerine -> warm gold diagonal solar aura
+  ctx.fillStyle = '#160A07';
   ctx.fillRect(0, 0, W, H);
 
-  const glowTR = ctx.createRadialGradient(W * 0.88, H * 0.14, 40, W * 0.72, H * 0.34, W * 0.95);
-  glowTR.addColorStop(0, '#F6C453');
+  const glowTR = ctx.createRadialGradient(W * 0.88, H * 0.14, 40, W * 0.72, H * 0.34, W * 0.96);
+  glowTR.addColorStop(0, '#F7C652');
   glowTR.addColorStop(0.28, '#F96B16');
   glowTR.addColorStop(0.62, '#DF1F0D');
-  glowTR.addColorStop(1, 'rgba(24,11,8,0)');
+  glowTR.addColorStop(1, 'rgba(22,10,7,0)');
   ctx.fillStyle = glowTR;
   ctx.fillRect(0, 0, W, H);
 
-  const glowBL = ctx.createRadialGradient(W * 0.14, H * 0.84, 50, W * 0.3, H * 0.7, W * 0.88);
+  const glowBL = ctx.createRadialGradient(W * 0.14, H * 0.84, 50, W * 0.3, H * 0.7, W * 0.9);
   glowBL.addColorStop(0, '#F5B53B');
   glowBL.addColorStop(0.32, '#FA6D14');
   glowBL.addColorStop(0.64, '#E0210E');
-  glowBL.addColorStop(1, 'rgba(24,11,8,0)');
+  glowBL.addColorStop(1, 'rgba(22,10,7,0)');
   ctx.fillStyle = glowBL;
   ctx.fillRect(0, 0, W, H);
 
-  const coronaRim = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.24, W * 0.5, H * 0.5, W * 0.52);
+  const coronaRim = ctx.createRadialGradient(W * 0.5, H * 0.5, W * 0.22, W * 0.5, H * 0.5, W * 0.54);
   coronaRim.addColorStop(0, 'rgba(0,0,0,0)');
-  coronaRim.addColorStop(0.55, 'rgba(255,95,20,0.42)');
+  coronaRim.addColorStop(0.55, 'rgba(255,95,20,0.44)');
   coronaRim.addColorStop(1, 'rgba(255,190,65,0)');
   ctx.fillStyle = coronaRim;
   ctx.fillRect(0, 0, W, H);
 
-  // Matte black eclipse oval center with soft feathered glow
+  // Soft feathered matte-black eclipse oval center
   ctx.save();
   ctx.translate(W / 2, H / 2 - 12);
-  ctx.scale(1, 1.33);
-  const eclipseGrad = ctx.createRadialGradient(0, 0, 210, 0, 0, 355);
-  eclipseGrad.addColorStop(0, '#130E0C');
-  eclipseGrad.addColorStop(0.76, '#150E0B');
-  eclipseGrad.addColorStop(0.92, 'rgba(21,14,11,0.72)');
+  ctx.scale(1, 1.34);
+  const eclipseGrad = ctx.createRadialGradient(0, 0, 200, 0, 0, 362);
+  eclipseGrad.addColorStop(0, '#130D0B');
+  eclipseGrad.addColorStop(0.75, '#150E0B');
+  eclipseGrad.addColorStop(0.91, 'rgba(21,14,11,0.72)');
   eclipseGrad.addColorStop(1, 'rgba(21,14,11,0)');
   ctx.fillStyle = eclipseGrad;
   ctx.beginPath();
-  ctx.arc(0, 0, 355, 0, Math.PI * 2);
+  ctx.arc(0, 0, 362, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // Subtle fine film grain
-  drawStardustSpeckles(ctx, 0, 0, W, H, '#FFFDF7', 340, rank * 131 + impact);
+  // Tactile fine film grain matching reference poster
+  drawStardustSpeckles(ctx, 0, 0, W, H, '#FFFDF7', 420, rank * 131 + impact);
 
-  // Center Eclipse Typography
+  // Minimal Center Eclipse Typography
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  const nameSize = fitText(ctx, safeName, 500, 40, 24, BODY_FONT, '700');
+  const nameSize = fitText(ctx, safeName, 480, 38, 24, BODY_FONT, '700');
   ctx.fillStyle = 'rgba(255,255,255,0.92)';
   ctx.font = `700 ${nameSize}px ${BODY_FONT}`;
-  ctx.fillText(safeName, W / 2, H / 2 - 168, 500);
+  ctx.fillText(safeName, W / 2, H / 2 - 166, 480);
 
   const bigNum = impact.toLocaleString();
-  const numSize = fitText(ctx, bigNum, 580, 178, 72, BODY_FONT, '900');
+  const numSize = fitText(ctx, bigNum, 580, 182, 72, BODY_FONT, '900');
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `900 ${numSize}px ${BODY_FONT}`;
-  ctx.fillText(bigNum, W / 2, H / 2 - 12, 580);
+  ctx.fillText(bigNum, W / 2, H / 2 - 8, 580);
 
   ctx.fillStyle = 'rgba(255,255,255,0.9)';
   ctx.font = `700 32px ${BODY_FONT}`;
-  ctx.fillText(`total impact · ${runs}R · ${wickets}W`, W / 2, H / 2 + 128, 520);
+  ctx.fillText('impact points this season', W / 2, H / 2 + 128, 520);
 
-  // Rank crest tucked subtly beneath subtitle
-  drawRankTierCrestOnCanvas(ctx, tier, W / 2, H / 2 + 216, 36);
+  // Small clean rank tier logo tucked subtly below caption
+  drawRankTierCrestOnCanvas(ctx, tier, W / 2, H / 2 + 216, 26);
 
-  // Bottom corners matching SoundCloud Playback layout
+  // Bottom corners: crisp white circular GullyCast "G" emblem (no wave icon) + stacked year/brand
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  drawGullyWaveEmblem(ctx, 92, H - 78, 34, '#FFFFFF', '#E0210E');
+  drawGullyGEmblem(ctx, 88, H - 78, 32, '#FFFFFF', '#D91F0E');
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `700 26px ${BODY_FONT}`;
-  ctx.fillText('Gullycast', 142, H - 82);
-  ctx.fillText(`Rank #${rank}`, 142, H - 52);
+  ctx.fillText('2026', 136, H - 82);
+  ctx.fillText('GullyCast', 136, H - 52);
 
   ctx.textAlign = 'right';
-  ctx.font = `800 36px ${BODY_FONT}`;
-  ctx.fillText(tier.label, W - 56, H - 62);
-  ctx.font = `600 18px ${BODY_FONT}`;
-  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.font = `800 38px ${BODY_FONT}`;
+  ctx.fillText(`Rank #${rank}`, W - 56, H - 62);
+  ctx.font = `600 17px ${BODY_FONT}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.72)';
   ctx.fillText(originUrl.replace(/^https?:\/\//, ''), W - 56, H - 34);
 }
 

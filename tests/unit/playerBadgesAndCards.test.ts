@@ -278,6 +278,11 @@ describe('collector card templates & edge-case rendering', () => {
         for (const txt of slice) {
           expect(txt).not.toMatch(/\bNaN\b|undefined|\[object Object\]/);
         }
+        if (tpl.id.startsWith('wrapped-')) {
+          expect(slice).toContain('GULLY2026');
+          expect(slice.some((t) => t.includes('COMPETITIVE TIER & ROLE'))).toBe(false);
+          expect(slice.some((t) => t.includes('VERIFIED'))).toBe(false);
+        }
         expect(computePlayerOvr(p)).toBeGreaterThanOrEqual(50);
         expect(getPlayerRoleTitle(p).length).toBeGreaterThan(0);
       }
