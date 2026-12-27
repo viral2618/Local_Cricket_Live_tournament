@@ -49,6 +49,15 @@ import auditLogRoutes from './routes/auditLogs';
 import adminSettingsRoutes from './routes/adminSettings';
 import growthRoutes, { invalidateGrowthCache } from './routes/growth';
 import {
+  auctionPublicRouter,
+  auctionAdminRouter,
+  addAuctionViewer,
+  removeAuctionViewer,
+  removeSocketFromAllAuctionViewers,
+  getAuctionViewerCount,
+} from './routes/auction';
+import { appendAuctionChatMessage, isValidAuctionId } from './services/auctionStreamStore';
+import {
   VALID_PREDICT_PICKS,
   type PredictPick,
   normalizeActorKey,
@@ -458,6 +467,8 @@ app.use('/api/admin/audit-logs', auditLogRoutes);
 app.use('/api/admin/settings', adminSettingsRoutes);
 app.use('/api/dev', devConsoleRouter);
 app.use('/api/telemetry', telemetryBeaconRouter);
+app.use('/api/auctions', auctionPublicRouter);
+app.use('/api/admin/auctions', auctionAdminRouter);
 
 app.get('/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1574,6 +1585,58 @@ io.on('connection', (socket) => {
   if (isAdmin(socket) && socket.data.user?.id) {
     socket.join(`admin:${socket.data.user.id}`);
   }
+
+  // Isolated Live Auction Stream rooms (completely separate from match:* rooms)
+  socket.on('auction:lobby:join', () => {
+    socket.join('auctions:lobby');
+  });
+  socket.on('auction:lobby:leave', () => {
+    socket.leave('auctions:lobby');
+  });
+  socket.on('auction:join', (rawId: unknown) => {
+    const auctionId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!isValidAuctionId(auctionId)) return;
+    socket.join(`auction:${auctionId}`);
+    const count = addAuctionViewer(auctionId, socket.id);
+    io.to(`auction:${auctionId}`).emit('auction:viewers', { id: auctionId, viewerCount: count });
+  });
+  socket.on('auction:leave', (rawId: unknown) => {
+    const auctionId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!isValidAuctionId(auctionId)) return;
+    socket.leave(`auction:${auctionId}`);
+    const count = removeAuctionViewer(auctionId, socket.id);
+    io.to(`auction:${auctionId}`).emit('auction:viewers', { id: auctionId, viewerCount: count });
+  });
+  let lastAuctionChatTs = 0;
+  socket.on(
+    'auction:chat:send',
+    async (
+      payload: { auctionId?: unknown; text?: unknown; clientId?: unknown } | undefined,
+      ack?: (res: any) => void
+    ) => {
+      const now = Date.now();
+      if (now - lastAuctionChatTs < 700) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Slow down a moment.' });
+        return;
+      }
+      const auctionId = typeof payload?.auctionId === 'string' ? payload.auctionId.trim() : '';
+      if (!isValidAuctionId(auctionId)) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Invalid stream' });
+        return;
+      }
+      lastAuctionChatTs = now;
+      const author = resolveSocketDisplayName(socket);
+      const res = await appendAuctionChatMessage(auctionId, author, payload?.text, payload?.clientId);
+      if (res.error || !res.message) {
+        if (typeof ack === 'function') ack({ ok: false, error: res.error || 'Could not send' });
+        return;
+      }
+      if (!res.duplicate) {
+        io.to(`auction:${auctionId}`).emit('auction:chat:message', res.message);
+      }
+      if (typeof ack === 'function') ack({ ok: true, message: res.message });
+    }
+  );
 
   // Private double-gated real-time telemetry subscription for Developer Console
   socket.on('dev:subscribe', async (payload: { authToken?: string; devToken?: string } | undefined, ack?: (res: any) => void) => {
@@ -4329,6 +4392,10 @@ io.on('connection', (socket) => {
     const affectedViewerMatches = removeSocketFromAllViewers(socket.id);
     for (const mid of affectedViewerMatches) {
       broadcastViewerCount(mid);
+    }
+    const affectedAuctions = removeSocketFromAllAuctionViewers(socket.id);
+    for (const aid of affectedAuctions) {
+      io.to(`auction:${aid}`).emit('auction:viewers', { id: aid, viewerCount: getAuctionViewerCount(aid) });
     }
     // WebRTC cleanup â€” detour through every camera slot of this socket:
     // publisher drop â†’ viewers must see offline state; viewer drop â†’ slot free
