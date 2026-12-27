@@ -16,6 +16,8 @@ import {
 } from '@/lib/careerCard';
 import { quickNote } from '@/components/Feedback';
 import { isMobileOrPwa, savePngImage } from '@/lib/saveImage';
+import { getPlayerAchievements, getPlayerRankTier } from '@/lib/playerBadges';
+import { PlayerBadgesPanel, RankTierCrest, TierAndPointsModal } from '@/components/PlayerBadges';
 
 interface PlayerRow extends CareerCardPlayer {
   slug: string;
@@ -114,6 +116,8 @@ function PodiumColumn({
   const stat = primaryStatFor(player, sort);
   const initials = getInitials(player.name);
   const status = player.claimStatus || (player.claimed ? 'verified' : 'unclaimed');
+  const tier = getPlayerRankTier(player.impactScore);
+  const earnedBadges = getPlayerAchievements(player, rank).filter((b) => b.unlocked).length;
 
   return (
     <button
@@ -142,16 +146,28 @@ function PodiumColumn({
         }}
       />
 
-      {/* Giant rank numeral top-left */}
-      <div className="relative z-10 flex items-start justify-between px-2.5 sm:px-4 pt-2 sm:pt-3">
+      {/* Giant rank numeral top-left + Rank Tier Crest & stat top-right */}
+      <div className="relative z-10 flex items-start justify-between px-2.5 sm:px-4 pt-2 sm:pt-3 gap-1">
         <span className="font-anton italic text-[clamp(52px,10vw,112px)] leading-[0.82] text-white select-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.4)]">
           {rank}
         </span>
-        <span
-          className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.06em] px-1.5 sm:px-2 py-0.5 rounded bg-black/45 text-white tabular-nums shrink-0"
-        >
-          {stat.value}
-        </span>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <span
+            className="text-[10px] sm:text-[11px] font-black uppercase tracking-[0.06em] px-1.5 sm:px-2 py-0.5 rounded bg-black/45 text-white tabular-nums"
+          >
+            {stat.value}
+          </span>
+          <div className="rounded-md bg-black/40 p-0.5 border border-white/10" title={`${tier.label} · ${earnedBadges} badges`}>
+            <RankTierCrest
+              tierId={tier.id}
+              division={tier.division}
+              primaryColor={tier.primaryColor}
+              secondaryColor={tier.secondaryColor}
+              glowColor={tier.glowColor}
+              size={22}
+            />
+          </div>
+        </div>
       </div>
 
       {/* Player portrait (persistent Cloudinary WebP) with silhouette + initials fallback */}
@@ -191,14 +207,17 @@ function PodiumColumn({
         >
           {first ? `${first} ` : ''}{last}
         </p>
-        <div className="mt-1 flex items-center justify-center gap-1.5 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.05em]">
+        <div className="mt-1 flex items-center justify-center gap-1 text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.04em] flex-wrap">
+          <span className="px-1.5 py-0.5 rounded bg-black/35 text-white tabular-nums">
+            {tier.shortLabel}
+          </span>
           {status === 'verified' ? (
             <span className="px-1.5 py-0.5 rounded bg-black/30 text-white">Verified</span>
           ) : status === 'pending' ? (
             <span className="px-1.5 py-0.5 rounded bg-black/30 text-amber-200">Pending</span>
           ) : (
-            <span className="opacity-80" style={{ color: colors.inkOnBase }}>
-              Tap for Card
+            <span className="px-1.5 py-0.5 rounded bg-black/25 text-white/90 tabular-nums hidden sm:inline">
+              {earnedBadges} Badges
             </span>
           )}
         </div>
@@ -252,6 +271,8 @@ export default function LeaderboardPage() {
   const [claiming, setClaiming] = useState<string | null>(null);
   const [myClaimedSlug, setMyClaimedSlug] = useState<string | null>(null);
   const [myClaimStatus, setMyClaimStatus] = useState<'verified' | 'pending' | 'unclaimed'>('unclaimed');
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [cardFilter, setCardFilter] = useState<'all' | 'no-photo' | 'photo'>('all');
 
   const fetchBoard = useCallback(() => {
     setLoading(true);
@@ -449,6 +470,8 @@ export default function LeaderboardPage() {
     setUtrInput('');
     setCustomTitle('');
     setCustomQuote('');
+    setCardFilter('all');
+    setCardStyle(p.photoUrl ? 'wrapped-halo' : 'wrapped-obsidian');
   }
 
   function closeCardModal() {
@@ -707,6 +730,13 @@ export default function LeaderboardPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setRulesModalOpen(true)}
+              className="min-h-[40px] px-3.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[var(--gc-text)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              Rank Tiers & Rules
+            </button>
             <Link
               href="/profile"
               className="min-h-[40px] px-4 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold inline-flex items-center justify-center"
@@ -917,13 +947,15 @@ export default function LeaderboardPage() {
                   const { first, last } = splitName(p.name);
                   const stat = primaryStatFor(p, sort);
                   const status = p.claimStatus || (p.claimed ? 'verified' : 'unclaimed');
+                  const tier = getPlayerRankTier(p.impactScore);
+                  const earnedCount = getPlayerAchievements(p, rank).filter((b) => b.unlocked).length;
 
                   return (
                     <button
                       key={p.slug}
                       type="button"
                       onClick={() => openCareerCard(p, rank)}
-                      className="w-full relative overflow-hidden flex items-center justify-between gap-2 min-h-[54px] px-3 sm:px-5 text-left cursor-pointer hover:brightness-110 transition-all"
+                      className="w-full relative overflow-hidden flex items-center justify-between gap-2 min-h-[56px] px-3 sm:px-5 text-left cursor-pointer hover:brightness-110 transition-all"
                     >
                       {/* Horizontal halftone gradient fading into right solid color bar */}
                       <div
@@ -944,8 +976,8 @@ export default function LeaderboardPage() {
                         }}
                       />
 
-                      {/* Left: Rank + Photo Avatar + First BOLD LAST */}
-                      <div className="relative z-10 flex items-center gap-2.5 sm:gap-4 min-w-0 flex-1 pr-2">
+                      {/* Left: Rank + Photo Avatar + Tier Crest + First BOLD LAST */}
+                      <div className="relative z-10 flex items-center gap-2 sm:gap-3.5 min-w-0 flex-1 pr-2">
                         <span className="font-anton italic text-[20px] sm:text-[24px] text-white tabular-nums w-6 sm:w-8 shrink-0">
                           {rank}
                         </span>
@@ -964,13 +996,24 @@ export default function LeaderboardPage() {
                             {getInitials(p.name)}
                           </span>
                         )}
+                        <div className="shrink-0" title={`${tier.label} · ${earnedCount} achievements`}>
+                          <RankTierCrest
+                            tierId={tier.id}
+                            division={tier.division}
+                            primaryColor={tier.primaryColor}
+                            secondaryColor={tier.secondaryColor}
+                            glowColor={tier.glowColor}
+                            size={24}
+                          />
+                        </div>
                         <div className="min-w-0">
                           <p className="text-[13.5px] sm:text-[15.5px] text-white truncate">
                             {first && <span className="font-normal text-white/80">{first} </span>}
                             <strong className="font-black uppercase tracking-[0.02em]">{last}</strong>
                           </p>
-                          <p className="text-[10.5px] text-white/55 truncate">
-                            {p.city} · {p.matches}M
+                          <p className="text-[10.5px] text-white/60 truncate tabular-nums">
+                            {tier.shortLabel} · {p.city} · {p.matches}M
+                            {earnedCount > 0 ? ` · ${earnedCount} Badges` : ''}
                             {status === 'verified' ? ' · Verified' : status === 'pending' ? ' · Pending' : ''}
                           </p>
                         </div>
@@ -1028,10 +1071,62 @@ export default function LeaderboardPage() {
               </button>
             </div>
 
-            {/* Style Switcher (Free + 2 Special Collector Cards) + Photo Upload */}
+            {/* Style Switcher (No-Photo Wraps, Photo Collector Cards, Studio & Premium) + Photo Upload */}
             <div className="px-4 pt-3 pb-2.5 border-b border-[var(--gc-border)] flex flex-col gap-2.5 shrink-0 bg-[var(--gc-sunken)]/50">
+              {/* Compact Photo Mode Filter Bar */}
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="inline-flex rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] p-0.5 text-[11px] font-semibold">
+                  {(
+                    [
+                      { id: 'all', label: 'All Cards' },
+                      { id: 'no-photo', label: 'No-Pic Wraps' },
+                      { id: 'photo', label: 'Photo Cards' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => {
+                        setCardFilter(tab.id);
+                        setPayOpen(false);
+                        const matching = CARD_TEMPLATES.filter((st) =>
+                          tab.id === 'all'
+                            ? true
+                            : tab.id === 'no-photo'
+                              ? st.photoMode === 'no-photo'
+                              : st.photoMode === 'photo' || st.photoMode === 'any'
+                        );
+                        if (matching.length > 0 && !matching.some((st) => st.id === cardStyle)) {
+                          setCardStyle(matching[0].id);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                        cardFilter === tab.id
+                          ? 'bg-[var(--gc-brand)] text-[var(--gc-brand-on)] font-bold'
+                          : 'text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(true)}
+                  className="text-[11px] font-semibold text-[var(--gc-ochre-ink)] hover:underline cursor-pointer"
+                >
+                  Points & Tier Rules
+                </button>
+              </div>
+
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                {CARD_TEMPLATES.map((st) => {
+                {CARD_TEMPLATES.filter((st) =>
+                  cardFilter === 'all'
+                    ? true
+                    : cardFilter === 'no-photo'
+                      ? st.photoMode === 'no-photo'
+                      : st.photoMode === 'photo' || st.photoMode === 'any'
+                ).map((st) => {
                   const unlocked = !st.premium || unlockedStyles.includes(st.id);
                   const pending = st.premium && pendingStyles.includes(st.id);
                   const active = cardStyle === st.id;
@@ -1052,7 +1147,11 @@ export default function LeaderboardPage() {
                       <span className="whitespace-nowrap">{st.label}</span>
                       <span className="text-[10px] opacity-80 whitespace-nowrap tabular-nums">
                         {!st.premium
-                          ? 'Free'
+                          ? st.photoMode === 'no-photo'
+                            ? 'Free · No Pic'
+                            : st.photoMode === 'photo'
+                              ? 'Free · Photo'
+                              : 'Free'
                           : unlocked
                             ? 'Unlocked'
                             : pending
@@ -1210,13 +1309,23 @@ export default function LeaderboardPage() {
                   )}
                 </>
               ) : cardDataUrl ? (
-                <img
-                  src={cardDataUrl}
-                  alt={`${cardPlayer.name} ${cardStyle} player card`}
-                  className={`w-full max-w-[300px] rounded-xl border border-white/15 shadow-2xl transition-opacity ${
-                    renderingCard ? 'opacity-65' : 'opacity-100'
-                  }`}
-                />
+                <div className="w-full flex flex-col items-center gap-3">
+                  <img
+                    src={cardDataUrl}
+                    alt={`${cardPlayer.name} ${cardStyle} player card`}
+                    className={`w-full max-w-[300px] rounded-xl border border-white/15 shadow-2xl transition-opacity ${
+                      renderingCard ? 'opacity-65' : 'opacity-100'
+                    }`}
+                  />
+                  <div className="w-full">
+                    <PlayerBadgesPanel
+                      player={cardPlayer}
+                      rank={cardRank}
+                      compact
+                      onOpenRules={() => setRulesModalOpen(true)}
+                    />
+                  </div>
+                </div>
               ) : (
                 <p className="text-sm text-white/60 py-10">Rendering card…</p>
               )}
@@ -1284,6 +1393,13 @@ export default function LeaderboardPage() {
           </div>
         </div>
       )}
+
+      <TierAndPointsModal
+        open={rulesModalOpen}
+        onClose={() => setRulesModalOpen(false)}
+        player={cardPlayer}
+        rank={cardPlayer ? cardRank : undefined}
+      />
     </AppShell>
   );
 }

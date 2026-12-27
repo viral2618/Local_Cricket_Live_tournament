@@ -8,6 +8,8 @@ export type YtCommentaryEvent = {
   apiAudioUrl?: string;
   scoredAt?: number;
   matchId?: string;
+  momentTag?: string;
+  excitement?: string;
 };
 
 export interface ServerSyncAnchor {

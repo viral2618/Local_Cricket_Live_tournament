@@ -1,6 +1,7 @@
 import { v2 as cloudinary } from 'cloudinary';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
-import { stripSpeechTags } from './commentary';
+import { stripSpeechTags, type CommentaryDialogueLine } from './commentary';
+import { getGeminiAudioClient } from './gemini';
 
 export type TtsExcitement = 'calm' | 'lively' | 'hype' | 'drama';
 
@@ -12,13 +13,21 @@ export interface TtsVoiceMeta {
   lang: string;
   role: string;
   tagline: string;
+  geminiVoice: string;
   edgeVoice: string;
   baseRate: string;
   basePitch: string;
   freeProvider: 'edge-neural';
 }
 
-// ONLY 2 100% FREE Microsoft Edge Neural Hindi/Hinglish broadcast voices (no paid TTS API).
+export interface TtsOptions {
+  lines?: CommentaryDialogueLine[];
+  banter?: boolean;
+}
+
+// Broadcast commentator personas:
+// Primary voice engine = Gemini 3.8 expressive TTS (Fenrir / Kore with Hindi broadcast acting)
+// Automatic safe fallback = Microsoft Edge Neural Hindi (Madhur / Swara) speaking Devanagari script
 export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
   kabir: {
     key: 'kabir',
@@ -27,23 +36,25 @@ export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
     gender: 'male',
     lang: 'hi-IN',
     role: 'Match Caller',
-    tagline: 'Full josh, punchy comedy aur desi swag',
+    tagline: 'Warm, punchy stadium caller with desi swag',
+    geminiVoice: 'Fenrir',
     edgeVoice: 'hi-IN-MadhurNeural',
-    baseRate: '+8%',
-    basePitch: '+2Hz',
+    baseRate: '+2%',
+    basePitch: '+0Hz',
     freeProvider: 'edge-neural',
   },
   meera: {
     key: 'meera',
-    label: 'Meera (Female · Mirchi Vibes)',
+    label: 'Meera (Female · Studio Desk)',
     shortName: 'Meera',
     gender: 'female',
     lang: 'hi-IN',
     role: 'Field Desk',
-    tagline: 'Crisp Hinglish, witty punches aur full energy',
+    tagline: 'Expressive, witty Hinglish host with crisp energy',
+    geminiVoice: 'Kore',
     edgeVoice: 'hi-IN-SwaraNeural',
-    baseRate: '+6%',
-    basePitch: '+3Hz',
+    baseRate: '+2%',
+    basePitch: '+1Hz',
     freeProvider: 'edge-neural',
   },
 };
@@ -76,7 +87,7 @@ export function resolveVoiceKey(voice?: string | null): 'kabir' | 'meera' {
 export interface TtsAudioResult {
   buffer: Buffer;
   mimeType: string;
-  provider: 'edge' | 'google';
+  provider: 'gemini' | 'edge' | 'google';
 }
 
 function resolveVoiceMeta(voice: string): { key: 'kabir' | 'meera'; meta: TtsVoiceMeta } {
@@ -84,26 +95,196 @@ function resolveVoiceMeta(voice: string): { key: 'kabir' | 'meera'; meta: TtsVoi
   return { key, meta: TTS_VOICES[key] };
 }
 
+function speakerDisplayName(key: 'kabir' | 'meera'): string {
+  return key === 'meera' ? 'Meera' : 'Kabir';
+}
+
+function getGeminiStyleForSpeaker(key: 'kabir' | 'meera', excitement: TtsExcitement, isReaction = false): string {
+  const persona =
+    key === 'meera'
+      ? 'Warm, bright, articulate Indian female live cricket co-host speaking natural Hindi with studio clarity'
+      : 'Warm, confident, energetic Indian male live cricket commentator speaking natural Hindi with rich broadcast presence';
+
+  if (excitement === 'hype') {
+    return isReaction
+      ? `${persona}; smiling, excited, punchy reaction to a huge shot`
+      : `${persona}; thrilling, energetic call with rising stadium excitement and crisp pacing`;
+  }
+  if (excitement === 'drama') {
+    return isReaction
+      ? `${persona}; surprised, expressive reaction to a game-changing moment`
+      : `${persona}; dramatic tension, crisp pauses, and punchy delivery`;
+  }
+  if (excitement === 'lively') {
+    return isReaction
+      ? `${persona}; upbeat, conversational, and warm`
+      : `${persona}; lively, smooth broadcast rhythm and natural breathing`;
+  }
+  return `${persona}; relaxed, clear, natural conversational tone`;
+}
+
+// Wrap raw headerless L16 PCM (24kHz mono 16-bit LE) in a standard RIFF WAV header if ever returned unexpectedly.
+function ensurePlayableWav(buffer: Buffer, sampleRate = 24000): Buffer {
+  if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WAVE') {
+    return buffer;
+  }
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * (bitsPerSample / 8);
+  const blockAlign = numChannels * (bitsPerSample / 8);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + buffer.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(buffer.length, 40);
+  return Buffer.concat([header, buffer]);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`${label} timeout after ${ms}ms`)), ms);
+    promise.then(
+      (val) => { clearTimeout(timer); resolve(val); },
+      (err) => { clearTimeout(timer); reject(err); }
+    );
+  });
+}
+
+// ── Primary: Gemini 3.8 expressive TTS (single speaker or Kabir + Meera dual-speaker banter) ──
+async function geminiTTS(
+  text: string,
+  meta: TtsVoiceMeta,
+  excitement: TtsExcitement,
+  opts?: TtsOptions
+): Promise<TtsAudioResult> {
+  const audioAi = getGeminiAudioClient();
+  if (!audioAi) throw new Error('GEMINI_API_KEY missing');
+
+  const lines = (opts?.lines || []).filter((l) => (l.geminiSpeechText || l.speechText || l.text || '').trim().length > 0);
+  const isMultiSpeaker = lines.length >= 2;
+
+  if (isMultiSpeaker) {
+    const interaction = await withTimeout(
+      audioAi.interactions.create({
+        model: 'gemini-3.8-flash-tts',
+        input: lines.map((line, idx) => {
+          const speakerKey = resolveVoiceKey(line.speaker);
+          const speakerName = speakerDisplayName(speakerKey);
+          const spoken = (line.geminiSpeechText || line.speechText || line.text).trim();
+          return {
+            type: 'text',
+            text: `${speakerName}: ${spoken}`,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                speaker: speakerName,
+                style: line.style || getGeminiStyleForSpeaker(speakerKey, excitement, idx > 0),
+              },
+            ],
+          };
+        }),
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: {
+            speakers: [
+              { speaker: 'Kabir', voice: TTS_VOICES.kabir.geminiVoice },
+              { speaker: 'Meera', voice: TTS_VOICES.meera.geminiVoice },
+            ],
+          },
+        },
+      } as any),
+      14000,
+      'Gemini dual-speaker TTS'
+    );
+
+    const audio = (interaction as any)?.output_audio;
+    if (!audio?.data) throw new Error('Gemini dual-speaker TTS returned empty audio');
+    const raw = Buffer.from(audio.data, 'base64');
+    const rawMime = String(audio.mime_type || 'audio/wav');
+    const isPcm = /l16|pcm/i.test(rawMime);
+    const buffer = isPcm ? ensurePlayableWav(raw, 24000) : raw;
+    const mimeType = isPcm ? 'audio/wav' : (rawMime || 'audio/wav');
+    console.log(`[TTS] Gemini 3.8 Flash dual-host banter lines=${lines.length} mood=${excitement} bytes=${buffer.length} mime=${mimeType}`);
+    return { buffer, mimeType, provider: 'gemini' };
+  }
+
+  const singleLine = lines[0];
+  const spoken = (singleLine?.geminiSpeechText || singleLine?.speechText || text).trim();
+  if (!spoken) throw new Error('Empty commentary speech text');
+  const useFlash = excitement === 'hype' || excitement === 'drama';
+  const model = useFlash ? 'gemini-3.8-flash-tts' : 'gemini-3.8-flash-lite-tts';
+  const styleHint = singleLine?.style || getGeminiStyleForSpeaker(meta.key, excitement, false);
+
+  const interaction = await withTimeout(
+    audioAi.interactions.create({
+      model,
+      input: [
+        {
+          type: 'text',
+          text: spoken,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: styleHint,
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'hi-IN',
+            voice: meta.geminiVoice,
+          },
+        ],
+      },
+    } as any),
+    12000,
+    'Gemini TTS'
+  );
+
+  const audio = (interaction as any)?.output_audio;
+  if (!audio?.data) throw new Error('Gemini TTS returned empty audio');
+  const raw = Buffer.from(audio.data, 'base64');
+  const rawMime = String(audio.mime_type || 'audio/wav');
+  const isPcm = /l16|pcm/i.test(rawMime);
+  const buffer = isPcm ? ensurePlayableWav(raw, 24000) : raw;
+  const mimeType = isPcm ? 'audio/wav' : (rawMime || 'audio/wav');
+  console.log(`[TTS] Gemini (${model}) voice=${meta.key}/${meta.geminiVoice} mood=${excitement} bytes=${buffer.length} mime=${mimeType}`);
+  return { buffer, mimeType, provider: 'gemini' };
+}
+
+// Smoother, warmer prosody curves tuned for Devanagari Hindi broadcast delivery (less shrill/robotic).
 function getProsodyForExcitement(meta: TtsVoiceMeta, excitement: TtsExcitement): { rate: string; pitch: string; volume: string } {
   if (excitement === 'hype') {
     return {
-      rate: meta.gender === 'male' ? '+16%' : '+14%',
-      pitch: meta.gender === 'male' ? '+9Hz' : '+8Hz',
-      volume: '+12%',
+      rate: meta.gender === 'male' ? '+10%' : '+9%',
+      pitch: meta.gender === 'male' ? '+4Hz' : '+4Hz',
+      volume: '+10%',
     };
   }
   if (excitement === 'drama') {
     return {
-      rate: meta.gender === 'male' ? '+10%' : '+9%',
-      pitch: meta.gender === 'male' ? '+6Hz' : '+5Hz',
-      volume: '+10%',
+      rate: meta.gender === 'male' ? '+5%' : '+4%',
+      pitch: meta.gender === 'male' ? '+3Hz' : '+3Hz',
+      volume: '+8%',
     };
   }
   if (excitement === 'lively') {
     return {
-      rate: meta.gender === 'male' ? '+11%' : '+10%',
-      pitch: meta.gender === 'male' ? '+4Hz' : '+4Hz',
-      volume: '+6%',
+      rate: meta.gender === 'male' ? '+6%' : '+5%',
+      pitch: meta.gender === 'male' ? '+2Hz' : '+2Hz',
+      volume: '+4%',
     };
   }
   return {
@@ -113,8 +294,7 @@ function getProsodyForExcitement(meta: TtsVoiceMeta, excitement: TtsExcitement):
   };
 }
 
-// ── Primary: 100% Free Microsoft Edge Hindi/Hinglish Neural TTS with dynamic prosody ──
-async function edgeTTS(text: string, meta: TtsVoiceMeta, excitement: TtsExcitement): Promise<TtsAudioResult> {
+async function synthesizeEdgeSingle(text: string, meta: TtsVoiceMeta, excitement: TtsExcitement): Promise<Buffer> {
   const tts = new MsEdgeTTS();
   await tts.setMetadata(meta.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
 
@@ -146,11 +326,36 @@ async function edgeTTS(text: string, meta: TtsVoiceMeta, excitement: TtsExciteme
   });
 
   if (!buffer.length) throw new Error('Edge TTS returned empty audio');
-  console.log(`[TTS] Free Edge Neural voice=${meta.key} (${meta.edgeVoice}) mood=${excitement} bytes=${buffer.length}`);
+  return buffer;
+}
+
+// ── Fallback 1: 100% Free Microsoft Edge Hindi Neural TTS (Devanagari + dual-host stitching) ──
+async function edgeTTS(
+  text: string,
+  meta: TtsVoiceMeta,
+  excitement: TtsExcitement,
+  opts?: TtsOptions
+): Promise<TtsAudioResult> {
+  const lines = (opts?.lines || []).filter((l) => stripSpeechTags(l.speechText || l.text).length > 0);
+  if (lines.length >= 2) {
+    const mp3Buffers: Buffer[] = [];
+    for (const line of lines) {
+      const lineMeta = TTS_VOICES[resolveVoiceKey(line.speaker)] || meta;
+      const lineBuf = await synthesizeEdgeSingle(line.speechText || line.text, lineMeta, excitement);
+      mp3Buffers.push(lineBuf);
+    }
+    const combined = Buffer.concat(mp3Buffers);
+    console.log(`[TTS] Edge Neural dual-host fallback lines=${lines.length} mood=${excitement} bytes=${combined.length}`);
+    return { buffer: combined, mimeType: 'audio/mpeg', provider: 'edge' };
+  }
+
+  const spoken = lines[0]?.speechText || text;
+  const buffer = await synthesizeEdgeSingle(spoken, meta, excitement);
+  console.log(`[TTS] Edge Neural voice=${meta.key} (${meta.edgeVoice}) mood=${excitement} bytes=${buffer.length}`);
   return { buffer, mimeType: 'audio/mpeg', provider: 'edge' };
 }
 
-// ── Fallback: 100% Free Google Translate Hindi TTS (plain HTTPS) ──
+// ── Fallback 2: 100% Free Google Translate Hindi TTS (plain HTTPS) ──
 const GT_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
@@ -199,7 +404,7 @@ function isCloudinaryReady(): boolean {
 
 /**
  * Uploads one commentary audio clip to Cloudinary's free CDN so viewers
- * stream MP3 directly from CDN edge servers instead of draining Node bandwidth.
+ * stream audio directly from CDN edge servers instead of draining Node bandwidth.
  */
 export async function uploadCommentaryAudioToCdn(
   buffer: Buffer,
@@ -208,6 +413,7 @@ export async function uploadCommentaryAudioToCdn(
 ): Promise<string | null> {
   if (!isCloudinaryReady() || !buffer.length) return null;
   const isMp3 = /mpeg|mp3/i.test(mimeType);
+  const isWav = /wav|wave/i.test(mimeType);
   const safeId = publicId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   try {
     const url = await new Promise<string | null>((resolve) => {
@@ -217,7 +423,7 @@ export async function uploadCommentaryAudioToCdn(
           folder: 'gullycast/commentary',
           public_id: safeId,
           resource_type: 'video',
-          ...(isMp3 ? { format: 'mp3' } : {}),
+          ...(isMp3 ? { format: 'mp3' } : isWav ? { format: 'wav' } : {}),
           overwrite: true,
         },
         (err, result) => {
@@ -238,19 +444,27 @@ export async function uploadCommentaryAudioToCdn(
   }
 }
 
-// 100% Free TTS pipeline ONLY:
-// Primary = Microsoft Edge Hindi/Hinglish Neural (Kabir = hi-IN-MadhurNeural, Meera = hi-IN-SwaraNeural)
-// Fallback = Free Google Translate Hindi TTS. Zero paid TTS API calls.
+// Expressive Commentary TTS pipeline:
+// 1. Primary  = Gemini 3.8 Expressive TTS (v1beta) — Devanagari + natural emotion + Kabir/Meera dual-speaker banter
+// 2. Fallback = Microsoft Edge Neural Hindi (hi-IN-MadhurNeural / hi-IN-SwaraNeural) — Devanagari + dual-host MP3 stitching
+// 3. Safety   = Google Translate Hindi TTS (Devanagari)
 export async function textToSpeech(
   text: string,
   voice = DEFAULT_VOICE,
-  excitement: TtsExcitement = 'lively'
+  excitement: TtsExcitement = 'lively',
+  opts?: TtsOptions
 ): Promise<TtsAudioResult> {
   const { meta } = resolveVoiceMeta(voice);
   try {
-    return await edgeTTS(text, meta, excitement);
-  } catch (e: any) {
-    console.warn(`[TTS] Free Edge TTS failed (${e?.message || e}) — falling back to free Google Hindi TTS`);
+    return await geminiTTS(text, meta, excitement, opts);
+  } catch (geminiErr: any) {
+    console.warn(`[TTS] Gemini TTS skipped/failed (${geminiErr?.message || geminiErr}) — falling back to Edge Neural Hindi`);
+  }
+
+  try {
+    return await edgeTTS(text, meta, excitement, opts);
+  } catch (edgeErr: any) {
+    console.warn(`[TTS] Edge TTS failed (${edgeErr?.message || edgeErr}) — falling back to Google Hindi TTS`);
     return await googleTTS(text);
   }
 }

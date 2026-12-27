@@ -41,12 +41,13 @@ import {
 } from './DevViews';
 import { DevIssuesView } from './DevIssuesView';
 import { DevPaymentSettings } from './DevPaymentSettings';
+import { DevPlayerClaimsPanel } from './DevPlayerClaimsPanel';
 
 const RAW_API_URL = (process.env.NEXT_PUBLIC_API_URL || '').trim();
 const IS_PLACEHOLDER_API = /your-api\.up\.railway\.app|yourdomain\.com/i.test(RAW_API_URL);
 const API_BASE = !IS_PLACEHOLDER_API && RAW_API_URL ? RAW_API_URL.replace(/\/+$/, '') : '';
 
-type TabKey = 'issues' | 'overview' | 'traffic' | 'errors' | 'logs' | 'operations' | 'payment' | 'audit';
+type TabKey = 'issues' | 'overview' | 'traffic' | 'errors' | 'logs' | 'operations' | 'payment' | 'claims' | 'audit';
 type StreamMode = 'live' | 'manual';
 type SocketStatus = 'connecting' | 'live' | 'offline';
 type HeroChartMode = 'area' | 'thermal' | 'capsule';
@@ -70,6 +71,7 @@ const TABS: Array<{ key: TabKey; label: string; short: string }> = [
   { key: 'logs', label: 'Logs', short: 'Logs' },
   { key: 'operations', label: 'Matches & Ads', short: 'Ops' },
   { key: 'payment', label: 'Payments', short: 'Pay' },
+  { key: 'claims', label: 'Claims', short: 'Claims' },
   { key: 'audit', label: 'Audit', short: 'Audit' },
 ];
 
@@ -138,6 +140,12 @@ function TabSvgIcon({ tab, active }: { tab: TabKey; active: boolean }) {
       return (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={cls}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M5 6h14a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2z" />
+        </svg>
+      );
+    case 'claims':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className={cls}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
         </svg>
       );
     case 'audit':
@@ -415,7 +423,7 @@ export default function DevDashboard() {
 
   const loadActiveData = useCallback(async () => {
     if (!token || !activeTokenRef.current) return;
-    if (activeTab === 'payment') return;
+    if (activeTab === 'payment' || activeTab === 'claims') return;
     setSyncing(true);
     setFetchError('');
     try {
@@ -926,7 +934,7 @@ export default function DevDashboard() {
                 {streamMode === 'live' ? 'Live' : 'Manual'}
               </button>
 
-              {activeTab !== 'payment' && (
+              {activeTab !== 'payment' && activeTab !== 'claims' && (
                 <button
                   type="button"
                   onClick={() => void loadActiveData()}
@@ -1431,6 +1439,7 @@ export default function DevDashboard() {
               onAuthExpired={handlePaymentAuthExpired}
             />
           )}
+          {activeTab === 'claims' && <DevPlayerClaimsPanel />}
           {activeTab === 'audit' && (
             <AuditView data={auditData} query={auditQuery} onQueryChange={setAuditQuery} />
           )}

@@ -4,6 +4,12 @@ import { useCommentary } from '@/hooks/useCommentary';
 import { isPlaybackFrozen, subscribeYtSync } from '@/lib/ytSync';
 import Commentator from '@/components/Commentator';
 import {
+  getStadiumAudio,
+  readSfxEnabled,
+  saveSfxEnabled,
+  subscribeSfxEnabled,
+} from '@/lib/stadiumAudio';
+import {
   CAST,
   CAST_IDS,
   MeteonetsToon,
@@ -32,12 +38,15 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const [speaking, setSpeaking] = useState(false);
   const [text, setText] = useState('');
   const [unlocked, setUnlocked] = useState(false);
+  const [sfxEnabled, setSfxEnabled] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAudioUrlRef = useRef<string>('');
   const latestApiAudioUrlRef = useRef<string>('');
   const triedApiFallbackRef = useRef<boolean>(false);
   const lastPlayedKeyRef = useRef<string>('');
+  const lastSfxKeyRef = useRef<string>('');
+  const pendingMomentRef = useRef<{ key: string; tag?: string; excitement?: string } | null>(null);
   const lastVoiceRef = useRef<string>(voice);
   const pausedByVideoRef = useRef<boolean>(false);
   const unlockedRef = useRef<boolean>(false);
@@ -45,6 +54,15 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const API = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
   const cast = CAST[normalizeCastId(charId)];
   const activeToon = TOONS[toonId];
+
+  const toggleSfx = () => {
+    const next = !sfxEnabled;
+    setSfxEnabled(next);
+    saveSfxEnabled(next);
+    const stadium = getStadiumAudio();
+    stadium.unlock();
+    stadium.setEnabled(next);
+  };
 
   const switchVoice = (nextId: CastId) => {
     setCharId(nextId);
@@ -101,7 +119,30 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [charId]);
 
+  useEffect(() => {
+    const initial = readSfxEnabled();
+    setSfxEnabled(initial);
+    getStadiumAudio().setEnabled(initial);
+    return subscribeSfxEnabled((next) => {
+      setSfxEnabled(next);
+      getStadiumAudio().setEnabled(next);
+    });
+  }, []);
+
+  useEffect(() => {
+    const stadium = getStadiumAudio();
+    const frozen = syncToVideo && matchId ? isPlaybackFrozen(matchId) : false;
+    stadium.setActive(enabled && !frozen);
+    return () => { stadium.setActive(false); };
+  }, [enabled, syncToVideo, matchId]);
+
+  useEffect(() => {
+    getStadiumAudio().setSpeaking(speaking);
+  }, [speaking]);
+
   const unlockAudio = () => {
+    getStadiumAudio().unlock();
+    getStadiumAudio().setActive(enabled && !(syncToVideo && matchId && isPlaybackFrozen(matchId)));
     if (unlocked) return;
     const audio = audioRef.current;
     if (!audio) return;
@@ -136,6 +177,8 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
       latestAudioUrlRef.current = '';
       latestApiAudioUrlRef.current = '';
       lastPlayedKeyRef.current = '';
+      lastSfxKeyRef.current = '';
+      pendingMomentRef.current = null;
       pausedByVideoRef.current = false;
       setVisible(false);
       setSpeaking(false);
@@ -146,6 +189,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     const playKey = latest.id || `${latest.ytSeconds ?? 'live'}:${latest.audioUrl}`;
     if (playKey === lastPlayedKeyRef.current) return;
     lastPlayedKeyRef.current = playKey;
+    pendingMomentRef.current = { key: playKey, tag: latest.momentTag, excitement: latest.excitement };
     setText(latest.text);
     setVisible(true);
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -167,9 +211,11 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
     if (syncToVideo && isPlaybackFrozen(matchId)) {
       pausedByVideoRef.current = true;
       setSpeaking(false);
+      getStadiumAudio().setActive(false);
       return;
     }
     pausedByVideoRef.current = false;
+    getStadiumAudio().setActive(true);
     audio.play().catch(() => setSpeaking(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [latest, enabled, matchId, syncToVideo]);
@@ -181,6 +227,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
       if (!audio) return;
       const frozen = isPlaybackFrozen(matchId);
       if (frozen) {
+        getStadiumAudio().setActive(false);
         if (!audio.paused && !audio.ended) {
           pausedByVideoRef.current = true;
           audio.pause();
@@ -190,20 +237,26 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
           clearTimeout(timerRef.current);
           timerRef.current = null;
         }
-      } else if (pausedByVideoRef.current && enabled && unlockedRef.current && latestAudioUrlRef.current && !audio.ended) {
-        pausedByVideoRef.current = false;
-        audio.play().catch(() => setSpeaking(false));
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => {
-          setVisible(false);
-          setSpeaking(false);
-        }, 15000);
+      } else {
+        getStadiumAudio().setActive(enabled);
+        if (pausedByVideoRef.current && enabled && unlockedRef.current && latestAudioUrlRef.current && !audio.ended) {
+          pausedByVideoRef.current = false;
+          audio.play().catch(() => setSpeaking(false));
+          if (timerRef.current) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => {
+            setVisible(false);
+            setSpeaking(false);
+          }, 15000);
+        }
       }
     };
     return subscribeYtSync(matchId, syncFreeze);
   }, [matchId, syncToVideo, enabled]);
 
-  useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
+  useEffect(() => () => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    getStadiumAudio().dispose();
+  }, []);
 
   useEffect(() => {
     if (lastVoiceRef.current === voice) return;
@@ -229,7 +282,14 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
         ref={audioRef}
         style={{ display: 'none' }}
         playsInline
-        onPlaying={() => setSpeaking(true)}
+        onPlaying={() => {
+          setSpeaking(true);
+          const pending = pendingMomentRef.current;
+          if (pending && pending.key !== lastSfxKeyRef.current) {
+            lastSfxKeyRef.current = pending.key;
+            getStadiumAudio().playMoment(pending.tag, pending.excitement);
+          }
+        }}
         onPause={() => setSpeaking(false)}
         onEnded={() => {
           setSpeaking(false);
@@ -357,8 +417,35 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
               </p>
             </div>
 
-            {/* Right controls: 2 voices + 18-toon picker trigger */}
+            {/* Right controls: SFX toggle + 2 voices + 18-toon picker trigger */}
             <div className="flex-shrink-0 flex items-center gap-1 px-1.5 sm:px-3 self-stretch pointer-events-auto">
+              <button
+                type="button"
+                onClick={toggleSfx}
+                aria-pressed={sfxEnabled}
+                aria-label={sfxEnabled ? 'Mute stadium ambience and SFX' : 'Enable stadium ambience and SFX'}
+                title={sfxEnabled ? 'Stadium Ambience & SFX: On (click to mute)' : 'Stadium Ambience & SFX: Muted (click to enable)'}
+                className={`inline-flex items-center justify-center w-8 h-8 rounded-md border transition-colors cursor-pointer shrink-0 ${
+                  sfxEnabled
+                    ? 'border-[var(--gc-border-strong)] bg-[var(--gc-surface)] text-[var(--gc-brand)] hover:bg-[var(--gc-raised)]'
+                    : 'border-[var(--gc-border)] bg-[var(--gc-surface)]/70 text-[var(--gc-text-3)] hover:text-[var(--gc-text)]'
+                }`}
+              >
+                {sfxEnabled ? (
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                    <line x1="23" y1="9" x2="17" y2="15" />
+                    <line x1="17" y1="9" x2="23" y2="15" />
+                  </svg>
+                )}
+              </button>
+
               <div className="flex items-center bg-[var(--gc-surface)] rounded-md p-0.5 border border-[var(--gc-border)]">
                 {CAST_IDS.map((id) => {
                   const entry = CAST[id];

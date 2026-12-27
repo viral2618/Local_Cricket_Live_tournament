@@ -4,7 +4,6 @@ import { useEffect, useState, useCallback } from 'react';
 import Link from 'next/link';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
-import { useAuthStore } from '@/store/authStore';
 import {
   formatAuctionSchedule,
   formatCompactCount,
@@ -18,8 +17,6 @@ import {
  * over the isolated auctions:lobby Socket.IO room.
  */
 export default function HomeAuctionBanner() {
-  const { user, _hasHydrated } = useAuthStore();
-  const isAdmin = _hasHydrated && user?.role === 'admin';
 
   const [featured, setFeatured] = useState<AuctionStream | null>(null);
   const [totalCount, setTotalCount] = useState(0);
@@ -67,26 +64,8 @@ export default function HomeAuctionBanner() {
     };
   }, [loadAuctions]);
 
-  // No auction stream created yet: stay hidden for regular viewers, offer 1-tap shortcut for admins
-  if (!featured) {
-    if (!isAdmin) return null;
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-[var(--gc-border-strong)] bg-[var(--gc-surface)] px-4 py-3">
-        <div className="min-w-0">
-          <p className="text-sm font-semibold text-[var(--gc-text)]">Live Auction Stream</p>
-          <p className="text-xs text-[var(--gc-text-2)]">
-            Go live with YouTube and manage teams right from here.
-          </p>
-        </div>
-        <Link
-          href="/admin/auction"
-          className="inline-flex h-10 shrink-0 items-center justify-center rounded-xl bg-[var(--gc-brand)] px-4 text-xs font-bold text-[var(--gc-brand-on)] transition-transform active:scale-[0.98]"
-        >
-          Manage Auction
-        </Link>
-      </div>
-    );
-  }
+  // No auction stream created yet: stay hidden on /home
+  if (!featured) return null;
 
   const isLive = featured.status === 'live';
   const isUpcoming = featured.status === 'upcoming';
@@ -181,14 +160,6 @@ export default function HomeAuctionBanner() {
             >
               All Auctions
             </Link>
-            {isAdmin && (
-              <Link
-                href="/admin/auction"
-                className="inline-flex h-10 items-center justify-center rounded-xl border border-[var(--gc-border)] px-3.5 text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
-              >
-                Manage
-              </Link>
-            )}
           </div>
         </div>
       </div>

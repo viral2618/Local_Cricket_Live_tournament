@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
+import PlayerClaimCard from '@/components/PlayerClaimCard';
 import { Icon } from '@/components/Icon';
 import { Button, Segmented, Select, Toggle } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
@@ -22,7 +23,13 @@ import {
   type ToonId,
 } from '@/components/CommentatorCast';
 import { applyFrost, readFrost } from '@/lib/frost';
-import { renderCareerCardAsync, type CareerCardPlayer } from '@/lib/careerCard';
+import {
+  CARD_TEMPLATES,
+  renderCareerCardAsync,
+  type CareerCardPlayer,
+  type CareerCardStyle,
+} from '@/lib/careerCard';
+import { PlayerBadgesPanel, TierAndPointsModal } from '@/components/PlayerBadges';
 import { savePngImage } from '@/lib/saveImage';
 import { quickNote } from '@/components/Feedback';
 import pkg from '../../package.json';
@@ -87,10 +94,12 @@ export default function ProfilePage() {
   // Settings tab (Playback & Display vs Notifications)
   const [settingsTab, setSettingsTab] = useState<'playback' | 'alerts'>('playback');
 
-  // HD Career Card preview lightbox
+  // HD Career Card preview lightbox & Rank Badges Rules modal
   const [cardModalOpen, setCardModalOpen] = useState(false);
+  const [cardStyle, setCardStyle] = useState<CareerCardStyle>('wrapped-obsidian');
   const [cardPreviewUrl, setCardPreviewUrl] = useState('');
   const [cardBusy, setCardBusy] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
 
   // Separate: 1) Voice (2 free Hindi TTS) + 2) Watch screen character (all 18 Meteonets)
   const [voiceId, setVoiceId] = useState<CastId>(CAST_IDS[0]);
@@ -316,37 +325,58 @@ export default function ProfilePage() {
     }
   }
 
-  async function generateCareerCard(): Promise<string> {
-    const player: CareerCardPlayer = claimedStats || {
-      name: displayName,
-      city: 'Local Ground',
-      matches: 0,
-      runs: 0,
-      balls: 0,
-      fours: 0,
-      sixes: 0,
-      wickets: 0,
-      strikeRate: 0,
-      economy: 0,
-      bestScore: 0,
-      impactScore: 0,
-      claimed: claimStatus === 'verified',
-      claimStatus,
-    };
+  function buildProfileCardPlayer(): CareerCardPlayer {
+    return (
+      claimedStats || {
+        name: displayName,
+        city: 'Local Ground',
+        matches: 0,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        wickets: 0,
+        strikeRate: 0,
+        economy: 0,
+        bestScore: 0,
+        impactScore: 0,
+        claimed: claimStatus === 'verified',
+        claimStatus,
+      }
+    );
+  }
+
+  async function generateCareerCard(overrideStyle?: CareerCardStyle): Promise<string> {
+    const player = buildProfileCardPlayer();
     const origin = typeof window !== 'undefined' ? window.location.host : 'gullycast.app';
     return renderCareerCardAsync(player, {
-      style: 'statcard',
+      style: overrideStyle || cardStyle,
       photoUrl: profilePhotoUrl,
       rank: 1,
       originUrl: origin,
     });
   }
 
+  async function switchProfileCardStyle(nextStyle: CareerCardStyle) {
+    setCardStyle(nextStyle);
+    setCardBusy(true);
+    try {
+      const url = await generateCareerCard(nextStyle);
+      setCardPreviewUrl(url);
+    } catch {
+      quickNote('Could not render selected card');
+    } finally {
+      setCardBusy(false);
+    }
+  }
+
   async function openCardPreview() {
+    const initialStyle: CareerCardStyle = profilePhotoUrl ? 'wrapped-halo' : 'wrapped-obsidian';
+    setCardStyle(initialStyle);
     setCardModalOpen(true);
     setCardBusy(true);
     try {
-      const url = await generateCareerCard();
+      const url = await generateCareerCard(initialStyle);
       setCardPreviewUrl(url);
     } catch {
       quickNote('Could not generate card');
@@ -517,6 +547,17 @@ export default function ProfilePage() {
                     </p>
                   </form>
                 )}
+
+                {/* Competitive Rank Tier & Earned Badges */}
+                <div className="mt-4">
+                  <PlayerBadgesPanel
+                    player={buildProfileCardPlayer()}
+                    compact
+                    onOpenRules={() => setRulesModalOpen(true)}
+                  />
+                </div>
+
+                <PlayerClaimCard />
 
                 {/* Primary Actions */}
                 <div className="mt-6 flex flex-col gap-2.5">
@@ -888,9 +929,29 @@ export default function ProfilePage() {
             aria-label="Career card preview"
           >
             <div
-              className="w-full max-w-[380px] rounded-[22px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] p-4 shadow-2xl flex flex-col gap-3.5"
+              className="w-full max-w-[420px] rounded-[22px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] p-4 shadow-2xl flex flex-col gap-3.5 max-h-[92dvh]"
               onClick={(e) => e.stopPropagation()}
             >
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                {CARD_TEMPLATES.filter((t) => !t.premium).map((tpl) => {
+                  const active = cardStyle === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => switchProfileCardStyle(tpl.id)}
+                      className={`shrink-0 px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                          : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="rounded-xl overflow-hidden bg-[var(--gc-sunken)] aspect-[4/5] grid place-items-center border border-[var(--gc-border)]">
                 {cardBusy || !cardPreviewUrl ? (
                   <span className="text-[13px] text-[var(--gc-text-3)]">Generating card…</span>
@@ -911,6 +972,12 @@ export default function ProfilePage() {
             </div>
           </div>
         )}
+
+        <TierAndPointsModal
+          open={rulesModalOpen}
+          onClose={() => setRulesModalOpen(false)}
+          player={buildProfileCardPlayer()}
+        />
 
         {/* Logout Confirmation */}
         {logoutOpen && (

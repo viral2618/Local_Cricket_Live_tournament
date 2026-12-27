@@ -26,6 +26,8 @@ export interface CommentaryEvent {
   momentTag?: string;
   excitement?: string;
   voice?: string;
+  banter?: boolean;
+  lines?: Array<{ speaker: string; text: string }>;
 }
 
 export interface TtsVoice {
@@ -87,6 +89,8 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
           matchId,
           ytSeconds: ev.ytSeconds,
           scoredAt: ev.scoredAt,
+          momentTag: ev.momentTag,
+          excitement: ev.excitement,
         });
         return;
       }
@@ -142,6 +146,8 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
             apiAudioUrl: data.apiAudioUrl,
             scoredAt: data.scoredAt,
             matchId: data.matchId,
+            momentTag: data.momentTag,
+            excitement: data.excitement,
           });
         }
         applySynced();

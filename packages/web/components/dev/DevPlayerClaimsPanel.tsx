@@ -1,0 +1,390 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { DevPanel } from './DevPanel';
+
+interface PlayerRow {
+  id: string;
+  name: string;
+  user_id: string | null;
+}
+
+interface DisputeRow {
+  id: number;
+  player_id: string;
+  user_id: string;
+  note: string | null;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
+interface PaymentFlagRow {
+  id: number;
+  player_id: string;
+  reason: string;
+  resolved: boolean;
+}
+
+export function DevPlayerClaimsPanel() {
+  const [checking, setChecking] = useState(true);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  const [players, setPlayers] = useState<PlayerRow[]>([]);
+  const [disputes, setDisputes] = useState<DisputeRow[]>([]);
+  const [flags, setFlags] = useState<PaymentFlagRow[]>([]);
+  const [query, setQuery] = useState('');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [inviteUrls, setInviteUrls] = useState<Record<string, string>>({});
+  const [copiedPlayerId, setCopiedPlayerId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const loadData = useCallback(async () => {
+    setChecking(true);
+    setError('');
+    try {
+      const { data: authData } = await supabase.auth.getUser();
+      const user = authData?.user || null;
+      setAuthEmail(user?.email || null);
+      if (!user) {
+        setIsSuperAdmin(false);
+        return;
+      }
+
+      const { data: superOk, error: rpcErr } = await supabase.rpc('is_super_admin');
+      if (rpcErr) {
+        setError(rpcErr.message || 'Could not verify super_admin status.');
+        setIsSuperAdmin(false);
+        return;
+      }
+
+      const allowed = Boolean(superOk);
+      setIsSuperAdmin(allowed);
+      if (!allowed) return;
+
+      const [pRes, dRes, fRes] = await Promise.all([
+        supabase.from('players').select('id, name, user_id').order('name', { ascending: true }).limit(300),
+        supabase.from('disputes').select('id, player_id, user_id, note, status').order('id', { ascending: false }).limit(100),
+        supabase.from('payment_flags').select('id, player_id, reason, resolved').order('id', { ascending: false }).limit(100),
+      ]);
+
+      if (Array.isArray(pRes.data)) setPlayers(pRes.data as PlayerRow[]);
+      if (Array.isArray(dRes.data)) setDisputes(dRes.data as DisputeRow[]);
+      if (Array.isArray(fRes.data)) setFlags(fRes.data as PaymentFlagRow[]);
+    } catch (err: any) {
+      setError(err?.message || 'Supabase claims load failed.');
+    } finally {
+      setChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handleGoogleLogin = async () => {
+    if (typeof window === 'undefined') return;
+    setError('');
+    const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent('/dev')}`;
+    const { error: err } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo },
+    });
+    if (err) setError(err.message);
+  };
+
+  const handleCreateInvite = async (player: PlayerRow) => {
+    setBusyKey(`inv:${player.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const { data: rawToken, error: err } = await supabase.rpc('create_invite', {
+        p_player: player.id,
+      });
+      if (err || !rawToken) {
+        setError(err?.message || 'Failed to generate invite link.');
+        return;
+      }
+      const url = `${window.location.origin}/claim/${rawToken}`;
+      setInviteUrls((prev) => ({ ...prev, [player.id]: url }));
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopiedPlayerId(player.id);
+        setNotice(`1-time invite link copied for ${player.name} (valid 3 days).`);
+        window.setTimeout(() => setCopiedPlayerId((cur) => (cur === player.id ? null : cur)), 2500);
+      } catch {
+        setNotice(`Invite link ready for ${player.name} — copy it below.`);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Invite link error.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleResolveDispute = async (id: number, approve: boolean) => {
+    setBusyKey(`dispute:${id}`);
+    setError('');
+    setNotice('');
+    try {
+      const { error: err } = await supabase.rpc('resolve_dispute', {
+        p_id: id,
+        p_approve: approve,
+      });
+      if (err) {
+        setError(err.message || 'Could not resolve dispute.');
+        return;
+      }
+      setNotice(approve ? 'Dispute approved and card transferred.' : 'Dispute rejected.');
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to resolve dispute.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleResolveFlag = async (id: number) => {
+    setBusyKey(`flag:${id}`);
+    setError('');
+    setNotice('');
+    try {
+      const { error: err } = await supabase
+        .from('payment_flags')
+        .update({ resolved: true })
+        .eq('id', id);
+      if (err) {
+        setError(err.message || 'Could not resolve payment flag.');
+        return;
+      }
+      setNotice('Payment flag marked resolved.');
+      await loadData();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update flag.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const playerMap = new Map(players.map((p) => [p.id, p.name]));
+  const filteredPlayers = players.filter((p) =>
+    p.name.toLowerCase().includes(query.trim().toLowerCase())
+  );
+  const pendingDisputes = disputes.filter((d) => d.status === 'pending');
+  const openFlags = flags.filter((f) => !f.resolved);
+
+  return (
+    <div className="space-y-4">
+      <DevPanel
+        kicker="Supabase · Super Admin"
+        title="Player Card Claims, Invite Links & Disputes"
+        meta={isSuperAdmin ? 'Unlocked' : 'Locked'}
+        metaTone={isSuperAdmin ? 'emerald' : 'amber'}
+        rightSlot={
+          <button
+            type="button"
+            onClick={loadData}
+            className="cursor-pointer rounded-md border border-white/[0.12] bg-[#131319] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-white/[0.22]"
+          >
+            Refresh
+          </button>
+        }
+      >
+        {error && (
+          <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {error}
+          </div>
+        )}
+        {notice && (
+          <div className="mb-3 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+            {notice}
+          </div>
+        )}
+
+        {checking ? (
+          <p className="py-6 text-center text-xs text-zinc-400">Checking Supabase super-admin session…</p>
+        ) : !authEmail ? (
+          <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#07080b] p-4 sm:flex-row sm:items-center">
+            <div>
+              <p className="text-sm font-semibold text-zinc-100">Sign in with your Google super-admin account</p>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                Uses your Supabase Auth session to verify <code className="text-zinc-200">private.is_super_admin()</code>.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              className="cursor-pointer rounded-lg bg-amber-400 px-4 py-2 text-xs font-bold text-zinc-950 hover:bg-amber-300"
+            >
+              Sign in with Google
+            </button>
+          </div>
+        ) : !isSuperAdmin ? (
+          <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
+            <p className="font-semibold">
+              Signed in as {authEmail}, but this account is not yet in <code>private.super_admins</code>.
+            </p>
+            <p className="text-amber-100/80">Run this once in Supabase SQL Editor:</p>
+            <pre className="overflow-x-auto rounded bg-black/50 p-2.5 font-mono text-[11px] text-zinc-100">
+{`insert into private.super_admins
+select id from auth.users where email = '${authEmail}';`}
+            </pre>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Disputes Queue */}
+            <div>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Pending Disputes ({pendingDisputes.length})
+              </h4>
+              {pendingDisputes.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-white/[0.1] bg-[#07080b] px-4 py-4 text-xs text-zinc-500">
+                  No pending disputes right now.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {pendingDisputes.map((d) => (
+                    <div
+                      key={d.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-[#07080b] p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-100">
+                          {playerMap.get(d.player_id) || d.player_id}
+                        </p>
+                        {d.note && <p className="mt-0.5 text-[11px] text-zinc-400">{d.note}</p>}
+                        <p className="mt-0.5 font-mono text-[10px] text-zinc-600">user: {d.user_id}</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busyKey === `dispute:${d.id}`}
+                          onClick={() => handleResolveDispute(d.id, true)}
+                          className="cursor-pointer rounded-md bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === `dispute:${d.id}`}
+                          onClick={() => handleResolveDispute(d.id, false)}
+                          className="cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-300 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Payment Flags */}
+            {openFlags.length > 0 && (
+              <div>
+                <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Open Payment Flags ({openFlags.length})
+                </h4>
+                <div className="space-y-2">
+                  {openFlags.map((f) => (
+                    <div
+                      key={f.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-100">
+                          {playerMap.get(f.player_id) || f.player_id}
+                        </p>
+                        <p className="text-[11px] text-amber-200/80">{f.reason}</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyKey === `flag:${f.id}`}
+                        onClick={() => handleResolveFlag(f.id)}
+                        className="cursor-pointer rounded-md border border-white/[0.15] bg-[#131319] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 disabled:opacity-50"
+                      >
+                        Mark Resolved
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Players & 1-Time Invite Generator */}
+            <div>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Players &amp; 1-Time Invite Links ({filteredPlayers.length})
+                </h4>
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search player…"
+                  className="h-8 rounded-md border border-white/[0.12] bg-[#07080b] px-2.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                />
+              </div>
+
+              {filteredPlayers.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-white/[0.1] bg-[#07080b] px-4 py-4 text-xs text-zinc-500">
+                  No matching players found.
+                </p>
+              ) : (
+                <div className="max-h-[380px] space-y-2 overflow-y-auto pr-1">
+                  {filteredPlayers.map((p) => {
+                    const url = inviteUrls[p.id];
+                    return (
+                      <div
+                        key={p.id}
+                        className="flex flex-col gap-2 rounded-lg border border-white/[0.08] bg-[#07080b] p-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-xs font-semibold text-zinc-100">{p.name}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                p.user_id
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-zinc-800 text-zinc-400'
+                              }`}
+                            >
+                              {p.user_id ? 'Claimed' : 'Unclaimed'}
+                            </span>
+                          </div>
+                          {!p.user_id && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `inv:${p.id}`}
+                              onClick={() => handleCreateInvite(p)}
+                              className="cursor-pointer rounded-md border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 text-[11px] font-bold text-amber-300 hover:bg-amber-400/25 disabled:opacity-50"
+                            >
+                              {busyKey === `inv:${p.id}`
+                                ? 'Creating…'
+                                : copiedPlayerId === p.id
+                                ? 'Copied!'
+                                : 'Generate Invite Link'}
+                            </button>
+                          )}
+                        </div>
+                        {url && (
+                          <input
+                            type="text"
+                            readOnly
+                            value={url}
+                            onFocus={(e) => e.currentTarget.select()}
+                            className="h-8 w-full rounded border border-white/[0.1] bg-black/50 px-2.5 font-mono text-[10.5px] text-zinc-300"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </DevPanel>
+    </div>
+  );
+}

@@ -127,8 +127,14 @@ export async function GET(request: NextRequest) {
       return errorResponse(webUrl, 'Failed to create sign-in session', 500);
     }
 
+    const rawNext = searchParams.get('next') || '';
+    const safeNext = /^\/(claim\/[A-Za-z0-9_-]{8,128}|profile|dev)$/.test(rawNext) ? rawNext : '';
+    const completeUrl = safeNext
+      ? `${webUrl}/auth/complete?next=${encodeURIComponent(safeNext)}`
+      : `${webUrl}/auth/complete`;
+
     const res = new NextResponse(
-      renderPopupHtml({ type: 'OAUTH_AUTH_SUCCESS' }, `${webUrl}/auth/complete`),
+      renderPopupHtml({ type: 'OAUTH_AUTH_SUCCESS' }, completeUrl),
       {
         status: 200,
         headers: {

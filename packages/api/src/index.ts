@@ -10,8 +10,8 @@ import jwt from 'jsonwebtoken';
 import helmet from 'helmet';
 import compression from 'compression';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
-import { generateCommentaryWithMeta, resolvePersonaFromVoice, stripSpeechTags } from './services/commentary';
-import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE, resolveVoiceKey } from './services/tts';
+import { generateCommentaryWithMeta, resolvePersonaFromVoice, stripSpeechTags, type CommentaryDialogueLine } from './services/commentary';
+import { textToSpeech, uploadCommentaryAudioToCdn, TTS_VOICES, DEFAULT_VOICE, resolveVoiceKey, type TtsExcitement } from './services/tts';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { v4 as uuidv4 } from 'uuid';
@@ -575,7 +575,21 @@ app.get('/commentary/:matchId/audio.mp3', async (req, res) => {
       return sendCachedAudio(req, res, cached, true);
     }
     try {
-      const rendered = await textToSpeech(clip.speechText, targetVoice);
+      const targetPersona = resolvePersonaFromVoice(targetVoice);
+      const reroutedLines = clip.lines?.length
+        ? clip.lines.map((line, idx) => ({
+            ...line,
+            speaker: idx === 0
+              ? targetPersona
+              : (targetPersona === 'meera' ? 'kabir' : 'meera') as 'kabir' | 'meera',
+          }))
+        : undefined;
+      const rendered = await textToSpeech(
+        clip.speechText,
+        targetVoice,
+        clip.excitement || 'lively',
+        { lines: reroutedLines, banter: clip.banter }
+      );
       const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
       const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
       clip.audioByVoice.set(targetVoice, blob);
@@ -692,13 +706,15 @@ const ballHistoryCache = new Map<string, { rows: BallHistoryItem[]; ts: number }
 // Per-match timeline of score snapshots tagged with YT stream seconds (for ball replay jump chips)
 const matchScoreTimeline = new Map<string, { ytSeconds: number; scoredAt: number; score: MatchScore }[]>();
 // Per-match timeline of commentary events tagged with YT stream seconds
-const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string; apiAudioUrl?: string }[]>();
+const matchCommentaryTimeline = new Map<string, { id: string; seq: number; ytSeconds: number; scoredAt: number; text: string; audioUrl: string; apiAudioUrl?: string; momentTag?: string; excitement?: string }[]>();
 const chatHistory = new Map<string, Array<{ id: string; username: string; message: string; created_at: string }>>();
 
 // Commentary state — per match
 const commentaryEnabled = new Map<string, boolean>();
 const commentaryBusy = new Map<string, boolean>(); // per-match lock
 const commentaryVoice = new Map<string, string>(); // per-match selected voice
+const matchCommentaryMemory = new Map<string, string[]>(); // last 4 commentary lines per match (anti-repeat)
+const matchStreakMemory = new Map<string, { batters: Map<string, string[]>; bowlers: Map<string, string[]> }>();
 
 // Commentary audio cache — keep the latest 25 clips per match keyed by clipId so
 // delayed viewers always hear the exact audio matching the ball on their screen.
@@ -709,6 +725,9 @@ interface CommentaryAudioBlob {
 }
 interface CommentaryClipEntry {
   speechText: string;
+  excitement?: TtsExcitement;
+  banter?: boolean;
+  lines?: CommentaryDialogueLine[];
   audioByVoice: Map<string, CommentaryAudioBlob>;
   cdnUrlByVoice: Map<string, string>;
 }
@@ -1156,6 +1175,8 @@ setMatchDeletedHandler((matchId: string) => {
   activeStreamUrlCache.delete(matchId);
   clearMatchViewers(matchId);
   commentaryClipCache.delete(matchId);
+  matchCommentaryMemory.delete(matchId);
+  matchStreakMemory.delete(matchId);
   commentaryAudioCache.delete(matchId);
   commentaryTextCache.delete(matchId);
   void setAdBreakState(matchId, false, []);
@@ -2473,10 +2494,23 @@ io.on('connection', (socket) => {
                 const rawTitle = meta?.title || '';
                 const dashIdx = rawTitle.indexOf(' - ');
                 const tournamentName = dashIdx > 0 ? rawTitle.slice(dashIdx + 3).trim() : undefined;
+                const batterName = currentJob.snap.batter1Name || 'Batter';
+                const bowlerName = currentJob.snap.bowlerName || 'Bowler';
+                let streakState = matchStreakMemory.get(matchId);
+                if (!streakState) {
+                  streakState = { batters: new Map(), bowlers: new Map() };
+                  matchStreakMemory.set(matchId, streakState);
+                }
+                const batHist = [...(streakState.batters.get(batterName) || []), currentJob.newBall].slice(-8);
+                streakState.batters.set(batterName, batHist);
+                const bowlHist = [...(streakState.bowlers.get(bowlerName) || []), currentJob.newBall].slice(-8);
+                streakState.bowlers.set(bowlerName, bowlHist);
+                const recentLines = (matchCommentaryMemory.get(matchId) || []).slice(-3);
+
                 const generated = await generateCommentaryWithMeta({
                   ball: currentJob.newBall,
-                  batter: currentJob.snap.batter1Name || 'Batter',
-                  bowler: currentJob.snap.bowlerName || 'Bowler',
+                  batter: batterName,
+                  bowler: bowlerName,
                   runs: currentJob.snap.runs, wickets: currentJob.snap.wickets,
                   overs: currentJob.snap.overs, totalOvers: currentJob.snap.totalOvers,
                   battingTeam: currentJob.snap.battingTeam, bowlingTeam: currentJob.snap.bowlingTeam,
@@ -2485,15 +2519,29 @@ io.on('connection', (socket) => {
                   matchTitle: rawTitle || undefined,
                   tournamentName,
                   persona,
+                  recentLines,
+                  batterRecentBalls: batHist,
+                  bowlerRecentBalls: bowlHist,
+                  batterRuns: currentJob.snap.batter1Runs,
+                  batterBalls: currentJob.snap.batter1Balls,
+                  bowlerWickets: currentJob.snap.bowlerWickets,
+                  bowlerRuns: currentJob.snap.bowlerRuns,
                 });
                 const text = generated.text;
+                const speechText = generated.speechText || text;
                 const momentTag = generated.moment.tag;
                 const excitement = generated.moment.excitement;
-                console.log(`[CMT] text (${momentTag}/${excitement}): "${slog(text?.slice(0, 80))}"`);
+                const banter = Boolean(generated.banter);
+                const lines = generated.lines || [];
+                console.log(`[CMT] text (${momentTag}/${excitement}${banter ? '/banter' : ''}): "${slog(text?.slice(0, 80))}"`);
                 if (text) {
                   const displayText = stripSpeechTags(text);
-                  const rendered = await textToSpeech(text, voice, excitement);
-                  console.log(`[CMT] audio provider=${rendered.provider} voice=${voice} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
+                  const publicLines = lines.map((line) => ({
+                    speaker: line.speaker,
+                    text: stripSpeechTags(line.text),
+                  }));
+                  const rendered = await textToSpeech(speechText, voice, excitement, { lines, banter });
+                  console.log(`[CMT] audio provider=${rendered.provider} voice=${voice} banter=${banter} mime=${rendered.mimeType} size=${rendered.buffer.length}`);
                   const clipId = `${Date.now()}-${currentJob.snap.seq}`;
                   const etag = `"${crypto.createHash('sha1').update(rendered.buffer).digest('hex').slice(0, 16)}"`;
                   const blob: CommentaryAudioBlob = { buffer: rendered.buffer, mimeType: rendered.mimeType, etag };
@@ -2511,14 +2559,16 @@ io.on('connection', (socket) => {
                     `${matchId}_${clipId}_${voice}`
                   );
                   if (cdnUrl) cdnUrlByVoice.set(voice, cdnUrl);
-                  clips.set(clipId, { speechText: text, audioByVoice, cdnUrlByVoice });
+                  clips.set(clipId, { speechText, excitement, banter, lines, audioByVoice, cdnUrlByVoice });
                   while (clips.size > MAX_COMMENTARY_CLIPS) {
                     const oldest = clips.keys().next().value;
                     if (!oldest) break;
                     clips.delete(oldest);
                   }
-                  commentaryTextCache.set(matchId, text);
+                  commentaryTextCache.set(matchId, speechText);
                   commentaryAudioCache.set(matchId, blob);
+                  const nextMem = [...(matchCommentaryMemory.get(matchId) || []), displayText].slice(-4);
+                  matchCommentaryMemory.set(matchId, nextMem);
                   const apiAudioUrl = `/commentary/${matchId}/audio.mp3?clip=${encodeURIComponent(clipId)}`;
                   const audioUrl = cdnUrl || apiAudioUrl;
                   const cYtSeconds = currentJob.cYtSeconds;
@@ -2529,7 +2579,7 @@ io.on('connection', (socket) => {
                       const persistedCmt = await loadCommentaryTimeline(matchId);
                       if (persistedCmt.length > 0) ctl = persistedCmt;
                     }
-                    ctl.push({ id: clipId, seq: currentJob.snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl });
+                    ctl.push({ id: clipId, seq: currentJob.snap.seq, ytSeconds: cYtSeconds, scoredAt, text: displayText, audioUrl, apiAudioUrl, momentTag, excitement });
                     ctl.sort((a, b) => a.ytSeconds - b.ytSeconds || a.seq - b.seq);
                     if (ctl.length > 200) ctl.splice(0, ctl.length - 200);
                     matchCommentaryTimeline.set(matchId, ctl);
@@ -2549,8 +2599,10 @@ io.on('connection', (socket) => {
                       momentTag,
                       excitement,
                       voice,
+                      banter,
+                      lines: publicLines,
                     });
-                    console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} cdn=${Boolean(cdnUrl)}`);
+                    console.log(`[CMT] emitted commentary:audio clip=${slog(clipId)} provider=${rendered.provider} banter=${banter} cdn=${Boolean(cdnUrl)}`);
                   };
                   const remainMs = spoilerDelaySec > 0
                     ? Math.max(0, spoilerDelaySec * 1000 - (Date.now() - scoreScoredAtMs))
@@ -3925,6 +3977,8 @@ io.on('connection', (socket) => {
     matchPublicScores.delete(matchId);
     void clearMatchTimelines(matchId);
     commentaryClipCache.delete(matchId);
+    matchCommentaryMemory.delete(matchId);
+    matchStreakMemory.delete(matchId);
     commentaryAudioCache.delete(matchId);
     commentaryTextCache.delete(matchId);
     void setAdBreakState(matchId, false, []);

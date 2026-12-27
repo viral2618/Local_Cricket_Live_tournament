@@ -849,14 +849,27 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
                               </span>
                             </div>
                             {t.players && t.players.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-1">
-                                {t.players.map((p) => (
-                                  <span
+                              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                                {t.players.map((p, idx) => (
+                                  <div
                                     key={p.id}
-                                    className="rounded-md bg-black/35 px-2 py-0.5 text-[11px] text-white/85"
+                                    className="flex min-w-0 items-center gap-1.5 rounded-lg border border-white/10 bg-black/35 px-2 py-1.5"
                                   >
-                                    {p.name}
-                                  </span>
+                                    <span
+                                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[9px] font-black text-[#181614]"
+                                      style={{ backgroundColor: t.color }}
+                                    >
+                                      {p.name.charAt(0).toUpperCase()}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-[10.5px] font-semibold leading-tight text-white">
+                                        {p.name}
+                                      </p>
+                                      <p className="text-[8.5px] tabular-nums text-white/45">
+                                        #{String(idx + 1).padStart(2, '0')}
+                                      </p>
+                                    </div>
+                                  </div>
                                 ))}
                               </div>
                             )}
@@ -1036,6 +1049,118 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
                   </section>
                 </aside>
               </div>
+            )}
+
+            {/* Full-Width Squads & Player Cards Showcase (prominently featured once auction ends or as teams build live) */}
+            {!loading && activeStream && activeStream.teams && activeStream.teams.length > 0 && (
+              <section
+                aria-label={activeStream.status === 'ended' ? 'Final auction player cards' : 'Live auction player cards'}
+                className="mt-5 border-t border-white/10 pt-5"
+              >
+                <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+                  <div>
+                    <p
+                      className={`text-[11px] font-bold uppercase tracking-[0.16em] ${
+                        activeStream.status === 'ended' ? 'text-[#f5b83d]' : 'text-[#5eead4]'
+                      }`}
+                    >
+                      {activeStream.status === 'ended' ? 'Final Results' : 'Updating Live'}
+                    </p>
+                    <h2 className="mt-0.5 text-lg font-bold tracking-tight text-white sm:text-xl">
+                      {activeStream.status === 'ended' ? 'Final Auction Squads & Player Cards' : 'Team Squads & Player Cards'}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full border border-white/12 bg-black/35 px-3 py-1 text-[11px] font-semibold tabular-nums text-white/80">
+                      {activeStream.teams.length} {activeStream.teams.length === 1 ? 'Team' : 'Teams'} ·{' '}
+                      {activeStream.teams.reduce((sum, t) => sum + (t.players?.length || 0), 0)} Players
+                    </span>
+                    {activeStream.status === 'ended' && (
+                      <button
+                        type="button"
+                        onClick={() => setShowFinale(true)}
+                        className="inline-flex h-8 cursor-pointer items-center rounded-full border border-[#f5b83d]/45 bg-[#f5b83d]/18 px-3 text-[11px] font-bold text-[#f7cc66] transition-colors hover:bg-[#f5b83d]/28"
+                      >
+                        Replay Finale
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {activeStream.teams.map((team) => {
+                    const players = Array.isArray(team.players) ? team.players : [];
+                    return (
+                      <article
+                        key={team.id}
+                        className="flex flex-col overflow-hidden rounded-[20px] border border-white/14 bg-black/32 shadow-[0_14px_34px_-18px_rgba(0,0,0,0.65)]"
+                      >
+                        {/* Team Header with colored accent bar */}
+                        <div
+                          className="h-1 w-full"
+                          style={{ backgroundColor: team.color }}
+                          aria-hidden="true"
+                        />
+                        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-xs font-black text-[#181614] shadow-sm"
+                              style={{ backgroundColor: team.color }}
+                            >
+                              {team.shortCode.slice(0, 2)}
+                            </span>
+                            <div className="min-w-0">
+                              <h3 className="truncate text-sm font-bold text-white">{team.name}</h3>
+                              <p className="text-[11px] text-white/55">{team.shortCode}</p>
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full border border-white/12 bg-white/8 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-white/85">
+                            {players.length} {players.length === 1 ? 'Player' : 'Players'}
+                          </span>
+                        </div>
+
+                        {/* Player Cards Grid */}
+                        <div className="flex-1 p-3">
+                          {players.length === 0 ? (
+                            <div className="flex min-h-[72px] items-center justify-center rounded-xl border border-dashed border-white/12 bg-white/[0.02] px-3 py-4 text-center text-xs text-white/45">
+                              Waiting for player picks…
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              {players.map((p, idx) => (
+                                <div
+                                  key={p.id}
+                                  className="group relative flex min-w-0 items-center gap-2.5 overflow-hidden rounded-xl border border-white/12 bg-white/[0.05] p-2.5 transition-colors hover:border-white/25 hover:bg-white/[0.08]"
+                                >
+                                  <span
+                                    className="pointer-events-none absolute inset-y-0 left-0 w-1"
+                                    style={{ backgroundColor: team.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span
+                                    className="ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-black text-[#181614]"
+                                    style={{ backgroundColor: team.color }}
+                                  >
+                                    {p.name.charAt(0).toUpperCase()}
+                                  </span>
+                                  <div className="min-w-0 flex-1">
+                                    <p className="truncate text-xs font-bold leading-snug text-white">
+                                      {p.name}
+                                    </p>
+                                    <p className="text-[10px] font-medium tabular-nums text-white/50">
+                                      Pick #{String(idx + 1).padStart(2, '0')} · {team.shortCode}
+                                    </p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
             )}
           </main>
         </div>

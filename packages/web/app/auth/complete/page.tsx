@@ -1,13 +1,16 @@
 'use client';
 import { Suspense, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { Wordmark } from '@/components/Icon';
 
 function AuthCompleteInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const setAuth = useAuthStore((s) => s.setAuth);
   const startedRef = useRef(false);
+  const rawNext = searchParams.get('next') || '';
+  const safeNext = /^\/(claim\/[A-Za-z0-9_-]{8,128}|profile|dev)$/.test(rawNext) ? rawNext : '/home';
 
   useEffect(() => {
     if (startedRef.current) return;
@@ -29,7 +32,7 @@ function AuthCompleteInner() {
         if (cancelled) return;
         if (sessionToken && user) {
           setAuth(sessionToken, user);
-          router.replace('/home');
+          router.replace(safeNext);
         } else {
           router.replace('/login?oauth_error=Missing+sign-in+session.+Please+try+again.');
         }
@@ -44,7 +47,7 @@ function AuthCompleteInner() {
     return () => {
       cancelled = true;
     };
-  }, [setAuth, router]);
+  }, [setAuth, router, safeNext]);
 
   return (
     <div className="gc-card p-8 flex flex-col gap-4 text-center w-full">

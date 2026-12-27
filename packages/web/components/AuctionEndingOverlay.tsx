@@ -175,30 +175,60 @@ export default function AuctionEndingOverlay({
           </div>
         </div>
 
-        {/* Final Teams Recap (when admins added teams) */}
+        {/* Final Teams & Player Cards Recap */}
         {teams.length > 0 && (
-          <div className="mt-4 max-h-40 overflow-y-auto rounded-2xl border border-white/12 bg-black/24 p-3 text-left">
-            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-white/55">
-              Final Teams
+          <div className="mt-4 max-h-56 overflow-y-auto rounded-2xl border border-white/14 bg-black/30 p-3 text-left [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.22)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/22">
+            <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wider text-white/60">
+              Final Teams &amp; Player Cards
             </p>
-            <div className="space-y-2">
+            <div className="space-y-3">
               {teams.map((t) => (
                 <div
                   key={t.id}
-                  className="flex items-center justify-between gap-3 rounded-xl bg-white/5 px-3 py-2"
+                  className="overflow-hidden rounded-xl border border-white/12 bg-white/[0.04]"
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-black text-[#181614]"
-                      style={{ backgroundColor: t.color }}
-                    >
-                      {t.shortCode.slice(0, 2)}
+                  <div
+                    className="flex items-center justify-between gap-3 border-b border-white/10 px-3 py-2"
+                    style={{ borderLeftWidth: 3, borderLeftColor: t.color }}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[9px] font-black text-[#181614]"
+                        style={{ backgroundColor: t.color }}
+                      >
+                        {t.shortCode.slice(0, 2)}
+                      </span>
+                      <span className="truncate text-xs font-bold text-white">{t.name}</span>
+                    </div>
+                    <span className="shrink-0 text-[10px] font-semibold tabular-nums text-white/65">
+                      {t.players?.length || 0} {(t.players?.length || 0) === 1 ? 'player' : 'players'}
                     </span>
-                    <span className="truncate text-xs font-semibold text-white">{t.name}</span>
                   </div>
-                  <span className="shrink-0 text-[11px] font-medium tabular-nums text-white/65">
-                    {t.players?.length || 0} players
-                  </span>
+                  {t.players && t.players.length > 0 && (
+                    <div className="grid grid-cols-2 gap-1.5 p-2">
+                      {t.players.map((p, idx) => (
+                        <div
+                          key={p.id}
+                          className="flex min-w-0 items-center gap-2 rounded-lg border border-white/10 bg-black/35 px-2 py-1.5"
+                        >
+                          <span
+                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[10px] font-black text-[#181614]"
+                            style={{ backgroundColor: t.color }}
+                          >
+                            {p.name.charAt(0).toUpperCase()}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[11px] font-semibold leading-tight text-white">
+                              {p.name}
+                            </p>
+                            <p className="text-[9px] tabular-nums text-white/45">
+                              #{String(idx + 1).padStart(2, '0')} · {t.shortCode}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
