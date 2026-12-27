@@ -14,6 +14,7 @@ import {
   type AuctionChatMessage,
   type AuctionStream,
 } from '@/lib/auction';
+import AppShell from '@/components/AppShell';
 import AuctionStreamPlayer from '@/components/AuctionStreamPlayer';
 import AuctionEndingOverlay from '@/components/AuctionEndingOverlay';
 import type { Socket } from 'socket.io-client';
@@ -449,242 +450,119 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
     : [];
 
   return (
-    <div
-      ref={stageRef}
-      className="relative min-h-[100dvh] w-full overflow-x-clip text-[#f4f1ea]"
-      style={{
-        background:
-          'radial-gradient(62% 52% at 50% 8%, rgba(112,102,90,0.42) 0%, rgba(56,51,45,0.52) 45%, rgba(22,20,18,0.96) 100%), radial-gradient(45% 55% at 10% 35%, rgba(74,64,54,0.34) 0%, transparent 72%), radial-gradient(40% 50% at 92% 75%, rgba(86,74,60,0.32) 0%, transparent 70%), #181614',
-      }}
-    >
-      {/* Early YouTube preconnect hints for instant video start */}
-      <link rel="preconnect" href="https://www.youtube-nocookie.com" />
-      <link rel="preconnect" href="https://i.ytimg.com" />
+    <AppShell liveCount={liveCount}>
+      <div
+        className="relative w-full overflow-x-clip text-[#f4f1ea]"
+        style={{
+          background:
+            'radial-gradient(62% 52% at 50% 0%, rgba(112,102,90,0.34) 0%, rgba(56,51,45,0.28) 45%, transparent 100%)',
+        }}
+      >
+        {/* Early YouTube preconnect hints for instant video start */}
+        <link rel="preconnect" href="https://www.youtube-nocookie.com" />
+        <link rel="preconnect" href="https://i.ytimg.com" />
 
-      {/* Mobile Compact Sticky Top Bar (52px — well within 15% mobile cap) */}
-      <header className="sticky top-0 z-30 flex h-[52px] items-center justify-between gap-2 border-b border-white/10 bg-[#1e1c19]/92 px-3 backdrop-blur-md lg:hidden">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Link
-            href={selectedId ? '/auction' : '/home'}
-            aria-label="Back"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white/80 hover:bg-white/10 hover:text-white"
+        <div className="mx-auto w-full max-w-[1320px] px-3 pb-6 pt-1 sm:px-5 sm:py-5 lg:px-6 lg:py-6">
+          {/* Main Floating Spatial Glass Frame (Fullscreen target) */}
+          <main
+            ref={stageRef}
+            className="w-full rounded-[22px] border border-white/16 bg-[#2a2622]/82 p-3 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl sm:rounded-[28px] sm:p-4 lg:p-5"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </Link>
-          <span className="truncate text-sm font-semibold text-white">
-            {activeStream?.title || 'Live Auction'}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {isAdmin && (
-            <Link
-              href="/admin/auction"
-              aria-label="Manage streams"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[#f5b83d] hover:bg-white/10"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </Link>
-          )}
-          <button
-            type="button"
-            onClick={handleShare}
-            aria-label="Share stream link"
-            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-white/15 bg-white/8 px-3 text-xs font-semibold text-white"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" />
-            </svg>
-            <span>{copied ? 'Copied' : 'Share'}</span>
-          </button>
-        </div>
-      </header>
+            {/* Compact Inline Stage Toolbar */}
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 sm:mb-4 sm:flex-nowrap">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <Link
+                  href={selectedId ? '/auction' : '/home'}
+                  aria-label={selectedId ? 'All auctions' : 'Back to home'}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-white/14 bg-white/6 px-2.5 text-xs font-semibold text-white/85 transition-colors hover:bg-white/14 hover:text-white"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 18l-6-6 6-6" />
+                  </svg>
+                  <span className="hidden sm:inline">{selectedId ? 'Auctions' : 'Home'}</span>
+                </Link>
+                {activeStream && <StatusTag status={activeStream.status} compact />}
+                {activeStream ? (
+                  <h1 className="min-w-0 truncate text-sm font-bold tracking-tight text-white sm:text-base">
+                    {activeStream.title}
+                  </h1>
+                ) : (
+                  <span className="min-w-0 truncate text-sm font-bold tracking-tight text-white sm:text-base">
+                    Live Auction
+                  </span>
+                )}
+              </div>
 
-      {/* Desktop Spatial Layout Wrapper */}
-      <div className="mx-auto flex w-full max-w-[1380px] flex-col items-center justify-center px-3 py-4 sm:px-5 lg:min-h-[100dvh] lg:px-8 lg:py-7">
-        {/* Top Floating Glass Browser/Control Bar (Desktop Only — matches reference UI) */}
-        <div className="mb-4 hidden h-12 w-full max-w-[820px] items-center justify-between gap-3 rounded-full border border-white/18 bg-[#36322d]/68 px-2.5 shadow-[0_14px_40px_-12px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl lg:flex">
-          <div className="flex items-center gap-1">
-            <Link
-              href={selectedId ? '/auction' : '/home'}
-              aria-label="Back"
-              title="Back"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M15 18l-6-6 6-6" />
-              </svg>
-            </Link>
-            <button
-              type="button"
-              onClick={handleRefresh}
-              aria-label="Refresh streams"
-              title="Refresh streams"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                className={refreshing ? 'animate-spin' : ''}
-              >
-                <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
-                <path d="M21 3v5h-5" />
-              </svg>
-            </button>
-          </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  aria-label="Refresh streams"
+                  title="Refresh streams"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/14 bg-white/6 text-white/80 transition-colors hover:bg-white/14 hover:text-white"
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                    className={refreshing ? 'animate-spin' : ''}
+                  >
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8" />
+                    <path d="M21 3v5h-5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  aria-label="Copy live link"
+                  title={copied ? 'Copied!' : 'Share link'}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/14 bg-white/6 px-3 text-xs font-semibold text-white/85 transition-colors hover:bg-white/14 hover:text-white whitespace-nowrap"
+                >
+                  {copied ? (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#5eead4" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M20 6L9 17l-5-5" />
+                    </svg>
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" />
+                    </svg>
+                  )}
+                  <span className="hidden sm:inline">{copied ? 'Copied' : 'Share'}</span>
+                </button>
+                {isAdmin && (
+                  <Link
+                    href="/admin/auction"
+                    aria-label="Manage auction streams"
+                    className="inline-flex h-9 items-center gap-1 rounded-full border border-[#f5b83d]/40 bg-[#f5b83d]/16 px-3 text-xs font-semibold text-[#f7cc66] transition-colors hover:bg-[#f5b83d]/26 whitespace-nowrap"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
+                    <span>Manage</span>
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleFullscreen}
+                  aria-label="Toggle fullscreen"
+                  title="Fullscreen"
+                  className="hidden h-9 w-9 items-center justify-center rounded-full border border-white/14 bg-white/6 text-white/80 transition-colors hover:bg-white/14 hover:text-white sm:flex"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+                  </svg>
+                </button>
+              </div>
+            </div>
 
-          <div className="flex h-8 min-w-0 flex-1 max-w-[440px] items-center justify-center gap-2 rounded-full bg-black/28 px-4 text-xs text-white/85">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-white/60">
-              <rect x="3" y="11" width="18" height="11" rx="2" />
-              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-            </svg>
-            <span className="truncate font-medium">
-              {activeStream ? `gullycast.live · ${activeStream.title}` : 'gullycast.live · Live Auction'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={handleShare}
-              aria-label="Copy live link"
-              title={copied ? 'Copied!' : 'Copy live link'}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              {copied ? (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5eead4" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M20 6L9 17l-5-5" />
-                </svg>
-              ) : (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M16 6l-4-4-4 4M12 2v13" />
-                </svg>
-              )}
-            </button>
-            {isAdmin ? (
-              <Link
-                href="/admin/auction"
-                aria-label="Add or manage auction streams"
-                title="Manage auction streams"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </Link>
-            ) : null}
-            <button
-              type="button"
-              onClick={handleToggleFullscreen}
-              aria-label="Toggle fullscreen"
-              title="Fullscreen"
-              className="flex h-9 w-9 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-              </svg>
-            </button>
-          </div>
-        </div>
-
-        {/* Floating Dock + Main Glass Window */}
-        <div className="flex w-full items-center justify-center gap-4">
-          {/* Left Floating Vertical Icon Dock (Desktop Only — every icon wired!) */}
-          <nav
-            aria-label="Quick navigation"
-            className="hidden shrink-0 flex-col items-center gap-2 rounded-full border border-white/16 bg-[#36322d]/68 px-2 py-3 shadow-[0_20px_50px_-14px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl lg:flex"
-          >
-            <Link
-              href="/home"
-              title="Home"
-              aria-label="Home"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" />
-              </svg>
-            </Link>
-            <Link
-              href="/matches"
-              title="Matches"
-              aria-label="Matches"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6M18 9h1.5a2.5 2.5 0 0 0 0-5H18M4 22h16M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22M18 2H6v7a6 6 0 0 0 12 0V2z" />
-              </svg>
-            </Link>
-            <Link
-              href="/auction"
-              title="Live Auction"
-              aria-label="Live Auction"
-              className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#1e1c19] shadow-md"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 2a10 10 0 0 0 0 20 10 10 0 0 0 0-20z" opacity="0.2" />
-                <circle cx="12" cy="12" r="2.2" fill="currentColor" />
-                <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14" />
-              </svg>
-            </Link>
-            <Link
-              href="/reels"
-              title="Reels"
-              aria-label="Reels"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="2" y="4" width="20" height="16" rx="3" />
-                <path d="M10 9l5 3-5 3V9z" fill="currentColor" />
-              </svg>
-            </Link>
-            <Link
-              href={isAdmin ? '/admin/auction' : '/profile'}
-              title={isAdmin ? 'Manage Auction Streams' : 'Profile'}
-              aria-label={isAdmin ? 'Manage Auction Streams' : 'Profile'}
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              {isAdmin ? (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                </svg>
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="12" cy="8" r="4" />
-                  <path d="M5 20a7 7 0 0 1 14 0" />
-                </svg>
-              )}
-            </Link>
-            <button
-              type="button"
-              onClick={handleShare}
-              title="Share Link"
-              aria-label="Share Link"
-              className="flex h-10 w-10 items-center justify-center rounded-full text-white/75 transition-colors hover:bg-white/14 hover:text-white"
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="18" cy="5" r="3" />
-                <circle cx="6" cy="12" r="3" />
-                <circle cx="18" cy="19" r="3" />
-                <path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" />
-              </svg>
-            </button>
-          </nav>
-
-          {/* Main Floating Spatial Glass Frame */}
-          <main className="w-full flex-1 rounded-[24px] border border-white/16 bg-[#312d29]/68 p-3.5 shadow-[0_32px_90px_-20px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.2)] backdrop-blur-2xl sm:rounded-[30px] sm:p-5">
             {loading ? (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]" aria-busy="true">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_350px]" aria-busy="true">
                 <div className="space-y-4">
                   <div className="aspect-video w-full animate-pulse rounded-[22px] bg-white/10" />
                   <div className="h-12 w-full animate-pulse rounded-full bg-white/10" />
@@ -744,23 +622,21 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_316px] xl:grid-cols-[minmax(0,1fr)_344px]">
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start xl:grid-cols-[minmax(0,1fr)_350px]">
                 {/* LEFT COLUMN: Video + 3-Capsule Status Strip + Stream Switcher */}
                 <div className="flex min-w-0 flex-col gap-3.5">
-                  {/* Hero 16:9 Stream Frame with non-blocking corner tags */}
-                  <div className="relative overflow-hidden rounded-[22px] bg-black shadow-[0_18px_40px_-16px_rgba(0,0,0,0.75)]">
+                  {/* Hero Stream Frame with GullyCast custom controls (no YouTube chrome) */}
+                  <div className="relative rounded-[18px] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.75)] sm:rounded-[22px]">
                     <AuctionStreamPlayer
                       videoId={activeStream.youtubeVideoId}
                       title={activeStream.title}
+                      status={activeStream.status}
+                      viewerCount={viewerCount}
                       posterFirst={activeStream.status === 'upcoming'}
+                      autoplay
                       priority
-                      className="rounded-[22px] border border-white/10"
+                      className="rounded-[18px] border border-white/10 sm:rounded-[22px]"
                     />
-                    <div className="pointer-events-none absolute right-3.5 top-3.5 z-20">
-                      <div className="rounded-full bg-black/50 p-0.5 backdrop-blur-sm">
-                        <StatusTag status={activeStream.status} />
-                      </div>
-                    </div>
                   </div>
 
                   {/* 3-Capsule Middle Bar (Mirrors reference screenshot 1:1 with real stream data!) */}
@@ -847,16 +723,16 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
                         key={tab}
                         type="button"
                         onClick={() => setMobileTab(tab)}
-                        className={`h-10 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap px-1 ${
+                        className={`h-10 min-w-0 truncate rounded-full px-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
                           mobileTab === tab
                             ? 'bg-white text-[#1b1917]'
                             : 'text-white/75 hover:text-white'
                         }`}
                       >
                         {tab === 'chat'
-                          ? `Chat (${messages.length})`
+                          ? `Chat${messages.length > 0 ? ` (${messages.length})` : ''}`
                           : tab === 'teams'
-                          ? `Teams (${activeStream.teams?.length || 0})`
+                          ? `Teams${activeStream.teams?.length ? ` (${activeStream.teams.length})` : ''}`
                           : tab === 'info'
                           ? 'Info'
                           : 'Streams'}
@@ -866,7 +742,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
                   {/* Bottom 3-Card Stream Switcher (Always visible on desktop; tab-gated on mobile) */}
                   <div
-                    className={`grid grid-cols-1 gap-3 sm:grid-cols-3 ${
+                    className={`grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 ${
                       mobileTab === 'streams' ? 'grid' : 'hidden lg:grid'
                     }`}
                   >
@@ -941,7 +817,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
                     {/* Teams View (Live-updated by Admin 2!) */}
                     <div
-                      className={`mt-3 max-h-[210px] space-y-2.5 overflow-y-auto pr-0.5 ${
+                      className={`mt-3 max-h-[210px] space-y-2.5 overflow-y-auto pr-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.22)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/22 ${
                         mobileTab === 'teams' ? 'block lg:hidden' : 'hidden'
                       } ${rightTab === 'teams' ? 'lg:block' : 'lg:hidden'}`}
                     >
@@ -1053,11 +929,11 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
                   {/* Bottom Glass Card: Real-Time Socket.IO Live Chats */}
                   <section
-                    className={`flex min-h-[290px] flex-1 flex-col overflow-hidden rounded-[22px] border border-white/14 bg-black/28 ${
+                    className={`flex min-h-0 flex-col overflow-hidden rounded-[22px] border border-white/14 bg-black/28 ${
                       mobileTab === 'chat' ? 'flex' : 'hidden lg:flex'
-                    } ${chatCollapsed ? 'lg:flex-none lg:min-h-0' : ''}`}
+                    }`}
                   >
-                    <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                    <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
                       <button
                         type="button"
                         onClick={() => setChatCollapsed((v) => !v)}
@@ -1084,7 +960,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
                     {!chatCollapsed && (
                       <>
-                        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3 max-h-[300px] lg:max-h-[260px]">
+                        <div className="h-[260px] min-h-0 space-y-3 overflow-y-auto px-4 py-3 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.22)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-white/22 hover:[&::-webkit-scrollbar-thumb]:bg-white/35 sm:h-[280px] lg:h-[248px]">
                           {messages.length === 0 ? (
                             <div className="flex h-full min-h-[140px] flex-col items-center justify-center text-center">
                               <p className="text-xs font-medium text-white/70">
@@ -1131,7 +1007,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
                         <form
                           onSubmit={handleSendChat}
-                          className="border-t border-white/10 p-3"
+                          className="shrink-0 border-t border-white/10 p-3"
                         >
                           <div className="flex items-center gap-2 rounded-full border border-white/12 bg-black/38 py-1.5 pl-4 pr-1.5">
                             <input
@@ -1164,25 +1040,16 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
           </main>
         </div>
 
-        {/* Subtle spatial bottom handle indicator (desktop, matches reference) */}
-        <div
-          aria-hidden="true"
-          className="mt-4 hidden items-center justify-center gap-2 lg:flex"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-white/35" />
-          <span className="h-1.5 w-24 rounded-full bg-white/30" />
-        </div>
+        {/* Celebratory Ending Finale Overlay */}
+        {showFinale && activeStream && (
+          <AuctionEndingOverlay
+            stream={activeStream}
+            viewerCount={viewerCount}
+            messageCount={messages.length}
+            onClose={() => setShowFinale(false)}
+          />
+        )}
       </div>
-
-      {/* Celebratory Ending Finale Overlay */}
-      {showFinale && activeStream && (
-        <AuctionEndingOverlay
-          stream={activeStream}
-          viewerCount={viewerCount}
-          messageCount={messages.length}
-          onClose={() => setShowFinale(false)}
-        />
-      )}
-    </div>
+    </AppShell>
   );
 }

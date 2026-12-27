@@ -49,7 +49,7 @@ export default function AuctionEndingOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="Auction complete"
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#120f17] p-4 sm:p-6"
+      className="fixed inset-0 z-[1000] flex items-center justify-center overflow-hidden bg-[#120f17] p-4 sm:p-6"
     >
       {/* Full-bleed attached iridescent marble artwork with subtle GPU drift */}
       <img

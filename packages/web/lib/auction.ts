@@ -109,17 +109,32 @@ export function parseYouTubeVideoId(input: string): string | null {
 
 export function buildYouTubeLiveEmbedUrl(
   videoId: string,
-  opts?: { autoplay?: boolean; muted?: boolean }
+  opts?: {
+    autoplay?: boolean;
+    muted?: boolean;
+    hideControls?: boolean;
+    enableJsApi?: boolean;
+    origin?: string;
+    widgetReferrer?: string;
+  }
 ): string {
   const params = new URLSearchParams({
     rel: '0',
     modestbranding: '1',
     playsinline: '1',
-    enablejsapi: '0',
+    iv_load_policy: '3',
+    cc_load_policy: '0',
+    showinfo: '0',
+    vq: 'hd720',
+    enablejsapi: opts?.enableJsApi ? '1' : '0',
   });
+  if (opts?.hideControls) params.set('controls', '0');
   if (opts?.autoplay) params.set('autoplay', '1');
   if (opts?.muted) params.set('mute', '1');
-  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+  if (opts?.origin) params.set('origin', opts.origin);
+  if (opts?.widgetReferrer) params.set('widget_referrer', opts.widgetReferrer);
+  const host = opts?.enableJsApi ? 'https://www.youtube.com' : 'https://www.youtube-nocookie.com';
+  return `${host}/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
 }
 
 export function getYouTubeThumbUrl(
