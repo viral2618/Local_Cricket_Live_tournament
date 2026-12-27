@@ -1849,42 +1849,162 @@ function drawStardustSpeckles(
   ctx.restore();
 }
 
-function drawChromeSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number) {
+/** Photorealistic 3D beveled liquid-chrome 4-point star flare (elongated vertical blades, 4-facet metallic reflection + lens glint). */
+function drawChromeSparkle(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  tiltRad = 0,
+  verticalStretch = 1.24
+) {
+  const rx = r * 0.84;
+  const ry = r * verticalStretch;
+  const pinch = r * 0.14;
+
+  const traceStar = (sx: number, sy: number, px: number) => {
+    ctx.beginPath();
+    ctx.moveTo(0, -sy);
+    ctx.quadraticCurveTo(px, -px * 1.15, sx, 0);
+    ctx.quadraticCurveTo(px, px * 1.15, 0, sy);
+    ctx.quadraticCurveTo(-px, px * 1.15, -sx, 0);
+    ctx.quadraticCurveTo(-px, -px * 1.15, 0, -sy);
+    ctx.closePath();
+  };
+
   ctx.save();
-  // Outer soft cyan-indigo glow
-  const glow = ctx.createRadialGradient(cx, cy, r * 0.05, cx, cy, r * 0.85);
-  glow.addColorStop(0, 'rgba(96, 165, 250, 0.42)');
-  glow.addColorStop(1, 'rgba(96, 165, 250, 0)');
-  ctx.fillStyle = glow;
+  ctx.translate(cx, cy);
+  if (tiltRad) ctx.rotate(tiltRad);
+
+  // 1) Soft studio ambient glow behind the star
+  const halo = ctx.createRadialGradient(0, 0, r * 0.04, 0, 0, r * 1.05);
+  halo.addColorStop(0, 'rgba(186, 230, 253, 0.55)');
+  halo.addColorStop(0.32, 'rgba(56, 189, 248, 0.24)');
+  halo.addColorStop(0.68, 'rgba(29, 78, 216, 0.08)');
+  halo.addColorStop(1, 'rgba(29, 78, 216, 0)');
+  ctx.fillStyle = halo;
   ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.85, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 1.05, 0, Math.PI * 2);
   ctx.fill();
 
+  // 2) Subtle floating contact shadow underneath for genuine 3D lift
+  ctx.save();
+  ctx.translate(r * 0.04, r * 0.08);
+  traceStar(rx * 0.98, ry * 0.98, pinch);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.38)';
+  ctx.fill();
+  ctx.restore();
+
+  // 3) Outer metallic dark-chrome base silhouette
+  traceStar(rx, ry, pinch);
+  const baseChrome = ctx.createLinearGradient(-rx, -ry, rx, ry);
+  baseChrome.addColorStop(0, '#E2E8F0');
+  baseChrome.addColorStop(0.28, '#38BDF8');
+  baseChrome.addColorStop(0.54, '#0B245B');
+  baseChrome.addColorStop(0.76, '#D97706');
+  baseChrome.addColorStop(1, '#F8FAFC');
+  ctx.fillStyle = baseChrome;
+  ctx.fill();
+
+  // 4) Four individual beveled 3D facets meeting cleanly at the center crest
+  // Top-left facet (bright icy silver -> sky cyan sky reflection)
   ctx.beginPath();
-  ctx.moveTo(cx, cy - r);
-  ctx.quadraticCurveTo(cx + r * 0.07, cy - r * 0.07, cx + r, cy);
-  ctx.quadraticCurveTo(cx + r * 0.07, cy + r * 0.07, cx, cy + r);
-  ctx.quadraticCurveTo(cx - r * 0.07, cy + r * 0.07, cx - r, cy);
-  ctx.quadraticCurveTo(cx - r * 0.07, cy - r * 0.07, cx, cy - r);
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -ry);
+  ctx.quadraticCurveTo(-pinch, -pinch * 1.15, -rx, 0);
   ctx.closePath();
-
-  const metallic = ctx.createLinearGradient(cx - r * 0.5, cy - r * 0.8, cx + r * 0.5, cy + r * 0.8);
-  metallic.addColorStop(0, '#FFFFFF');
-  metallic.addColorStop(0.28, '#38BDF8');
-  metallic.addColorStop(0.54, '#1D4ED8');
-  metallic.addColorStop(0.78, '#F59E0B');
-  metallic.addColorStop(1, '#F8FAFC');
-  ctx.fillStyle = metallic;
+  const fTL = ctx.createLinearGradient(-rx * 0.7, -ry * 0.85, 0, 0);
+  fTL.addColorStop(0, '#FFFFFF');
+  fTL.addColorStop(0.45, '#BAE6FD');
+  fTL.addColorStop(0.78, '#0284C7');
+  fTL.addColorStop(1, '#0F172A');
+  ctx.fillStyle = fTL;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-  ctx.lineWidth = Math.max(1.2, r * 0.035);
+
+  // Top-right facet (deep cobalt blue -> steel teal horizon band)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(0, -ry);
+  ctx.quadraticCurveTo(pinch, -pinch * 1.15, rx, 0);
+  ctx.closePath();
+  const fTR = ctx.createLinearGradient(0, -ry * 0.9, rx * 0.8, 0);
+  fTR.addColorStop(0, '#E0F2FE');
+  fTR.addColorStop(0.32, '#0369A1');
+  fTR.addColorStop(0.7, '#0A1E46');
+  fTR.addColorStop(1, '#38BDF8');
+  ctx.fillStyle = fTR;
+  ctx.fill();
+
+  // Bottom-left facet (warm liquid silver -> molten amber-copper ground reflection)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-rx, 0);
+  ctx.quadraticCurveTo(-pinch, pinch * 1.15, 0, ry);
+  ctx.closePath();
+  const fBL = ctx.createLinearGradient(-rx * 0.8, 0, 0, ry * 0.9);
+  fBL.addColorStop(0, '#F1F5F9');
+  fBL.addColorStop(0.38, '#64748B');
+  fBL.addColorStop(0.72, '#D97706');
+  fBL.addColorStop(1, '#FEF3C7');
+  ctx.fillStyle = fBL;
+  ctx.fill();
+
+  // Bottom-right facet (electric sapphire -> obsidian chrome -> razor white edge)
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(rx, 0);
+  ctx.quadraticCurveTo(pinch, pinch * 1.15, 0, ry);
+  ctx.closePath();
+  const fBR = ctx.createLinearGradient(rx * 0.8, 0, 0, ry * 0.95);
+  fBR.addColorStop(0, '#FFFFFF');
+  fBR.addColorStop(0.3, '#0EA5E9');
+  fBR.addColorStop(0.68, '#08142C');
+  fBR.addColorStop(1, '#60A5FA');
+  ctx.fillStyle = fBR;
+  ctx.fill();
+
+  // 5) Crisp central beveled ridge creases (light silver + dark hairline contrast)
+  ctx.lineWidth = Math.max(0.9, r * 0.025);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.beginPath();
+  ctx.moveTo(0, -ry * 0.94);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(-rx * 0.94, 0);
   ctx.stroke();
 
-  // Sharp inner white core glint
+  ctx.strokeStyle = 'rgba(12, 74, 110, 0.62)';
+  ctx.beginPath();
+  ctx.moveTo(0, ry * 0.94);
+  ctx.lineTo(0, 0);
+  ctx.lineTo(rx * 0.94, 0);
+  ctx.stroke();
+
+  // 6) Razor-thin silver specular outer rim
+  traceStar(rx, ry, pinch);
+  const rimGrad = ctx.createLinearGradient(-rx, -ry, rx, ry);
+  rimGrad.addColorStop(0, 'rgba(255,255,255,0.95)');
+  rimGrad.addColorStop(0.35, 'rgba(125,211,252,0.72)');
+  rimGrad.addColorStop(0.7, 'rgba(254,240,138,0.68)');
+  rimGrad.addColorStop(1, 'rgba(255,255,255,0.92)');
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = Math.max(1.1, r * 0.03);
+  ctx.stroke();
+
+  // 7) Intense core white anamorphic glint cross
+  const coreGlow = ctx.createRadialGradient(0, 0, 0, 0, 0, Math.max(3, r * 0.28));
+  coreGlow.addColorStop(0, 'rgba(255,255,255,1)');
+  coreGlow.addColorStop(0.35, 'rgba(224,242,254,0.85)');
+  coreGlow.addColorStop(1, 'rgba(56,189,248,0)');
+  ctx.fillStyle = coreGlow;
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(3, r * 0.28), 0, Math.PI * 2);
+  ctx.fill();
+
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
-  ctx.arc(cx, cy, Math.max(2, r * 0.08), 0, Math.PI * 2);
+  ctx.arc(0, 0, Math.max(1.5, r * 0.075), 0, Math.PI * 2);
   ctx.fill();
+
   ctx.restore();
 }
 
@@ -2273,8 +2393,15 @@ function drawNoPhotoWrappedCard(
   drawRoundedBox(ctx, rx, footY, thumbSize, thumbSize, 10);
   ctx.fillStyle = isObsidian ? '#16181F' : '#0A0B10';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = 1.5;
+  // Brushed silver metallic rim on small tier thumbnail
+  drawRoundedBox(ctx, rx, footY, thumbSize, thumbSize, 10);
+  const thumbRim = ctx.createLinearGradient(rx, footY, rx + thumbSize, footY + thumbSize);
+  thumbRim.addColorStop(0, 'rgba(255,255,255,0.62)');
+  thumbRim.addColorStop(0.42, 'rgba(148,163,184,0.22)');
+  thumbRim.addColorStop(0.78, 'rgba(226,232,240,0.48)');
+  thumbRim.addColorStop(1, 'rgba(255,255,255,0.68)');
+  ctx.strokeStyle = thumbRim;
+  ctx.lineWidth = 2.2;
   ctx.stroke();
 
   drawRankTierCrestOnCanvas(ctx, tier, rx + thumbSize / 2, footY + thumbSize / 2, 34);
@@ -2293,10 +2420,16 @@ function drawNoPhotoWrappedCard(
 
   ctx.restore();
 
-  // Crisp subtle perimeter border highlight
+  // Crisp multi-stop machined silver perimeter bevel highlight
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'right');
-  ctx.strokeStyle = isObsidian ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.22)';
-  ctx.lineWidth = 1.8;
+  const cardRim = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
+  cardRim.addColorStop(0, isObsidian ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.58)');
+  cardRim.addColorStop(0.28, 'rgba(203,213,225,0.16)');
+  cardRim.addColorStop(0.55, 'rgba(255,255,255,0.08)');
+  cardRim.addColorStop(0.84, 'rgba(226,232,240,0.34)');
+  cardRim.addColorStop(1, 'rgba(255,255,255,0.48)');
+  ctx.strokeStyle = cardRim;
+  ctx.lineWidth = 2.2;
   ctx.stroke();
 
   // Subtle micro site footer
@@ -2306,58 +2439,209 @@ function drawNoPhotoWrappedCard(
   ctx.fillText(originUrl.replace(/^https?:\/\//, ''), W / 2, H - 52);
 }
 
+/** Photorealistic 3D liquid-titanium & cobalt-chrome Phantom half-mask with sculpted cheekbones, brow ridge, metallic thickness edge & recessed eye cutouts. */
 function drawChromeMaskEmblem(ctx: CanvasRenderingContext2D, cx: number, cy: number, scale: number, rot: number) {
+  const traceMask = (ox = 0, oy = 0) => {
+    ctx.beginPath();
+    // Swept domed forehead
+    ctx.moveTo(ox, oy - 68);
+    ctx.bezierCurveTo(ox + 32, oy - 68, ox + 58, oy - 48, ox + 64, oy - 14);
+    // Right temple sweeping down to flared cheek wing
+    ctx.bezierCurveTo(ox + 68, oy + 14, ox + 62, oy + 46, ox + 46, oy + 72);
+    // Deep scalloped right cheek cutout sweeping up to sharp nose bridge arch
+    ctx.bezierCurveTo(ox + 34, oy + 42, ox + 20, oy + 16, ox + 4, oy + 16);
+    ctx.lineTo(ox - 4, oy + 16);
+    // Scalloped left cheek arch down to left pointed wing
+    ctx.bezierCurveTo(ox - 20, oy + 16, ox - 34, oy + 42, ox - 46, oy + 72);
+    // Left cheek curving up over temple back to forehead dome
+    ctx.bezierCurveTo(ox - 62, oy + 46, ox - 68, oy + 14, ox - 64, oy - 14);
+    ctx.bezierCurveTo(ox - 58, oy - 48, ox - 32, oy - 68, ox, oy - 68);
+    ctx.closePath();
+  };
+
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(rot);
   ctx.scale(scale, scale);
 
-  // Sculpted glossy cobalt-chrome theatrical mask matching Phantom Chrome reference
-  ctx.shadowColor = 'rgba(0,0,0,0.68)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 9;
+  // 1) Deep floating cast shadow on card beneath mask
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetX = 6;
+  ctx.shadowOffsetY = 14;
+  traceMask(0, 0);
+  ctx.fillStyle = '#030712';
+  ctx.fill();
+  ctx.restore();
 
+  // 2) Extruded 3D metallic edge thickness shell shifted down-right
+  traceMask(3.5, 4.5);
+  const edgeShell = ctx.createLinearGradient(-56, -48, 56, 66);
+  edgeShell.addColorStop(0, '#0F172A');
+  edgeShell.addColorStop(0.5, '#0284C7');
+  edgeShell.addColorStop(1, '#F59E0B');
+  ctx.fillStyle = edgeShell;
+  ctx.fill();
+
+  // 3) Main sculpted mask clipped so internal studio reflections stay razor crisp
+  ctx.save();
+  traceMask(0, 0);
+  ctx.clip();
+
+  // Base liquid-cobalt mirror body
+  const bodyGrad = ctx.createLinearGradient(-64, -68, 62, 68);
+  bodyGrad.addColorStop(0, '#0B132B');
+  bodyGrad.addColorStop(0.18, '#1E3A8A');
+  bodyGrad.addColorStop(0.38, '#0284C7');
+  bodyGrad.addColorStop(0.54, '#050C1D');
+  bodyGrad.addColorStop(0.74, '#1D4ED8');
+  bodyGrad.addColorStop(0.9, '#38BDF8');
+  bodyGrad.addColorStop(1, '#0F172A');
+  ctx.fillStyle = bodyGrad;
+  ctx.fillRect(-76, -78, 152, 160);
+
+  // Overhead studio softbox dome reflection (silver -> cyan -> hot white crown)
+  const crownGlow = ctx.createRadialGradient(-18, -42, 4, -8, -32, 62);
+  crownGlow.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+  crownGlow.addColorStop(0.26, 'rgba(186, 230, 253, 0.85)');
+  crownGlow.addColorStop(0.54, 'rgba(56, 189, 248, 0.42)');
+  crownGlow.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = crownGlow;
+  ctx.fillRect(-76, -78, 152, 110);
+
+  // Warm gold-horizon bounce reflection sweeping along right crown/temple
+  const warmBounce = ctx.createRadialGradient(28, -36, 4, 24, -22, 48);
+  warmBounce.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+  warmBounce.addColorStop(0.38, 'rgba(56, 189, 248, 0.35)');
+  warmBounce.addColorStop(1, 'rgba(29, 78, 216, 0)');
+  ctx.fillStyle = warmBounce;
+  ctx.fillRect(-10, -76, 86, 96);
+
+  // Deep shadow crease dividing forehead dome and eye plane
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.56)';
   ctx.beginPath();
-  ctx.moveTo(0, -64);
-  ctx.bezierCurveTo(46, -64, 62, -26, 56, 26);
-  ctx.bezierCurveTo(50, 56, 26, 68, 12, 34);
-  ctx.quadraticCurveTo(0, 14, -12, 34);
-  ctx.bezierCurveTo(-26, 68, -50, 56, -56, 26);
-  ctx.bezierCurveTo(-62, -26, -46, -64, 0, -64);
+  ctx.ellipse(-28, -14, 28, 15, 0.24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(28, -14, 28, 15, -0.24, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Sculpted high cheekbones (bright electric azure + icy white mirror sweep)
+  const leftCheek = ctx.createLinearGradient(-60, -2, -16, 48);
+  leftCheek.addColorStop(0, '#FFFFFF');
+  leftCheek.addColorStop(0.35, '#38BDF8');
+  leftCheek.addColorStop(0.76, '#1E40AF');
+  leftCheek.addColorStop(1, '#020617');
+  ctx.fillStyle = leftCheek;
+  ctx.beginPath();
+  ctx.moveTo(-62, -2);
+  ctx.bezierCurveTo(-48, 8, -28, 8, -14, 4);
+  ctx.bezierCurveTo(-24, 28, -38, 48, -46, 70);
+  ctx.bezierCurveTo(-58, 44, -64, 22, -62, -2);
   ctx.closePath();
-
-  const maskGrad = ctx.createLinearGradient(-48, -58, 52, 58);
-  maskGrad.addColorStop(0, '#FFFFFF');
-  maskGrad.addColorStop(0.2, '#60A5FA');
-  maskGrad.addColorStop(0.45, '#1D4ED8');
-  maskGrad.addColorStop(0.68, '#0F172A');
-  maskGrad.addColorStop(0.84, '#38BDF8');
-  maskGrad.addColorStop(1, '#FDE68A');
-  ctx.fillStyle = maskGrad;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-  ctx.lineWidth = 2.2;
+
+  const rightCheek = ctx.createLinearGradient(14, 4, 62, 54);
+  rightCheek.addColorStop(0, '#0F172A');
+  rightCheek.addColorStop(0.34, '#2563EB');
+  rightCheek.addColorStop(0.72, '#7DD3FC');
+  rightCheek.addColorStop(1, '#FDE68A');
+  ctx.fillStyle = rightCheek;
+  ctx.beginPath();
+  ctx.moveTo(62, -2);
+  ctx.bezierCurveTo(48, 8, 28, 8, 14, 4);
+  ctx.bezierCurveTo(24, 28, 38, 48, 46, 70);
+  ctx.bezierCurveTo(58, 44, 64, 22, 62, -2);
+  ctx.closePath();
+  ctx.fill();
+
+  // Razor-sharp sculpted central nose bridge specular ridge
+  const noseGrad = ctx.createLinearGradient(-10, -26, 10, 16);
+  noseGrad.addColorStop(0, 'rgba(255,255,255,0.95)');
+  noseGrad.addColorStop(0.42, 'rgba(125,211,252,0.8)');
+  noseGrad.addColorStop(0.58, 'rgba(15,23,42,0.9)');
+  noseGrad.addColorStop(1, 'rgba(56,189,248,0.45)');
+  ctx.fillStyle = noseGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, -32);
+  ctx.lineTo(10, 12);
+  ctx.lineTo(0, 18);
+  ctx.lineTo(-10, 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp glossy specular brow arcs catching overhead light
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-48, -24);
+  ctx.quadraticCurveTo(-26, -34, -8, -18);
+  ctx.moveTo(8, -18);
+  ctx.quadraticCurveTo(26, -34, 48, -24);
   ctx.stroke();
 
-  // Subtle brow ridge specular highlight
-  ctx.shadowBlur = 0;
-  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
-  ctx.lineWidth = 2;
+  // 4) Recessed beveled 3D eye sockets + crisp almond cutouts + lower-lid catchlights
+  const drawEyeCutout = (ex: number, ey: number, angle: number) => {
+    ctx.save();
+    ctx.translate(ex, ey);
+    ctx.rotate(angle);
+
+    // Outer recessed bevel shadow
+    ctx.beginPath();
+    ctx.moveTo(-19, 1);
+    ctx.quadraticCurveTo(-4, -12, 17, -4);
+    ctx.quadraticCurveTo(4, 11, -19, 1);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Inner dark void eye slot
+    ctx.beginPath();
+    ctx.moveTo(-16, 0.5);
+    ctx.quadraticCurveTo(-3, -9.5, 14, -3);
+    ctx.quadraticCurveTo(3, 8.5, -16, 0.5);
+    ctx.closePath();
+    ctx.fillStyle = '#03050A';
+    ctx.fill();
+
+    // Razor-thin silver catchlight along lower inner eyelid edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(-11, 3);
+    ctx.quadraticCurveTo(1, 7.2, 11, -0.5);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawEyeCutout(-26, -12, 0.28);
+  drawEyeCutout(26, -12, -0.28);
+
+  // Subtle curved glossy horizontal specular strip across top crown
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.68)';
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
-  ctx.moveTo(-36, -28);
-  ctx.quadraticCurveTo(-18, -36, -4, -22);
-  ctx.moveTo(36, -28);
-  ctx.quadraticCurveTo(18, -36, 4, -22);
+  ctx.moveTo(-36, -50);
+  ctx.quadraticCurveTo(-6, -64, 24, -52);
   ctx.stroke();
 
-  // Sharp dual eye cutouts
-  ctx.fillStyle = '#060912';
-  ctx.beginPath();
-  ctx.ellipse(-20, -10, 13, 6.8, 0.3, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(20, -10, 13, 6.8, -0.3, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.restore();
+
+  // 5) Crisp Fresnel metallic silver-to-azure-to-gold outer rim highlight
+  traceMask(0, 0);
+  const rimGrad = ctx.createLinearGradient(-64, -64, 58, 70);
+  rimGrad.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  rimGrad.addColorStop(0.32, 'rgba(125, 211, 252, 0.85)');
+  rimGrad.addColorStop(0.68, 'rgba(29, 78, 216, 0.72)');
+  rimGrad.addColorStop(1, 'rgba(254, 240, 138, 0.92)');
+  ctx.strokeStyle = rimGrad;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
 
   ctx.restore();
 }
@@ -2514,30 +2798,49 @@ function drawPhotoWrappedCard(
     ctx.fillRect(pCx - pR, pCy - pR, pDiam, pDiam);
 
     if (isHalo) {
-      // Crisp geometric electric double-bolt emblem on pure white disc
-      const boltGrad = ctx.createLinearGradient(pCx - 110, pCy - 70, pCx + 110, pCy + 70);
-      boltGrad.addColorStop(0, '#38BDF8');
-      boltGrad.addColorStop(0.55, '#0284C7');
-      boltGrad.addColorStop(1, '#1D4ED8');
-      ctx.fillStyle = boltGrad;
+      // Faceted 3D electric double-bolt emblem with specular bevels & soft disc shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(2, 132, 199, 0.34)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 10;
+
+      const boltGradL = ctx.createLinearGradient(pCx - 115, pCy - 72, pCx + 24, pCy + 48);
+      boltGradL.addColorStop(0, '#7DD3FC');
+      boltGradL.addColorStop(0.35, '#0EA5E9');
+      boltGradL.addColorStop(0.75, '#0284C7');
+      boltGradL.addColorStop(1, '#1E40AF');
+      ctx.fillStyle = boltGradL;
       ctx.beginPath();
-      ctx.moveTo(pCx - 110, pCy - 18);
-      ctx.lineTo(pCx - 12, pCy - 62);
+      ctx.moveTo(pCx - 112, pCy - 20);
+      ctx.lineTo(pCx - 10, pCy - 66);
       ctx.lineTo(pCx - 28, pCy + 2);
-      ctx.lineTo(pCx + 18, pCy - 12);
-      ctx.lineTo(pCx - 54, pCy + 42);
+      ctx.lineTo(pCx + 20, pCy - 14);
+      ctx.lineTo(pCx - 56, pCy + 44);
       ctx.lineTo(pCx - 22, pCy + 4);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
 
+      const boltGradR = ctx.createLinearGradient(pCx - 10, pCy - 14, pCx + 114, pCy + 66);
+      boltGradR.addColorStop(0, '#E0F2FE');
+      boltGradR.addColorStop(0.32, '#38BDF8');
+      boltGradR.addColorStop(0.7, '#0284C7');
+      boltGradR.addColorStop(1, '#1D4ED8');
+      ctx.fillStyle = boltGradR;
       ctx.beginPath();
-      ctx.moveTo(pCx + 12, pCy - 12);
-      ctx.lineTo(pCx + 112, pCy - 56);
+      ctx.moveTo(pCx + 10, pCy - 12);
+      ctx.lineTo(pCx + 114, pCy - 58);
       ctx.lineTo(pCx + 42, pCy + 14);
-      ctx.lineTo(pCx + 84, pCy + 64);
-      ctx.lineTo(pCx - 8, pCy + 18);
+      ctx.lineTo(pCx + 86, pCy + 66);
+      ctx.lineTo(pCx - 10, pCy + 18);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
     } else {
       drawGullyGEmblem(ctx, pCx, pCy - 24, 72, '#1F2433', '#A7B5F8');
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
@@ -2549,17 +2852,54 @@ function drawPhotoWrappedCard(
   }
   ctx.restore();
 
-  // Brushed metallic silver bezel ring around portrait
-  const ringGrad = ctx.createLinearGradient(pCx - pR, pCy - pR, pCx + pR, pCy + pR);
-  ringGrad.addColorStop(0, '#FFFFFF');
-  ringGrad.addColorStop(0.35, '#CBD5E1');
-  ringGrad.addColorStop(0.68, '#64748B');
-  ringGrad.addColorStop(1, '#E2E8F0');
-  ctx.strokeStyle = ringGrad;
-  ctx.lineWidth = 8.5;
+  // Multi-layered machined brushed-silver metallic portrait bezel ring
+  // 1) Outer subtle ambient shadow lifting metal ring off the card
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.52)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
+  ctx.lineWidth = 11.5;
+  ctx.beginPath();
+  ctx.arc(pCx, pCy, pR + 1, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2) Wide brushed chrome band with alternating light/dark cylindrical reflections
+  const silverBand = ctx.createLinearGradient(pCx - pR, pCy - pR, pCx + pR, pCy + pR);
+  silverBand.addColorStop(0, '#FFFFFF');
+  silverBand.addColorStop(0.16, '#CBD5E1');
+  silverBand.addColorStop(0.32, '#475569');
+  silverBand.addColorStop(0.48, '#FFFFFF');
+  silverBand.addColorStop(0.64, '#94A3B8');
+  silverBand.addColorStop(0.79, '#334155');
+  silverBand.addColorStop(0.92, '#E2E8F0');
+  silverBand.addColorStop(1, '#FFFFFF');
+  ctx.strokeStyle = silverBand;
+  ctx.lineWidth = 9;
   ctx.beginPath();
   ctx.arc(pCx, pCy, pR, 0, Math.PI * 2);
   ctx.stroke();
+
+  // 3) Inner recessed bevel shadow lip separating metal bezel from photo
+  ctx.strokeStyle = 'rgba(2, 6, 23, 0.55)';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(pCx, pCy, pR - 4.4, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 4) Razor-sharp Fresnel bright white specular glints on opposing arcs
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+  ctx.lineWidth = 2.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(pCx, pCy, pR + 2.8, Math.PI * 1.06, Math.PI * 1.62);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(pCx, pCy, pR + 2.6, Math.PI * 0.14, Math.PI * 0.44);
+  ctx.stroke();
+  ctx.restore();
 
   // Bold Condensed Player Name below portrait
   const contentX = cx + 48;
@@ -2614,28 +2954,45 @@ function drawPhotoWrappedCard(
 
   ctx.restore();
 
-  // Crisp outer rim highlight
+  // Crisp multi-stop metallic silver outer rim highlight
   drawCurvedSpineCardPath(ctx, cx, cy, cw, ch, radius, 'left');
-  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
-  ctx.lineWidth = 1.8;
+  const cardRim = ctx.createLinearGradient(cx, cy, cx + cw, cy + ch);
+  cardRim.addColorStop(0, 'rgba(255,255,255,0.52)');
+  cardRim.addColorStop(0.26, 'rgba(203,213,225,0.18)');
+  cardRim.addColorStop(0.55, 'rgba(255,255,255,0.09)');
+  cardRim.addColorStop(0.84, 'rgba(226,232,240,0.36)');
+  cardRim.addColorStop(1, 'rgba(255,255,255,0.52)');
+  ctx.strokeStyle = cardRim;
+  ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  // Floating 4-point chrome sparkles overlapping border & portrait ring
-  drawChromeSparkle(ctx, cx + cw - 122, cy + 48, 46);
-  drawChromeSparkle(ctx, cx + 68, cy + 394, 50);
-  drawChromeSparkle(ctx, cx + cw - 124, cy + ch - 44, 52);
-  drawChromeSparkle(ctx, cx + 128, cy + 318, 22);
-  drawChromeSparkle(ctx, pCx + 42, cy + 544, 26);
-  // Outer ambient micro stars around frame
-  drawChromeSparkle(ctx, 74, cy + 120, 18);
-  drawChromeSparkle(ctx, W - 72, cy + 360, 20);
-  drawChromeSparkle(ctx, 96, cy + ch - 110, 22);
-
   if (isPhantom) {
-    // Signature sculpted cobalt chrome masks overlapping top-right, left ring & bottom-right corners
-    drawChromeMaskEmblem(ctx, cx + cw - 166, cy + 72, 0.94, 0.24);
-    drawChromeMaskEmblem(ctx, cx + 52, cy + 408, 1.02, -0.32);
-    drawChromeMaskEmblem(ctx, cx + cw - 178, cy + ch - 78, 0.98, 0.28);
+    // Signature sculpted 3D cobalt-chrome Phantom masks overlapping exact reference corners
+    drawChromeMaskEmblem(ctx, cx + cw - 166, cy + 72, 1.02, 0.28);
+    drawChromeMaskEmblem(ctx, cx + 46, cy + 412, 1.08, -0.34);
+    drawChromeMaskEmblem(ctx, cx + cw - 172, cy + ch - 76, 1.04, 0.26);
+    // Crisp supporting elongated chrome stars framing the masks
+    drawChromeSparkle(ctx, cx + cw - 208, cy + 28, 34, -0.06, 1.28);
+    drawChromeSparkle(ctx, cx + 68, cy + 318, 28, 0.08, 1.22);
+    drawChromeSparkle(ctx, pCx - 42, cy + 768, 30, -0.04, 1.3);
+    drawChromeSparkle(ctx, cx + 44, cy + ch - 118, 26, 0.05, 1.24);
+    drawChromeSparkle(ctx, W - 78, cy + 382, 22, -0.05, 1.22);
+    drawChromeSparkle(ctx, 84, cy + 92, 20, 0.06, 1.2);
+  } else {
+    // Photorealistic elongated 3D chrome star flares matching Halo / Noir reference cards
+    drawChromeSparkle(ctx, cx + cw - 122, cy + 46, 54, -0.03, 1.34);
+    drawChromeSparkle(ctx, cx + 68, cy + 394, 58, 0.02, 1.32);
+    drawChromeSparkle(ctx, cx + cw - 124, cy + ch - 42, 60, -0.02, 1.36);
+    // Twin satellite sparkles beside portrait ring
+    drawChromeSparkle(ctx, cx + 132, cy + 318, 28, -0.06, 1.26);
+    drawChromeSparkle(ctx, cx + 150, cy + 344, 18, 0.08, 1.2);
+    // Sharp micro glint above player name & near silver ring edge
+    drawChromeSparkle(ctx, pCx + 44, cy + 544, 30, 0.04, 1.3);
+    drawChromeSparkle(ctx, pCx + 154, cy + 128, 24, -0.05, 1.26);
+    // Outer ambient micro stars floating around frame
+    drawChromeSparkle(ctx, 74, cy + 124, 20, 0.05, 1.24);
+    drawChromeSparkle(ctx, W - 72, cy + 360, 24, -0.04, 1.28);
+    drawChromeSparkle(ctx, 96, cy + ch - 110, 26, 0.04, 1.26);
   }
 
   ctx.fillStyle = 'rgba(255,255,255,0.36)';
