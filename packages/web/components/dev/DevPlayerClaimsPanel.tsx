@@ -53,7 +53,12 @@ export function DevPlayerClaimsPanel() {
 
       const { data: superOk, error: rpcErr } = await supabase.rpc('is_super_admin');
       if (rpcErr) {
-        setError(rpcErr.message || 'Could not verify super_admin status.');
+        const msg = String(rpcErr.message || '');
+        setError(
+          /schema cache|PGRST20[25]|does not exist/i.test(msg)
+            ? 'Run packages/api/migrations/20261227_player_claims_and_verification.sql in Supabase SQL Editor, then refresh.'
+            : msg || 'Could not verify super_admin status.'
+        );
         setIsSuperAdmin(false);
         return;
       }

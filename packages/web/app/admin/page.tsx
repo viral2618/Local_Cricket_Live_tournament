@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/lib/api';
@@ -394,14 +395,26 @@ export default function AdminPage() {
               {TAB_META[tab].sub}
             </p>
           </div>
-          <div data-tour="admin-stats" className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums shrink-0 flex-wrap">
-            <span>{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
-            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
-            <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>
-              {liveCount} live
-            </span>
-            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
-            <span>{activeStreamCount} active {activeStreamCount === 1 ? 'stream' : 'streams'}</span>
+          <div className="flex flex-col sm:items-end gap-2.5 shrink-0">
+            <div data-tour="admin-stats" className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums flex-wrap">
+              <span>{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
+              <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+              <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>
+                {liveCount} live
+              </span>
+              <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+              <span>{activeStreamCount} active {activeStreamCount === 1 ? 'stream' : 'streams'}</span>
+            </div>
+            <Link
+              href="/admin/auction"
+              className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] hover:opacity-90 text-[var(--gc-ochre-ink)] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-opacity self-start sm:self-end"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14" />
+                <rect x="3" y="6" width="12" height="12" rx="2" />
+              </svg>
+              <span>Live Auction</span>
+            </Link>
           </div>
         </header>
 

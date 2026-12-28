@@ -41,8 +41,13 @@ export default function ClaimInvitePage({
       });
 
       if (error) {
+        const msg = String(error.message || '');
         setState('error');
-        setMessage(error.message || 'This invite link is invalid, expired, or already used.');
+        if (/schema cache|PGRST20[25]|does not exist/i.test(msg)) {
+          setMessage('Invite verification is not set up in Supabase yet. Please ask the admin to run the player claims SQL migration.');
+        } else {
+          setMessage(msg || 'This invite link is invalid, expired, or already used.');
+        }
         return;
       }
 

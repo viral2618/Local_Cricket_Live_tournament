@@ -9,7 +9,7 @@ interface ClaimablePlayer {
   user_id: string | null;
 }
 
-export default function PlayerClaimCard() {
+export default function PlayerClaimCard({ embedded = false }: { embedded?: boolean } = {}) {
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [authEmail, setAuthEmail] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -82,7 +82,12 @@ export default function PlayerClaimCard() {
     try {
       const { data: playerId, error } = await supabase.rpc('claim_by_email');
       if (error) {
-        setErrorMsg(error.message || 'Could not verify card automatically.');
+        const msg = String(error.message || '');
+        if (/schema cache|PGRST20[25]|does not exist/i.test(msg)) {
+          setErrorMsg('Card verification is not set up in Supabase yet. Please ask the admin to run the player claims SQL migration.');
+        } else {
+          setErrorMsg(msg || 'Could not verify card automatically.');
+        }
         return;
       }
       if (!playerId) {
@@ -130,11 +135,16 @@ export default function PlayerClaimCard() {
         p_note: disputeNote.trim() || 'Requesting card ownership review.',
       });
       if (error) {
-        setErrorMsg(
-          error.message?.includes('duplicate')
-            ? 'You already filed a dispute for this player card.'
-            : error.message || 'Could not submit dispute.'
-        );
+        const msg = String(error.message || '');
+        if (/schema cache|PGRST20[25]|does not exist/i.test(msg)) {
+          setErrorMsg('Disputes are not set up in Supabase yet. Please ask the admin to run the player claims SQL migration.');
+        } else {
+          setErrorMsg(
+            msg.includes('duplicate')
+              ? 'You already filed a dispute for this player card.'
+              : msg || 'Could not submit dispute.'
+          );
+        }
         return;
       }
       setStatusMsg('Dispute sent to the developer review queue.');
@@ -155,13 +165,19 @@ export default function PlayerClaimCard() {
   }
 
   return (
-    <div className="mt-4 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={
+        embedded
+          ? 'pt-5 border-t border-[var(--gc-border)]'
+          : 'mt-4 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-4'
+      }
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-xs font-bold text-[var(--gc-text)]">
-            Verified Player Card (Google)
+          <p className="text-[13.5px] font-semibold text-[var(--gc-text)]">
+            Google card verification
           </p>
-          <p className="mt-0.5 truncate text-[11px] text-[var(--gc-text-3)]">
+          <p className="mt-0.5 truncate text-[12px] text-[var(--gc-text-3)]">
             {claimed
               ? `Verified as ${claimed.name}`
               : authEmail
@@ -170,7 +186,7 @@ export default function PlayerClaimCard() {
           </p>
         </div>
         {claimed && (
-          <span className="shrink-0 rounded-full border border-[var(--gc-green)]/40 bg-[var(--gc-green-tint)] px-2.5 py-0.5 text-[10.5px] font-bold text-[var(--gc-green-ink)]">
+          <span className="shrink-0 text-[12px] font-semibold text-[var(--gc-green-ink)]">
             Verified
           </span>
         )}
@@ -192,24 +208,24 @@ export default function PlayerClaimCard() {
           type="button"
           onClick={handleGoogleSignIn}
           disabled={busy}
-          className="mt-3 inline-flex h-10 w-full cursor-pointer items-center justify-center rounded-xl bg-[var(--gc-brand)] px-4 text-xs font-bold text-[var(--gc-brand-on)] transition-transform active:scale-[0.98] disabled:opacity-50"
+          className="mt-3.5 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-xl bg-[var(--gc-brand)] px-4 text-[13px] font-bold text-[var(--gc-brand-on)] transition-transform active:scale-[0.98] disabled:opacity-50"
         >
           {busy ? 'Opening Google…' : 'Continue with Google to Verify'}
         </button>
       ) : !claimed ? (
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="mt-3.5 flex flex-col min-[420px]:flex-row gap-2">
           <button
             type="button"
             onClick={handleAutoClaim}
             disabled={busy}
-            className="inline-flex h-10 flex-1 cursor-pointer items-center justify-center rounded-xl bg-[var(--gc-brand)] px-3.5 text-xs font-bold text-[var(--gc-brand-on)] transition-transform active:scale-[0.98] disabled:opacity-50"
+            className="inline-flex min-h-[44px] flex-1 cursor-pointer items-center justify-center rounded-xl bg-[var(--gc-brand)] px-4 text-[13px] font-bold text-[var(--gc-brand-on)] transition-transform active:scale-[0.98] disabled:opacity-50 whitespace-nowrap"
           >
             {busy ? 'Checking roster…' : 'Auto-Verify with Google Email'}
           </button>
           <button
             type="button"
             onClick={openDisputeForm}
-            className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] px-3 text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
+            className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] px-4 text-[13px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] whitespace-nowrap"
           >
             {showDispute ? 'Close' : 'Dispute'}
           </button>
@@ -218,7 +234,7 @@ export default function PlayerClaimCard() {
         <button
           type="button"
           onClick={openDisputeForm}
-          className="mt-2.5 cursor-pointer text-[11px] font-medium text-[var(--gc-text-3)] underline hover:text-[var(--gc-text)]"
+          className="mt-2.5 min-h-[36px] cursor-pointer text-[12px] font-medium text-[var(--gc-text-3)] underline underline-offset-4 hover:text-[var(--gc-text)]"
         >
           {showDispute ? 'Cancel dispute' : 'Wrong card? File a dispute'}
         </button>

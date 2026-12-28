@@ -371,16 +371,6 @@ export function AdminSubNav({
       </nav>
 
       <div className="pb-1.5 flex items-center gap-2 shrink-0">
-        <Link
-          href="/admin/auction"
-          className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-[var(--gc-brand)]/45 bg-[var(--gc-brand-tint)] hover:opacity-90 text-[var(--gc-brand)] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-opacity"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14" />
-            <rect x="3" y="6" width="12" height="12" rx="2" />
-          </svg>
-          <span>Auction</span>
-        </Link>
         <AdminPagesMenu email={email} onHelp={onHelp} />
       </div>
     </div>
