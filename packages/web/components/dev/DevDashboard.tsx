@@ -1439,7 +1439,9 @@ export default function DevDashboard() {
               onAuthExpired={handlePaymentAuthExpired}
             />
           )}
-          {activeTab === 'claims' && <DevPlayerClaimsPanel authToken={token || undefined} />}
+          {activeTab === 'claims' && (
+            <DevPlayerClaimsPanel authToken={token || undefined} devToken={devToken} />
+          )}
           {activeTab === 'audit' && (
             <AuditView data={auditData} query={auditQuery} onQueryChange={setAuditQuery} />
           )}

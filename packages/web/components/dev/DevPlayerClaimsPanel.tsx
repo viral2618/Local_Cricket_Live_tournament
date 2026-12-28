@@ -48,9 +48,15 @@ interface PendingUnlockRequest {
   requestedAt?: string;
 }
 
-export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {}) {
+export function DevPlayerClaimsPanel({
+  authToken,
+  devToken,
+}: { authToken?: string; devToken?: string } = {}) {
   const storeToken = useAuthStore((s) => s.token);
   const apiToken = authToken || storeToken || '';
+  const devHeaders: Record<string, string> | undefined = devToken
+    ? { 'X-Dev-Token': devToken }
+    : undefined;
 
   // 1) Profile Scorecard Claim & Card Unlock Requests (API / Redis queue)
   const [apiLoading, setApiLoading] = useState(true);
@@ -83,10 +89,10 @@ export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {})
     }
     try {
       const [claimRes, unlockRes] = await Promise.all([
-        apiFetch('/api/growth/claim-requests', { cache: 'no-store' }, apiToken).catch((e) => ({
+        apiFetch('/api/growth/claim-requests', { cache: 'no-store', headers: devHeaders }, apiToken).catch((e) => ({
           __err: e?.message || 'Failed to load scorecard claim requests.',
         })),
-        apiFetch('/api/growth/card-unlock-requests', { cache: 'no-store' }, apiToken).catch((e) => ({
+        apiFetch('/api/growth/card-unlock-requests', { cache: 'no-store', headers: devHeaders }, apiToken).catch((e) => ({
           __err: e?.message || 'Failed to load card unlock requests.',
         })),
       ]);
@@ -104,7 +110,7 @@ export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {})
     } finally {
       setApiLoading(false);
     }
-  }, [apiToken]);
+  }, [apiToken, devToken]);
 
   const loadSupabaseData = useCallback(async () => {
     setChecking(true);
@@ -171,7 +177,7 @@ export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {})
     try {
       await apiFetch(
         `/api/growth/claim-requests/${encodeURIComponent(req.slug)}/review`,
-        { method: 'POST', body: JSON.stringify({ action }) },
+        { method: 'POST', headers: devHeaders, body: JSON.stringify({ action }) },
         apiToken
       );
       setNotice(
@@ -194,7 +200,7 @@ export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {})
     try {
       await apiFetch(
         '/api/growth/card-unlock-requests/review',
-        { method: 'POST', body: JSON.stringify({ id: req.id, action }) },
+        { method: 'POST', headers: devHeaders, body: JSON.stringify({ id: req.id, action }) },
         apiToken
       );
       setNotice(

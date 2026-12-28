@@ -3,7 +3,8 @@ import multer from 'multer';
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 import { getRedis } from '../notifications/redis';
 import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
-import { authMiddleware } from '../middleware/auth';
+import { authMiddleware, AuthRequest } from '../middleware/auth';
+import { isValidDevSessionRequest } from './devConsole';
 import {
   extractYtVideoId,
   getMatchStreamLifecycleMap,
@@ -15,6 +16,11 @@ import {
   promoteTempImage,
   stageImageToTemp,
 } from '../services/cloudinaryImageTemp';
+
+async function canReviewGrowthRequests(req: AuthRequest): Promise<boolean> {
+  if (req.user?.role === 'admin') return true;
+  return isValidDevSessionRequest(req);
+}
 
 export const invalidateGrowthCache = () => {
   invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all');
@@ -844,7 +850,7 @@ router.post('/claim-player', authMiddleware, async (req, res) => {
 
 // GET /api/growth/claim-requests — admin reviews pending claims before granting Verified badge
 router.get('/claim-requests', authMiddleware, async (req, res) => {
-  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await canReviewGrowthRequests(req as AuthRequest))) return res.status(403).json({ error: 'Forbidden' });
   try {
     const client = getRedis();
     const [setSlugs, rawPending] = await Promise.all([
@@ -870,7 +876,7 @@ router.get('/claim-requests', authMiddleware, async (req, res) => {
 
 // POST /api/growth/claim-requests/:slug/review — admin approves or rejects a player handle claim
 router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => {
-  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await canReviewGrowthRequests(req as AuthRequest))) return res.status(403).json({ error: 'Forbidden' });
   const slug = nameSlug(req.params.slug);
   const action = String(req.body?.action || '');
   if (!slug || !['approve', 'reject'].includes(action)) {
@@ -1083,7 +1089,7 @@ function parseCardUnlockReqId(rawId: unknown): { userId: string; slug: string; c
 
 // GET /api/growth/card-unlock-requests — Admin reviews pending ₹20 / ₹50 card unlock payments
 router.get('/card-unlock-requests', authMiddleware, async (req, res) => {
-  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await canReviewGrowthRequests(req as AuthRequest))) return res.status(403).json({ error: 'Forbidden' });
   try {
     const client = getRedis();
     const ids = await client.smembers(CARD_UNLOCK_PENDING_SET);
@@ -1108,7 +1114,7 @@ router.get('/card-unlock-requests', authMiddleware, async (req, res) => {
 
 // POST /api/growth/card-unlock-requests/review — Admin approves or rejects a card unlock payment
 router.post('/card-unlock-requests/review', authMiddleware, async (req, res) => {
-  if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
+  if (!(await canReviewGrowthRequests(req as AuthRequest))) return res.status(403).json({ error: 'Forbidden' });
   const id = String(req.body?.id || '').trim();
   const action = String(req.body?.action || '').trim();
   const parsedId = parseCardUnlockReqId(id);

@@ -293,6 +293,39 @@ async function requireDevSession(req: AuthRequest, res: Response, next: NextFunc
   }
 }
 
+export async function isValidDevSessionRequest(req: AuthRequest): Promise<boolean> {
+  const configuredEmail = getConfiguredDeveloperEmail();
+  const configuredPass = getConfiguredPasscode();
+  if (!configuredEmail || !configuredPass) return false;
+  const userEmail = String(req.user?.email || '').trim().toLowerCase();
+  if (!userEmail || !timingSafeStringMatch(userEmail, configuredEmail)) return false;
+  const rawToken = String(req.headers['x-dev-token'] || '').trim();
+  if (!rawToken) return false;
+  try {
+    const payload = jwt.verify(rawToken, getDevSigningSecret(), {
+      algorithms: ['HS256'],
+      issuer: DEV_JWT_ISSUER,
+      audience: DEV_JWT_AUDIENCE,
+    }) as { purpose?: string; sub?: string; email?: string; jti?: string; ua?: string };
+
+    if (
+      payload.purpose !== 'dev_console' ||
+      payload.sub !== req.user?.id ||
+      String(payload.email || '').toLowerCase() !== userEmail ||
+      !payload.jti
+    ) {
+      return false;
+    }
+
+    const activeJti = await getActiveSessionJti();
+    if (!activeJti || activeJti !== payload.jti) return false;
+    if (payload.ua && payload.ua !== getUaHash(req)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ── Public anonymous pageview beacon router (zero PII, zero DB load) ──
 export const telemetryBeaconRouter = Router();
 
