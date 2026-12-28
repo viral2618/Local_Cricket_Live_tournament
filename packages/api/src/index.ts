@@ -2215,13 +2215,20 @@ io.on('connection', (socket) => {
     } else {
       updated.crr = 0;
     }
-    // Auto calculate RRR
-    if (updated.target && updated.overs < updated.totalOvers) {
+    // Auto calculate RRR (and clear stale RRR once target is reached or overs are exhausted)
+    if (updated.inning === 2 && updated.target && !updated.matchOver && updated.overs < updated.totalOvers && updated.runs < updated.target) {
       const ballsLeft = Math.max(0, toBalls(updated.totalOvers) - updated.legalBalls);
       const runsNeeded = Math.max(0, updated.target - updated.runs);
       updated.rrr = ballsLeft > 0 ? parseFloat(((runsNeeded / ballsLeft) * 6).toFixed(2)) : 0;
+    } else {
+      updated.rrr = 0;
     }
     matchScores.set(matchId, updated);
+    // Clear any lingering DRS popup/review when transitioning to a new inning
+    if (updated.inning !== current.inning) {
+      clearDrsVoteBroadcast(matchId);
+      io.to(`match:${matchId}`).emit('drs:state', closeDrsReview(matchId));
+    }
     // Auto YT sync: tag score with YT stream second so viewers see it at the
     // same moment as the video (handles YouTube's live broadcast latency).
     let scoreEvent: { ytSeconds: number; scoredAt: number; score: MatchScore } | null = null;
@@ -3786,6 +3793,7 @@ io.on('connection', (socket) => {
     const finalScore: MatchScore = {
       ...hydrated,
       matchOver: true,
+      rrr: 0,
       pendingBowler: false,
       pendingBatterSlot: null,
       seq: (hydrated.seq ?? 0) + 1,

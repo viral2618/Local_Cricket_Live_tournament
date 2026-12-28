@@ -11,23 +11,57 @@ export function invalidateTurfsCache() {
 }
 
 // GET /api/turfs — public (L1 60s + Redis L2 5m)
-router.get('/', async (_req, res) => {
+// Paginates in 1,000-row pages so >1,000 seeded turfs are never silently truncated by PostgREST.
+router.get('/', async (req, res) => {
   try {
-    const { value, source } = await getOrSetCached(
+    const { value: allTurfs, source } = await getOrSetCached(
       TURFS_CACHE_KEY,
       async () => {
-        const { data, error } = await supabase
-          .from('turfs')
-          .select('*')
-          .eq('is_active', true)
-          .order('name');
-        if (error) throw new Error(error.message);
-        return data || [];
+        const PAGE_SIZE = 1000;
+        const MAX_ROWS = 6000;
+        const out: any[] = [];
+        for (let from = 0; from < MAX_ROWS; from += PAGE_SIZE) {
+          const { data, error } = await supabase
+            .from('turfs')
+            .select('*')
+            .eq('is_active', true)
+            .order('name')
+            .range(from, from + PAGE_SIZE - 1);
+          if (error) throw new Error(error.message);
+          if (!data || data.length === 0) break;
+          out.push(...data);
+          if (data.length < PAGE_SIZE) break;
+        }
+        return out;
       },
       { l1TtlSec: 60, l2TtlSec: 300 }
     );
+
+    const cityFilter = typeof req.query.city === 'string' ? req.query.city.trim().toLowerCase() : '';
+    const qFilter = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const rawLimit = req.query.limit !== undefined ? Number(req.query.limit) : null;
+    const rawOffset = req.query.offset !== undefined ? Number(req.query.offset) : 0;
+
+    let result = Array.isArray(allTurfs) ? allTurfs : [];
+    if (cityFilter) {
+      result = result.filter((t: any) =>
+        `${t.city || ''} ${t.address || ''}`.toLowerCase().includes(cityFilter)
+      );
+    }
+    if (qFilter) {
+      result = result.filter((t: any) =>
+        `${t.name || ''} ${t.city || ''} ${t.address || ''}`.toLowerCase().includes(qFilter)
+      );
+    }
+    if (rawLimit !== null && Number.isFinite(rawLimit) && rawLimit > 0) {
+      const safeOffset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+      const safeLimit = Math.min(Math.floor(rawLimit), 1000);
+      res.setHeader('X-Total-Count', String(result.length));
+      result = result.slice(safeOffset, safeOffset + safeLimit);
+    }
+
     res.setHeader('X-Cache', source);
-    res.json(value);
+    res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || 'Failed to load turfs' });
   }

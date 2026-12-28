@@ -72,8 +72,18 @@ function stripVoters(r: DrsReviewInternal): DrsReviewPublic {
   return { ...pub, votes: { ...pub.votes } };
 }
 
+const DECIDED_TTL_MS = 20_000;
+
 export function getDrsStatePublic(matchId: string): DrsStatePublic {
   const store = getOrCreate(matchId);
+  if (
+    store.active &&
+    store.active.phase === 'decided' &&
+    typeof store.active.decidedAt === 'number' &&
+    Date.now() - store.active.decidedAt > DECIDED_TTL_MS
+  ) {
+    store.active = null;
+  }
   return {
     matchId,
     reviewsLeft: { ...store.reviewsLeft },

@@ -746,27 +746,68 @@ export default function TurfMap({ turfs, turfKings = [] }: { turfs: Turf[]; turf
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !turfs.length) return;
-    pinsRef.current.forEach((p) => p.marker.remove());
-    pinsRef.current = [];
-    turfs.forEach((turf) => {
-      const el = document.createElement('div');
-      const pin = document.createElement('div');
-      pin.className = 'gc-apple-pin';
-      const label = document.createElement('i');
-      label.textContent = (turf.name || 'T').trim().charAt(0).toUpperCase();
-      pin.appendChild(label);
-      el.appendChild(pin);
-      el.addEventListener('click', () => {
-        setSelected(turf);
-        setPanelOpen(true);
-        mapInstanceRef.current?.flyTo({ center: [turf.lng, turf.lat], zoom: 14.5, duration: 750 });
+    const MAX_DOM_MARKERS = 180;
+
+    const renderVisiblePins = () => {
+      let visible = turfs;
+      if (turfs.length > MAX_DOM_MARKERS) {
+        try {
+          const b = map.getBounds();
+          const c = map.getCenter();
+          const inView = turfs.filter(
+            (t) =>
+              t.lat >= b.getSouth() &&
+              t.lat <= b.getNorth() &&
+              t.lng >= b.getWest() &&
+              t.lng <= b.getEast()
+          );
+          const pool = inView.length > 0 ? inView : turfs;
+          visible = [...pool]
+            .sort(
+              (a, b2) =>
+                (a.lat - c.lat) ** 2 +
+                (a.lng - c.lng) ** 2 -
+                ((b2.lat - c.lat) ** 2 + (b2.lng - c.lng) ** 2)
+            )
+            .slice(0, MAX_DOM_MARKERS);
+          if (selected && !visible.some((t) => t.id === selected.id)) {
+            visible.push(selected);
+          }
+        } catch {
+          visible = turfs.slice(0, MAX_DOM_MARKERS);
+        }
+      }
+
+      pinsRef.current.forEach((p) => p.marker.remove());
+      pinsRef.current = [];
+      visible.forEach((turf) => {
+        const el = document.createElement('div');
+        const pin = document.createElement('div');
+        pin.className = 'gc-apple-pin';
+        const label = document.createElement('i');
+        label.textContent = (turf.name || 'T').trim().charAt(0).toUpperCase();
+        pin.appendChild(label);
+        el.appendChild(pin);
+        el.addEventListener('click', () => {
+          setSelected(turf);
+          setPanelOpen(true);
+          mapInstanceRef.current?.flyTo({ center: [turf.lng, turf.lat], zoom: 14.5, duration: 750 });
+        });
+        const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([turf.lng, turf.lat]).addTo(map);
+        pinsRef.current.push({ id: turf.id, marker, el });
       });
-      const marker = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([turf.lng, turf.lat]).addTo(map);
-      pinsRef.current.push({ id: turf.id, marker, el });
-    });
-    pinsRef.current.forEach((p) =>
-      p.el.querySelector('.gc-apple-pin')?.classList.toggle('is-on', selected?.id === p.id),
-    );
+      pinsRef.current.forEach((p) =>
+        p.el.querySelector('.gc-apple-pin')?.classList.toggle('is-on', selected?.id === p.id),
+      );
+    };
+
+    renderVisiblePins();
+    if (turfs.length > MAX_DOM_MARKERS) {
+      map.on('moveend', renderVisiblePins);
+      return () => {
+        map.off('moveend', renderVisiblePins);
+      };
+    }
   }, [turfs, mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

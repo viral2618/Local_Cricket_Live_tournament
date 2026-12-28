@@ -76,7 +76,15 @@ export default function DrsScorerPanel({
     const s = acquireMatchSocket(matchId);
 
     const onState = (next: DrsStatePublic) => {
-      if (next?.matchId === matchId) setState(next);
+      if (next?.matchId !== matchId) return;
+      setState(next);
+      if (
+        next.active?.phase === 'decided' &&
+        typeof next.active.decidedAt === 'number' &&
+        Date.now() - next.active.decidedAt > 15_000
+      ) {
+        setDismissedDecisionId(next.active.id);
+      }
     };
     const onConnect = () => {
       s.emit('drs:state:get', { matchId });

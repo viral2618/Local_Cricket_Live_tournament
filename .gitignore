@@ -7,6 +7,8 @@ dist/
 .env.local
 .env.test
 *.env
+vercel-env.txt
+packages/web/vercel-env.txt
 
 # Secrets checklist — real API keys ke saath, KABHI commit na karo
 DEPLOY-ENV-CHECKLIST.md

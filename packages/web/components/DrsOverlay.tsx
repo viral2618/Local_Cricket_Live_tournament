@@ -221,14 +221,22 @@ export default function DrsOverlay({ matchId, hasRightRail = false }: { matchId:
       } else if (next.active?.phase === 'decided') {
         if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
         const decidedId = next.active.id;
+        const ageMs =
+          typeof next.active.decidedAt === 'number' ? Date.now() - next.active.decidedAt : 0;
+        if (ageMs >= 15_000) {
+          setDismissedId(decidedId);
+          return;
+        }
+        const remainingMs = Math.max(1000, Math.min(9000, 15_000 - ageMs));
         dismissTimerRef.current = setTimeout(() => {
           setDismissedId(decidedId);
           if (mainPlayerReplayedRef.current) {
             mainPlayerReplayedRef.current = false;
             dispatchReplay(matchId, 'live');
           }
-        }, 9000);
+        }, remainingMs);
       } else {
+        if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current);
         autoPausedIdRef.current = null;
         if (mainPlayerReplayedRef.current) {
           mainPlayerReplayedRef.current = false;
