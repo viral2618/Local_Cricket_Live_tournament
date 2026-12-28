@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { acquireMatchSocket, releaseMatchSocket } from './useLiveScore';
+import { getAdaptivePollMs } from '@/lib/perf';
 import {
   getEffectivePlayhead,
   hasCommentaryTimeline,
@@ -196,7 +197,7 @@ export function useCommentary(matchId: string, opts?: { syncToVideo?: boolean })
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           if (ytMode) applySynced();
-        }, 250)
+        }, getAdaptivePollMs(250, 420))
       : null;
 
     return () => {

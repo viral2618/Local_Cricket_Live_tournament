@@ -768,7 +768,7 @@ export default function WatchVideoSection(props: Props) {
       )}
 
       {/* ── Editorial Underline Tab Bar ── */}
-      <div className="gc-ice-rim-glow sticky top-0 z-20 bg-[var(--gc-bg)]/96 backdrop-blur-md border-b border-[var(--gc-border)]">
+      <div className="gc-ice-rim-glow gc-low-sticky-bar sticky top-0 z-20 bg-[var(--gc-bg)]/96 backdrop-blur-md border-b border-[var(--gc-border)]">
         <div className="mx-auto w-full max-w-[1200px] px-2 sm:px-6 flex items-center justify-between gap-2">
           <nav
             aria-label="Match sections"

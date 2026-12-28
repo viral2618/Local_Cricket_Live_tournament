@@ -111,10 +111,10 @@ export default function RootLayout({
       className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} ${gcSerif.variable} ${gcPlayfair.variable} ${gcScript.variable} h-full antialiased`}
     >
       <head>
-        {/* apply the saved theme and frost preference before first paint — every page, no flash */}
+        {/* apply the saved theme, frost, and hardware perf tier before first paint — every page, no flash */}
         <script
           dangerouslySetInnerHTML={{
-            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var lowEnd=(navigator.deviceMemory&&navigator.deviceMemory<=2)||(navigator.hardwareConcurrency&&navigator.hardwareConcurrency<=2)||(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on';var sp=localStorage.getItem('gc-splash-theme')==='daylight'?'daylight':'dusk';var p=location.pathname||'/';var skip=p.indexOf('/auth/')===0||p.indexOf('/admin')===0||p.indexOf('/dev')===0||/\\/score\\/?$/.test(p);var force=/(?:[?&])splash=1(?:&|$)/.test(location.search||'');var mob=window.matchMedia&&(window.matchMedia('(max-width: 1024px)').matches||window.matchMedia('(display-mode: standalone)').matches);if(force||(!skip&&mob)){document.documentElement.dataset.gcSplashBoot=sp;setTimeout(function(){delete document.documentElement.dataset.gcSplashBoot},4000)}}catch(e){}",
+            __html: "try{var t=localStorage.getItem('gc-theme');if(t==='daylight'||t==='dark'){document.documentElement.dataset.theme=t}var f=localStorage.getItem('gc-frost');var rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;var dm=navigator.deviceMemory;var hc=navigator.hardwareConcurrency;var lowEnd=(dm&&dm<=2)||(hc&&hc<=2)||rm;document.documentElement.dataset.frost=(f==='off'||(!f&&lowEnd))?'off':'on';var c=navigator.connection;var et=c&&c.effectiveType?String(c.effectiveType).toLowerCase():'';var isAnd=/Android/i.test(navigator.userAgent||'');var lowPerf=Boolean((dm&&dm<=4)||(hc&&hc<=2)||(hc&&hc<=4&&isAnd)||(c&&c.saveData)||(et==='slow-2g'||et==='2g'||et==='3g')||rm);document.documentElement.dataset.perf=lowPerf?'low':'high';var sp=localStorage.getItem('gc-splash-theme')==='daylight'?'daylight':'dusk';var p=location.pathname||'/';var skip=p.indexOf('/auth/')===0||p.indexOf('/admin')===0||p.indexOf('/dev')===0||/\\/score\\/?$/.test(p);var force=/(?:[?&])splash=1(?:&|$)/.test(location.search||'');var mob=window.matchMedia&&(window.matchMedia('(max-width: 1024px)').matches||window.matchMedia('(display-mode: standalone)').matches);if(force||(!skip&&mob&&!lowPerf)){document.documentElement.dataset.gcSplashBoot=sp;setTimeout(function(){delete document.documentElement.dataset.gcSplashBoot},4000)}}catch(e){}",
           }}
         />
         {/* Pure solid launch canvas on iOS PWAs so no static icon flashes before the animated WebGL splash */}
@@ -131,6 +131,8 @@ export default function RootLayout({
         <link rel="dns-prefetch" href="https://www.youtube.com" />
         <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="" />
         <link rel="dns-prefetch" href="https://i.ytimg.com" />
+        <link rel="preconnect" href="https://res.cloudinary.com" crossOrigin="" />
+        <link rel="dns-prefetch" href="https://res.cloudinary.com" />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

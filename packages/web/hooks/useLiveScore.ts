@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from 'react';
 import { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
+import { getAdaptivePollMs } from '@/lib/perf';
 import type { MatchScore } from '../lib/scoring';
 import {
   setTimeline, pushTimelineEvent, resolveSyncedScoreAt,
@@ -447,12 +448,12 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean; sc
       if (syncMode) apply();
     });
 
-    // Smooth 250ms heartbeat advances extrapolated playhead ticks seamlessly at sub-second precision
+    // Smooth heartbeat advances extrapolated playhead ticks seamlessly at sub-second precision
     const freshnessTimer = syncToVideo
       ? setInterval(() => {
           if (typeof document !== 'undefined' && document.hidden) return;
           if (syncMode) apply();
-        }, 250)
+        }, getAdaptivePollMs(250, 420))
       : null;
 
     return () => {

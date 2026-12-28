@@ -1181,6 +1181,8 @@ interface ReelItem {
   isRecorded: boolean;
   streamEndedAt: number | null;
   streamVersion: number;
+  provider?: 'cloudinary' | 'youtube_embed';
+  clipUrl?: string;
 }
 
 const YT_ID_SIMPLE_RE = /^[A-Za-z0-9_-]{11}$/;
@@ -1285,7 +1287,9 @@ async function computeReelsFeed(): Promise<{
       for (let i = 0; i < rawClips.length; i++) {
         const c = rawClips[i];
         const ytId = String(c?.ytVideoId ?? c?.yt_video_id ?? '').trim();
-        if (!YT_ID_SIMPLE_RE.test(ytId)) continue;
+        const rawClipUrl = String(c?.clipUrl ?? c?.clip_url ?? '').trim();
+        const isCloudinaryMp4 = c?.provider === 'cloudinary' && rawClipUrl.startsWith('https://');
+        if (!YT_ID_SIMPLE_RE.test(ytId) && !isCloudinaryMp4) continue;
         const ytSeconds = Math.max(0, Math.round(Number(c?.ytSeconds ?? c?.yt_seconds ?? 0) || 0));
         const startSec = typeof c?.startSec === 'number' && Number.isFinite(c.startSec) ? Math.max(0, Math.floor(c.startSec)) : Math.max(0, ytSeconds - 6);
         const endSec = typeof c?.endSec === 'number' && Number.isFinite(c.endSec) && c.endSec > startSec ? Math.ceil(c.endSec) : startSec + 10;
@@ -1308,6 +1312,7 @@ async function computeReelsFeed(): Promise<{
           endSec: startSec + durationSec,
           durationSec,
           createdAt: String(c?.created_at || m.match_date || m.created_at || ''),
+          ...(isCloudinaryMp4 ? { provider: 'cloudinary' as const, clipUrl: rawClipUrl } : {}),
           ...streamMeta,
         });
         addedForMatch++;

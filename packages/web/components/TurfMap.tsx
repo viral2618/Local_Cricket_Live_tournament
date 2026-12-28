@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useAuthStore } from '@/store/authStore';
+import { isLowEndPerf } from '@/lib/perf';
 
 /* Turbopack rewrites import.meta.url, so maplibre can't locate its own worker
    chunk — point it at the copy in /public instead */
@@ -97,13 +98,7 @@ function circlePolygon(lat: number, lng: number, radiusKm: number, segments = 48
 }
 
 function detectLowEndDevice(): boolean {
-  if (typeof window === 'undefined') return false;
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : 8;
-  const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : 8;
-  const narrow = window.innerWidth < 768;
-  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-  return mem <= 4 || cores <= 4 || reducedMotion || (narrow && mem <= 6);
+  return isLowEndPerf();
 }
 
 function fmtDuration(secs: number) {

@@ -162,6 +162,7 @@ const app = express();
 // Trust reverse proxy (Nginx terminates TLS and forwards X-Forwarded-Proto: https)
 // so Secure + SameSite=None OAuth cookies are emitted inside the preview iframe.
 app.set('trust proxy', 1);
+app.set('etag', 'weak');
 const server = http.createServer(app);
 const PORT = process.env.PORT || 4000;
 
@@ -312,6 +313,8 @@ app.use(
 // Gzip/deflate JSON & text responses (~70-80% smaller payloads on mobile networks)
 app.use(
   compression({
+    threshold: 1024,
+    level: 5,
     filter: (req, res) => {
       if (req.path.startsWith('/api/streams/proxy') || req.path.startsWith('/api/reel/stream')) return false;
       if (req.path.startsWith('/commentary/')) return false;
@@ -415,9 +418,9 @@ app.use('/api/reel', heavyProxyLimiter);
 app.use('/api', publicReadLimiter);
 app.use('/api', apiLimiter);
 
-// Cache middleware — never cache authenticated, admin, OAuth, or live match/stream routes in browser/CDN
+// Cache middleware — never cache private/admin/OAuth routes; use ETag 304 revalidation on live public reads and SWR on catalogs
 app.use((req, res, next) => {
-  const isDynamicOrPrivate =
+  const isPrivateOrRealtime =
     req.path.startsWith('/api/auth') ||
     req.path.startsWith('/api/youtube') ||
     req.path.startsWith('/api/admin') ||
@@ -425,18 +428,35 @@ app.use((req, res, next) => {
     req.path.startsWith('/api/telemetry') ||
     req.path.startsWith('/api/scorers') ||
     req.path.startsWith('/api/notifications') ||
-    req.path.startsWith('/api/matches') ||
     req.path.startsWith('/api/streams') ||
     req.path.startsWith('/api/ad-break') ||
-    req.path.startsWith('/api/growth/reels') ||
     req.path.startsWith('/api/growth/my-claimed') ||
+    req.path.startsWith('/api/growth/claim-requests') ||
+    req.path.startsWith('/api/growth/card-unlocks') ||
+    req.path.startsWith('/api/growth/card-unlock-requests') ||
     req.path.startsWith('/api/growth/match-stats') ||
     req.path.startsWith('/api/clips') ||
-    req.path.startsWith('/api/monetization');
-  if (isDynamicOrPrivate || req.method !== 'GET') {
+    req.path.startsWith('/api/monetization') ||
+    req.path.startsWith('/api/reels');
+
+  if (isPrivateOrRealtime || req.method !== 'GET') {
     res.setHeader('Cache-Control', 'no-store');
+  } else if (req.path.startsWith('/api/matches')) {
+    // Allow conditional ETag (304 Not Modified) revalidation without serving stale match scores
+    res.setHeader('Cache-Control', 'no-cache');
+  } else if (req.path.startsWith('/api/turfs')) {
+    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=180');
+  } else if (
+    req.path.startsWith('/api/growth/leaderboard') ||
+    req.path.startsWith('/api/growth/turf-kings') ||
+    req.path.startsWith('/api/growth/h2h') ||
+    req.path.startsWith('/api/growth/player') ||
+    req.path.startsWith('/api/summaries') ||
+    req.path.startsWith('/api/advertisements')
+  ) {
+    res.setHeader('Cache-Control', 'public, max-age=20, stale-while-revalidate=60');
   } else {
-    res.setHeader('Cache-Control', 'public, max-age=5, stale-while-revalidate=10');
+    res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=30');
   }
   next();
 });

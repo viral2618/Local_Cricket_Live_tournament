@@ -533,7 +533,7 @@ export default function DrsFloatingPreview({
       <button
         type="button"
         onClick={() => setMinimized(false)}
-        className={`${posBase} ${sidePos} max-w-[calc(100vw-20px)] flex items-center gap-2 rounded-full border border-[#f3c53a]/70 bg-[#090d1a]/95 px-3.5 py-2 text-xs font-bold text-white shadow-[0_14px_38px_rgba(0,0,0,0.68)] backdrop-blur-md cursor-pointer hover:brightness-110 transition-all`}
+        className={`${posBase} ${sidePos} gc-low-drs-surface max-w-[calc(100vw-20px)] flex items-center gap-2 rounded-full border border-[#f3c53a]/70 bg-[#090d1a]/95 px-3.5 py-2 text-xs font-bold text-white shadow-[0_14px_38px_rgba(0,0,0,0.68)] backdrop-blur-md cursor-pointer hover:brightness-110 transition-all`}
       >
         <span className="w-2 h-2 rounded-full bg-[#ff5a45] animate-pulse shrink-0" />
         <span className="uppercase tracking-[0.06em] whitespace-nowrap" style={{ fontFamily: DISPLAY }}>
@@ -557,7 +557,7 @@ export default function DrsFloatingPreview({
           : hasRightRail
             ? 'left-2.5 right-2.5 mx-auto sm:mx-0 sm:left-auto sm:right-5 lg:right-[356px] xl:right-[388px]'
             : 'left-2.5 right-2.5 mx-auto sm:mx-0 sm:left-auto sm:right-5'
-      } w-auto max-w-[360px] sm:w-[356px] max-h-[calc(100dvh-116px-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-40px)] flex flex-col rounded-2xl border border-[#f3c53a]/60 bg-[#090d1a]/96 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.82)] overflow-hidden text-white`}
+      } gc-low-drs-surface w-auto max-w-[360px] sm:w-[356px] max-h-[calc(100dvh-116px-env(safe-area-inset-bottom,0px))] lg:max-h-[calc(100dvh-40px)] flex flex-col rounded-2xl border border-[#f3c53a]/60 bg-[#090d1a]/96 backdrop-blur-xl shadow-[0_24px_64px_rgba(0,0,0,0.82)] overflow-hidden text-white`}
     >
       {/* Sticky header — never scrolled out or hidden */}
       <div className="shrink-0 flex items-center justify-between gap-2 px-3 py-2 bg-gradient-to-r from-[#5a1618] via-[#2a1220] to-[#0b1020] border-b border-white/12">

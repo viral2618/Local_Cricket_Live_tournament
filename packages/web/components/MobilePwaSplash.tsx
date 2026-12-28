@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
 import { readSplashTheme, fetchPublicSplashTheme, type SplashTheme } from '@/lib/splashTheme';
+import { isLowEndPerf } from '@/lib/perf';
 
 type Phase = 'hidden' | 'play' | 'exit';
 
@@ -55,9 +56,10 @@ interface LogoTextures {
 }
 
 let cachedTextures: LogoTextures | null = null;
+let cachedTexturesLowEnd: boolean | null = null;
 
-function getLogoTextures(size = 512): LogoTextures {
-  if (cachedTextures) return cachedTextures;
+function getLogoTextures(size = 512, lowEnd = false): LogoTextures {
+  if (cachedTextures && cachedTexturesLowEnd === lowEnd) return cachedTextures;
 
   // 1. Crisp binary master "G"
   const sharp = document.createElement('canvas');
@@ -90,17 +92,46 @@ function getLogoTextures(size = 512): LogoTextures {
   if (gCtx) {
     gCtx.fillStyle = '#000000';
     gCtx.fillRect(0, 0, 256, 256);
-    try {
-      gCtx.filter = 'blur(22px)';
+    if (lowEnd) {
+      // Hardware-fast pyramid blur via downscaled bilinear passes (skips heavy CPU Gaussian filter)
+      const mipA = document.createElement('canvas');
+      mipA.width = 36;
+      mipA.height = 36;
+      const mACtx = mipA.getContext('2d');
+      if (mACtx) {
+        mACtx.imageSmoothingEnabled = true;
+        mACtx.imageSmoothingQuality = 'high';
+        mACtx.drawImage(sharp, 0, 0, 36, 36);
+      }
+      const mipB = document.createElement('canvas');
+      mipB.width = 72;
+      mipB.height = 72;
+      const mBCtx = mipB.getContext('2d');
+      if (mBCtx) {
+        mBCtx.imageSmoothingEnabled = true;
+        mBCtx.imageSmoothingQuality = 'high';
+        mBCtx.drawImage(sharp, 0, 0, 72, 72);
+      }
+      gCtx.imageSmoothingEnabled = true;
+      gCtx.imageSmoothingQuality = 'high';
       gCtx.globalAlpha = 0.72;
-      gCtx.drawImage(sharp, 0, 0, 256, 256);
-      gCtx.filter = 'blur(9px)';
+      gCtx.drawImage(mipA, 0, 0, 256, 256);
       gCtx.globalAlpha = 0.65;
-      gCtx.drawImage(sharp, 0, 0, 256, 256);
-      gCtx.filter = 'none';
+      gCtx.drawImage(mipB, 0, 0, 256, 256);
       gCtx.globalAlpha = 1.0;
-    } catch {
-      gCtx.drawImage(sharp, 0, 0, 256, 256);
+    } else {
+      try {
+        gCtx.filter = 'blur(22px)';
+        gCtx.globalAlpha = 0.72;
+        gCtx.drawImage(sharp, 0, 0, 256, 256);
+        gCtx.filter = 'blur(9px)';
+        gCtx.globalAlpha = 0.65;
+        gCtx.drawImage(sharp, 0, 0, 256, 256);
+        gCtx.filter = 'none';
+        gCtx.globalAlpha = 1.0;
+      } catch {
+        gCtx.drawImage(sharp, 0, 0, 256, 256);
+      }
     }
   }
 
@@ -141,6 +172,7 @@ function getLogoTextures(size = 512): LogoTextures {
   }
 
   cachedTextures = { sharp, glow, ring };
+  cachedTexturesLowEnd = lowEnd;
   return cachedTextures;
 }
 
@@ -189,6 +221,7 @@ uniform float uVelocity;   // kinetic transition energy for subtle optical micro
 uniform float uExit;       // 0..1 silky physical anticipation + optical iris push-through reveal
 uniform vec2 uPointer;     // subtle damped pointer/touch parallax shifting studio key light
 uniform float uLogoDim;    // clamped reference stage size so emblem stays compact on tablets/desktops
+uniform float uLowQuality; // 1.0 strictly on low-end devices (skips heavy blur taps & dither)
 
 float sampleSharp(vec2 uv) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return 0.0;
@@ -298,7 +331,7 @@ void main() {
         vec2 touchShift = uPointer * (0.018 * uDome + 0.012 * uLensPinch);
         vec2 suPar = su + touchShift;
         float tileAvg = sampleSharp(suPar);
-        if (uLensPinch > 0.22 && uVelocity > 0.03) {
+        if (uLowQuality < 0.5 && uLensPinch > 0.22 && uVelocity > 0.03) {
           float velShift = uVelocity * 0.012;
           tileAvg = (
             tileAvg * 0.52 +
@@ -361,8 +394,10 @@ void main() {
   }
 
   vec3 col = smoothstep(vec3(0.03), vec3(0.94), vec3(lum));
-  float dither = fract(sin(dot(vUv * uResolution + uTime * 3.1, vec2(12.9898, 78.233))) * 43758.5453);
-  col = clamp(col + (dither - 0.5) * 0.011, 0.0, 1.0);
+  if (uLowQuality < 0.5) {
+    float dither = fract(sin(dot(vUv * uResolution + uTime * 3.1, vec2(12.9898, 78.233))) * 43758.5453);
+    col = clamp(col + (dither - 0.5) * 0.011, 0.0, 1.0);
+  }
 
   vec3 color = mix(col, vec3(1.0) - col, uInvert);
   gl_FragColor = vec4(color * outAlpha, outAlpha);
@@ -722,7 +757,8 @@ export default function MobilePwaSplash() {
         } catch {}
       };
 
-      if (forceSplash || (!shouldSkipAutoSplash(pathname) && isMobileOrTabletViewport())) {
+      const lowEnd = isLowEndPerf();
+      if (forceSplash || (!lowEnd && !shouldSkipAutoSplash(pathname) && isMobileOrTabletViewport())) {
         startSequence(initialTheme);
         requestAnimationFrame(() => requestAnimationFrame(clearBootCurtain));
       } else {
@@ -753,22 +789,23 @@ export default function MobilePwaSplash() {
     };
   }, [pathname, startSequence, clearTimers, stopLoop]);
 
-  // Real-time WebGL renderer (Retina DPI, premultiplied alpha for seamless iris reveal!)
+  // Real-time WebGL renderer (Retina DPI on capable devices; adaptive low-end DPR & pacing)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const { sharp, glow, ring } = getLogoTextures(512);
+    const lowEnd = isLowEndPerf();
+    const { sharp, glow, ring } = getLogoTextures(512, lowEnd);
     const gl = canvas.getContext('webgl', {
       alpha: true,
       premultipliedAlpha: true,
       antialias: false, // shader computes analytical AA; saves 25% mobile GPU bandwidth!
-      powerPreference: 'high-performance',
+      powerPreference: lowEnd ? 'default' : 'high-performance',
     });
 
     let currentDpr = 1;
     const resize = () => {
-      currentDpr = Math.min(window.devicePixelRatio || 1, 2);
+      currentDpr = Math.min(window.devicePixelRatio || 1, lowEnd ? 1.25 : 2);
       const w = Math.max(1, Math.floor(window.innerWidth * currentDpr));
       const h = Math.max(1, Math.floor(window.innerHeight * currentDpr));
       if (canvas.width !== w || canvas.height !== h) {
@@ -795,10 +832,15 @@ export default function MobilePwaSplash() {
 
     const startAt = performance.now();
     let lastNow = startAt;
+    let lastLowEndPaintAt = 0;
 
     if (!gl) {
       const ctx2d = canvas.getContext('2d');
       const tick2d = (now: number) => {
+        if (document.hidden) {
+          if (!reducedMotionRef.current) rafRef.current = requestAnimationFrame(tick2d);
+          return;
+        }
         if (ctx2d) {
           const progress = reducedMotionRef.current ? 1.0 : Math.min(1, (now - startAt) / EXIT_START_MS);
           const exitProg =
@@ -832,21 +874,15 @@ export default function MobilePwaSplash() {
 
     const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
     const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-    if (!vs || !fs) {
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('pointermove', onPointerMove);
-      return;
+    const prog = vs && fs ? gl.createProgram() : null;
+    if (prog && vs && fs) {
+      gl.attachShader(prog, vs);
+      gl.attachShader(prog, fs);
+      gl.linkProgram(prog);
     }
-    const prog = gl.createProgram();
-    if (!prog) {
-      window.removeEventListener('resize', resize);
-      window.removeEventListener('pointermove', onPointerMove);
-      return;
-    }
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    if (!vs || !fs || !prog || !gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      // Never leave a blank black screen if a GPU driver fails WebGL shader compilation
+      dismiss();
       window.removeEventListener('resize', resize);
       window.removeEventListener('pointermove', onPointerMove);
       return;
@@ -901,12 +937,21 @@ export default function MobilePwaSplash() {
     const uExit = gl.getUniformLocation(prog, 'uExit');
     const uPointer = gl.getUniformLocation(prog, 'uPointer');
     const uLogoDim = gl.getUniformLocation(prog, 'uLogoDim');
+    const uLowQuality = gl.getUniformLocation(prog, 'uLowQuality');
 
     gl.uniform1i(uTex, 0);
     gl.uniform1i(uGlow, 1);
     gl.uniform1i(uRing, 2);
+    gl.uniform1f(uLowQuality, lowEnd ? 1.0 : 0.0);
 
     const render = (now: number) => {
+      if (document.hidden) {
+        lastNow = now;
+        if (!reducedMotionRef.current) {
+          rafRef.current = requestAnimationFrame(render);
+        }
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
       lastNow = now;
       const elapsed = now - startAt;
@@ -916,6 +961,15 @@ export default function MobilePwaSplash() {
         exitStartRef.current !== null && !reducedMotionRef.current
           ? clamp01((now - exitStartRef.current) / EXIT_DURATION_MS)
           : 0;
+
+      // On low-end devices during static final logo hold, pace GPU draws to ~30fps
+      if (lowEnd && f.coreMix > 0.996 && exitProg <= 0.001 && now - lastLowEndPaintAt < 33) {
+        if (!reducedMotionRef.current) {
+          rafRef.current = requestAnimationFrame(render);
+        }
+        return;
+      }
+      lastLowEndPaintAt = now;
 
       // Frame-rate independent exponential smoothing across 60/90/120Hz displays
       const alpha = 1 - Math.exp(-dt * 7.5);
@@ -964,7 +1018,7 @@ export default function MobilePwaSplash() {
       gl.deleteShader(vs);
       gl.deleteShader(fs);
     };
-  }, [runId, stopLoop]);
+  }, [runId, stopLoop, dismiss]);
 
   // Lock page scroll & allow instant keyboard skip while splash plays
   useEffect(() => {

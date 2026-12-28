@@ -5,6 +5,7 @@ import { Stream } from '@/components/VideoPlayer';
 import { useLiveScore, acquireMatchSocket, releaseMatchSocket, type MatchScore } from '@/hooks/useLiveScore';
 import { useChatMessages } from '@/hooks/useChatMessages';
 import { apiFetch, invalidateCache } from '@/lib/api';
+import { getAdaptivePollMs } from '@/lib/perf';
 import WatchVideoSection from '@/components/WatchVideoSection';
 import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
@@ -240,7 +241,9 @@ function WatchPageContent() {
   // Auto-recheck stream status while paused/empty/offline so viewers never stay stuck if a socket event was missed
   useEffect(() => {
     if (!isWaitingForStream || !id) return;
-    const retryMs = streamFetchFailed ? 3000 : 8000;
+    const retryMs = streamFetchFailed
+      ? getAdaptivePollMs(3000, 5000)
+      : getAdaptivePollMs(8000, 12000);
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       refreshStreams();

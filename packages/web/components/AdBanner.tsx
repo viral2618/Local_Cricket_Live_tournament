@@ -73,7 +73,7 @@ export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
   const activeHref = safeHref(activeAd.link_url);
 
   return (
-    <div className="absolute top-2.5 right-2.5 sm:top-[64px] sm:right-3 z-20 max-w-[210px] sm:max-w-[250px] rounded-xl border border-white/15 bg-[#070b16]/88 backdrop-blur-md shadow-xl p-1.5 pr-7 transition-opacity duration-300">
+    <div className="gc-low-chip-surface absolute top-2.5 right-2.5 sm:top-[64px] sm:right-3 z-20 max-w-[210px] sm:max-w-[250px] rounded-xl border border-white/15 bg-[#070b16]/88 backdrop-blur-md shadow-xl p-1.5 pr-7 transition-opacity duration-300">
       {activeHref ? (
         <a
           href={activeHref}
@@ -179,7 +179,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
               Sponsored
             </span>
           </div>
-          <div className="flex items-center gap-2 bg-black/65 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-md">
+          <div className="gc-low-chip-surface flex items-center gap-2 bg-black/65 backdrop-blur-md border border-white/15 px-2.5 py-1 rounded-md">
             <span className="text-white/90 text-[10.5px] sm:text-[11px] font-semibold tabular-nums">
               {ads.length > 1 ? `Ad ${safeIdx + 1} of ${ads.length} · ` : ''}{timer}s
             </span>
@@ -212,8 +212,7 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
                 alt=""
                 aria-hidden
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-cover scale-125 opacity-50"
-                style={{ filter: 'blur(36px) saturate(1.2)' }}
+                className="gc-ad-ambient-blur absolute inset-0 w-full h-full object-cover scale-125 opacity-50"
               />
               {/* Studio vignette */}
               <div

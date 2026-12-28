@@ -188,7 +188,7 @@ export default function UpcomingMatchScreen({
         className="pointer-events-none absolute inset-0 overflow-hidden"
       >
         <div
-          className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[360px] sm:w-[520px] h-[360px] sm:h-[520px] rounded-full opacity-20 blur-3xl animate-pulse"
+          className="gc-low-upcoming-glow absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[360px] sm:w-[520px] h-[360px] sm:h-[520px] rounded-full opacity-20 blur-3xl animate-pulse"
           style={{
             background: streamReady && timeReached
               ? 'radial-gradient(circle, var(--gc-green) 0%, transparent 70%)'
@@ -197,7 +197,7 @@ export default function UpcomingMatchScreen({
         />
       </div>
 
-      <main className="relative z-10 w-full max-w-[460px] rounded-[24px] sm:rounded-[28px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)]/95 backdrop-blur-xl px-4 py-6 sm:px-8 sm:py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,0.32)]">
+      <main className="gc-low-upcoming-card relative z-10 w-full max-w-[460px] rounded-[24px] sm:rounded-[28px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)]/95 backdrop-blur-xl px-4 py-6 sm:px-8 sm:py-9 text-center shadow-[0_24px_80px_rgba(0,0,0,0.32)]">
         {/* GullyCast brand intro logo */}
         <img
           src="/gullycast-logo.svg"

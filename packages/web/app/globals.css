@@ -6730,6 +6730,88 @@ html[data-gc-video-fs="1"] .gc-player-stage-fs {
   }
 }
 
+/* Base ambient ad studio blur (preserved 100% on capable devices; optimized only under data-perf="low") */
+.gc-ad-ambient-blur {
+  filter: blur(36px) saturate(1.2);
+}
+
+/* ── Hardware-Gated Low-End Performance Tier (strictly html[data-perf="low"]) ──
+   Budget 3-4GB RAM phones, <= 4-core Androids, Save-Data / 2G-3G connections.
+   Capable phones and desktops (data-perf="high") keep every blur, shadow, and motion untouched.
+   All Winter Frost / SnowCap / Santa decorative layers remain 100% visible here — only GPU cost is reduced. */
+html[data-perf="low"] .gc-ice-admin-btn,
+html[data-perf="low"] .gc-glass,
+html[data-perf="low"] .gc-island,
+html[data-perf="low"] .gc-notch,
+html[data-perf="low"] .gc-frost-card,
+html[data-perf="low"] .gc-mc,
+html[data-perf="low"] .gc-home .gch-hero,
+html[data-perf="low"] .gc-home .gch-challenge,
+html[data-perf="low"] [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-perf="low"] .gc-low-stage-frame {
+  background: rgba(34, 31, 28, 0.94) !important;
+}
+
+html[data-perf="low"] .gc-low-sticky-bar {
+  background: var(--gc-bg) !important;
+}
+
+html[data-perf="low"] .gc-low-chip-surface {
+  background: rgba(7, 11, 22, 0.92) !important;
+}
+
+html[data-perf="low"] .gc-low-drs-surface {
+  background: rgba(9, 13, 26, 0.98) !important;
+}
+
+html[data-perf="low"] .gc-low-upcoming-card {
+  background: var(--gc-surface) !important;
+}
+
+html[data-perf="low"] .gc-low-upcoming-glow {
+  filter: none !important;
+  animation: none !important;
+  opacity: 0.14 !important;
+}
+
+html[data-perf="low"] .gc-ad-ambient-blur {
+  filter: none !important;
+  opacity: 0.24 !important;
+}
+
+/* Release always-on GPU texture promotions for decorative loops on low-end GPUs */
+html[data-perf="low"] .gc-hero-santa-glider,
+html[data-perf="low"] .gc-gift-glow,
+html[data-perf="low"] .gc-gift-trail,
+html[data-perf="low"] .gc-gift-drop,
+html[data-perf="low"] .gc-santa-dock-runner,
+html[data-perf="low"] .gc-ice-drip-dot,
+html[data-perf="low"] .gc-over-chip,
+html[data-perf="low"] .gc-drs-decision-card {
+  will-change: auto !important;
+}
+
+/* Layout + style containment on match cards (no paint clip so overhanging SnowCap stays intact) */
+html[data-perf="low"] .gc-mc {
+  contain: layout style;
+}
+
+/* Skip offscreen layout & paint work for flat list rows */
+html[data-perf="low"] .gc-home .gch-live,
+html[data-perf="low"] .gc-home .gch-fx {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+
+html[data-perf="low"] .gc-home .gch-turf {
+  contain: layout style;
+}
+
+
 
 
 

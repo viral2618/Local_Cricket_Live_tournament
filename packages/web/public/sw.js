@@ -102,27 +102,90 @@ function markAndCheckDuplicate(eventId) {
   return false;
 }
 
+const STATIC_CACHE = 'gc-static-assets-v1';
+const STATIC_CACHE_MAX = 80;
+const STATIC_PREFIXES = ['/assets/', '/posters/', '/notifications/', '/logos/', '/splash/', '/_next/static/media/'];
+const STATIC_EXACT = new Set([
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon-192-maskable.png',
+  '/icon-512-maskable.png',
+  '/apple-touch-icon.png',
+  '/favicon.svg',
+  '/favicon.ico',
+  '/gullycast-logo.svg',
+  '/gullycast-logo-admin.svg',
+  '/gullycast-icon.png',
+  '/gullycast-icon.webp',
+  '/cricket-logo.svg',
+]);
+
+function isCacheableStaticAsset(pathname) {
+  if (STATIC_EXACT.has(pathname)) return true;
+  return STATIC_PREFIXES.some((p) => pathname.startsWith(p));
+}
+
+async function trimStaticCache(cache) {
+  const keys = await cache.keys();
+  const excess = keys.length - STATIC_CACHE_MAX;
+  for (let i = 0; i < excess; i++) {
+    await cache.delete(keys[i]);
+  }
+}
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  event.waitUntil(
+    caches
+      .keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter((name) => name.startsWith('gc-static-assets-') && name !== STATIC_CACHE)
+            .map((name) => caches.delete(name)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
 });
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
-  if (event.request.mode !== 'navigate') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(
+        () =>
+          new Response('Offline — check your connection.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          }),
+      ),
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith('/api/')) return;
+  if (!isCacheableStaticAsset(url.pathname)) return;
+
   event.respondWith(
-    fetch(event.request).catch(
-      () =>
-        new Response('Offline — check your connection.', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        }),
-    ),
+    caches.open(STATIC_CACHE).then(async (cache) => {
+      const cached = await cache.match(event.request);
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response && response.ok && response.type === 'basic') {
+        cache
+          .put(event.request, response.clone())
+          .then(() => trimStaticCache(cache))
+          .catch(() => {});
+      }
+      return response;
+    }),
   );
 });
 

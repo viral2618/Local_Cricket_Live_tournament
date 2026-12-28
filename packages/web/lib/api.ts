@@ -1,3 +1,5 @@
+import { isConstrainedNetwork } from './perf';
+
 const RAW_API_URL = (process.env.NEXT_PUBLIC_API_URL || '').trim();
 const IS_PLACEHOLDER_API = /your-api\.up\.railway\.app|yourdomain\.com/i.test(RAW_API_URL);
 const BASE = (!IS_PLACEHOLDER_API && RAW_API_URL) || (typeof window !== 'undefined' ? '' : 'http://127.0.0.1:3000');
@@ -5,6 +7,7 @@ const BASE = (!IS_PLACEHOLDER_API && RAW_API_URL) || (typeof window !== 'undefin
 // Memory cache + localStorage persistent cache + in-flight request deduplication
 const cache = new Map<string, { data: any; ts: number }>();
 const inflight = new Map<string, Promise<any>>();
+const MAX_MEM_CACHE = 120;
 
 const CACHE_TTL: Record<string, number> = {
   '/api/matches/': 30_000,     // 30s — single match
@@ -25,14 +28,14 @@ function getTTL(path: string): number {
   return 10_000; // default TTL for get requests
 }
 
-function getStoredCache(key: string): any {
+function getStoredCache(key: string): { data: any; ts: number } | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = localStorage.getItem(`gc_cache_${key}`);
     if (!raw) return null;
     const { data, ts } = JSON.parse(raw);
-    if (Date.now() - ts < 300_000) { // 5 min max storage fallback
-      return data;
+    if (typeof ts === 'number' && Date.now() - ts < 300_000) { // 5 min max storage fallback
+      return { data, ts };
     }
   } catch {}
   return null;
@@ -84,11 +87,12 @@ export async function apiFetch(path: string, options: RequestInit = {}, token?: 
     // 2. Check localStorage cache for instant zero-lag load
     const stored = getStoredCache(cacheKey);
     if (stored) {
-      // Warm memory cache and return immediately (Stale-While-Revalidate)
-      cache.set(cacheKey, { data: stored, ts: Date.now() });
-      // Background fetch to update
-      fetchData(path, options, token).catch(() => {});
-      return stored;
+      // Preserve real cache timestamp so fresh entries don't trigger redundant fetches on every route switch
+      cache.set(cacheKey, { data: stored.data, ts: stored.ts });
+      if (Date.now() - stored.ts >= ttl && !isConstrainedNetwork()) {
+        fetchData(path, options, token).catch(() => {});
+      }
+      return stored.data;
     }
   }
 
@@ -102,7 +106,9 @@ async function fetchData(path: string, options: RequestInit = {}, token?: string
   const cacheKey = path;
   const bypassCache = options.cache === 'no-store';
 
-  const dedupeKey = isGet && !bypassCache ? `${cacheKey}:${token ? 'auth' : 'pub'}` : '';
+  // Never share inflight promises when the caller passed an AbortSignal,
+  // otherwise aborting one lifecycle (e.g. StrictMode remount or rapid refetch) poisons the next caller.
+  const dedupeKey = isGet && !bypassCache && !options.signal ? `${cacheKey}:${token ? 'auth' : 'pub'}` : '';
   if (dedupeKey && inflight.has(dedupeKey)) {
     return inflight.get(dedupeKey)!;
   }
@@ -121,6 +127,10 @@ async function fetchData(path: string, options: RequestInit = {}, token?: string
     if (!res.ok) throw new Error(data?.error || 'Request failed');
 
     if (isGet && !token && !bypassCache) {
+      if (cache.size >= MAX_MEM_CACHE) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey) cache.delete(oldestKey);
+      }
       cache.set(cacheKey, { data, ts: Date.now() });
       setStoredCache(cacheKey, data);
     } else if (!isGet) {

@@ -40,9 +40,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Static public artwork used across splash, posters, and notifications
+        source: '/(posters|splash|notifications|logos)/:path*',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
+      },
+      {
         // Dynamic pages — no cache taaki fresh content mile
-        // Excludes /_next/* and /assets/* paths to preserve CDN & Next.js image caching
-        source: '/((?!_next/|assets/).*)',
+        // Excludes /_next/* and static media directories to preserve browser & CDN caching
+        source: '/((?!_next/|assets/|posters/|splash/|notifications/|logos/).*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

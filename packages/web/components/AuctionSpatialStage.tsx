@@ -4,6 +4,7 @@ import { useEffect, useState, useCallback, useRef, type FormEvent } from 'react'
 import Link from 'next/link';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
+import { isLowEndPerf } from '@/lib/perf';
 import { useAuthStore } from '@/store/authStore';
 import {
   formatAuctionSchedule,
@@ -241,7 +242,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
 
   // Auto-scroll chat to newest message
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    chatEndRef.current?.scrollIntoView({ behavior: isLowEndPerf() ? 'auto' : 'smooth', block: 'end' });
   }, [messages.length]);
 
   // Trigger celebratory Ending Animation whenever an active auction flips to 'ended' live
@@ -466,7 +467,7 @@ export default function AuctionSpatialStage({ selectedId }: AuctionSpatialStageP
           {/* Main Floating Spatial Glass Frame (Fullscreen target) */}
           <main
             ref={stageRef}
-            className="w-full rounded-[22px] border border-white/16 bg-[#2a2622]/82 p-3 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl sm:rounded-[28px] sm:p-4 lg:p-5"
+            className="gc-low-stage-frame w-full rounded-[22px] border border-white/16 bg-[#2a2622]/82 p-3 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.72),inset_0_1px_0_rgba(255,255,255,0.18)] backdrop-blur-2xl sm:rounded-[28px] sm:p-4 lg:p-5"
           >
             {/* Compact Inline Stage Toolbar */}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 sm:mb-4 sm:flex-nowrap">
