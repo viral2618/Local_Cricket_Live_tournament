@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api';
+import { useAuthStore } from '@/store/authStore';
 import { DevPanel } from './DevPanel';
 
 interface PlayerRow {
@@ -25,7 +27,38 @@ interface PaymentFlagRow {
   resolved: boolean;
 }
 
-export function DevPlayerClaimsPanel() {
+interface PendingClaimRequest {
+  userId?: string;
+  email?: string;
+  name: string;
+  slug: string;
+  note?: string;
+  status?: string;
+  requestedAt?: string;
+}
+
+interface PendingUnlockRequest {
+  id: string;
+  email?: string;
+  playerName?: string;
+  slug?: string;
+  cardStyle?: string;
+  amountInr?: number;
+  utr?: string;
+  requestedAt?: string;
+}
+
+export function DevPlayerClaimsPanel({ authToken }: { authToken?: string } = {}) {
+  const storeToken = useAuthStore((s) => s.token);
+  const apiToken = authToken || storeToken || '';
+
+  // 1) Profile Scorecard Claim & Card Unlock Requests (API / Redis queue)
+  const [apiLoading, setApiLoading] = useState(true);
+  const [apiError, setApiError] = useState('');
+  const [claimRequests, setClaimRequests] = useState<PendingClaimRequest[]>([]);
+  const [unlockRequests, setUnlockRequests] = useState<PendingUnlockRequest[]>([]);
+
+  // 2) Supabase Google Verification, 1-Time Invite Links & Disputes queue
   const [checking, setChecking] = useState(true);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [authEmail, setAuthEmail] = useState<string | null>(null);
@@ -33,13 +66,47 @@ export function DevPlayerClaimsPanel() {
   const [disputes, setDisputes] = useState<DisputeRow[]>([]);
   const [flags, setFlags] = useState<PaymentFlagRow[]>([]);
   const [query, setQuery] = useState('');
-  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [inviteUrls, setInviteUrls] = useState<Record<string, string>>({});
   const [copiedPlayerId, setCopiedPlayerId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const loadData = useCallback(async () => {
+  const loadApiRequests = useCallback(async () => {
+    setApiLoading(true);
+    setApiError('');
+    if (!apiToken) {
+      setClaimRequests([]);
+      setUnlockRequests([]);
+      setApiLoading(false);
+      return;
+    }
+    try {
+      const [claimRes, unlockRes] = await Promise.all([
+        apiFetch('/api/growth/claim-requests', { cache: 'no-store' }, apiToken).catch((e) => ({
+          __err: e?.message || 'Failed to load scorecard claim requests.',
+        })),
+        apiFetch('/api/growth/card-unlock-requests', { cache: 'no-store' }, apiToken).catch((e) => ({
+          __err: e?.message || 'Failed to load card unlock requests.',
+        })),
+      ]);
+
+      const errs: string[] = [];
+      if ((claimRes as any)?.__err) errs.push((claimRes as any).__err);
+      else setClaimRequests(Array.isArray(claimRes?.requests) ? claimRes.requests : []);
+
+      if ((unlockRes as any)?.__err) errs.push((unlockRes as any).__err);
+      else setUnlockRequests(Array.isArray(unlockRes?.requests) ? unlockRes.requests : []);
+
+      if (errs.length > 0) setApiError(errs.join(' · '));
+    } catch (e: any) {
+      setApiError(e?.message || 'Could not load pending requests.');
+    } finally {
+      setApiLoading(false);
+    }
+  }, [apiToken]);
+
+  const loadSupabaseData = useCallback(async () => {
     setChecking(true);
     setError('');
     try {
@@ -73,6 +140,12 @@ export function DevPlayerClaimsPanel() {
         supabase.from('payment_flags').select('id, player_id, reason, resolved').order('id', { ascending: false }).limit(100),
       ]);
 
+      const queryErrors: string[] = [];
+      if (pRes.error) queryErrors.push(`players: ${pRes.error.message}`);
+      if (dRes.error) queryErrors.push(`disputes: ${dRes.error.message}`);
+      if (fRes.error) queryErrors.push(`payment_flags: ${fRes.error.message}`);
+      if (queryErrors.length > 0) setError(queryErrors.join(' · '));
+
       if (Array.isArray(pRes.data)) setPlayers(pRes.data as PlayerRow[]);
       if (Array.isArray(dRes.data)) setDisputes(dRes.data as DisputeRow[]);
       if (Array.isArray(fRes.data)) setFlags(fRes.data as PaymentFlagRow[]);
@@ -83,9 +156,59 @@ export function DevPlayerClaimsPanel() {
     }
   }, []);
 
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadApiRequests(), loadSupabaseData()]);
+  }, [loadApiRequests, loadSupabaseData]);
+
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    void loadAll();
+  }, [loadAll]);
+
+  const handleReviewClaim = async (req: PendingClaimRequest, action: 'approve' | 'reject') => {
+    setBusyKey(`claim:${req.slug}`);
+    setApiError('');
+    setNotice('');
+    try {
+      await apiFetch(
+        `/api/growth/claim-requests/${encodeURIComponent(req.slug)}/review`,
+        { method: 'POST', body: JSON.stringify({ action }) },
+        apiToken
+      );
+      setNotice(
+        action === 'approve'
+          ? `Approved player claim for "${req.name}".`
+          : `Rejected player claim for "${req.name}".`
+      );
+      await loadApiRequests();
+    } catch (err: any) {
+      setApiError(err?.message || 'Could not review player claim.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleReviewUnlock = async (req: PendingUnlockRequest, action: 'approve' | 'reject') => {
+    setBusyKey(`unlock:${req.id}`);
+    setApiError('');
+    setNotice('');
+    try {
+      await apiFetch(
+        '/api/growth/card-unlock-requests/review',
+        { method: 'POST', body: JSON.stringify({ id: req.id, action }) },
+        apiToken
+      );
+      setNotice(
+        action === 'approve'
+          ? `Approved ₹${req.amountInr ?? ''} card unlock for "${req.playerName || req.slug}".`
+          : `Rejected card unlock for "${req.playerName || req.slug}".`
+      );
+      await loadApiRequests();
+    } catch (err: any) {
+      setApiError(err?.message || 'Could not review card unlock.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
 
   const handleGoogleLogin = async () => {
     if (typeof window === 'undefined') return;
@@ -141,7 +264,7 @@ export function DevPlayerClaimsPanel() {
         return;
       }
       setNotice(approve ? 'Dispute approved and card transferred.' : 'Dispute rejected.');
-      await loadData();
+      await loadSupabaseData();
     } catch (err: any) {
       setError(err?.message || 'Failed to resolve dispute.');
     } finally {
@@ -163,7 +286,7 @@ export function DevPlayerClaimsPanel() {
         return;
       }
       setNotice('Payment flag marked resolved.');
-      await loadData();
+      await loadSupabaseData();
     } catch (err: any) {
       setError(err?.message || 'Failed to update flag.');
     } finally {
@@ -177,18 +300,152 @@ export function DevPlayerClaimsPanel() {
   );
   const pendingDisputes = disputes.filter((d) => d.status === 'pending');
   const openFlags = flags.filter((f) => !f.resolved);
+  const totalPending = claimRequests.length + unlockRequests.length + pendingDisputes.length;
 
   return (
     <div className="space-y-4">
+      {notice && (
+        <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-300">
+          {notice}
+        </div>
+      )}
+
+      {/* ── Panel 1: Scorecard Claim Requests & Card Unlock Payments (from /profile) ── */}
+      <DevPanel
+        kicker="API Queue · /profile Requests"
+        title="Pending Verification & Unlock Requests"
+        meta={`${totalPending} pending`}
+        metaTone={totalPending > 0 ? 'amber' : 'emerald'}
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="cursor-pointer rounded-md border border-white/[0.12] bg-[#131319] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-white/[0.22]"
+          >
+            Refresh All
+          </button>
+        }
+      >
+        {apiError && (
+          <div className="mb-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            {apiError}
+          </div>
+        )}
+
+        {apiLoading ? (
+          <p className="py-5 text-center text-xs text-zinc-400">Loading pending requests…</p>
+        ) : (
+          <div className="space-y-5">
+            {/* Scorecard Name Claims */}
+            <div>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Scorecard Player Claims ({claimRequests.length})
+              </h4>
+              {claimRequests.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-white/[0.1] bg-[#07080b] px-4 py-4 text-xs text-zinc-500">
+                  No pending scorecard name claims right now.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {claimRequests.map((req) => (
+                    <div
+                      key={req.slug}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-[#07080b] p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-100">{req.name}</p>
+                        <p className="mt-0.5 text-[11px] text-zinc-400">
+                          {req.email || req.userId || 'Unknown user'}
+                          {req.requestedAt ? ` · ${new Date(req.requestedAt).toLocaleString()}` : ''}
+                        </p>
+                        {req.note && <p className="mt-0.5 text-[11px] text-zinc-500">{req.note}</p>}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busyKey === `claim:${req.slug}`}
+                          onClick={() => handleReviewClaim(req, 'approve')}
+                          className="cursor-pointer rounded-md bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === `claim:${req.slug}`}
+                          onClick={() => handleReviewClaim(req, 'reject')}
+                          className="cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-300 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Card Unlock UTR Payments */}
+            <div>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                Card Unlock Payments ({unlockRequests.length})
+              </h4>
+              {unlockRequests.length === 0 ? (
+                <p className="rounded-lg border border-dashed border-white/[0.1] bg-[#07080b] px-4 py-4 text-xs text-zinc-500">
+                  No pending card unlock payments right now.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {unlockRequests.map((req) => (
+                    <div
+                      key={req.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-[#07080b] p-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-100">
+                          {req.playerName || req.slug} · {req.cardStyle} · ₹{req.amountInr ?? 0}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-zinc-400">
+                          UTR: <span className="font-mono text-zinc-200">{req.utr || '—'}</span>
+                          {req.email ? ` · ${req.email}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busyKey === `unlock:${req.id}`}
+                          onClick={() => handleReviewUnlock(req, 'approve')}
+                          className="cursor-pointer rounded-md bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-zinc-950 disabled:opacity-50"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === `unlock:${req.id}`}
+                          onClick={() => handleReviewUnlock(req, 'reject')}
+                          className="cursor-pointer rounded-md border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-300 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </DevPanel>
+
+      {/* ── Panel 2: Supabase Super Admin — Google Verification, Invites & Disputes ── */}
       <DevPanel
         kicker="Supabase · Super Admin"
-        title="Player Card Claims, Invite Links & Disputes"
+        title="1-Time Invite Links & Card Disputes"
         meta={isSuperAdmin ? 'Unlocked' : 'Locked'}
         metaTone={isSuperAdmin ? 'emerald' : 'amber'}
         rightSlot={
           <button
             type="button"
-            onClick={loadData}
+            onClick={() => void loadSupabaseData()}
             className="cursor-pointer rounded-md border border-white/[0.12] bg-[#131319] px-3 py-1.5 text-[11px] font-semibold text-zinc-200 hover:border-white/[0.22]"
           >
             Refresh
@@ -200,11 +457,6 @@ export function DevPlayerClaimsPanel() {
             {error}
           </div>
         )}
-        {notice && (
-          <div className="mb-3 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
-            {notice}
-          </div>
-        )}
 
         {checking ? (
           <p className="py-6 text-center text-xs text-zinc-400">Checking Supabase super-admin session…</p>
@@ -213,7 +465,7 @@ export function DevPlayerClaimsPanel() {
             <div>
               <p className="text-sm font-semibold text-zinc-100">Sign in with your Google super-admin account</p>
               <p className="mt-0.5 text-xs text-zinc-400">
-                Uses your Supabase Auth session to verify <code className="text-zinc-200">private.is_super_admin()</code>.
+                Unlocks Supabase 1-time invite link generator and disputes review queue.
               </p>
             </div>
             <button
