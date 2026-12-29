@@ -17,15 +17,18 @@ import {
   stageImageToTemp,
 } from '../services/cloudinaryImageTemp';
 
+import { enrichHighlight } from '../utils/highlightClip';
+
 async function canReviewGrowthRequests(req: AuthRequest): Promise<boolean> {
   if (req.user?.role === 'admin') return true;
   return isValidDevSessionRequest(req);
 }
 
 export const invalidateGrowthCache = () => {
-  invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all');
+  invalidateCache('growth:agg:all', 'growth:agg:week', 'growth:turf-kings', 'growth:reels:all', 'growth:teams-rivalry');
   invalidateCacheByPrefix('growth:reels:');
   invalidateCacheByPrefix('growth:h2h:');
+  invalidateCacheByPrefix('growth:player-clips:');
 };
 
 const router = Router();
@@ -1704,6 +1707,423 @@ router.get('/h2h', async (req, res) => {
     lastMatch: value.recent[0] || null,
     recent: value.recent,
   });
+});
+
+interface TeamStandingRow {
+  team: string;
+  teamKey: string;
+  city: string;
+  played: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  points: number;
+  winRate: number;
+  streak: number;
+  form: ('W' | 'L' | 'T')[];
+  lastMatchDate: string;
+  lastVenue: string;
+}
+
+interface RivalryPairRow {
+  pairKey: string;
+  teamA: string;
+  teamB: string;
+  city: string;
+  teamAWins: number;
+  teamBWins: number;
+  ties: number;
+  total: number;
+  streakTeam: string;
+  streakCount: number;
+  lastMatchId: string;
+  lastTitle: string;
+  lastVenue: string;
+  lastDate: string;
+  lastWinner: string;
+  lastResultText: string;
+  recent: { matchId: string; title: string; venue: string; date: string; winner: string; resultText: string }[];
+}
+
+async function computeTeamStandingsAndRivalries(): Promise<{
+  standings: TeamStandingRow[];
+  rivalries: RivalryPairRow[];
+  cities: string[];
+}> {
+  const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+  // Rows arrive newest-first; sort ascending for accurate streak/form calculation
+  const chrono = rows.slice().sort((a, b) => (Date.parse(String(a.match_date || '')) || 0) - (Date.parse(String(b.match_date || '')) || 0));
+
+  const teamsMap = new Map<
+    string,
+    {
+      team: string;
+      cityCounts: Map<string, number>;
+      played: number;
+      wins: number;
+      losses: number;
+      ties: number;
+      results: ('W' | 'L' | 'T')[];
+      lastMatchDate: string;
+      lastVenue: string;
+    }
+  >();
+
+  const pairsMap = new Map<
+    string,
+    {
+      teamA: string;
+      teamB: string;
+      keyA: string;
+      keyB: string;
+      cityCounts: Map<string, number>;
+      teamAWins: number;
+      teamBWins: number;
+      ties: number;
+      winnersChrono: string[];
+      recent: { matchId: string; title: string; venue: string; date: string; winner: string; resultText: string }[];
+    }
+  >();
+
+  const citiesSet = new Set<string>();
+
+  const ensureTeam = (key: string, label: string) => {
+    let t = teamsMap.get(key);
+    if (!t) {
+      t = {
+        team: label,
+        cityCounts: new Map(),
+        played: 0,
+        wins: 0,
+        losses: 0,
+        ties: 0,
+        results: [],
+        lastMatchDate: '',
+        lastVenue: '',
+      };
+      teamsMap.set(key, t);
+    }
+    return t;
+  };
+
+  for (const m of chrono) {
+    const [homeRaw, awayRaw] = matchTeams(m);
+    const home = String(homeRaw || '').trim();
+    const away = String(awayRaw || '').trim();
+    const hKey = normTeamKey(home);
+    const aKey = normTeamKey(away);
+    if (!hKey || !aKey || hKey === aKey) continue;
+
+    const venue = String(m.venue || '').trim();
+    const city = extractCity(venue) || 'Local Ground';
+    citiesSet.add(city);
+    const matchDate = String(m.match_date || '');
+    const scoreObj = summaryScoreByMatch.get(String(m.id)) || m.live_score;
+    const winner = resolveMatchWinner(m, scoreObj);
+    const wKey = winner ? normTeamKey(winner) : '';
+
+    const homeRec = ensureTeam(hKey, home);
+    const awayRec = ensureTeam(aKey, away);
+    homeRec.played++;
+    awayRec.played++;
+    homeRec.cityCounts.set(city, (homeRec.cityCounts.get(city) || 0) + 1);
+    awayRec.cityCounts.set(city, (awayRec.cityCounts.get(city) || 0) + 1);
+    homeRec.lastMatchDate = matchDate;
+    homeRec.lastVenue = venue;
+    awayRec.lastMatchDate = matchDate;
+    awayRec.lastVenue = venue;
+
+    if (wKey === hKey) {
+      homeRec.wins++;
+      homeRec.results.push('W');
+      awayRec.losses++;
+      awayRec.results.push('L');
+    } else if (wKey === aKey) {
+      awayRec.wins++;
+      awayRec.results.push('W');
+      homeRec.losses++;
+      homeRec.results.push('L');
+    } else {
+      homeRec.ties++;
+      homeRec.results.push('T');
+      awayRec.ties++;
+      awayRec.results.push('T');
+    }
+
+    const [firstKey, secondKey] = [hKey, aKey].sort();
+    const pairKey = `${firstKey}__${secondKey}`;
+    let pair = pairsMap.get(pairKey);
+    if (!pair) {
+      const teamA = hKey === firstKey ? home : away;
+      const teamB = hKey === firstKey ? away : home;
+      pair = {
+        teamA,
+        teamB,
+        keyA: firstKey,
+        keyB: secondKey,
+        cityCounts: new Map(),
+        teamAWins: 0,
+        teamBWins: 0,
+        ties: 0,
+        winnersChrono: [],
+        recent: [],
+      };
+      pairsMap.set(pairKey, pair);
+    }
+    pair.cityCounts.set(city, (pair.cityCounts.get(city) || 0) + 1);
+    if (wKey === pair.keyA) {
+      pair.teamAWins++;
+      pair.winnersChrono.push(pair.teamA);
+    } else if (wKey === pair.keyB) {
+      pair.teamBWins++;
+      pair.winnersChrono.push(pair.teamB);
+    } else {
+      pair.ties++;
+      pair.winnersChrono.push('Tie');
+    }
+    pair.recent.unshift({
+      matchId: String(m.id),
+      title: String(m.title || `${home} vs ${away}`),
+      venue,
+      date: matchDate,
+      winner: winner || 'Tie',
+      resultText: String(scoreObj?.resultText || scoreObj?.result || ''),
+    });
+    if (pair.recent.length > 5) pair.recent.pop();
+  }
+
+  const topCity = (counts: Map<string, number>): string => {
+    let best = 'Local Ground';
+    let bestN = -1;
+    for (const [c, n] of counts.entries()) {
+      if (n > bestN) {
+        best = c;
+        bestN = n;
+      }
+    }
+    return best;
+  };
+
+  const standings: TeamStandingRow[] = [];
+  for (const [teamKey, t] of teamsMap.entries()) {
+    let streak = 0;
+    const lastRes = t.results[t.results.length - 1];
+    if (lastRes === 'W' || lastRes === 'L') {
+      let count = 0;
+      for (let i = t.results.length - 1; i >= 0; i--) {
+        if (t.results[i] === lastRes) count++;
+        else break;
+      }
+      streak = lastRes === 'W' ? count : -count;
+    }
+    standings.push({
+      team: t.team,
+      teamKey,
+      city: topCity(t.cityCounts),
+      played: t.played,
+      wins: t.wins,
+      losses: t.losses,
+      ties: t.ties,
+      points: t.wins * 2 + t.ties,
+      winRate: t.played > 0 ? Math.round((t.wins / t.played) * 100) : 0,
+      streak,
+      form: t.results.slice(-5),
+      lastMatchDate: t.lastMatchDate,
+      lastVenue: t.lastVenue,
+    });
+  }
+  standings.sort((a, b) => b.points - a.points || b.wins - a.wins || b.winRate - a.winRate || b.played - a.played);
+
+  const rivalries: RivalryPairRow[] = [];
+  for (const [pairKey, p] of pairsMap.entries()) {
+    const total = p.teamAWins + p.teamBWins + p.ties;
+    if (total === 0) continue;
+    let streakTeam = '';
+    let streakCount = 0;
+    const lastW = p.winnersChrono[p.winnersChrono.length - 1];
+    if (lastW && lastW !== 'Tie') {
+      streakTeam = lastW;
+      for (let i = p.winnersChrono.length - 1; i >= 0; i--) {
+        if (p.winnersChrono[i] === lastW) streakCount++;
+        else break;
+      }
+    }
+    const latest = p.recent[0];
+    rivalries.push({
+      pairKey,
+      teamA: p.teamA,
+      teamB: p.teamB,
+      city: topCity(p.cityCounts),
+      teamAWins: p.teamAWins,
+      teamBWins: p.teamBWins,
+      ties: p.ties,
+      total,
+      streakTeam,
+      streakCount,
+      lastMatchId: latest?.matchId || '',
+      lastTitle: latest?.title || `${p.teamA} vs ${p.teamB}`,
+      lastVenue: latest?.venue || '',
+      lastDate: latest?.date || '',
+      lastWinner: latest?.winner || 'Tie',
+      lastResultText: latest?.resultText || '',
+      recent: p.recent,
+    });
+  }
+  rivalries.sort((a, b) => b.total - a.total || (Date.parse(b.lastDate) || 0) - (Date.parse(a.lastDate) || 0));
+
+  return {
+    standings,
+    rivalries,
+    cities: Array.from(citiesSet).sort((a, b) => a.localeCompare(b)),
+  };
+}
+
+// GET /api/growth/team-standings?city= — Area League Table + Full Badla Rivalries
+router.get('/team-standings', async (req, res) => {
+  const city = String(req.query.city || '').trim();
+  const { value, source } = await getOrSetCached(
+    'growth:teams-rivalry',
+    computeTeamStandingsAndRivalries,
+    { l1TtlSec: 30, l2TtlSec: 120 }
+  );
+  res.setHeader('X-Cache', source);
+
+  const lc = city.toLowerCase();
+  const filterByCity = Boolean(lc && lc !== 'all');
+  const standings = filterByCity
+    ? value.standings.filter((t) => t.city.toLowerCase() === lc)
+    : value.standings;
+  const rivalries = filterByCity
+    ? value.rivalries.filter((r) => r.city.toLowerCase() === lc)
+    : value.rivalries;
+
+  return res.json({
+    city: city || 'all',
+    cities: value.cities,
+    standings: standings.slice(0, 40),
+    rivalries: rivalries.slice(0, 30),
+  });
+});
+
+function escapeIlikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+// GET /api/growth/player-clips?name=... — Personal Career Clips Vault (4s, 6s, Wickets across matches)
+router.get('/player-clips', async (req, res) => {
+  const qName = normName(req.query.name).slice(0, 60);
+  if (qName.length < 2) {
+    return res.status(400).json({ error: 'Valid player name required' });
+  }
+  if (!isSupabaseConfigured) {
+    return res.json({
+      player: qName,
+      counts: { total: 0, sixes: 0, fours: 0, wickets: 0 },
+      clips: [],
+    });
+  }
+
+  const slug = nameSlug(qName);
+  const { value, source } = await getOrSetCached(
+    `growth:player-clips:${slug}`,
+    async () => {
+      const escaped = escapeIlikePattern(qName);
+      const { data: rows, error } = await supabase
+        .from('highlights')
+        .select('id, match_id, type, label, yt_video_id, yt_seconds, batter, created_at')
+        .in('type', ['4', '6', 'W'])
+        .ilike('batter', escaped)
+        .order('created_at', { ascending: false })
+        .limit(60);
+
+      if (error || !Array.isArray(rows) || rows.length === 0) {
+        return {
+          player: qName,
+          counts: { total: 0, sixes: 0, fours: 0, wickets: 0 },
+          clips: [] as Array<Record<string, unknown>>,
+        };
+      }
+
+      const matchIds = Array.from(
+        new Set(rows.map((r: any) => String(r.match_id || '')).filter((id) => UUID_RE.test(id)))
+      );
+
+      const matchMap = new Map<string, { title: string; venue: string; match_date: string }>();
+      if (matchIds.length > 0) {
+        const { data: matches } = await supabase
+          .from('matches')
+          .select('id, title, venue, match_date, team_home, team_away')
+          .in('id', matchIds);
+        for (const m of matches || []) {
+          const fallbackTitle =
+            m.team_home && m.team_away ? `${m.team_home} vs ${m.team_away}` : 'GullyCast Match';
+          matchMap.set(String(m.id), {
+            title: String(m.title || fallbackTitle),
+            venue: String(m.venue || ''),
+            match_date: String(m.match_date || ''),
+          });
+        }
+      }
+
+      let sixes = 0;
+      let fours = 0;
+      let wickets = 0;
+      const seen = new Set<string>();
+      const clips: Array<Record<string, unknown>> = [];
+
+      for (let i = 0; i < rows.length; i++) {
+        const r: any = rows[i];
+        const matchId = String(r.match_id || '');
+        if (!matchId) continue;
+        const enriched = enrichHighlight({
+          id: String(r.id || `clip-${i}-${r.yt_seconds ?? 0}`),
+          type: String(r.type || '4'),
+          label: String(r.label || 'Highlight'),
+          ytVideoId: String(r.yt_video_id || ''),
+          ytSeconds: Number(r.yt_seconds) || 0,
+          batter: String(r.batter || ''),
+          created_at: r.created_at || new Date().toISOString(),
+        });
+        const dedupKey = enriched.ytVideoId
+          ? `${matchId}:${enriched.ytVideoId}:${enriched.ytSeconds}:${enriched.type}`
+          : `${matchId}:${enriched.id}`;
+        if (seen.has(dedupKey)) continue;
+        seen.add(dedupKey);
+
+        if (enriched.type === '6') sixes++;
+        else if (enriched.type === '4') fours++;
+        else if (enriched.type === 'W') wickets++;
+
+        const meta = matchMap.get(matchId);
+        clips.push({
+          id: enriched.id,
+          matchId,
+          matchTitle: meta?.title || 'Match Highlights',
+          venue: meta?.venue || '',
+          matchDate: meta?.match_date || '',
+          type: enriched.type,
+          label: enriched.label,
+          batter: enriched.batter,
+          ytVideoId: enriched.ytVideoId,
+          ytSeconds: enriched.ytSeconds,
+          startSec: enriched.startSec,
+          endSec: enriched.endSec,
+          durationSec: enriched.durationSec,
+          created_at: enriched.created_at,
+        });
+      }
+
+      return {
+        player: qName,
+        counts: { total: clips.length, sixes, fours, wickets },
+        clips,
+      };
+    },
+    { l1TtlSec: 30, l2TtlSec: 120 }
+  );
+
+  res.setHeader('X-Cache', source);
+  return res.json(value);
 });
 
 export default router;

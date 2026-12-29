@@ -254,6 +254,21 @@ export default function HighlightsPage() {
     else setShowReel(true);
   };
 
+  // Auto-open specific clip when navigated via ?clip=<id> (e.g. from Career Clips Vault)
+  const clipDeepLinkHandledRef = useRef(false);
+  useEffect(() => {
+    if (!mounted || clipDeepLinkHandledRef.current || reelClips.length === 0) return;
+    try {
+      const targetId = new URLSearchParams(window.location.search).get('clip');
+      if (!targetId) return;
+      const idx = reelClips.findIndex((c) => c.id === targetId);
+      if (idx >= 0) {
+        clipDeepLinkHandledRef.current = true;
+        setFeaturedIdx(idx);
+      }
+    } catch {}
+  }, [mounted, reelClips]);
+
   return (
     <div className="min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] flex flex-col">
       <div className="relative flex-1 flex flex-col">

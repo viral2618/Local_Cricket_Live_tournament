@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AppShell from '@/components/AppShell';
 import PlayerClaimCard from '@/components/PlayerClaimCard';
+import CareerClipsVault from '@/components/CareerClipsVault';
 import { Icon } from '@/components/Icon';
 import { Button, Segmented, Select, Toggle } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
@@ -591,94 +592,98 @@ export default function ProfilePage() {
 
           {/* ── TAB 1: Card & Verification ── */}
           {activeTab === 'overview' && (
-            <div className="grid gap-5 lg:grid-cols-2 items-stretch">
-              {/* Scorecard Link + Google Card Verification */}
-              <section className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 sm:p-6 flex flex-col gap-5 min-w-0">
-                <div>
-                  <h2 className="font-anton text-[22px] leading-none text-[var(--gc-text)]">
-                    Player Verification
-                  </h2>
-                  <p className="text-[13px] text-[var(--gc-text-3)] mt-1.5 leading-relaxed">
-                    Link your scorecard name to unlock career stats, then verify ownership with Google.
-                  </p>
-                </div>
-
-                {claimedName && !editingClaim ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--gc-border)]">
-                    <div className="min-w-0">
-                      <p className="text-[12px] text-[var(--gc-text-3)]">Linked scorecard name</p>
-                      <p className="text-[15px] font-semibold text-[var(--gc-text)] mt-0.5 truncate">
-                        {claimedName}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setEditingClaim(true)}
-                      className="min-h-[40px] px-3.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] text-[12.5px] font-semibold text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      Edit name
-                    </button>
+            <div className="flex flex-col gap-5">
+              <div className="grid gap-5 lg:grid-cols-2 items-stretch">
+                {/* Scorecard Link + Google Card Verification */}
+                <section className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 sm:p-6 flex flex-col gap-5 min-w-0">
+                  <div>
+                    <h2 className="font-anton text-[22px] leading-none text-[var(--gc-text)]">
+                      Player Verification
+                    </h2>
+                    <p className="text-[13px] text-[var(--gc-text-3)] mt-1.5 leading-relaxed">
+                      Link your scorecard name to unlock career stats, then verify ownership with Google.
+                    </p>
                   </div>
-                ) : (
-                  <form
-                    onSubmit={handleClaimPlayer}
-                    className="pt-4 border-t border-[var(--gc-border)] flex flex-col gap-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <label htmlFor="gc-claim-input" className="text-[13px] font-semibold text-[var(--gc-text)]">
-                        Scorecard player name
-                      </label>
-                      {editingClaim && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingClaim(false)}
-                          className="text-[12px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex flex-col min-[400px]:flex-row gap-2">
-                      <input
-                        id="gc-claim-input"
-                        value={claimInput}
-                        onChange={(e) => setClaimInput(e.target.value)}
-                        placeholder="e.g. Virat Patel"
-                        className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] px-3.5 text-[14px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"
-                      />
+
+                  {claimedName && !editingClaim ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[var(--gc-border)]">
+                      <div className="min-w-0">
+                        <p className="text-[12px] text-[var(--gc-text-3)]">Linked scorecard name</p>
+                        <p className="text-[15px] font-semibold text-[var(--gc-text)] mt-0.5 truncate">
+                          {claimedName}
+                        </p>
+                      </div>
                       <button
-                        type="submit"
-                        disabled={claimLoading || claimInput.trim().length < 2}
-                        className="min-h-[44px] px-5 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 transition-colors"
+                        type="button"
+                        onClick={() => setEditingClaim(true)}
+                        className="min-h-[40px] px-3.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] text-[12.5px] font-semibold text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer whitespace-nowrap"
                       >
-                        {claimLoading ? 'Saving…' : claimedName ? 'Save' : 'Link Name'}
+                        Edit name
                       </button>
                     </div>
-                    <p className="text-[12px] text-[var(--gc-text-3)] leading-snug">
-                      Match the exact name entered by your scorer to pull your runs, sixes, and wickets.
+                  ) : (
+                    <form
+                      onSubmit={handleClaimPlayer}
+                      className="pt-4 border-t border-[var(--gc-border)] flex flex-col gap-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="gc-claim-input" className="text-[13px] font-semibold text-[var(--gc-text)]">
+                          Scorecard player name
+                        </label>
+                        {editingClaim && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingClaim(false)}
+                            className="text-[12px] text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                      <div className="flex flex-col min-[400px]:flex-row gap-2">
+                        <input
+                          id="gc-claim-input"
+                          value={claimInput}
+                          onChange={(e) => setClaimInput(e.target.value)}
+                          placeholder="e.g. Virat Patel"
+                          className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-sunken)] px-3.5 text-[14px] text-[var(--gc-text)] placeholder:text-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)] transition-colors"
+                        />
+                        <button
+                          type="submit"
+                          disabled={claimLoading || claimInput.trim().length < 2}
+                          className="min-h-[44px] px-5 rounded-xl bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[13px] font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-45 transition-colors"
+                        >
+                          {claimLoading ? 'Saving…' : claimedName ? 'Save' : 'Link Name'}
+                        </button>
+                      </div>
+                      <p className="text-[12px] text-[var(--gc-text-3)] leading-snug">
+                        Match the exact name entered by your scorer to pull your runs, sixes, and wickets.
+                      </p>
+                    </form>
+                  )}
+
+                  <PlayerClaimCard embedded />
+                </section>
+
+                {/* Rank Tier & Achievements */}
+                <section className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 sm:p-6 flex flex-col gap-4 min-w-0">
+                  <div>
+                    <h2 className="font-anton text-[22px] leading-none text-[var(--gc-text)]">
+                      Rank & Achievements
+                    </h2>
+                    <p className="text-[13px] text-[var(--gc-text-3)] mt-1.5 leading-relaxed">
+                      Progress through competitive tiers and unlock badges from scored matches.
                     </p>
-                  </form>
-                )}
+                  </div>
 
-                <PlayerClaimCard embedded />
-              </section>
+                  <PlayerBadgesPanel
+                    player={buildProfileCardPlayer()}
+                    onOpenRules={() => setRulesModalOpen(true)}
+                  />
+                </section>
+              </div>
 
-              {/* Rank Tier & Achievements */}
-              <section className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-5 sm:p-6 flex flex-col gap-4 min-w-0">
-                <div>
-                  <h2 className="font-anton text-[22px] leading-none text-[var(--gc-text)]">
-                    Rank & Achievements
-                  </h2>
-                  <p className="text-[13px] text-[var(--gc-text-3)] mt-1.5 leading-relaxed">
-                    Progress through competitive tiers and unlock badges from scored matches.
-                  </p>
-                </div>
-
-                <PlayerBadgesPanel
-                  player={buildProfileCardPlayer()}
-                  onOpenRules={() => setRulesModalOpen(true)}
-                />
-              </section>
+              {claimedName && <CareerClipsVault playerName={claimedName} />}
             </div>
           )}
 

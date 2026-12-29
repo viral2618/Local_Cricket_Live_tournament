@@ -362,13 +362,19 @@ export default function AppShell({
         </Link>
 
         <Link
-          href="/profile"
-          aria-label="Your profile"
+          href={user?.email ? '/profile' : '/login'}
+          aria-label={user?.email ? 'Your profile' : 'Sign in'}
           data-tour="profile"
           className="shrink-0 transition-transform active:scale-95 mr-0.5"
         >
           <span aria-hidden="true" className="inline-flex">
-            <TeamAvatar team={user?.email || 'Ravi Patil'} size="sm" ring />
+            {user?.email ? (
+              <TeamAvatar team={user.email} size="sm" ring />
+            ) : (
+              <span className="grid place-items-center w-[34px] h-[34px] rounded-full border border-[var(--gc-glass-line)] bg-[var(--gc-glass-field)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-glass-pill)] transition-colors">
+                <Icon name="user" size={16} />
+              </span>
+            )}
           </span>
         </Link>
       </header>

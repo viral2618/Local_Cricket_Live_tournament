@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { enqueueNotification } from '../notifications/queue';
+import { getRedis } from '../notifications/redis';
 import { finalizeMatchHighlights, buildHighlightPackage } from './highlights';
 import { emitToMatch, emitStreamsChanged, getSocketServer } from '../services/socketHub';
 import { getJwtSecret } from '../services/jwtSecret';
@@ -112,6 +114,86 @@ function verifyCaptainToken(token: unknown) {
   }
 }
 
+interface PreMatchRules {
+  preset: 'box6' | 'box8' | 'tennis10' | 'custom';
+  matchType: 'Box Cricket' | 'Tennis Ball' | 'Leather Ball';
+  totalOvers: number;
+  lastManBats: boolean;
+  oneBounceOut: boolean;
+  freeHitEnabled: boolean;
+  maxWickets: number;
+}
+
+interface PreMatchToss {
+  status: 'pending' | 'done';
+  calledBy?: 'home' | 'away';
+  call?: 'heads' | 'tails';
+  result?: 'heads' | 'tails';
+  winnerSide?: 'home' | 'away';
+  winnerTeam?: string;
+  decision?: 'bat' | 'bowl';
+  battingFirstTeam?: string;
+  bowlingFirstTeam?: string;
+  flippedAt?: string;
+}
+
+interface PreMatchSetup {
+  rules: PreMatchRules;
+  toss: PreMatchToss;
+  updatedAt: string;
+  updatedBySide?: 'home' | 'away';
+}
+
+const PREMATCH_TTL_SEC = 7 * 24 * 60 * 60;
+const preMatchMemory = new Map<string, PreMatchSetup>();
+const preMatchKey = (matchId: string) => `gc:match:prematch:${matchId}`;
+
+function defaultPreMatch(): PreMatchSetup {
+  return {
+    rules: {
+      preset: 'box6',
+      matchType: 'Box Cricket',
+      totalOvers: 6,
+      lastManBats: true,
+      oneBounceOut: false,
+      freeHitEnabled: true,
+      maxWickets: 7,
+    },
+    toss: { status: 'pending' },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+async function readPreMatch(matchId: string): Promise<PreMatchSetup | null> {
+  if (!matchId) return null;
+  try {
+    const raw = await getRedis().get(preMatchKey(matchId));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && parsed.rules && parsed.toss) {
+        preMatchMemory.set(matchId, parsed);
+        return parsed as PreMatchSetup;
+      }
+    }
+  } catch {}
+  return preMatchMemory.get(matchId) || null;
+}
+
+async function writePreMatch(matchId: string, setup: PreMatchSetup): Promise<void> {
+  preMatchMemory.set(matchId, setup);
+  try {
+    await getRedis().set(preMatchKey(matchId), JSON.stringify(setup), 'EX', PREMATCH_TTL_SEC);
+  } catch {}
+}
+
+function parseMatchTeams(title: string | null | undefined): { teamHome: string; teamAway: string } {
+  const teams = String(title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  return {
+    teamHome: teams?.[1]?.trim() || 'Home XI',
+    teamAway: teams?.[2]?.trim() || 'Away XI',
+  };
+}
+
 // GET /api/matches/captain-invite/details?token=... — verify scoped captain invite and return match squad metadata
 router.get('/captain-invite/details', async (req, res) => {
   const payload = verifyCaptainToken(req.query.token);
@@ -124,10 +206,9 @@ router.get('/captain-invite/details', async (req, res) => {
     .single();
   if (error || !data) return res.status(404).json({ error: 'Match not found' });
 
-  const teams = data.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-  const teamHome = teams?.[1]?.trim() || 'Home XI';
-  const teamAway = teams?.[2]?.trim() || 'Away XI';
+  const { teamHome, teamAway } = parseMatchTeams(data.title);
   const squad = payload.side === 'home' ? (data.home_squad || []) : (data.away_squad || []);
+  const preMatch = await readPreMatch(data.id);
 
   res.json({
     matchId: data.id,
@@ -140,7 +221,129 @@ router.get('/captain-invite/details', async (req, res) => {
     teamHome,
     teamAway,
     squad: Array.isArray(squad) ? squad : [],
+    preMatch: preMatch || defaultPreMatch(),
   });
+});
+
+// POST /api/matches/captain-invite/prematch — save rules preset and/or toss decision from captain link
+router.post('/captain-invite/prematch', async (req, res) => {
+  const payload = verifyCaptainToken(req.body?.token);
+  if (!payload) return res.status(401).json({ error: 'Invite link expired or invalid' });
+
+  const { data: matchRow, error } = await supabase
+    .from('matches')
+    .select('id, title, status')
+    .eq('id', payload.matchId)
+    .single();
+  if (error || !matchRow) return res.status(404).json({ error: 'Match not found' });
+  if (matchRow.status === 'completed') {
+    return res.status(409).json({ error: 'Match is already completed' });
+  }
+
+  const { teamHome, teamAway } = parseMatchTeams(matchRow.title);
+  const current = (await readPreMatch(matchRow.id)) || defaultPreMatch();
+
+  const rawRules = req.body?.rules;
+  let nextRules = current.rules;
+  if (rawRules && typeof rawRules === 'object') {
+    const allowedPresets = new Set(['box6', 'box8', 'tennis10', 'custom']);
+    const allowedTypes = new Set(['Box Cricket', 'Tennis Ball', 'Leather Ball']);
+    const preset = allowedPresets.has(String(rawRules.preset)) ? rawRules.preset : 'custom';
+    const matchType = allowedTypes.has(String(rawRules.matchType)) ? rawRules.matchType : current.rules.matchType;
+    const totalOvers = Math.max(1, Math.min(50, Math.round(Number(rawRules.totalOvers) || current.rules.totalOvers)));
+    const maxWickets = Math.max(1, Math.min(10, Math.round(Number(rawRules.maxWickets) || current.rules.maxWickets)));
+    const lastManBats = typeof rawRules.lastManBats === 'boolean' ? rawRules.lastManBats : current.rules.lastManBats;
+    const oneBounceOut = typeof rawRules.oneBounceOut === 'boolean' ? rawRules.oneBounceOut : current.rules.oneBounceOut;
+    const freeHitEnabled =
+      matchType === 'Box Cricket'
+        ? true
+        : typeof rawRules.freeHitEnabled === 'boolean'
+          ? rawRules.freeHitEnabled
+          : current.rules.freeHitEnabled;
+    nextRules = { preset, matchType, totalOvers, lastManBats, oneBounceOut, freeHitEnabled, maxWickets };
+  }
+
+  let nextToss = current.toss;
+  const rawDecision = req.body?.decision;
+  if ((rawDecision === 'bat' || rawDecision === 'bowl') && current.toss.status === 'done' && current.toss.winnerSide) {
+    const winnerSide = current.toss.winnerSide;
+    const battingFirstSide =
+      rawDecision === 'bat' ? winnerSide : winnerSide === 'home' ? 'away' : 'home';
+    nextToss = {
+      ...current.toss,
+      decision: rawDecision,
+      battingFirstTeam: battingFirstSide === 'home' ? teamHome : teamAway,
+      bowlingFirstTeam: battingFirstSide === 'home' ? teamAway : teamHome,
+    };
+  }
+
+  const updated: PreMatchSetup = {
+    rules: nextRules,
+    toss: nextToss,
+    updatedAt: new Date().toISOString(),
+    updatedBySide: payload.side,
+  };
+  await writePreMatch(matchRow.id, updated);
+  emitToMatch(matchRow.id, 'prematch:update', { matchId: matchRow.id, preMatch: updated });
+  return res.json({ success: true, preMatch: updated });
+});
+
+// POST /api/matches/captain-invite/toss — server-authoritative fair digital coin flip
+router.post('/captain-invite/toss', async (req, res) => {
+  const payload = verifyCaptainToken(req.body?.token);
+  if (!payload) return res.status(401).json({ error: 'Invite link expired or invalid' });
+
+  const call = req.body?.call === 'tails' ? 'tails' : req.body?.call === 'heads' ? 'heads' : null;
+  if (!call) return res.status(400).json({ error: 'Choose heads or tails first' });
+
+  const { data: matchRow, error } = await supabase
+    .from('matches')
+    .select('id, title, status')
+    .eq('id', payload.matchId)
+    .single();
+  if (error || !matchRow) return res.status(404).json({ error: 'Match not found' });
+  if (matchRow.status === 'completed') {
+    return res.status(409).json({ error: 'Match is already completed' });
+  }
+
+  const current = (await readPreMatch(matchRow.id)) || defaultPreMatch();
+  if (current.toss.status === 'done') {
+    return res.json({ success: true, alreadyDone: true, preMatch: current });
+  }
+
+  const { teamHome, teamAway } = parseMatchTeams(matchRow.title);
+  const result: 'heads' | 'tails' = crypto.randomInt(0, 2) === 0 ? 'heads' : 'tails';
+  const callerWon = result === call;
+  const winnerSide: 'home' | 'away' = callerWon
+    ? payload.side
+    : payload.side === 'home'
+      ? 'away'
+      : 'home';
+  const winnerTeam = winnerSide === 'home' ? teamHome : teamAway;
+
+  const updated: PreMatchSetup = {
+    ...current,
+    toss: {
+      status: 'done',
+      calledBy: payload.side,
+      call,
+      result,
+      winnerSide,
+      winnerTeam,
+      flippedAt: new Date().toISOString(),
+    },
+    updatedAt: new Date().toISOString(),
+    updatedBySide: payload.side,
+  };
+  await writePreMatch(matchRow.id, updated);
+  emitToMatch(matchRow.id, 'prematch:update', { matchId: matchRow.id, preMatch: updated });
+  return res.json({ success: true, preMatch: updated });
+});
+
+// GET /api/matches/:id/prematch — read captain-submitted rules & digital toss for scorer sync
+router.get('/:id/prematch', async (req, res) => {
+  const preMatch = await readPreMatch(req.params.id);
+  return res.json({ preMatch });
 });
 
 // POST /api/matches/captain-invite/squad — opposing captain submits their Playing XI (up to 15 names)

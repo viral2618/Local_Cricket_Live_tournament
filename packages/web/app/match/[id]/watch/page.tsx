@@ -409,9 +409,24 @@ function WatchPageContent() {
     setStreamReloadKey((k) => k + 1);
   }, [refreshStreams]);
 
-  // Simple Real-Time mode: score, ball-by-ball & commentary update instantly alongside live video.
-  // Ball ytSeconds timestamps remain recorded solely for tap-to-replay jump chips.
-  const syncToVideo = false;
+  // Viewer-selectable score mode: Real-Time (instant, default) vs Video-Sync (no spoiler)
+  const [syncToVideo, setSyncToVideo] = useState(false);
+  useEffect(() => {
+    try {
+      if (localStorage.getItem('gc-watch-sync-mode') === 'video') {
+        setSyncToVideo(true);
+      }
+    } catch {}
+  }, []);
+  const toggleSyncToVideo = useCallback(() => {
+    setSyncToVideo((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gc-watch-sync-mode', next ? 'video' : 'realtime');
+      } catch {}
+      return next;
+    });
+  }, []);
   const liveScore = useLiveScore(id, { syncToVideo });
   const score = (liveScore && (liveScore.runs > 0 || liveScore.battingTeam))
     ? liveScore
@@ -498,6 +513,7 @@ function WatchPageContent() {
             chatConnected={chatConnected}
             onChatSend={sendChatMessage}
             syncToVideo={syncToVideo}
+            onToggleSyncToVideo={toggleSyncToVideo}
             feedOffline={feedOffline}
             pausedFrozenSec={pausedFrozenSec}
             onStreamOffline={handlePlayerOffline}

@@ -27,6 +27,7 @@ export function invalidateHighlightsCache(matchId?: string) {
     invalidateCache('matches:list', 'growth:reels:all');
   }
   invalidateCacheByPrefix('growth:reels:');
+  invalidateCacheByPrefix('growth:player-clips:');
 }
 
 function mapRawHighlight(h: any, idx: number): EnrichedHighlight {

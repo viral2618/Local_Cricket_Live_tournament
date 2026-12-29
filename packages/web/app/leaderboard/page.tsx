@@ -18,6 +18,7 @@ import { quickNote } from '@/components/Feedback';
 import { isMobileOrPwa, savePngImage } from '@/lib/saveImage';
 import { getPlayerAchievements, getPlayerRankTier } from '@/lib/playerBadges';
 import { PlayerBadgesPanel, RankTierCrest, TierAndPointsModal } from '@/components/PlayerBadges';
+import TeamRivalryPanel from '@/components/TeamRivalryPanel';
 
 interface PlayerRow extends CareerCardPlayer {
   slug: string;
@@ -231,6 +232,7 @@ export default function LeaderboardPage() {
   const { token, user, isAuthenticated } = useAuthStore();
   const isAdmin = user?.role === 'admin';
 
+  const [viewMode, setViewMode] = useState<'players' | 'teams'>('players');
   const [period, setPeriod] = useState<'week' | 'all'>('all');
   const [city, setCity] = useState<string>('all');
   const [sort, setSort] = useState<'impact' | 'runs' | 'sixes' | 'wickets'>('impact');
@@ -292,6 +294,13 @@ export default function LeaderboardPage() {
   useEffect(() => {
     fetchBoard();
   }, [fetchBoard]);
+
+  const handleTeamCitiesLoaded = useCallback((list: string[]) => {
+    setCities((prev) => {
+      const merged = Array.from(new Set([...prev, ...list])).sort((a, b) => a.localeCompare(b));
+      return merged.length === prev.length && merged.every((c, i) => c === prev[i]) ? prev : merged;
+    });
+  }, []);
 
   const fetchClaimRequests = useCallback(() => {
     if (!isAdmin || !token) return;
@@ -861,18 +870,29 @@ export default function LeaderboardPage() {
         {/* Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)]">
           <div className="flex flex-wrap items-center gap-1.5">
-            <Chip on={period === 'week'} onClick={() => setPeriod('week')}>
-              This Week
+            <Chip on={viewMode === 'players'} onClick={() => setViewMode('players')}>
+              Players
             </Chip>
-            <Chip on={period === 'all'} onClick={() => setPeriod('all')}>
-              All Time
+            <Chip on={viewMode === 'teams'} onClick={() => setViewMode('teams')}>
+              Teams &amp; Badla
             </Chip>
-            <span aria-hidden="true" className="text-[var(--gc-text-3)] px-0.5 hidden sm:inline">·</span>
-            {(['impact', 'runs', 'sixes', 'wickets'] as const).map((s) => (
-              <Chip key={s} on={sort === s} onClick={() => setSort(s)}>
-                {s === 'impact' ? 'Impact' : s === 'runs' ? 'Runs' : s === 'sixes' ? 'Sixes' : 'Wickets'}
-              </Chip>
-            ))}
+            {viewMode === 'players' && (
+              <>
+                <span aria-hidden="true" className="text-[var(--gc-text-3)] px-0.5 hidden sm:inline">·</span>
+                <Chip on={period === 'week'} onClick={() => setPeriod('week')}>
+                  This Week
+                </Chip>
+                <Chip on={period === 'all'} onClick={() => setPeriod('all')}>
+                  All Time
+                </Chip>
+                <span aria-hidden="true" className="text-[var(--gc-text-3)] px-0.5 hidden sm:inline">·</span>
+                {(['impact', 'runs', 'sixes', 'wickets'] as const).map((s) => (
+                  <Chip key={s} on={sort === s} onClick={() => setSort(s)}>
+                    {s === 'impact' ? 'Impact' : s === 'runs' ? 'Runs' : s === 'sixes' ? 'Sixes' : 'Wickets'}
+                  </Chip>
+                ))}
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -895,7 +915,9 @@ export default function LeaderboardPage() {
           </div>
         </div>
 
-        {loading ? (
+        {viewMode === 'teams' ? (
+          <TeamRivalryPanel city={city} onCitiesLoaded={handleTeamCitiesLoaded} />
+        ) : loading ? (
           <div className="py-14 flex justify-center">
             <PitchLoader text="Loading standings…" sub="Aggregating live & completed match scorecards" />
           </div>

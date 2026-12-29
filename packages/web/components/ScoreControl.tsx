@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   useLiveScore,
   useScoreSocket,
@@ -178,6 +178,50 @@ export function parseClockInput(input: string): number | null {
   return total <= 86400 ? total : null;
 }
 
+const OFFLINE_QUEUE_MAX = 60;
+const OFFLINE_QUEUE_PERMANENT_REJECTS = new Set(['locked', 'unauthorized', 'invalid']);
+
+interface QueuedScorePayload {
+  matchId: string;
+  score: MatchScore & {
+    clientEventId: string;
+    clientPressedAtMs?: number;
+    pressedAgoMs?: number;
+    isDelivery?: boolean;
+    isUndo?: boolean;
+  };
+}
+
+function offlineQueueKey(matchId: string): string {
+  return `gc:offline-queue:${matchId}`;
+}
+
+function readOfflineQueue(matchId: string): QueuedScorePayload[] {
+  if (typeof window === 'undefined' || !matchId) return [];
+  try {
+    const raw = localStorage.getItem(offlineQueueKey(matchId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((it) => it && typeof it === 'object' && it.matchId === matchId && it.score?.clientEventId)
+      .slice(-OFFLINE_QUEUE_MAX);
+  } catch {
+    return [];
+  }
+}
+
+function writeOfflineQueue(matchId: string, items: QueuedScorePayload[]): void {
+  if (typeof window === 'undefined' || !matchId) return;
+  try {
+    if (items.length === 0) {
+      localStorage.removeItem(offlineQueueKey(matchId));
+    } else {
+      localStorage.setItem(offlineQueueKey(matchId), JSON.stringify(items.slice(-OFFLINE_QUEUE_MAX)));
+    }
+  } catch {}
+}
+
 export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }: Props) {
   const score = useLiveScore(matchId, { scorerMode: true });
   const socketRef = useScoreSocket(matchId);
@@ -200,6 +244,30 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [wicketInitDelivery, setWicketInitDelivery] = useState<'legal' | 'wide' | 'noball' | 'bye' | 'legbye'>('legal');
   const [wicketInitNbCode, setWicketInitNbCode] = useState('NB');
   const [extrasModalKind, setExtrasModalKind] = useState<ExtrasModalKind | null>(null);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+  const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+
+  // Captain-submitted pre-match rules preset & digital toss
+  const [captainPreMatch, setCaptainPreMatch] = useState<{
+    rules: {
+      preset: string;
+      matchType: 'Box Cricket' | 'Tennis Ball' | 'Leather Ball';
+      totalOvers: number;
+      lastManBats: boolean;
+      oneBounceOut: boolean;
+      freeHitEnabled: boolean;
+      maxWickets: number;
+    };
+    toss: {
+      status: 'pending' | 'done';
+      winnerTeam?: string;
+      decision?: 'bat' | 'bowl';
+      battingFirstTeam?: string;
+      bowlingFirstTeam?: string;
+      result?: 'heads' | 'tails';
+    };
+  } | null>(null);
+  const [preMatchDismissed, setPreMatchDismissed] = useState(false);
 
   // YouTube highlights & sync state
   const [ytVideoId, setYtVideoId] = useState('');
@@ -336,8 +404,14 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       fetch(`${apiBase}/api/streams/${matchId}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
+      fetch(`${apiBase}/api/matches/${matchId}/prematch`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
     ])
-      .then(([m, streamsData]) => {
+      .then(([m, streamsData, preMatchData]) => {
+        if (preMatchData?.preMatch) {
+          setCaptainPreMatch(preMatchData.preMatch);
+        }
         if (m) {
           if (m.status === 'completed') {
             setMatchLocked(true);
@@ -944,6 +1018,164 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const lastLocalPushAtRef = useRef(0);
   const pendingAckTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
+  // True Offline Scorer Queue (FIFO, persisted in localStorage, idempotent via clientEventId)
+  const offlineQueueRef = useRef<QueuedScorePayload[]>([]);
+  const flushingQueueRef = useRef(false);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [flushingQueue, setFlushingQueue] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
+
+  const syncOfflineQueue = useCallback(
+    (next: QueuedScorePayload[]) => {
+      const trimmed = next.slice(-OFFLINE_QUEUE_MAX);
+      offlineQueueRef.current = trimmed;
+      setQueuedCount(trimmed.length);
+      writeOfflineQueue(matchId, trimmed);
+    },
+    [matchId],
+  );
+
+  const enqueueOfflinePayload = useCallback(
+    (item: QueuedScorePayload) => {
+      const cur = offlineQueueRef.current;
+      if (cur.some((x) => x.score.clientEventId === item.score.clientEventId)) return;
+      syncOfflineQueue([...cur, item]);
+    },
+    [syncOfflineQueue],
+  );
+
+  const removeQueuedEvent = useCallback(
+    (clientEventId: string) => {
+      const cur = offlineQueueRef.current;
+      if (!cur.some((x) => x.score.clientEventId === clientEventId)) return;
+      syncOfflineQueue(cur.filter((x) => x.score.clientEventId !== clientEventId));
+    },
+    [syncOfflineQueue],
+  );
+
+  const flushOfflineQueue = useCallback(async () => {
+    if (flushingQueueRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    const sock = socketRef.current;
+    if (!sock || !sock.connected) return;
+    if (offlineQueueRef.current.length === 0) return;
+
+    flushingQueueRef.current = true;
+    setFlushingQueue(true);
+    let syncedCount = 0;
+    try {
+      while (offlineQueueRef.current.length > 0) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        const activeSock = socketRef.current;
+        if (!activeSock || !activeSock.connected) break;
+        const nextItem = offlineQueueRef.current[0];
+        const result = await new Promise<'ok' | 'drop_item' | 'retry_later'>((resolve) => {
+          let done = false;
+          const timer = setTimeout(() => {
+            if (!done) {
+              done = true;
+              resolve('retry_later');
+            }
+          }, 3500);
+          activeSock.emit(
+            'score:update',
+            nextItem,
+            (res?: { ok?: boolean; dropped?: boolean; duplicate?: boolean; reason?: string }) => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              if (res?.ok || res?.duplicate) {
+                resolve('ok');
+              } else if (res?.reason && OFFLINE_QUEUE_PERMANENT_REJECTS.has(res.reason)) {
+                resolve('drop_item');
+              } else {
+                resolve('retry_later');
+              }
+            },
+          );
+        });
+        if (result === 'ok') {
+          syncedCount += 1;
+          removeQueuedEvent(nextItem.score.clientEventId);
+        } else if (result === 'drop_item') {
+          removeQueuedEvent(nextItem.score.clientEventId);
+        } else {
+          break;
+        }
+      }
+      if (syncedCount > 0) {
+        setLastActionNote(
+          syncedCount === 1
+            ? '1 queued ball synced automatically.'
+            : `${syncedCount} queued balls synced automatically.`,
+        );
+      }
+    } finally {
+      flushingQueueRef.current = false;
+      setFlushingQueue(false);
+    }
+  }, [removeQueuedEvent, socketRef]);
+
+  // Hydrate any unsynced balls saved before a reload/outage
+  useEffect(() => {
+    const saved = readOfflineQueue(matchId);
+    offlineQueueRef.current = saved;
+    setQueuedCount(saved.length);
+    if (typeof navigator !== 'undefined') setIsOnline(navigator.onLine);
+  }, [matchId]);
+
+  // Auto-flush queue when internet returns or socket reconnects
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushOfflineQueue();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanupSocket: (() => void) | null = null;
+    let cancelled = false;
+    const bindSocket = () => {
+      if (cancelled) return;
+      const sock = socketRef.current;
+      if (!sock) {
+        retryTimer = setTimeout(bindSocket, 100);
+        return;
+      }
+      const onConnect = () => {
+        setIsOnline(typeof navigator === 'undefined' ? true : navigator.onLine);
+        void flushOfflineQueue();
+      };
+      const onPreMatchUpdate = (data: { matchId?: string; preMatch?: any }) => {
+        if (data?.matchId && data.matchId !== matchId) return;
+        if (data?.preMatch) {
+          setCaptainPreMatch(data.preMatch);
+          setPreMatchDismissed(false);
+        }
+      };
+      sock.on('connect', onConnect);
+      sock.on('prematch:update', onPreMatchUpdate);
+      if (sock.connected && offlineQueueRef.current.length > 0) {
+        void flushOfflineQueue();
+      }
+      cleanupSocket = () => {
+        sock.off('connect', onConnect);
+        sock.off('prematch:update', onPreMatchUpdate);
+      };
+    };
+    bindSocket();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      cleanupSocket?.();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [flushOfflineQueue, socketRef]);
+
   useEffect(() => {
     if (!score) return;
     const prev = latestScoreRef.current;
@@ -988,7 +1220,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
         : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
-    const payload = {
+    const payload: QueuedScorePayload = {
       matchId,
       score: {
         ...stamped,
@@ -999,12 +1231,28 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         ...(opts?.isUndo ? { isUndo: true } : {}),
       },
     };
+
+    const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const sock = socketRef.current;
+    // Preserve strict FIFO ordering: if offline, disconnected, or earlier balls are queued, enqueue safely
+    if (browserOffline || !sock || !sock.connected || offlineQueueRef.current.length > 0) {
+      enqueueOfflinePayload(payload);
+      if (!browserOffline && sock?.connected) {
+        void flushOfflineQueue();
+      }
+      return;
+    }
+
     let settled = false;
     let attempts = 0;
     const send = () => {
       attempts += 1;
-      const sock = socketRef.current;
-      if (!sock) return;
+      const activeSock = socketRef.current;
+      if (!activeSock || !activeSock.connected || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        settled = true;
+        enqueueOfflinePayload(payload);
+        return;
+      }
       let retryTimer: ReturnType<typeof setTimeout> | null = null;
       const clearRetry = () => {
         if (retryTimer) {
@@ -1014,7 +1262,19 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         }
       };
       const scheduleRetry = (delayMs: number) => {
-        if (settled || attempts >= 3) return;
+        if (settled) return;
+        if (attempts >= 3) {
+          retryTimer = setTimeout(() => {
+            if (retryTimer) pendingAckTimersRef.current.delete(retryTimer);
+            retryTimer = null;
+            if (!settled) {
+              settled = true;
+              enqueueOfflinePayload(payload);
+            }
+          }, delayMs);
+          pendingAckTimersRef.current.add(retryTimer);
+          return;
+        }
         retryTimer = setTimeout(() => {
           if (retryTimer) pendingAckTimersRef.current.delete(retryTimer);
           retryTimer = null;
@@ -1022,7 +1282,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         }, delayMs);
         pendingAckTimersRef.current.add(retryTimer);
       };
-      sock.emit(
+      activeSock.emit(
         'score:update',
         payload,
         (res?: { ok?: boolean; dropped?: boolean; duplicate?: boolean; reason?: string }) => {
@@ -1031,8 +1291,15 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             scheduleRetry(200);
             return;
           }
+          if (res?.dropped) {
+            settled = true;
+            clearRetry();
+            enqueueOfflinePayload(payload);
+            return;
+          }
           settled = true;
           clearRetry();
+          removeQueuedEvent(clientEventId);
         },
       );
       scheduleRetry(1000);
@@ -1945,6 +2212,104 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         </div>
       )}
 
+      {(!isOnline || queuedCount > 0) && (
+        <div
+          className={`rounded-2xl border px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap ${
+            !isOnline
+              ? 'bg-[var(--gc-ochre-tint)] border-[var(--gc-ochre)]/60'
+              : 'bg-[var(--gc-slate-tint)] border-[var(--gc-border-strong)]'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <span
+            className={`text-[12.5px] font-semibold tabular-nums ${
+              !isOnline ? 'text-[var(--gc-ochre-ink)]' : 'text-[var(--gc-text)]'
+            }`}
+          >
+            {!isOnline
+              ? queuedCount > 0
+                ? `Offline · ${queuedCount} ${queuedCount === 1 ? 'ball' : 'balls'} saved locally — auto-sync when online`
+                : 'Offline · New balls will save locally and auto-sync'
+              : `${queuedCount} ${queuedCount === 1 ? 'ball' : 'balls'} pending sync`}
+          </span>
+          {isOnline && queuedCount > 0 && (
+            <button
+              type="button"
+              disabled={flushingQueue}
+              onClick={() => void flushOfflineQueue()}
+              className="min-h-[32px] px-3 rounded-lg bg-[var(--gc-brand)] text-[var(--gc-brand-on)] text-[12px] font-semibold hover:bg-[var(--gc-brand-press)] transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              {flushingQueue ? 'Syncing…' : 'Sync now'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {captainPreMatch &&
+        !preMatchDismissed &&
+        !matchLocked &&
+        !matchOver &&
+        score.inning === 1 &&
+        score.runs === 0 &&
+        score.wickets === 0 &&
+        score.overs === 0 && (
+          <div className="rounded-2xl border border-[var(--gc-ochre)]/50 bg-[var(--gc-ochre-tint)] px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+            <div className="min-w-0 flex flex-col gap-0.5">
+              <p className="text-[12.5px] font-bold text-[var(--gc-ochre-ink)]">
+                Captain Pre-Match Setup Ready
+              </p>
+              <p className="text-[12px] text-[var(--gc-text)] leading-snug">
+                {captainPreMatch.rules.matchType} · {captainPreMatch.rules.totalOvers} ov
+                {captainPreMatch.rules.lastManBats ? ' · Last Man Bats' : ''}
+                {captainPreMatch.rules.oneBounceOut ? ' · One-Bounce Out' : ''}
+                {captainPreMatch.toss.status === 'done' && captainPreMatch.toss.winnerTeam
+                  ? ` · Toss: ${captainPreMatch.toss.winnerTeam}${captainPreMatch.toss.decision ? ` (${captainPreMatch.toss.decision} first)` : ''}`
+                  : ''}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const cur = latestScoreRef.current ?? score;
+                  if (!cur) return;
+                  const r = captainPreMatch.rules;
+                  const t = captainPreMatch.toss;
+                  const next: MatchScore = {
+                    ...cur,
+                    matchType: r.matchType,
+                    totalOvers: r.totalOvers,
+                    lastManBats: r.lastManBats,
+                    freeHitEnabled: r.matchType === 'Box Cricket' ? true : r.freeHitEnabled,
+                    maxWickets: r.maxWickets,
+                    ...(t.battingFirstTeam ? { battingTeam: t.battingFirstTeam } : {}),
+                    ...(t.bowlingFirstTeam ? { bowlingTeam: t.bowlingFirstTeam } : {}),
+                  };
+                  if (t.winnerTeam) setTossWinner(t.winnerTeam);
+                  if (t.battingFirstTeam) {
+                    setBattingTeamInning1(t.battingFirstTeam);
+                  }
+                  push(next);
+                  setPreMatchDismissed(true);
+                  setLastActionNote('Applied captain rules & toss to match.');
+                }}
+                className="min-h-[34px] px-3.5 rounded-lg bg-[var(--gc-brand)] text-[var(--gc-brand-on)] text-[12px] font-bold hover:bg-[var(--gc-brand-press)] cursor-pointer whitespace-nowrap"
+              >
+                Apply to Match
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss captain setup"
+                onClick={() => setPreMatchDismissed(true)}
+                className="min-h-[34px] px-2 text-xs text-[var(--gc-text-3)] hover:text-[var(--gc-text)] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
       {/* Hero Live Scoreboard Strip */}
       <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -2245,7 +2610,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                         type="button"
                         onClick={() => addQuickBall(ball)}
                         disabled={matchOver || batterPrompt || bowlerPrompt || scoringLockedBySpoiler}
-                        className={`h-[64px] sm:h-[68px] rounded-xl border font-bold text-2xl tabular-nums transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}
+                        className={`h-[66px] sm:h-[68px] rounded-xl border font-bold text-2xl tabular-nums transition-transform active:scale-95 disabled:opacity-30 disabled:cursor-not-allowed ${cls}`}
                       >
                         {ball}
                       </button>
@@ -2463,8 +2828,34 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           </section>
         </div>
 
-        {/* RIGHT COLUMN: Live Scorecard + YT Highlights Sync */}
-        <div className="flex flex-col gap-4 min-w-0">
+        {/* Mobile-only compact toggle bar keeps thumb-first scoring clean in sunlight */}
+        <div className="lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileToolsOpen((v) => !v)}
+            aria-expanded={mobileToolsOpen}
+            className="w-full min-h-[48px] px-4 rounded-2xl bg-[var(--gc-surface)] border border-[var(--gc-border)] flex items-center justify-between gap-2 text-left"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[13.5px] font-semibold text-[var(--gc-text)] whitespace-nowrap">
+                Scorecard &amp; Sync Tools
+              </span>
+              <span className={`text-[10.5px] font-semibold tabular-nums px-2 py-0.5 rounded-full whitespace-nowrap ${
+                spoilerDelaySec > 0
+                  ? 'bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)]'
+                  : 'bg-[var(--gc-glass-field)] text-[var(--gc-text-3)]'
+              }`}>
+                {spoilerDelaySec > 0 ? `No-Spoiler +${spoilerDelaySec}s` : 'Instant'}
+              </span>
+            </div>
+            <span className="text-[12px] font-semibold text-[var(--gc-text-2)] shrink-0">
+              {mobileToolsOpen ? 'Hide ▲' : 'Open ▼'}
+            </span>
+          </button>
+        </div>
+
+        {/* RIGHT COLUMN: Live Scorecard + No-Spoiler + YT Highlights Sync (kept mounted so auto-sync iframe stays alive) */}
+        <div className={`${mobileToolsOpen ? 'flex' : 'hidden lg:flex'} flex-col gap-4 min-w-0`}>
           <MiniScorecard score={score} />
 
           {/* Admin-only No-Spoiler Trial Mode */}
@@ -2874,16 +3265,26 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         </div>
       </div>
 
-      {/* Match Rules & Manual Override Controls (full width, clean hairline grid) */}
-      <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-5">
+      {/* Match Rules & Manual Override Controls (full width; collapsible on mobile, always open on desktop) */}
+      <section className="bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl p-4 sm:p-5 flex flex-col gap-4 sm:gap-5">
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <h2 className="text-[14.5px] font-semibold text-[var(--gc-text)]">Match settings &amp; manual edits</h2>
-            <p className="text-[12px] text-[var(--gc-text-3)]">
-              Adjust teams, rules (Last Man Bats, max wickets, Free Hit), or override any figure directly.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-4 text-[12.5px]">
+          <button
+            type="button"
+            onClick={() => setMobileSettingsOpen((v) => !v)}
+            aria-expanded={mobileSettingsOpen}
+            className="flex lg:pointer-events-none items-center justify-between gap-3 w-full lg:w-auto text-left"
+          >
+            <div>
+              <h2 className="text-[14.5px] font-semibold text-[var(--gc-text)]">Match settings &amp; manual edits</h2>
+              <p className="text-[12px] text-[var(--gc-text-3)]">
+                Adjust teams, rules (Last Man Bats, max wickets, Free Hit), or override any figure directly.
+              </p>
+            </div>
+            <span className="lg:hidden text-[12px] font-semibold text-[var(--gc-text-2)] shrink-0">
+              {mobileSettingsOpen ? 'Hide ▲' : 'Open ▼'}
+            </span>
+          </button>
+          <div className={`${mobileSettingsOpen ? 'flex' : 'hidden lg:flex'} flex-wrap items-center gap-4 text-[12.5px]`}>
             <label className="flex items-center gap-2 cursor-pointer select-none text-[var(--gc-text-2)]">
               <input
                 type="checkbox"
@@ -2906,6 +3307,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           </div>
         </div>
 
+        <div className={`${mobileSettingsOpen ? 'flex' : 'hidden lg:flex'} flex-col gap-5`}>
         {/* Match Info */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="flex flex-col gap-1">
@@ -3139,6 +3541,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           onBlur={(v) => field('lastWicket', v)}
           placeholder="e.g. Rohit 67(34) c Rahul b Bumrah"
         />
+        </div>
       </section>
     </div>
   );

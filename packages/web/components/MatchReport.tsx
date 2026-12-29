@@ -1,5 +1,9 @@
 'use client';
+import { useState } from 'react';
 import { MatchScore } from '@/hooks/useLiveScore';
+import { buildWhatsAppMatchText, renderMatchPosterBlob } from '@/lib/matchPoster';
+import { savePngImage } from '@/lib/saveImage';
+import { quickNote } from '@/components/Feedback';
 
 interface Props {
   score: MatchScore;
@@ -16,6 +20,7 @@ function economy(runs: number, overs: number) {
 }
 
 export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
+  const [posterBusy, setPosterBusy] = useState(false);
 
   // Determine result
   const chaseWon = score.inning === 2 && score.target !== null && score.runs >= score.target;
@@ -119,10 +124,48 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
     XLSX.writeFile(wb, filename);
   }
 
+  async function shareWhatsAppPoster() {
+    if (posterBusy) return;
+    setPosterBusy(true);
+    try {
+      const parts = matchTitle.split(/\s+vs\.?\s+/i);
+      const teamA = parts[0] || score.bowlingTeam || 'Team A';
+      const teamB = parts[1] || score.battingTeam || 'Team B';
+      const blob = await renderMatchPosterBlob({
+        matchTitle,
+        matchVenue,
+        score,
+        teamA,
+        teamB,
+        matchEnded: Boolean(winner || score.matchOver),
+      });
+      try {
+        const text = buildWhatsAppMatchText({
+          matchTitle,
+          matchVenue,
+          score,
+          teamA,
+          teamB,
+          watchUrl: typeof window !== 'undefined' ? window.location.href : '',
+          matchEnded: Boolean(winner || score.matchOver),
+        });
+        await navigator.clipboard.writeText(text);
+      } catch {}
+      const slug = matchTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'match';
+      const res = await savePngImage(blob, `gullycast-${slug}.png`, matchTitle);
+      if (res === 'shared') quickNote('Poster ready to share!');
+      else if (res === 'downloaded') quickNote('Poster saved + caption copied');
+    } catch {
+      quickNote('Could not generate poster');
+    } finally {
+      setPosterBusy(false);
+    }
+  }
+
   return (
     <div className="w-full bg-[var(--gc-surface)] border border-[var(--gc-border)] rounded-2xl overflow-hidden">
       {/* Header */}
-      <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--gc-border)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-[var(--gc-border)]">
         <div className="flex items-center gap-2">
 
           <span
@@ -132,15 +175,25 @@ export default function MatchReport({ score, matchTitle, matchVenue }: Props) {
             Match Report
           </span>
         </div>
-        <button
-          onClick={downloadReport}
-          className="flex items-center gap-1.5 bg-[var(--gc-ochre)] hover:brightness-110 text-[#2e2410] font-bold text-xs px-4 py-2 rounded-xl transition-all"
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-          </svg>
-          Download Excel
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={posterBusy}
+            onClick={shareWhatsAppPoster}
+            className="flex items-center gap-1.5 border border-[var(--gc-green)]/45 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] hover:brightness-110 font-bold text-xs px-3.5 py-2 rounded-xl transition-all disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {posterBusy ? 'Creating…' : 'WhatsApp Poster'}
+          </button>
+          <button
+            onClick={downloadReport}
+            className="flex items-center gap-1.5 bg-[var(--gc-ochre)] hover:brightness-110 text-[#2e2410] font-bold text-xs px-4 py-2 rounded-xl transition-all cursor-pointer whitespace-nowrap"
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+            </svg>
+            Download Excel
+          </button>
+        </div>
       </div>
 
       {/* Report content */}

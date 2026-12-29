@@ -1,7 +1,7 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import VideoPlayer, { type Stream } from '@/components/VideoPlayer';
 import ScoreOverlay from '@/components/ScoreOverlay';
@@ -14,6 +14,10 @@ import { Icon, type IconName } from '@/components/Icon';
 import { quickNote } from '@/components/Feedback';
 import { BallChip, CompletionCheckmark } from '@/components/Ui';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
+import { useAuthStore } from '@/store/authStore';
+import { registerDevicePush } from '@/lib/firebase-messaging';
+import { buildWhatsAppMatchText, renderMatchPosterBlob } from '@/lib/matchPoster';
+import { savePngImage } from '@/lib/saveImage';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import type { ChatMessage } from '@/hooks/useChatMessages';
 import type { WatchTab } from '@/app/match/[id]/watch/page';
@@ -61,6 +65,7 @@ interface Props {
   chatConnected: boolean;
   onChatSend: (message: string, username: string) => void;
   syncToVideo: boolean;
+  onToggleSyncToVideo?: () => void;
   feedOffline?: boolean;
   pausedFrozenSec?: number | null;
   onStreamOffline?: (info?: { reason?: string }) => void;
@@ -510,6 +515,7 @@ export default function WatchVideoSection(props: Props) {
     chatConnected,
     onChatSend,
     syncToVideo,
+    onToggleSyncToVideo,
     feedOffline = false,
     pausedFrozenSec = null,
     onStreamOffline,
@@ -519,8 +525,58 @@ export default function WatchVideoSection(props: Props) {
   } = props;
 
   const router = useRouter();
+  const authToken = useAuthStore((s) => s.token);
   const [reminded, setReminded] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [posterBusy, setPosterBusy] = useState(false);
+  const [showAlertPrompt, setShowAlertPrompt] = useState(false);
+  const [alertBusy, setAlertBusy] = useState(false);
+
+  useEffect(() => {
+    if (matchEnded || typeof window === 'undefined' || !('Notification' in window)) {
+      setShowAlertPrompt(false);
+      return;
+    }
+    if (Notification.permission !== 'default') {
+      setShowAlertPrompt(false);
+      return;
+    }
+    try {
+      if (localStorage.getItem('gc_alerts_prompt_dismissed') === '1') {
+        setShowAlertPrompt(false);
+        return;
+      }
+    } catch {}
+    setShowAlertPrompt(true);
+  }, [matchEnded]);
+
+  const dismissAlertPrompt = useCallback(() => {
+    setShowAlertPrompt(false);
+    try {
+      localStorage.setItem('gc_alerts_prompt_dismissed', '1');
+    } catch {}
+  }, []);
+
+  const enableMatchAlerts = useCallback(async () => {
+    if (alertBusy) return;
+    setAlertBusy(true);
+    try {
+      const res = await registerDevicePush(authToken || undefined, matchId);
+      if (res.ok) {
+        setShowAlertPrompt(false);
+        quickNote('Wicket & 6 alerts ON!');
+      } else {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'default') {
+          setShowAlertPrompt(false);
+        }
+        quickNote(res.reason || 'Could not enable alerts');
+      }
+    } catch {
+      quickNote('Could not enable alerts');
+    } finally {
+      setAlertBusy(false);
+    }
+  }, [alertBusy, authToken, matchId]);
 
   const hasStreams = streams.length > 0;
   const streamOff = !loading && (!streamingEnabled || !hasStreams || feedOffline);
@@ -549,13 +605,16 @@ export default function WatchVideoSection(props: Props) {
 
   const buildWhatsAppText = useCallback(() => {
     const shareUrl = buildShareUrl();
-    const scoreLine =
-      score && (score.runs > 0 || score.battingTeam)
-        ? `\n${score.battingTeam || teamA}: ${score.runs}/${score.wickets} (${score.overs} ov)`
-        : '';
-    const venueLine = matchVenue ? `\nGround: ${matchVenue}` : '';
-    return `${matchTitle}${scoreLine}${venueLine}\nWatch live & free (no app needed): ${shareUrl}`;
-  }, [buildShareUrl, matchTitle, matchVenue, score, teamA]);
+    return buildWhatsAppMatchText({
+      matchTitle,
+      matchVenue,
+      score,
+      teamA,
+      teamB,
+      watchUrl: shareUrl,
+      matchEnded,
+    });
+  }, [buildShareUrl, matchTitle, matchVenue, score, teamA, teamB, matchEnded]);
 
   const shareMatch = useCallback(async () => {
     const url = buildShareUrl();
@@ -589,6 +648,38 @@ export default function WatchVideoSection(props: Props) {
       window.location.href = waHref;
     }
   }, [buildWhatsAppText]);
+
+  const sharePoster = useCallback(async () => {
+    if (!score || posterBusy) return;
+    setPosterBusy(true);
+    try {
+      const blob = await renderMatchPosterBlob({
+        matchTitle,
+        matchVenue,
+        score,
+        teamA,
+        teamB,
+        matchEnded,
+      });
+      try {
+        await navigator.clipboard.writeText(buildWhatsAppText());
+      } catch {}
+      const slug = matchTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'match';
+      const res = await savePngImage(blob, `gullycast-${slug}.png`, matchTitle);
+      if (res === 'shared') quickNote('Poster ready to share!');
+      else if (res === 'downloaded') quickNote('Poster saved + caption copied');
+    } catch {
+      quickNote('Could not generate poster');
+    } finally {
+      setPosterBusy(false);
+    }
+  }, [score, posterBusy, matchTitle, matchVenue, teamA, teamB, matchEnded, buildWhatsAppText]);
+
+  const handleToggleSync = useCallback(() => {
+    if (!onToggleSyncToVideo) return;
+    onToggleSyncToVideo();
+    quickNote(syncToVideo ? 'Real-Time ON — fastest score' : 'Video-Sync ON — no spoilers');
+  }, [onToggleSyncToVideo, syncToVideo]);
 
   return (
     <div className="flex flex-col w-full min-w-0">
@@ -808,7 +899,27 @@ export default function WatchVideoSection(props: Props) {
             })}
           </nav>
 
-          {score?.tossInfo && (
+          {onToggleSyncToVideo && hasStreams && !matchEnded && (
+            <button
+              type="button"
+              onClick={handleToggleSync}
+              aria-pressed={syncToVideo}
+              title={syncToVideo ? 'Score follows video (no spoiler). Tap for fastest Real-Time.' : 'Fastest Real-Time score. Tap to sync score with video.'}
+              className={`ml-auto shrink-0 inline-flex items-center gap-1.5 min-h-[30px] px-2.5 rounded-full border text-[11.5px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                syncToVideo
+                  ? 'border-[var(--gc-green)]/60 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)]'
+                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+              }`}
+            >
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ background: syncToVideo ? 'var(--gc-green)' : 'var(--gc-ochre)' }}
+                aria-hidden="true"
+              />
+              <span>{syncToVideo ? 'Video-Sync' : 'Real-Time'}</span>
+            </button>
+          )}
+          {score?.tossInfo && !(onToggleSyncToVideo && hasStreams && !matchEnded) && (
             <span className="ml-auto hidden md:inline text-[12px] text-[var(--gc-text-3)] truncate max-w-[320px] pl-4 pr-1">
               {score.tossInfo}
             </span>
@@ -824,6 +935,41 @@ export default function WatchVideoSection(props: Props) {
           <div className="grid gap-8 xl:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] xl:items-start">
             {/* Ball-by-ball feed */}
             <section className="min-w-0">
+              {showAlertPrompt && (
+                <div className="mb-4 px-3.5 py-2.5 rounded-xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="grid place-items-center w-8 h-8 rounded-lg bg-[var(--gc-brand-tint)] text-[var(--gc-ochre-ink)] shrink-0">
+                      <Icon name="bell" size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold text-[var(--gc-text)] leading-tight truncate">
+                        Wicket &amp; 6 alerts on karo?
+                      </p>
+                      <p className="text-[11.5px] text-[var(--gc-text-3)] leading-tight truncate">
+                        Instant ping for every big shot and wicket
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={alertBusy}
+                      onClick={enableMatchAlerts}
+                      className="min-h-[34px] px-3 rounded-lg bg-[var(--gc-brand)] hover:bg-[var(--gc-brand-press)] text-[var(--gc-brand-on)] text-[12px] font-bold transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                    >
+                      {alertBusy ? 'Enabling…' : 'On karo'}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Dismiss alerts prompt"
+                      onClick={dismissAlertPrompt}
+                      className="grid place-items-center w-[30px] h-[30px] rounded-lg text-[var(--gc-text-3)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)] transition-colors cursor-pointer"
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="flex items-baseline justify-between gap-3 pb-2.5 mb-1 border-b border-[var(--gc-border)]">
                 <h2 className="text-[15px] font-semibold text-[var(--gc-text)]">Ball by ball</h2>
                 {score && (
@@ -846,14 +992,27 @@ export default function WatchVideoSection(props: Props) {
                     Sixes, boundaries, and wickets clipped straight from the live stream.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => router.push(`/match/${matchId}/highlights`)}
-                  className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-[10px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[13.5px] font-semibold text-[var(--gc-text)] transition-colors whitespace-nowrap w-full sm:w-auto self-start cursor-pointer"
-                >
-                  <Icon name="play" size={14} />
-                  Watch highlights
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => router.push(`/match/${matchId}/highlights`)}
+                    className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-[10px] border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)] text-[13.5px] font-semibold text-[var(--gc-text)] transition-colors whitespace-nowrap flex-1 sm:flex-none cursor-pointer"
+                  >
+                    <Icon name="play" size={14} />
+                    Watch highlights
+                  </button>
+                  {score && (score.runs > 0 || score.wickets > 0 || matchEnded) && (
+                    <button
+                      type="button"
+                      disabled={posterBusy}
+                      onClick={sharePoster}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-[10px] border border-[var(--gc-green)]/45 bg-[var(--gc-green-tint)] text-[var(--gc-green-ink)] hover:brightness-110 text-[13.5px] font-semibold transition-all whitespace-nowrap flex-1 sm:flex-none disabled:opacity-50 cursor-pointer"
+                    >
+                      <Icon name="share" size={14} />
+                      {posterBusy ? 'Creating…' : matchEnded ? 'Result Poster' : 'Score Poster'}
+                    </button>
+                  )}
+                </div>
               </section>
 
               <section className="pt-5 border-t border-[var(--gc-border)] flex flex-col gap-3">

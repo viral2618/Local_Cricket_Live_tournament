@@ -7,6 +7,7 @@ export const gcSerif = Fraunces({
   axes: ['opsz'],
   variable: '--font-gc-serif',
   display: 'swap',
+  preload: false,
 });
 
 /* High-contrast editorial serif (bold/italic) for Magazine & Matchday poster replicas */
@@ -15,6 +16,7 @@ export const gcPlayfair = Playfair_Display({
   style: ['normal', 'italic'],
   variable: '--font-gc-playfair',
   display: 'swap',
+  preload: false,
 });
 
 /* Handwritten scrapbook note face for Graph Polaroid poster replica */
@@ -23,10 +25,11 @@ export const gcScript = Caveat({
   weight: ['600', '700'],
   variable: '--font-gc-script',
   display: 'swap',
+  preload: false,
 });
 
-/* Home feed reference-scope fonts — "dusk cricket": Bricolage Grotesque
-   display + Figtree body. Routes other than /home keep Barlow/DM Sans. */
+/* Active app-wide fonts — "dusk cricket": Bricolage Grotesque display + Figtree body
+   (remapped onto --font-gc-display / --font-gc-body in globals.css). */
 export const gclDisplay = Bricolage_Grotesque({
   subsets: ['latin'],
   axes: ['opsz', 'wdth'],
@@ -44,6 +47,7 @@ export const landingSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
   variable: '--font-landing-sans',
   display: 'swap',
+  preload: false,
 });
 
 export const gcDisplay = localFont({
@@ -54,22 +58,26 @@ export const gcDisplay = localFont({
   ],
   variable: '--font-gc-display',
   display: 'swap',
+  preload: false,
 });
 
 export const gcBody = localFont({
   src: [{ path: './dm-sans-latin.woff2', weight: '400 700', style: 'normal' }],
   variable: '--font-gc-body',
   display: 'swap',
+  preload: false,
 });
 
 export const geistMono = localFont({
   src: [{ path: './geist-mono-latin.woff2', weight: '100 900', style: 'normal' }],
   variable: '--font-gc-mono',
   display: 'swap',
+  preload: false,
 });
 
 export const gcAnton = localFont({
   src: [{ path: './anton-400.woff2', weight: '400', style: 'normal' }],
   variable: '--font-gc-anton',
   display: 'swap',
+  preload: false,
 });
