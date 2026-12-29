@@ -909,3 +909,210 @@ export function speakVoiceFeedback(text: string, lang: 'en-IN' | 'hi-IN', onSpea
     finish();
   }
 }
+
+export interface PlayerMatchResult {
+  name: string;
+  score: number;
+  fuzzy: boolean;
+  matchedText: string;
+}
+
+/** Phonetic normalizer tuned for Indian player names misheard by SpeechRecognition (e.g. Hrutik/Ritik). */
+export function foldIndianName(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .replace(/^hr(?=[aeiouy])/, 'r')
+    .replace(/^rh/, 'r')
+    .replace(/^ksh/, 's')
+    .replace(/^gn/, 'n')
+    .replace(/^kn/, 'n')
+    .replace(/chh?/g, '\u0001')
+    .replace(/ph/g, 'f')
+    .replace(/bh/g, 'b')
+    .replace(/th/g, 't')
+    .replace(/dh/g, 'd')
+    .replace(/kh/g, 'k')
+    .replace(/gh/g, 'g')
+    .replace(/jh/g, 'j')
+    .replace(/sh/g, 's')
+    .replace(/ck/g, 'k')
+    .replace(/q/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/z/g, 'j')
+    .replace(/w/g, 'v')
+    .replace(/c(?=[ei])/g, 's')
+    .replace(/c/g, 'k')
+    .replace(/\u0001/g, 'ch')
+    .replace(/ee|ea|ie|ey|ei/g, 'i')
+    .replace(/oo|ou|au/g, 'u')
+    .replace(/aa/g, 'a')
+    .replace(/ai|ay/g, 'e')
+    .replace(/y/g, 'i')
+    .replace(/(.)\1+/g, '$1');
+}
+
+/** Consonant-only skeleton for catching vowel swaps like Hrutik <-> Ritik or Saurabh <-> Sorabh. */
+export function consonantSkeleton(raw: string): string {
+  return foldIndianName(raw)
+    .replace(/[aeiou]/g, '')
+    .replace(/(.)\1+/g, '$1');
+}
+
+function pairSimilarity(a: string, b: string): { score: number; dist: number; exact: boolean; skeletonMatch: boolean } {
+  const aRaw = a.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const bRaw = b.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (!aRaw || !bRaw) return { score: 0, dist: 99, exact: false, skeletonMatch: false };
+  if (aRaw === bRaw) return { score: 1, dist: 0, exact: true, skeletonMatch: true };
+
+  // Avoid false fuzzy matches for tiny 1-2 char names like "Om"
+  const minLen = Math.min(aRaw.length, bRaw.length);
+  const maxLen = Math.max(aRaw.length, bRaw.length);
+  if (minLen < 3) return { score: 0, dist: levenshtein(aRaw, bRaw), exact: false, skeletonMatch: false };
+
+  const rawDist = levenshtein(aRaw, bRaw);
+  const rawSim = 1 - rawDist / maxLen;
+
+  const aFold = foldIndianName(aRaw);
+  const bFold = foldIndianName(bRaw);
+  const foldMax = Math.max(aFold.length, bFold.length, 1);
+  const foldDist = levenshtein(aFold, bFold);
+  const foldSim = aFold === bFold ? 1 : 1 - foldDist / foldMax;
+
+  if (aFold && aFold === bFold) {
+    return { score: 0.92, dist: rawDist, exact: false, skeletonMatch: true };
+  }
+
+  const aSkel = consonantSkeleton(aRaw);
+  const bSkel = consonantSkeleton(bRaw);
+  const skelExact = aSkel.length >= 3 && aSkel === bSkel;
+  if (skelExact && Math.max(rawSim, foldSim) >= 0.55) {
+    const score = Math.min(0.91, 0.84 + Math.max(rawSim, foldSim) * 0.07);
+    return { score, dist: Math.min(rawDist, foldDist), exact: false, skeletonMatch: true };
+  }
+
+  const skelMax = Math.max(aSkel.length, bSkel.length, 1);
+  const skelSim = aSkel.length >= 3 && bSkel.length >= 3 ? 1 - levenshtein(aSkel, bSkel) / skelMax : 0;
+  const bestSim = Math.max(rawSim, foldSim, skelSim * 0.92);
+  return {
+    score: bestSim,
+    dist: Math.min(rawDist, foldDist),
+    exact: false,
+    skeletonMatch: skelExact,
+  };
+}
+
+/**
+ * Finds the closest matching player name from the roster across one or more STT alternatives.
+ * Prefers exact matches, then phonetic/consonant-skeleton matches (e.g. "ritik" -> "Hrutik"),
+ * then highest fuzzy similarity above a conservative length-aware threshold.
+ */
+export function findBestMatchingPlayer(
+  input: string | SttAlternative[],
+  names: string[],
+): PlayerMatchResult | null {
+  if (!names || names.length === 0) return null;
+  const altList: SttAlternative[] =
+    typeof input === 'string'
+      ? [{ transcript: input, confidence: 1 }]
+      : input;
+
+  interface CandidateMatch {
+    name: string;
+    score: number;
+    dist: number;
+    skeletonMatch: boolean;
+    altIdx: number;
+    exact: boolean;
+    matchedText: string;
+  }
+
+  let best: CandidateMatch | null = null;
+
+  const isBetter = (cand: CandidateMatch, cur: CandidateMatch): boolean => {
+    const scoreDiff = cand.score - cur.score;
+    if (scoreDiff > 0.015) return true;
+    if (Math.abs(scoreDiff) > 0.015) return false;
+    if (cand.skeletonMatch !== cur.skeletonMatch) return cand.skeletonMatch;
+    if (cand.dist !== cur.dist) return cand.dist < cur.dist;
+    return cand.altIdx < cur.altIdx;
+  };
+
+  const consider = (
+    name: string,
+    candText: string,
+    altIdx: number,
+    res: { score: number; dist: number; exact: boolean; skeletonMatch: boolean },
+    tokenLen: number,
+  ) => {
+    const threshold = res.exact ? 1 : tokenLen <= 3 ? 0.67 : 0.56;
+    if (res.score < threshold) return;
+    const cand: CandidateMatch = {
+      name,
+      score: res.score,
+      dist: res.dist,
+      skeletonMatch: res.skeletonMatch,
+      altIdx,
+      exact: res.exact,
+      matchedText: candText,
+    };
+    if (best === null || isBetter(cand, best)) {
+      best = cand;
+    }
+  };
+
+  for (let altIdx = 0; altIdx < altList.length; altIdx++) {
+    const rawAlt = (altList[altIdx]?.transcript || '').trim();
+    const clean = rawAlt.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+
+    const words = clean.split(' ').filter((w) => w.length >= 2);
+    const bigrams: string[] = [];
+    for (let i = 0; i < words.length - 1; i++) {
+      bigrams.push(`${words[i]}${words[i + 1]}`);
+    }
+    const candTokens: Array<{ norm: string; display: string }> = [
+      { norm: clean.replace(/\s+/g, ''), display: rawAlt },
+      ...bigrams.map((bg) => ({ norm: bg, display: bg })),
+      ...words.map((w) => ({ norm: w, display: w })),
+    ];
+
+    for (const name of names) {
+      const nameClean = name.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+      if (!nameClean) continue;
+      // Direct full-name or substring hit
+      if (clean === nameClean || (nameClean.length >= 3 && clean.includes(nameClean))) {
+        consider(name, nameClean, altIdx, { score: 1, dist: 0, exact: true, skeletonMatch: true }, nameClean.length);
+        continue;
+      }
+      const nameParts = nameClean.split(' ').filter((p) => p.length >= 2);
+      const nameCompact = nameClean.replace(/\s+/g, '');
+
+      for (const ct of candTokens) {
+        // Exact word hit
+        if (nameParts.some((p) => p === ct.norm)) {
+          consider(name, ct.display, altIdx, { score: 0.95, dist: 0, exact: true, skeletonMatch: true }, ct.norm.length);
+          continue;
+        }
+        // Full compact name similarity
+        const fullRes = pairSimilarity(ct.norm, nameCompact);
+        consider(name, ct.display, altIdx, fullRes, Math.min(ct.norm.length, nameCompact.length));
+        // Individual part similarity (e.g. "ritik" -> "Hrutik Sharma")
+        for (const part of nameParts) {
+          const partRes = pairSimilarity(ct.norm, part);
+          consider(name, ct.display, altIdx, partRes, Math.min(ct.norm.length, part.length));
+        }
+      }
+    }
+  }
+
+  const finalHit = best as CandidateMatch | null;
+  if (!finalHit) return null;
+  return {
+    name: finalHit.name,
+    score: Number(finalHit.score.toFixed(3)),
+    fuzzy: !finalHit.exact,
+    matchedText: finalHit.matchedText,
+  };
+}
+

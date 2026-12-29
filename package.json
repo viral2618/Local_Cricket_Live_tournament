@@ -57,5 +57,14 @@
     "ioredis": "^6.2.0",
     "qrcode": "^1.5.4",
     "recharts": "^3.11.3"
-  }
+  },
+  "version": "1.0.0",
+  "description": "",
+  "main": "find_coords.js",
+  "directories": {
+    "test": "tests"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC"
 }

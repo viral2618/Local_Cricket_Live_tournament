@@ -1382,10 +1382,49 @@ async function computeReelsFeed(): Promise<{
   };
 }
 
+const REELS_L1_TTL_SEC = 120;
+const REELS_L2_TTL_SEC = 600;
+let lastReelsRefreshAt = 0;
+let reelsWarmInFlight = false;
+
+function scheduleReelsBackgroundRefresh(): void {
+  if (reelsWarmInFlight) return;
+  const now = Date.now();
+  if (now - lastReelsRefreshAt < 60_000) return;
+  reelsWarmInFlight = true;
+  lastReelsRefreshAt = now;
+  void computeReelsFeed()
+    .then(async (fresh) => {
+      if (!Array.isArray(fresh?.reels) || fresh.reels.length === 0) return;
+      invalidateCache('growth:reels:all');
+      await getOrSetCached('growth:reels:all', async () => fresh, {
+        l1TtlSec: REELS_L1_TTL_SEC,
+        l2TtlSec: REELS_L2_TTL_SEC,
+        shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0,
+      });
+    })
+    .catch(() => {})
+    .finally(() => {
+      reelsWarmInFlight = false;
+    });
+}
+
+// Warm the reels feed in L1 + Redis shortly after boot so the first viewer gets an instant hit
+if (typeof setTimeout === 'function' && isSupabaseConfigured) {
+  const warmTimer = setTimeout(() => {
+    void getOrSetCached('growth:reels:all', computeReelsFeed, {
+      l1TtlSec: REELS_L1_TTL_SEC,
+      l2TtlSec: REELS_L2_TTL_SEC,
+      shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0,
+    }).catch(() => {});
+  }, 2500);
+  if (typeof (warmTimer as any).unref === 'function') (warmTimer as any).unref();
+}
+
 // GET /api/growth/reels?city=&type=6|4|W&limit=40
 router.get('/reels', async (req, res) => {
-  // Real-time stream lifecycle changes arrive over Socket.IO, so short SWR HTTP caching cuts repeat load latency to 0ms safely
-  res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+  // Real-time stream lifecycle changes arrive over Socket.IO, so L1 + Redis + SWR HTTP caching keeps reels instant
+  res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=300');
   const city = String(req.query.city || '').trim();
   const type = String(req.query.type || '').trim().toUpperCase();
   const limit = Math.max(1, Math.min(80, Number(req.query.limit) || 40));
@@ -1393,9 +1432,18 @@ router.get('/reels', async (req, res) => {
   const { value: base, source } = await getOrSetCached(
     'growth:reels:all',
     computeReelsFeed,
-    { l1TtlSec: 45, l2TtlSec: 180, shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0 }
+    {
+      l1TtlSec: REELS_L1_TTL_SEC,
+      l2TtlSec: REELS_L2_TTL_SEC,
+      shouldCache: (v) => Array.isArray(v?.reels) && v.reels.length > 0,
+    }
   );
   res.setHeader('X-Cache', source);
+
+  // Trigger non-blocking SWR refresh when the cached snapshot is older than 90s
+  if (base?.generatedAt && Date.now() - base.generatedAt > 90_000) {
+    scheduleReelsBackgroundRefresh();
+  }
 
   let list = base.reels;
   if (city && city.toLowerCase() !== 'all') {

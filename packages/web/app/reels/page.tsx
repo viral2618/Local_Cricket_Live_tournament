@@ -19,6 +19,10 @@ const ReelEngagementDrawer = dynamic(() => import('@/components/ReelEngagementDr
 });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
+const MUTED_STORAGE_KEY = 'gc-reels-muted';
+const FEED_CACHE_KEY = 'gc-reels-feed-cache-v1';
+const FEED_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+const MP4_PREFETCH_BYTES = 524_288; // 512 KB opening segment for instant start
 
 function ReelsSkeleton() {
   return (
@@ -140,6 +144,8 @@ export default function ReelsPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [lowPowerMode, setLowPowerMode] = useState(false);
   const [constrainedNet, setConstrainedNet] = useState(false);
+  const [warmUnlocked, setWarmUnlocked] = useState(false);
+  const [warmIframeBudget, setWarmIframeBudget] = useState(0);
   const viewedIdsRef = useRef<Set<string>>(new Set());
 
   const feedRef = useRef<HTMLDivElement>(null);
@@ -162,12 +168,37 @@ export default function ReelsPage() {
   const typeRef = useRef(type);
   const activeReelRef = useRef<ReelItem | null>(null);
   const prefetchedThumbsRef = useRef<Set<string>>(new Set());
+  const prefetchedMp4Ref = useRef<Set<string>>(new Set());
+  const warmReadyIdsRef = useRef<Set<string>>(new Set());
+  const mp4PrefetchAbortRef = useRef<AbortController | null>(null);
 
-  // Respect hardware low-end / reduced-motion & constrained-network flags
+  // Respect hardware low-end / reduced-motion, constrained-network flags, saved speaker preference & warm CDN connections
   useEffect(() => {
     try {
       setLowPowerMode(isLowEndPerf() || document.documentElement.dataset.frost === 'off');
       setConstrainedNet(isConstrainedNetwork());
+      const savedMuted = window.localStorage.getItem(MUTED_STORAGE_KEY);
+      if (savedMuted === '1' || savedMuted === '0') {
+        const nextMuted = savedMuted === '1';
+        mutedRef.current = nextMuted;
+        setMuted(nextMuted);
+      }
+      // Inject idempotent preconnect hints so YouTube & Cloudinary TLS handshakes finish faster
+      const origins = [
+        'https://www.youtube.com',
+        'https://i.ytimg.com',
+        'https://www.google.com',
+        'https://res.cloudinary.com',
+      ];
+      for (const href of origins) {
+        if (!document.head.querySelector(`link[rel="preconnect"][href="${href}"]`)) {
+          const link = document.createElement('link');
+          link.rel = 'preconnect';
+          link.href = href;
+          link.crossOrigin = 'anonymous';
+          document.head.appendChild(link);
+        }
+      }
     } catch {}
   }, []);
 
@@ -264,7 +295,29 @@ export default function ReelsPage() {
       fetchAbortRef.current = controller;
       const reqSeq = ++fetchSeqRef.current;
 
-      if (!opts?.silent) {
+      const isDefaultFeed = (!nextCity || nextCity === 'all') && (!nextType || nextType === 'ALL');
+      let hydratedFromSession = false;
+      if (isDefaultFeed && !opts?.forceFresh && !opts?.silent && reelsCountRef.current === 0) {
+        try {
+          const raw = window.sessionStorage.getItem(FEED_CACHE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (
+              parsed &&
+              typeof parsed.ts === 'number' &&
+              Date.now() - parsed.ts < FEED_CACHE_MAX_AGE_MS &&
+              Array.isArray(parsed.payload?.reels) &&
+              parsed.payload.reels.length > 0
+            ) {
+              applyFeedPayload(parsed.payload, { preserveScroll: true });
+              setLoading(false);
+              hydratedFromSession = true;
+            }
+          }
+        } catch {}
+      }
+
+      if (!opts?.silent && !hydratedFromSession) {
         if (reelsCountRef.current === 0) {
           setLoading(true);
         } else {
@@ -286,11 +339,16 @@ export default function ReelsPage() {
       apiFetch(url, { ...(opts?.forceFresh ? { cache: 'no-store' } : {}), signal: controller.signal })
         .then((res) => {
           if (reqSeq !== fetchSeqRef.current) return;
-          applyFeedPayload(res, { preserveScroll: opts?.preserveScroll });
+          if (isDefaultFeed && Array.isArray(res?.reels) && res.reels.length > 0) {
+            try {
+              window.sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ts: Date.now(), payload: res }));
+            } catch {}
+          }
+          applyFeedPayload(res, { preserveScroll: opts?.preserveScroll || hydratedFromSession });
         })
         .catch((err) => {
           if (err?.name === 'AbortError' || reqSeq !== fetchSeqRef.current) return;
-          if (!opts?.silent) {
+          if (!opts?.silent && !hydratedFromSession) {
             setError(true);
             setReels([]);
           }
@@ -312,6 +370,7 @@ export default function ReelsPage() {
   useEffect(() => {
     return () => {
       if (fetchAbortRef.current) fetchAbortRef.current.abort();
+      if (mp4PrefetchAbortRef.current) mp4PrefetchAbortRef.current.abort();
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
     };
   }, []);
@@ -637,7 +696,12 @@ export default function ReelsPage() {
         e.preventDefault();
         jumpTo(activeIdx - 1);
       } else if (e.key.toLowerCase() === 'm') {
-        setMuted((v) => !v);
+        const nextMuted = !mutedRef.current;
+        mutedRef.current = nextMuted;
+        setMuted(nextMuted);
+        try {
+          window.localStorage.setItem(MUTED_STORAGE_KEY, nextMuted ? '1' : '0');
+        } catch {}
       }
     };
     window.addEventListener('keydown', onKey);
@@ -696,38 +760,174 @@ export default function ReelsPage() {
   const currentEndSec = current?.endSec ?? 0;
   const currentIsRecorded = current?.isRecorded;
 
-  // Mute/unmute live via postMessage — zero iframe reload, zero YouTube controls flash
+  const applyMuteToActive = useCallback(
+    (targetMuted: boolean) => {
+      const id = activeReelRef.current?.id;
+      for (const [vidId, vid] of Object.entries(videoRefsMap.current)) {
+        if (!vid) continue;
+        if (vidId === id) {
+          vid.muted = targetMuted;
+          if (!targetMuted) vid.volume = 1;
+        } else {
+          vid.muted = true;
+          if (!vid.paused) vid.pause();
+        }
+      }
+      for (const ifrId of Object.keys(iframeRefsMap.current)) {
+        if (ifrId === id) {
+          if (targetMuted) {
+            postYtTo(ifrId, 'mute', []);
+            postYtTo(ifrId, 'setVolume', [0]);
+          } else {
+            postYtTo(ifrId, 'unMute', []);
+            postYtTo(ifrId, 'setVolume', [100]);
+          }
+        } else {
+          postYtTo(ifrId, 'mute', []);
+          postYtTo(ifrId, 'setVolume', [0]);
+          postYtTo(ifrId, 'pauseVideo', []);
+        }
+      }
+    },
+    [postYtTo]
+  );
+
+  const toggleMuted = useCallback(() => {
+    const nextMuted = !mutedRef.current;
+    mutedRef.current = nextMuted;
+    setMuted(nextMuted);
+    try {
+      window.localStorage.setItem(MUTED_STORAGE_KEY, nextMuted ? '1' : '0');
+    } catch {}
+    applyMuteToActive(nextMuted);
+  }, [applyMuteToActive]);
+
+  // Mute/unmute live via postMessage + DOM property — zero iframe reload, zero audio leak across reels
   useEffect(() => {
     if (!currentId) return;
-    const vid = videoRefsMap.current[currentId];
-    if (vid) {
-      vid.muted = muted;
-    }
-    if (muted) {
-      postYt('mute', []);
-    } else {
-      postYt('unMute', []);
-      postYt('setVolume', [100]);
-    }
-  }, [muted, currentId, postYt]);
+    applyMuteToActive(muted);
+  }, [muted, currentId, applyMuteToActive]);
 
-  // Warm the next 1-2 reel posters in browser cache (skipped on Save-Data / slow cellular; capped to +1 on low-end)
+  // Unlock background 5-10 reel preloading right after Reel 1 confirms ready (or 1.8s fallback) so initial load stays blazing fast
   useEffect(() => {
-    if (typeof window === 'undefined' || reels.length === 0 || isConstrainedNetwork()) return;
-    const candidates = isLowEndPerf()
-      ? [reels[activeIdx + 1]].filter(Boolean)
-      : [reels[activeIdx + 1], reels[activeIdx + 2]].filter(Boolean);
-    for (const r of candidates) {
+    if (reels.length === 0 || warmUnlocked) return;
+    if (clipReadyId) {
+      setWarmUnlocked(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setWarmUnlocked(true), 1800);
+    return () => window.clearTimeout(timer);
+  }, [reels.length, clipReadyId, warmUnlocked]);
+
+  // Stagger-mount next warm YouTube iframes (up to +5 on normal, +3 low-end, +2 constrained net) so swiping is instant
+  useEffect(() => {
+    if (!warmUnlocked || reels.length <= 1) {
+      setWarmIframeBudget(0);
+      return;
+    }
+    const maxAhead = constrainedNet ? 2 : lowPowerMode ? 3 : 5;
+    setWarmIframeBudget((cur) => Math.max(cur, 1));
+    let count = 1;
+    const timer = window.setInterval(() => {
+      count += 1;
+      if (count >= maxAhead) {
+        setWarmIframeBudget(maxAhead);
+        window.clearInterval(timer);
+      } else {
+        setWarmIframeBudget(count);
+      }
+    }, 320);
+    return () => window.clearInterval(timer);
+  }, [warmUnlocked, activeIdx, reels.length, lowPowerMode, constrainedNet]);
+
+  // Guard every background warm YouTube iframe so it stays strictly paused & muted (zero phantom audio leaks!)
+  useEffect(() => {
+    const onWarmMsg = (e: MessageEvent) => {
+      const activeWin = activeIframeRef.current?.contentWindow;
+      if (activeWin && e.source === activeWin) return;
+      let matchedId = '';
+      for (const [id, el] of Object.entries(iframeRefsMap.current)) {
+        if (el?.contentWindow && el.contentWindow === e.source && id !== activeReelRef.current?.id) {
+          matchedId = id;
+          break;
+        }
+      }
+      if (!matchedId) return;
+      let d: any = e.data;
+      if (typeof d === 'string') {
+        try { d = JSON.parse(d); } catch { return; }
+      }
+      if (!d || typeof d !== 'object') return;
+      const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
+      if (d.event === 'onReady' || info?.playerState === 5 || info?.playerState === 2 || info?.playerState === 1 || info?.playerState === 3) {
+        warmReadyIdsRef.current.add(matchedId);
+        if (info?.playerState === 1 || d.event === 'onReady') {
+          postYtTo(matchedId, 'mute', []);
+          postYtTo(matchedId, 'setVolume', [0]);
+          postYtTo(matchedId, 'pauseVideo', []);
+        }
+      }
+    };
+    window.addEventListener('message', onWarmMsg);
+    return () => window.removeEventListener('message', onWarmMsg);
+  }, [postYtTo]);
+
+  // Warm the next 5-10 reel posters & opening MP4 bytes (512KB) sequentially once Reel 1 is ready
+  useEffect(() => {
+    if (typeof window === 'undefined' || !warmUnlocked || reels.length === 0 || isConstrainedNetwork()) return;
+    const isLow = isLowEndPerf();
+    const posterCount = isLow ? 5 : 10;
+    const mp4Count = isLow ? 4 : 8;
+
+    const thumbTimers: number[] = [];
+    for (let offset = 1; offset <= posterCount; offset++) {
+      const r = reels[activeIdx + offset];
       if (!r?.ytVideoId) continue;
       const posterUrl = `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg`;
       if (prefetchedThumbsRef.current.has(posterUrl)) continue;
       prefetchedThumbsRef.current.add(posterUrl);
-      const img = new window.Image();
-      img.decoding = 'async';
-      img.referrerPolicy = 'no-referrer';
-      img.src = posterUrl;
+      const tId = window.setTimeout(() => {
+        const img = new window.Image();
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.src = posterUrl;
+      }, offset * 75);
+      thumbTimers.push(tId);
     }
-  }, [activeIdx, reels]);
+
+    if (mp4PrefetchAbortRef.current) mp4PrefetchAbortRef.current.abort();
+    const ac = new AbortController();
+    mp4PrefetchAbortRef.current = ac;
+    const mp4Urls: string[] = [];
+    for (let offset = 1; offset <= mp4Count; offset++) {
+      const r = reels[activeIdx + offset];
+      if (r?.provider === 'cloudinary' && r.clipUrl?.startsWith('https://') && !prefetchedMp4Ref.current.has(r.clipUrl)) {
+        mp4Urls.push(r.clipUrl);
+      }
+    }
+    if (mp4Urls.length > 0) {
+      void (async () => {
+        for (const url of mp4Urls) {
+          if (ac.signal.aborted) break;
+          prefetchedMp4Ref.current.add(url);
+          try {
+            const resp = await fetch(url, {
+              headers: { Range: `bytes=0-${MP4_PREFETCH_BYTES - 1}` },
+              signal: ac.signal,
+            });
+            await resp.arrayBuffer();
+          } catch {
+            if (ac.signal.aborted) break;
+          }
+        }
+      })();
+    }
+
+    return () => {
+      thumbTimers.forEach((id) => window.clearTimeout(id));
+      ac.abort();
+    };
+  }, [activeIdx, reels, warmUnlocked]);
 
   // Ensure any preloaded non-active videos stay paused & muted, and active MP4 starts instantaneously
   useEffect(() => {
@@ -735,13 +935,17 @@ export default function ReelsPage() {
       if (!vid) continue;
       if (id === currentId) {
         vid.muted = mutedRef.current;
+        if (!mutedRef.current) vid.volume = 1;
         if (vid.readyState >= 2) {
           confirmedReadyIdRef.current = id;
           setClipReadyId(id);
           setClipBlockedId(null);
         }
         vid.play().catch(() => {
+          // Retry muted for this playback attempt only without overwriting the user's saved mute preference
           vid.muted = true;
+          setMuted(true);
+          mutedRef.current = true;
           vid.play().catch(() => {});
         });
       } else {
@@ -749,10 +953,11 @@ export default function ReelsPage() {
         if (!vid.paused) vid.pause();
       }
     }
-    // Pause any non-active warm YouTube iframes so only the visible reel plays
+    // Pause & strictly mute every non-active warm YouTube iframe so only the visible reel ever plays audio
     for (const id of Object.keys(iframeRefsMap.current)) {
       if (id !== currentId) {
         postYtTo(id, 'mute', []);
+        postYtTo(id, 'setVolume', [0]);
         postYtTo(id, 'pauseVideo', []);
       }
     }
@@ -936,12 +1141,13 @@ export default function ReelsPage() {
       if (Date.now() - lastInfoAt > 2500) {
         sendYtHandshake();
       }
-      // If mobile browser silently blocked unmuted autoplay, retry muted and sync UI state so clip never hangs on a spinner
+      // If mobile browser silently blocked unmuted autoplay, retry muted for this attempt without clobbering saved preference
       if (!mutedRef.current && !autoplayFallbackTried && lastState !== 1 && Date.now() - mountAt > 2400) {
         autoplayFallbackTried = true;
         mutedRef.current = true;
         setMuted(true);
         postYt('mute', []);
+        postYt('setVolume', [0]);
         postYt('playVideo', []);
       }
     }, getAdaptivePollMs(260, 450));
@@ -965,8 +1171,10 @@ export default function ReelsPage() {
     const cached = iframeSrcCacheRef.current[r.id];
     if (cached) return cached;
     const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+    // Always start YouTube embeds muted at the URL level so stale cached URLs can NEVER leak audio across swipes;
+    // unMute is applied exclusively via postMessage when isActive && !mutedRef.current.
     const url = buildClipEmbedUrl(r.ytVideoId, r.startSec, r.endSec, {
-      muted: warmOnly ? true : mutedRef.current,
+      muted: true,
       autoplay: !warmOnly,
       controls: false,
       origin,
@@ -1136,7 +1344,7 @@ export default function ReelsPage() {
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setMuted((v) => !v)}
+                          onClick={toggleMuted}
                           aria-label={muted ? 'Unmute clip' : 'Mute clip'}
                           className="w-[38px] h-[38px] rounded-full bg-black/58 text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
                         >
@@ -1199,12 +1407,14 @@ export default function ReelsPage() {
                 </div>
 
                 {reels.map((r, idx) => {
-                  const distance = Math.abs(idx - activeIdx);
+                  const delta = idx - activeIdx;
+                  const distance = Math.abs(delta);
                   const isActive = idx === activeIdx;
                   const isNear = distance <= 1;
-                  const isRendered = distance <= 2;
+                  const maxRenderAhead = lowPowerMode ? 4 : 6;
+                  const isRendered = delta >= -1 && delta <= maxRenderAhead;
 
-                  // Windowed virtualization: far off-screen slides stay lightweight empty snap placeholders (massive mobile RAM & GPU savings!)
+                  // Windowed virtualization: keep 1 back + 6 ahead mounted for instant swiping; far slides stay empty snap placeholders
                   if (!isRendered) {
                     return (
                       <section
@@ -1218,8 +1428,9 @@ export default function ReelsPage() {
                   }
 
                   const meta = metaFor(r.type);
-                  const thumb = `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg`;
-                  const miniThumb = `https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg`;
+                  const hasYtThumb = Boolean(r.ytVideoId);
+                  const thumb = hasYtThumb ? `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg` : '';
+                  const miniThumb = hasYtThumb ? `https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg` : '';
                   const isLiked = Boolean(likedIds[r.id]);
                   const showBurst = heartBurstId === r.id;
                   const iframeKey = `${r.id}-${reloadNonceById[r.id] || 0}`;
@@ -1236,9 +1447,10 @@ export default function ReelsPage() {
                   const clipBlocked = isActive && (clipBlockedId === r.id || isUnplayableEndedLive);
                   const clipErrored = Boolean(erroredClipIds[r.id]);
                   const isCloudinaryMp4 = r.provider === 'cloudinary' && Boolean(r.clipUrl?.startsWith('https://')) && !mp4FailedIds[r.id];
-                  const isNextSlide = idx === activeIdx + 1;
-                  const shouldMountWarmIframe = !isActive && isNextSlide && !lowPowerMode && !constrainedNet && !isUnplayableEndedLive && !isCloudinaryMp4;
-                  const shouldMountMp4 = isCloudinaryMp4 && !isUnplayableEndedLive && (isActive || isNextSlide);
+                  const isWarmIframeSlot = !isActive && warmUnlocked && (delta === -1 || (delta > 0 && delta <= warmIframeBudget));
+                  const shouldMountWarmIframe = isWarmIframeSlot && !isUnplayableEndedLive && !isCloudinaryMp4 && hasYtThumb;
+                  const maxMp4Ahead = constrainedNet ? 2 : lowPowerMode ? 3 : 5;
+                  const shouldMountMp4 = isCloudinaryMp4 && !isUnplayableEndedLive && (isActive || delta === -1 || (delta > 0 && delta <= maxMp4Ahead));
 
                   return (
                     <section
@@ -1248,7 +1460,7 @@ export default function ReelsPage() {
                       className="relative w-full h-full snap-start snap-always overflow-hidden bg-black select-none"
                     >
                       {/* Lightweight ambient backdrop: uses smaller mqdefault (4× fewer pixels), skipped on low-end/offscreen slides */}
-                      {isNear && !lowPowerMode ? (
+                      {isNear && !lowPowerMode && miniThumb ? (
                         <img
                           src={miniThumb}
                           alt=""
@@ -1265,34 +1477,38 @@ export default function ReelsPage() {
                         />
                       )}
 
-                      {/* Dual-provider playback with warm next-slide preloading (instant swipe on both MP4 and YouTube!) */}
+                      {/* Dual-provider playback with warm 5-slide preloading (instant swipe on both MP4 and YouTube!) */}
                       {shouldMountMp4 && (
                         <div className="absolute inset-0 flex items-center justify-center bg-black">
                           <video
                             key={`mp4-${r.id}`}
                             ref={(el) => {
                               videoRefsMap.current[r.id] = el;
+                              if (el) el.muted = isActive ? mutedRef.current : true;
                             }}
                             src={r.clipUrl}
-                            poster={thumb}
+                            poster={thumb || undefined}
                             autoPlay={isActive}
                             loop
                             muted={isActive ? muted : true}
                             playsInline
-                            preload={isActive || (!lowPowerMode && !constrainedNet) ? 'auto' : 'metadata'}
-                            onLoadedData={() => {
+                            preload={isActive || (delta > 0 && delta <= 2 && !constrainedNet) ? 'auto' : 'metadata'}
+                            onLoadedData={(e) => {
+                              e.currentTarget.muted = isActive ? mutedRef.current : true;
                               if (isActive) {
                                 confirmedReadyIdRef.current = r.id;
                                 setClipReadyId(r.id);
                               }
                             }}
-                            onCanPlay={() => {
+                            onCanPlay={(e) => {
+                              e.currentTarget.muted = isActive ? mutedRef.current : true;
                               if (isActive) {
                                 confirmedReadyIdRef.current = r.id;
                                 setClipReadyId(r.id);
                               }
                             }}
-                            onPlaying={() => {
+                            onPlaying={(e) => {
+                              e.currentTarget.muted = isActive ? mutedRef.current : true;
                               if (isActive) {
                                 confirmedReadyIdRef.current = r.id;
                                 setClipReadyId(r.id);
@@ -1331,13 +1547,20 @@ export default function ReelsPage() {
                               onLoad={() => {
                                 sendYtHandshakeTo(r.id);
                                 if (isActive) {
-                                  if (mutedRef.current) postYtTo(r.id, 'mute', []);
-                                  else {
+                                  if (mutedRef.current) {
+                                    postYtTo(r.id, 'mute', []);
+                                    postYtTo(r.id, 'setVolume', [0]);
+                                  } else {
                                     postYtTo(r.id, 'unMute', []);
                                     postYtTo(r.id, 'setVolume', [100]);
                                   }
                                   postYtTo(r.id, 'playVideo', []);
                                   postYtTo(r.id, 'getCurrentTime', []);
+                                } else {
+                                  warmReadyIdsRef.current.add(r.id);
+                                  postYtTo(r.id, 'mute', []);
+                                  postYtTo(r.id, 'setVolume', [0]);
+                                  postYtTo(r.id, 'pauseVideo', []);
                                 }
                               }}
                               className={`w-full h-full border-0 pointer-events-none transition-opacity duration-150 ${
@@ -1352,15 +1575,17 @@ export default function ReelsPage() {
                       {!playerReady && (
                         <div className={`absolute inset-0 ${clipBlocked ? 'z-[6]' : 'z-[3]'} flex items-center justify-center pointer-events-none`}>
                           <div className="relative w-full aspect-video max-h-full overflow-hidden bg-black/75 shadow-[0_18px_50px_rgba(0,0,0,0.65)]">
-                            <img
-                              src={thumb}
-                              alt={r.label}
-                              referrerPolicy="no-referrer"
-                              decoding="async"
-                              fetchPriority={isActive ? 'high' : 'auto'}
-                              loading={isNear ? 'eager' : 'lazy'}
-                              className="absolute inset-0 w-full h-full object-cover"
-                            />
+                            {thumb && (
+                              <img
+                                src={thumb}
+                                alt={r.label}
+                                referrerPolicy="no-referrer"
+                                decoding="async"
+                                fetchPriority={isActive ? 'high' : 'auto'}
+                                loading={isNear || (delta > 0 && delta <= 4) ? 'eager' : 'lazy'}
+                                className="absolute inset-0 w-full h-full object-cover"
+                              />
+                            )}
                             {isActive && (
                               <div className="absolute inset-0 bg-black/35 flex flex-col items-center justify-center gap-2 px-4 text-center">
                                 {clipBlocked ? (
@@ -1625,15 +1850,19 @@ export default function ReelsPage() {
                             aria-label="Open match"
                             className="flex flex-col items-center gap-1 active:scale-90 transition-transform"
                           >
-                            <span className="w-[34px] h-[34px] rounded-[8px] border-2 border-white/85 overflow-hidden bg-black/70 shadow-lg">
-                              <img
-                                src={miniThumb}
-                                alt=""
-                                referrerPolicy="no-referrer"
-                                loading="lazy"
-                                decoding="async"
-                                className="w-full h-full object-cover"
-                              />
+                            <span className="w-[34px] h-[34px] rounded-[8px] border-2 border-white/85 overflow-hidden bg-black/70 shadow-lg grid place-items-center">
+                              {miniThumb ? (
+                                <img
+                                  src={miniThumb}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Icon name="play" size={14} className="text-white/80" />
+                              )}
                             </span>
                             <span className="text-[10.5px] font-semibold text-white/85 tabular-nums drop-shadow">
                               {idx + 1}/{reels.length}
@@ -1703,15 +1932,19 @@ export default function ReelsPage() {
                         active ? 'bg-[var(--gc-raised)]' : 'hover:bg-[var(--gc-sunken)]'
                       }`}
                     >
-                      <div className="relative w-14 h-10 rounded-[7px] overflow-hidden bg-black shrink-0">
-                        <img
-                          src={`https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg`}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          decoding="async"
-                          className="w-full h-full object-cover"
-                        />
+                      <div className="relative w-14 h-10 rounded-[7px] overflow-hidden bg-black shrink-0 grid place-items-center">
+                        {r.ytVideoId ? (
+                          <img
+                            src={`https://i.ytimg.com/vi/${r.ytVideoId}/mqdefault.jpg`}
+                            alt=""
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Icon name="play" size={15} className="text-white/60" />
+                        )}
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className="text-[12.5px] font-semibold text-[var(--gc-text)] truncate">{r.label}</p>

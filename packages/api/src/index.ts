@@ -1972,9 +1972,12 @@ io.on('connection', (socket) => {
     if (changed) broadcastViewerCount(matchId);
   });
 
-  // Rate limiting â€” max 1 message per second per socket
+  // Rate limiting — max 1 chat message/sec; burst-friendly window for rapid scorer sequences
   let lastMsgTime = 0;
-  let lastScoreTime = 0;
+  let scoreWindowStart = 0;
+  let scoreWindowCount = 0;
+  const scoreUpdateLocks: Map<string, Promise<void>> =
+    (globalThis as any).__gcScoreUpdateLocks || ((globalThis as any).__gcScoreUpdateLocks = new Map<string, Promise<void>>());
   socket.on('predict:get', async ({ matchId, viewerId }: { matchId: string; viewerId?: string }) => {
     if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) return;
     const actorKey = normalizeActorKey(viewerId, socket.data?.user?.id, resolveSocketDisplayName(socket), socket.id);
@@ -2032,61 +2035,90 @@ io.on('connection', (socket) => {
     }).then(({ error }) => { if (error) console.error('chat:send persist error:', error.message); });
   });
 
-  // Admin or assigned scorer â€” full score update
-  socket.on('score:update', async ({ matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string; isDelivery?: boolean; isUndo?: boolean } }) => {
+  // Admin or assigned scorer — full score update
+  socket.on('score:update', async (
+    { matchId, score }: { matchId: string; score: Partial<MatchScore> & { clientEventId?: string; isDelivery?: boolean; isUndo?: boolean } },
+    ack?: (res: { ok: boolean; seq?: number; duplicate?: boolean; dropped?: boolean; reason?: string }) => void
+  ) => {
     const nowScoreTs = Date.now();
-    if (nowScoreTs - lastScoreTime < 120) return;
-    lastScoreTime = nowScoreTs;
+    if (nowScoreTs - scoreWindowStart > 1000) {
+      scoreWindowStart = nowScoreTs;
+      scoreWindowCount = 0;
+    }
+    scoreWindowCount += 1;
+    if (scoreWindowCount > 20) {
+      ack?.({ ok: false, dropped: true, reason: 'rate_limit' });
+      return;
+    }
     if (typeof matchId !== 'string' || !VIEWER_UUID_RE.test(matchId)) {
       console.error('score:update — invalid matchId:', slog(matchId));
+      ack?.({ ok: false, reason: 'invalid_match' });
       return;
     }
     if (!(await canScoreMatch(matchId))) {
       console.warn('score:update rejected — not authorised:', slog(socket.id), slog(matchId));
+      ack?.({ ok: false, reason: 'unauthorized' });
       return;
     }
-    if (!score || typeof score !== 'object' || Array.isArray(score)) return;
+    if (!score || typeof score !== 'object' || Array.isArray(score)) {
+      ack?.({ ok: false, reason: 'invalid_payload' });
+      return;
+    }
     const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
     const isDelivery = (score as any)?.isDelivery === true;
     const isUndo = (score as any)?.isUndo === true;
     if (clientEventId) {
       const fresh = await claimScoreEventId(matchId, clientEventId);
-      if (!fresh) return;
+      if (!fresh) {
+        ack?.({ ok: true, duplicate: true });
+        return;
+      }
     }
     // Cap large nested scorecard payloads defensively
-    if (Array.isArray((score as any).battingCard) && (score as any).battingCard.length > 30) return;
-    if (Array.isArray((score as any).bowlingCard) && (score as any).bowlingCard.length > 30) return;
-    // Lock completed matches server-side — users must create a new match to play again
-    const preMeta = await getMatchMeta(matchId);
-    if (preMeta?.status === 'completed') {
-      socket.emit('score:locked', {
-        matchId,
-        message: 'Match is completed. Create a new match to play again.',
-      });
+    if (Array.isArray((score as any).battingCard) && (score as any).battingCard.length > 30) {
+      ack?.({ ok: false, reason: 'payload_too_large' });
       return;
     }
-    recordLiveScoreActivity(matchId);
-    // Under Admin No-Spoiler mode, block rapid extra deliveries while the current ball is still held
-    const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
-    const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
-    if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > nowScoreTs + 150) {
-      const remainingMs = Math.max(0, activeHoldUntil - nowScoreTs);
-      socket.emit('spoiler:hold', {
-        matchId,
-        untilMs: activeHoldUntil,
-        remainingMs,
-        serverNowMs: nowScoreTs,
-        delaySec: activeSpoilerDelay,
-      });
-      socket.emit('score:hold:blocked', {
-        matchId,
-        remainingSec: Math.max(1, Math.ceil(remainingMs / 1000)),
-        remainingMs,
-      });
+    if (Array.isArray((score as any).bowlingCard) && (score as any).bowlingCard.length > 30) {
+      ack?.({ ok: false, reason: 'payload_too_large' });
       return;
     }
-    const wasInsideHold = activeHoldUntil > nowScoreTs;
-    const current = await hydrateScoreFromDb(matchId);
+    const runUpdate = async () => {
+      try {
+        const runNowTs = Date.now();
+        // Lock completed matches server-side — users must create a new match to play again
+        const preMeta = await getMatchMeta(matchId);
+        if (preMeta?.status === 'completed') {
+          socket.emit('score:locked', {
+            matchId,
+            message: 'Match is completed. Create a new match to play again.',
+          });
+          ack?.({ ok: false, reason: 'locked' });
+          return;
+        }
+        recordLiveScoreActivity(matchId);
+        // Under Admin No-Spoiler mode, block rapid extra deliveries while the current ball is still held
+        const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
+        const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
+        if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > runNowTs + 150) {
+          const remainingMs = Math.max(0, activeHoldUntil - runNowTs);
+          socket.emit('spoiler:hold', {
+            matchId,
+            untilMs: activeHoldUntil,
+            remainingMs,
+            serverNowMs: runNowTs,
+            delaySec: activeSpoilerDelay,
+          });
+          socket.emit('score:hold:blocked', {
+            matchId,
+            remainingSec: Math.max(1, Math.ceil(remainingMs / 1000)),
+            remainingMs,
+          });
+          ack?.({ ok: false, reason: 'hold_blocked' });
+          return;
+        }
+        const wasInsideHold = activeHoldUntil > runNowTs;
+        const current = await hydrateScoreFromDb(matchId);
     const allowed: (keyof MatchScore)[] = [
       'battingTeam','bowlingTeam','runs','wickets','overs','totalOvers','matchType','inning','target',
       'batter1Name','batter1Runs','batter1Balls','batter1Fours','batter1Sixes',
@@ -2395,6 +2427,7 @@ io.on('connection', (socket) => {
     }
     // Durability: persist the whole live score so a restart can re-seed
     persistLiveScore(matchId, updated);
+    ack?.({ ok: true, seq: updated.seq });
 
     // Lifecycle: auto-complete match once finished, otherwise move upcoming → live on first ball
     if (updated.matchOver) {
@@ -2716,6 +2749,17 @@ io.on('connection', (socket) => {
         });
       }
     }
+      } catch (err) {
+        console.error('score:update failed:', (err as any)?.message || err);
+        ack?.({ ok: false, reason: 'error' });
+      }
+    };
+    const prevLock = scoreUpdateLocks.get(matchId) || Promise.resolve();
+    const nextLock = prevLock.then(runUpdate, runUpdate).finally(() => {
+      if (scoreUpdateLocks.get(matchId) === nextLock) scoreUpdateLocks.delete(matchId);
+    });
+    scoreUpdateLocks.set(matchId, nextLock);
+    await nextLock;
   });
 
   // Admin â€” toggle AI commentary on/off for a match (role + ownership required)

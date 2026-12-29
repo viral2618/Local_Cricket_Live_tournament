@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeliveryInput, DismissalKind, MatchScore } from '@/lib/scoring';
 import {
+  findBestMatchingPlayer,
   pickBestVoiceAlternative,
   playVoiceTone,
   speakVoiceFeedback,
@@ -51,21 +52,6 @@ interface VoiceLogEntry {
 }
 
 type ListenMode = 'auto' | 'ptt';
-
-function findMatchingPlayer(transcript: string, names: string[]): string | null {
-  const clean = transcript.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').trim();
-  if (!clean || names.length === 0) return null;
-  for (const name of names) {
-    const n = name.toLowerCase().trim();
-    if (n && clean.includes(n)) return name;
-  }
-  const words = clean.split(/\s+/).filter((w) => w.length >= 3);
-  for (const name of names) {
-    const parts = name.toLowerCase().trim().split(/\s+/).filter((w) => w.length >= 3);
-    if (parts.some((p) => words.includes(p))) return name;
-  }
-  return null;
-}
 
 function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
   if (typeof window === 'undefined') return null;
@@ -234,12 +220,15 @@ export default function VoiceScorerPanel(props: Props) {
           return;
         }
         const pool = p.batterPrompt ? p.eligibleBatters : p.eligibleBowlers;
-        const matched = findMatchingPlayer(primaryRaw, pool);
+        const matched = findBestMatchingPlayer(alternatives, pool);
         if (matched) {
-          if (p.batterPrompt) p.onPickBatter(matched);
-          else p.onPickBowler(matched);
-          addLog(primaryRaw, `Selected ${matched}`, true);
-          feedback(matched, 'ok');
+          if (p.batterPrompt) p.onPickBatter(matched.name);
+          else p.onPickBowler(matched.name);
+          const actionText = matched.fuzzy
+            ? `Selected ${matched.name} (closest to "${matched.matchedText}")`
+            : `Selected ${matched.name}`;
+          addLog(primaryRaw, actionText, true);
+          feedback(matched.name, 'ok');
           return;
         }
         if (fromPtt) {

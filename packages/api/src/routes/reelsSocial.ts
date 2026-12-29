@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { authMiddleware, type AuthRequest } from '../middleware/auth';
 import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { getJwtSecret } from '../services/jwtSecret';
+import { getOrSetCached } from '../services/routeCache';
 
 const router = Router();
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -63,37 +64,59 @@ function sanitizeReelId(raw: unknown): string {
   return s;
 }
 
-// GET /api/reels/feed — cursor-paginated feed supporting Cloudinary MP4 + YouTube fallback
+// GET /api/reels/feed — cursor-paginated feed supporting Cloudinary MP4 + YouTube fallback (L1 + Redis cached base page)
 router.get('/feed', async (req: Request, res: Response) => {
-  res.setHeader('Cache-Control', 'no-store');
   const limit = Math.max(1, Math.min(40, Number(req.query.limit) || 15));
   const before = typeof req.query.before === 'string' ? req.query.before.trim() : undefined;
+  const safeBefore = before && Number.isFinite(Date.parse(before)) ? before : undefined;
   const viewerUserId = getOptionalUserId(req);
+
+  res.setHeader(
+    'Cache-Control',
+    viewerUserId ? 'private, max-age=15' : 'public, max-age=30, stale-while-revalidate=120'
+  );
 
   if (!isSupabaseConfigured) {
     return res.json({ reels: [], nextCursor: null, provider: 'fallback' });
   }
 
   try {
-    let query = supabase
-      .from('video_assets')
-      .select('id, secure_url, provider, format, duration_sec, width, height, aspect_ratio, match_id, highlight_id, clip_id, owner_id, yt_video_id, start_sec, end_sec, metadata, created_at')
-      .eq('is_published', true)
-      .in('status', ['READY', 'FALLBACK'])
-      .is('deleted_at', null)
-      .order('created_at', { ascending: false })
-      .limit(limit);
+    const cacheKey = `reels:social:feed:${limit}:${safeBefore || 'top'}`;
+    const { value: base, source } = await getOrSetCached(
+      cacheKey,
+      async () => {
+        let query = supabase
+          .from('video_assets')
+          .select('id, secure_url, provider, format, duration_sec, width, height, aspect_ratio, match_id, highlight_id, clip_id, owner_id, yt_video_id, start_sec, end_sec, metadata, created_at')
+          .eq('is_published', true)
+          .in('status', ['READY', 'FALLBACK'])
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .limit(limit);
 
-    if (before && Number.isFinite(Date.parse(before))) {
-      query = query.lt('created_at', before);
-    }
+        if (safeBefore) {
+          query = query.lt('created_at', safeBefore);
+        }
 
-    const { data, error } = await query;
-    if (error) {
+        const { data, error } = await query;
+        if (error) {
+          return { assets: [] as any[], dbUnavailable: true };
+        }
+        return { assets: Array.isArray(data) ? data : [], dbUnavailable: false };
+      },
+      {
+        l1TtlSec: 60,
+        l2TtlSec: 300,
+        shouldCache: (v) => !v?.dbUnavailable && Array.isArray(v?.assets) && v.assets.length > 0,
+      }
+    );
+    res.setHeader('X-Cache', source);
+
+    if (base.dbUnavailable) {
       return res.json({ reels: [], nextCursor: null, dbUnavailable: true });
     }
 
-    const assets = Array.isArray(data) ? data : [];
+    const assets = base.assets;
     const reelIds = assets.map((a: any) => String(a.id));
 
     let likedSet = new Set<string>();

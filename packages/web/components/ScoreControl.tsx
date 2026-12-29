@@ -940,6 +940,25 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
 
   const undoStack = useRef<Array<{ score: MatchScore; freeHit: boolean; dismissed: string[]; retired: string[] }>>([]);
   const [undoCount, setUndoCount] = useState(0);
+  const latestScoreRef = useRef<MatchScore | null>(null);
+  const lastLocalPushAtRef = useRef(0);
+  const pendingAckTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+
+  useEffect(() => {
+    if (!score) return;
+    const prev = latestScoreRef.current;
+    if (!prev || (score.seq ?? 0) >= (prev.seq ?? 0) || Date.now() - lastLocalPushAtRef.current > 2500) {
+      latestScoreRef.current = score;
+    }
+  }, [score]);
+
+  useEffect(() => {
+    const timers = pendingAckTimersRef.current;
+    return () => {
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
   function push(updated: MatchScore, snapshot?: MatchScore, opts?: { isDelivery?: boolean; isUndo?: boolean }) {
     if (matchLocked) {
@@ -962,12 +981,14 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     }
     const pressedAt = Date.now();
     const stamped: MatchScore = { ...updated, seq: (updated.seq ?? 0) + 1 };
+    latestScoreRef.current = stamped;
+    lastLocalPushAtRef.current = pressedAt;
     writeScorerCachedScore(matchId, stamped);
     const clientEventId =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto
         ? crypto.randomUUID()
         : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
-    socketRef.current?.emit('score:update', {
+    const payload = {
       matchId,
       score: {
         ...stamped,
@@ -977,7 +998,46 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         ...(opts?.isDelivery ? { isDelivery: true } : {}),
         ...(opts?.isUndo ? { isUndo: true } : {}),
       },
-    });
+    };
+    let settled = false;
+    let attempts = 0;
+    const send = () => {
+      attempts += 1;
+      const sock = socketRef.current;
+      if (!sock) return;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearRetry = () => {
+        if (retryTimer) {
+          clearTimeout(retryTimer);
+          pendingAckTimersRef.current.delete(retryTimer);
+          retryTimer = null;
+        }
+      };
+      const scheduleRetry = (delayMs: number) => {
+        if (settled || attempts >= 3) return;
+        retryTimer = setTimeout(() => {
+          if (retryTimer) pendingAckTimersRef.current.delete(retryTimer);
+          retryTimer = null;
+          if (!settled) send();
+        }, delayMs);
+        pendingAckTimersRef.current.add(retryTimer);
+      };
+      sock.emit(
+        'score:update',
+        payload,
+        (res?: { ok?: boolean; dropped?: boolean; duplicate?: boolean; reason?: string }) => {
+          if (res?.dropped && attempts < 3) {
+            clearRetry();
+            scheduleRetry(200);
+            return;
+          }
+          settled = true;
+          clearRetry();
+        },
+      );
+      scheduleRetry(1000);
+    };
+    send();
   }
 
   function undoLastBall(customNote?: string) {
@@ -1000,13 +1060,16 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     setMatchOver(false);
     applySpoilerHoldUntil(null);
     setLastActionNote(customNote || 'Undid last ball');
+    latestScoreRef.current = entry.score;
+    lastLocalPushAtRef.current = Date.now();
     writeScorerCachedScore(matchId, entry.score);
     socketRef.current?.emit('score:update', { matchId, score: { ...entry.score, isUndo: true } });
   }
 
   function field(key: keyof MatchScore, value: any) {
-    if (!score) return;
-    const next: MatchScore = { ...score, [key]: value };
+    const cur = latestScoreRef.current ?? score;
+    if (!cur) return;
+    const next: MatchScore = { ...cur, [key]: value };
     if (key === 'overs' && typeof value === 'number' && Number.isFinite(value)) {
       const lb = getLegalBalls({ overs: value });
       next.legalBalls = lb;
@@ -1022,12 +1085,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function setActiveBowler(name: string) {
-    if (!score) return;
+    const cur = latestScoreRef.current ?? score;
+    if (!cur) return;
     const trimmed = name.trim();
     if (!trimmed) return;
-    const stats = getBowlerCardStats(score, trimmed);
+    const stats = getBowlerCardStats(cur, trimmed);
     push({
-      ...score,
+      ...cur,
       bowlerName: trimmed,
       bowlerOvers: stats.overs,
       bowlerRuns: stats.runs,
@@ -1040,10 +1104,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function finishBatterPrompt(nextName?: string) {
-    if (nextName && score) {
+    const cur = latestScoreRef.current ?? score;
+    if (nextName && cur) {
       const trimmed = nextName.trim();
       if (trimmed) {
-        const returning = getBatterCardStats(score, trimmed);
+        const returning = getBatterCardStats(cur, trimmed);
         const patch =
           dismissedSlot === 'batter2'
             ? {
@@ -1060,10 +1125,11 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 batter1Fours: returning.retired ? returning.fours : 0,
                 batter1Sixes: returning.retired ? returning.sixes : 0,
               };
-        const nextRetired = retiredHurtBatters.filter((n) => n !== trimmed);
+        const currentRetired = Array.isArray(cur.retiredHurtBatters) ? cur.retiredHurtBatters : retiredHurtBatters;
+        const nextRetired = currentRetired.filter((n) => n !== trimmed);
         setRetiredHurtBatters(nextRetired);
         push({
-          ...score,
+          ...cur,
           ...patch,
           retiredHurtBatters: nextRetired,
           pendingBatterSlot: null,
@@ -1081,7 +1147,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function recordDelivery(input: DeliveryInput) {
-    if (!score || matchOver) return;
+    const cur = latestScoreRef.current ?? score;
+    if (!cur || matchOver) return;
     if (batterPrompt || bowlerPrompt) return;
     const remMs = getSpoilerHoldRemainingMs();
     if (remMs > 0) {
@@ -1089,8 +1156,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       return;
     }
 
-    const prev = structuredClone(score);
-    const outcome = applyDelivery(score, input);
+    const prev = structuredClone(cur);
+    const outcome = applyDelivery(cur, input);
 
     if (spoilerDelayRef.current > 0) {
       applySpoilerHoldUntil(Date.now() + spoilerDelayRef.current * 1000);
@@ -1159,7 +1226,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     }
 
     if (outcome.highlight) {
-      const hlBatter = outcome.highlight === 'W' && outcome.dismissedName ? outcome.dismissedName : (score.batter1Name || 'Batter');
+      const hlBatter = outcome.highlight === 'W' && outcome.dismissedName ? outcome.dismissedName : (cur.batter1Name || 'Batter');
       const customLabel =
         input.dismissal?.kind === 'run_out' && outcome.highlight === 'W'
           ? `Run Out! ${hlBatter}`
@@ -1234,7 +1301,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function swapStrike() {
-    if (!score) return;
+    const cur = latestScoreRef.current ?? score;
+    if (!cur) return;
     const remMs = getSpoilerHoldRemainingMs();
     if (remMs > 0) {
       setLastActionNote(`No-Spoiler hold active — wait ${Math.max(1, Math.ceil(remMs / 1000))}s.`);
@@ -1242,19 +1310,19 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     }
     push(
       {
-        ...score,
-        batter1Name: score.batter2Name,
-        batter1Runs: score.batter2Runs,
-        batter1Balls: score.batter2Balls,
-        batter1Fours: score.batter2Fours,
-        batter1Sixes: score.batter2Sixes,
-        batter2Name: score.batter1Name,
-        batter2Runs: score.batter1Runs,
-        batter2Balls: score.batter1Balls,
-        batter2Fours: score.batter1Fours,
-        batter2Sixes: score.batter1Sixes,
+        ...cur,
+        batter1Name: cur.batter2Name,
+        batter1Runs: cur.batter2Runs,
+        batter1Balls: cur.batter2Balls,
+        batter1Fours: cur.batter2Fours,
+        batter1Sixes: cur.batter2Sixes,
+        batter2Name: cur.batter1Name,
+        batter2Runs: cur.batter1Runs,
+        batter2Balls: cur.batter1Balls,
+        batter2Fours: cur.batter1Fours,
+        batter2Sixes: cur.batter1Sixes,
       },
-      structuredClone(score),
+      structuredClone(cur),
     );
     setLastActionNote('Strike swapped');
   }
