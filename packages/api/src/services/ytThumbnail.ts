@@ -1,3 +1,4 @@
+// Free (₹0) ephemeral YouTube Live thumbnail overlay service (20 rotating stadium/player templates)
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
