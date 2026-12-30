@@ -54,6 +54,8 @@ interface LiveSession {
   relayAvailable?: boolean;
   offsetSec?: number;
   cameraName?: string;
+  thumbnailStatus?: 'queued' | 'applied' | 'skipped' | 'failed';
+  thumbnailMessage?: string;
 }
 
 interface Props {
@@ -86,6 +88,11 @@ export default function YouTubeGoLivePanel({
   const [title, setTitle] = useState('');
   const [privacy, setPrivacy] = useState<'unlisted' | 'public'>('unlisted');
   const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('ultraLow');
+  const [autoThumbnail, setAutoThumbnail] = useState(true);
+  const [hasCustomTemplate, setHasCustomTemplate] = useState(false);
+  const [templateCount, setTemplateCount] = useState<number>(20);
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const [templateNote, setTemplateNote] = useState('');
 
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -253,6 +260,62 @@ export default function YouTubeGoLivePanel({
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [liveSession, token]);
+
+  // Poll background YouTube thumbnail upload status until resolved
+  useEffect(() => {
+    const broadcastId = liveSession?.broadcastId;
+    if (!broadcastId || liveSession?.thumbnailStatus !== 'queued') return;
+    let active = true;
+    let attempts = 0;
+    const maxAttempts = 12;
+
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const headers: Record<string, string> = {};
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const res = await fetch(
+          `/api/youtube/thumbnail-status/${encodeURIComponent(broadcastId)}`,
+          { credentials: 'include', cache: 'no-store', headers }
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (!active || !data?.status || data.status === 'queued') {
+          if (attempts >= maxAttempts) clearInterval(timer);
+          return;
+        }
+        clearInterval(timer);
+        if (data.status === 'unknown') return;
+        setLiveSession((prev) =>
+          prev && prev.broadcastId === broadcastId
+            ? {
+                ...prev,
+                thumbnailStatus: data.status,
+                thumbnailMessage: data.message || prev.thumbnailMessage,
+              }
+            : prev
+        );
+        if (data.message) {
+          setNotice((prev) => {
+            const base = prev
+              .replace(/\s*Generating & uploading free thumbnail in background \(not saved\)…/g, '')
+              .trim();
+            return base ? `${base} ${data.message}` : data.message;
+          });
+        }
+      } catch {
+        if (attempts >= maxAttempts) clearInterval(timer);
+      }
+    };
+
+    const timer = setInterval(() => {
+      void poll();
+    }, 2000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [liveSession?.broadcastId, liveSession?.thumbnailStatus, token]);
 
   const stopBuiltInCamera = useCallback((silent = false) => {
     if (camTimerRef.current) {
@@ -595,6 +658,73 @@ export default function YouTubeGoLivePanel({
     }
   }
 
+  useEffect(() => {
+    if (!token) return;
+    fetch('/api/youtube/thumbnail-template', {
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (typeof d?.hasCustomTemplate === 'boolean') setHasCustomTemplate(d.hasCustomTemplate);
+        if (typeof d?.templateCount === 'number' && d.templateCount > 0) {
+          setTemplateCount(d.templateCount);
+        }
+      })
+      .catch(() => {});
+  }, [token]);
+
+  async function handleTemplateUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.currentTarget.value = '';
+    if (!file || !token) return;
+    setTemplateBusy(true);
+    setTemplateNote('');
+    try {
+      const form = new FormData();
+      form.append('template', file);
+      const res = await fetch('/api/youtube/thumbnail-template', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setTemplateNote(data?.error || 'Could not save template.');
+        return;
+      }
+      setHasCustomTemplate(true);
+      setTemplateNote('Custom template ready! Match thumbnails still upload directly without saving.');
+    } catch {
+      setTemplateNote('Network error uploading template.');
+    } finally {
+      setTemplateBusy(false);
+    }
+  }
+
+  async function handleResetTemplate() {
+    if (!token) return;
+    setTemplateBusy(true);
+    setTemplateNote('');
+    try {
+      const res = await fetch('/api/youtube/thumbnail-template', {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setHasCustomTemplate(false);
+        setTemplateNote(`Switched back to ${templateCount} rotating stadium templates.`);
+      }
+    } catch {
+      setTemplateNote('Could not reset template.');
+    } finally {
+      setTemplateBusy(false);
+    }
+  }
+
   async function handleGoLive(e: React.FormEvent) {
     e.preventDefault();
     setError('');
@@ -621,6 +751,7 @@ export default function YouTubeGoLivePanel({
           privacyStatus: privacy,
           latencyPreference: latency,
           cameraName: cameraName.trim() || 'Main Camera',
+          autoThumbnail,
         }),
       });
       const data = await res.json();
@@ -636,10 +767,11 @@ export default function YouTubeGoLivePanel({
         (data.offsetSec ?? 0) > 0
           ? ` Clock resumed at +${fmtDur(data.offsetSec)} (scoring untouched).`
           : '';
+      const thumbNote = data.thumbnailMessage ? ` ${data.thumbnailMessage}` : '';
       setNotice(
-        data.savedToMatch
+        (data.savedToMatch
           ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s.${offsetNote}`
-          : 'YouTube broadcast created! Copy the RTMP details below into your camera app.'
+          : 'YouTube broadcast created! Copy the RTMP details below into your camera app.') + thumbNote
       );
       if (data.savedToMatch) onStreamCreated();
     } catch {
@@ -933,6 +1065,51 @@ export default function YouTubeGoLivePanel({
                       {preset}
                     </button>
                   ))}
+                </div>
+                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 py-2.5 flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-[var(--gc-text)] cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoThumbnail}
+                        onChange={(e) => setAutoThumbnail(e.target.checked)}
+                        className="w-4 h-4 accent-[var(--gc-green)]"
+                      />
+                      Auto-upload free YouTube thumbnail (₹0 · not saved)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-semibold text-[var(--gc-brand)] hover:underline cursor-pointer whitespace-nowrap">
+                        {templateBusy
+                          ? 'Uploading…'
+                          : hasCustomTemplate
+                            ? 'Replace template'
+                            : 'Upload template'}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="sr-only"
+                          disabled={templateBusy}
+                          onChange={handleTemplateUpload}
+                        />
+                      </label>
+                      {hasCustomTemplate && (
+                        <button
+                          type="button"
+                          disabled={templateBusy}
+                          onClick={handleResetTemplate}
+                          className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[var(--gc-text-3)] leading-snug">
+                    {hasCustomTemplate
+                      ? 'Using your custom template + adaptive high-contrast colors in background.'
+                      : `Picks randomly from ${templateCount} stadium templates + adaptive high-contrast colors in background.`}
+                    {templateNote ? ` · ${templateNote}` : ''}
+                  </p>
                 </div>
                 <button
                   type="submit"
