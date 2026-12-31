@@ -40,7 +40,7 @@ interface YouTubeStatus {
   channelThumbnail?: string;
   hasChannel?: boolean;
   liveEnabled?: boolean;
-  errorCode?: 'api_disabled' | 'live_not_enabled' | 'unknown';
+  errorCode?: 'api_disabled' | 'live_not_enabled' | 'embed_not_allowed' | 'unknown';
   enableApiUrl?: string;
   setupError?: string;
   broadcasts?: YouTubeBroadcastSummary[];
@@ -66,6 +66,8 @@ interface LiveSession {
   cameraName?: string;
   thumbnailStatus?: 'queued' | 'applied' | 'skipped' | 'failed';
   thumbnailMessage?: string;
+  embedEnabled?: boolean;
+  embedWarning?: string;
 }
 
 interface Props {
@@ -91,6 +93,7 @@ export default function YouTubeGoLivePanel({
   const [creating, setCreating] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
   const [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState<string>('');
   const [notice, setNotice] = useState('');
 
   const [matchId, setMatchId] = useState(selectedMatchId || '');
@@ -777,6 +780,7 @@ export default function YouTubeGoLivePanel({
   async function handleGoLive(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setErrorCode('');
     setNotice('');
     const effectiveTitle =
       title.trim() || matches.find((m) => m.id === matchId)?.title || '';
@@ -805,6 +809,7 @@ export default function YouTubeGoLivePanel({
       });
       const data = await res.json();
       if (!res.ok) {
+        setErrorCode(String(data?.errorCode || ''));
         setError(data?.error || 'Failed to create YouTube broadcast.');
         return;
       }
@@ -929,13 +934,46 @@ export default function YouTubeGoLivePanel({
         </div>
 
         {error && (
-          <div className="rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-3 py-2 text-xs text-[var(--gc-live-ink)]">
-            {error}
+          <div className="rounded-xl border border-[var(--gc-live)]/30 bg-[var(--gc-live-tint)] px-3.5 py-2.5 text-xs text-[var(--gc-live-ink)] flex flex-col gap-2">
+            <div className="leading-relaxed">{error}</div>
+            {(errorCode === 'embed_not_allowed' || errorCode === 'live_not_enabled') && (
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="https://studio.youtube.com/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
+                >
+                  Open YouTube Studio →
+                </a>
+                <span className="text-[11px] text-[var(--gc-text-2)]">
+                  Settings → Channel → Feature eligibility → Advanced features enable karein.
+                </span>
+              </div>
+            )}
           </div>
         )}
         {notice && (
           <div className="rounded-xl border border-[var(--gc-green)]/30 bg-[var(--gc-green-tint)] px-3 py-2 text-xs text-[var(--gc-green-ink)]">
             {notice}
+          </div>
+        )}
+        {liveSession?.embedWarning && (
+          <div className="rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] px-3.5 py-3 text-xs text-[var(--gc-ochre-ink)] flex flex-col gap-2">
+            <div className="leading-relaxed">{liveSession.embedWarning}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="https://studio.youtube.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
+              >
+                Open YouTube Studio →
+              </a>
+              <span className="text-[11px] text-[var(--gc-text-2)]">
+                Settings → Channel → Feature eligibility → Advanced features
+              </span>
+            </div>
           </div>
         )}
 
@@ -1038,6 +1076,21 @@ export default function YouTubeGoLivePanel({
                     </a>
                     <span className="text-[11px] text-[var(--gc-text-2)]">
                       Enable karke 1–2 min ruken, phir <strong>Recheck</strong> dabayein.
+                    </span>
+                  </div>
+                )}
+                {(status.errorCode === 'embed_not_allowed' || status.errorCode === 'live_not_enabled') && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a
+                      href="https://studio.youtube.com/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
+                    >
+                      Open YouTube Studio →
+                    </a>
+                    <span className="text-[11px] text-[var(--gc-text-2)]">
+                      Settings → Channel → Feature eligibility → Advanced features enable karein.
                     </span>
                   </div>
                 )}
