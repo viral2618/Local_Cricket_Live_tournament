@@ -412,8 +412,9 @@ a, button, [role="button"], select, summary, input, textarea {
     /* Cool lower wet refraction glow */
     inset 0 -9px 18px rgba(112, 192, 250, 0.32),
     inset 0 -2px 1px rgba(232, 248, 255, 0.62);
-  contain: layout style;
-  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
 }
 /* Subtle icy wet caustic halo hanging right beneath the melting bottom edge */
 .gc-dock::after {
@@ -563,7 +564,9 @@ a, button, [role="button"], select, summary, input, textarea {
       0 14px 30px rgba(3, 12, 28, 0.56),
       inset 0 2px 3px rgba(255, 255, 255, 0.78),
       inset 0 -6px 14px rgba(112, 192, 250, 0.22);
-    transform: none;
+    -webkit-backface-visibility: hidden;
+    backface-visibility: hidden;
+    transform: translate3d(0, 0, 0);
   }
   .gc-dock__refract {
     mix-blend-mode: normal;
@@ -1475,11 +1478,9 @@ a, button, [role="button"], select, summary, input, textarea {
    ========================================================================= */
 
 html {
-  /* mobile zoom stability — iOS Safari text rescale off, page never sideways */
+  /* mobile zoom stability — iOS Safari text rescale off */
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
-  /* clip (not hidden) — sticky elements keep working, no horizontal pinch-scale */
-  overflow-x: clip;
 }
 
 body {
@@ -1490,7 +1491,6 @@ body {
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  overflow-x: clip;
   max-width: 100%;
 }
 

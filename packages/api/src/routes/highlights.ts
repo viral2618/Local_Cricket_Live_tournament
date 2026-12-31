@@ -5,6 +5,7 @@ import { enrichHighlight, deoverlapHighlightWindows, summarizeHighlights, Enrich
 import { getMatchHighlightJob } from '../services/highlightJobQueue';
 import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
 import { emitToMatch } from '../services/socketHub';
+import { pickCanonicalStream } from '../services/streamEpoch';
 
 interface AuthedReq extends Request {
   user?: { id?: string; email?: string; role?: string; matchId?: string; cameraKey?: string };
@@ -82,7 +83,14 @@ export async function loadMatchHighlightsWithFallback(matchId: string): Promise<
     .order('created_at', { ascending: true });
 
   if (data && data.length > 0) {
-    return deduplicateAndOrderHighlights(data.map((h: any, i: number) => mapRawHighlight(h, i)));
+    let mapped = deduplicateAndOrderHighlights(data.map((h: any, i: number) => mapRawHighlight(h, i)));
+    if (mapped.some((h) => !h.ytVideoId)) {
+      const fallbackYtId = await findMatchYtVideoId(matchId);
+      if (fallbackYtId) {
+        mapped = mapped.map((h) => (h.ytVideoId ? h : { ...h, ytVideoId: fallbackYtId }));
+      }
+    }
+    return mapped;
   }
 
   // Load both archived sources so we always return the FRESHEST match recording (never stale old streams!)
@@ -132,12 +140,14 @@ async function findMatchYtVideoId(matchId: string): Promise<string> {
   try {
     const { data } = await supabase
       .from('streams')
-      .select('hls_url, is_active, is_primary')
+      .select('hls_url, camera_name, rtmp_key, is_active')
       .eq('match_id', matchId)
-      .order('is_primary', { ascending: false })
       .order('is_active', { ascending: false })
-      .limit(5);
-    for (const s of data || []) {
+      .limit(10);
+    if (!Array.isArray(data) || data.length === 0) return '';
+    const { stream: canonical } = pickCanonicalStream(data);
+    const ordered = canonical ? [canonical, ...data.filter((s) => s !== canonical)] : data;
+    for (const s of ordered) {
       const url = String((s as any)?.hls_url || '');
       const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
       if (m) return m[1];

@@ -2841,6 +2841,24 @@ io.on('connection', (socket) => {
       } else if (!ytVideoId && canonicalYtId) {
         ytVideoId = canonicalYtId;
       }
+    } else if (!ytVideoId) {
+      // Winning/final ball highlight can arrive right after score:update deactivated streams; recover from match's stream rows
+      try {
+        const { data: pastStreams } = await supabase
+          .from('streams')
+          .select('hls_url, camera_name, rtmp_key, is_active')
+          .eq('match_id', matchId)
+          .order('is_active', { ascending: false })
+          .limit(10);
+        if (Array.isArray(pastStreams) && pastStreams.length > 0) {
+          const { stream: canonical } = pickCanonicalStream(pastStreams);
+          const ordered = canonical ? [canonical, ...pastStreams.filter((s) => s !== canonical)] : pastStreams;
+          for (const s of ordered) {
+            const m = String((s as any)?.hls_url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+            if (m) { ytVideoId = m[1]; break; }
+          }
+        }
+      } catch {}
     }
     const hlType = String(highlight.type || '').trim().toUpperCase();
     const hlLabel = String(highlight.label || 'Highlight').slice(0, 120);
@@ -2890,9 +2908,16 @@ io.on('connection', (socket) => {
     const list = getHighlights(matchId);
     list.push(saved);
     if (list.length > 100) list.shift();
+    const metaAfter = await getMatchMeta(matchId);
+    if (metaAfter?.status === 'completed') {
+      await finalizeMatchHighlights(matchId);
+    }
     const pkg = await buildHighlightPackage(matchId);
     io.to(`match:${matchId}`).emit('highlight:package', pkg);
     io.to(`match:${matchId}`).emit('highlight:list', pkg.ready ? pkg.highlights : []);
+    if (pkg.ready) {
+      io.to(`match:${matchId}`).emit('highlights:ready', { matchId, total: pkg.highlights.length });
+    }
   });
 
   // Admin — edit a saved highlight (fix seconds / backfill videoId / relabel)

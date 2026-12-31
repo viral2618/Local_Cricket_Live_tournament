@@ -252,7 +252,8 @@ export default function AppShell({
   };
 
   return (
-    <div className={`min-h-screen bg-[var(--gc-bg)] text-[var(--gc-text)] ${className}`}>
+    <>
+      <div className={`min-h-[100dvh] bg-[var(--gc-bg)] text-[var(--gc-text)] ${className}`}>
       {/* ── desktop: notch capsule hugging the top edge — on scroll it tucks
          into a floating pill ── */}
       <header className={`gc-notch ${scrolled ? 'is-compact' : ''}`} data-ready={sliderReady ? '1' : '0'} data-tour="top-nav">
@@ -396,12 +397,13 @@ export default function AppShell({
 
       <TrialBanner />
 
-      {/* room for the solid speed dock on phones */}
-      <div className="min-w-0 pt-5 pb-[calc(74px+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
-        {children}
+        {/* room for the solid speed dock on phones; clip horizontal overflow here instead of html/body */}
+        <div className="min-w-0 overflow-x-clip pt-5 pb-[calc(74px+env(safe-area-inset-bottom))] lg:pt-0 lg:pb-0">
+          {children}
+        </div>
       </div>
 
-      {/* ── mobile: realistic melting frosted-ice bottom dock ── */}
+      {/* ── mobile: realistic melting frosted-ice bottom dock (kept outside page wrapper for rock-solid fixed pinning) ── */}
       <nav aria-label="Main" className="gc-dock" data-tour="dock">
         <span aria-hidden="true" className="gc-dock__ice">
           <span className="gc-dock__sheen" />
@@ -467,6 +469,6 @@ export default function AppShell({
           })}
         </div>
       </nav>
-    </div>
+    </>
   );
 }

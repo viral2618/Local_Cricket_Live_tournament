@@ -108,7 +108,7 @@ export default function RootLayout({
       /* the before-paint script sets data-theme on this element; without
          suppression React hydration wipes the attribute back to default */
       suppressHydrationWarning
-      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} ${gcSerif.variable} ${gcPlayfair.variable} ${gcScript.variable} h-full antialiased`}
+      className={`${gcDisplay.variable} ${gcBody.variable} ${geistMono.variable} ${gcAnton.variable} ${gclDisplay.variable} ${gclBody.variable} ${landingSans.variable} ${gcSerif.variable} ${gcPlayfair.variable} ${gcScript.variable} antialiased`}
     >
       <head>
         {/* apply the saved theme, frost, and hardware perf tier before first paint — every page, no flash */}
@@ -136,7 +136,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-[100dvh] flex flex-col">
         <MobilePwaSplash />
         <PageLoader />
         <PinchGuard />

@@ -7,6 +7,7 @@ import {
   enrichHighlight,
   type EnrichedHighlight,
 } from '../utils/highlightClip';
+import { pickCanonicalStream } from './streamEpoch';
 import {
   cleanupTempFileSafe,
   isCloudinaryVideoEnabled,
@@ -465,7 +466,29 @@ async function loadOrderedHighlights(matchId: string): Promise<Array<EnrichedHig
   }
 
   if (data && data.length > 0) {
-    const mapped = data.map((h: any, i: number) => mapRawRow(h, i));
+    let mapped = data.map((h: any, i: number) => mapRawRow(h, i));
+    if (mapped.some((m) => !m.ytVideoId)) {
+      try {
+        const { data: streamRows } = await supabase
+          .from('streams')
+          .select('hls_url, camera_name, rtmp_key, is_active')
+          .eq('match_id', matchId)
+          .order('is_active', { ascending: false })
+          .limit(10);
+        if (Array.isArray(streamRows) && streamRows.length > 0) {
+          const { stream: canonical } = pickCanonicalStream(streamRows);
+          const ordered = canonical ? [canonical, ...streamRows.filter((s) => s !== canonical)] : streamRows;
+          let fallbackYt = '';
+          for (const s of ordered) {
+            const match = String((s as any)?.hls_url || '').match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+            if (match) { fallbackYt = match[1]; break; }
+          }
+          if (fallbackYt) {
+            mapped = mapped.map((m) => (m.ytVideoId ? m : { ...m, ytVideoId: fallbackYt }));
+          }
+        }
+      } catch {}
+    }
     const versionById = new Map(mapped.map((m) => [m.id, m.processingVersion]));
     return deoverlapHighlightWindows(mapped).map((c) => ({
       ...c,

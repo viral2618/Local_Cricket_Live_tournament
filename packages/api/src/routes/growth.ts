@@ -11,6 +11,7 @@ import {
   isYtVideoMarkedEndedSync,
   type MatchStreamLifecycleState,
 } from '../services/streamLifecycle';
+import { pickCanonicalStream } from '../services/streamEpoch';
 import {
   moveImageToTemp,
   promoteTempImage,
@@ -1356,17 +1357,49 @@ async function computeReelsFeed(): Promise<{
     }
 
     if (needFallbackIds.length > 0) {
+      const targetIds = needFallbackIds.slice(0, 30);
       const matchMap = new Map(rows.map((m) => [String(m.id), m]));
-      const { data: hlRows } = await supabase
-        .from('highlights')
-        .select('id, match_id, type, label, batter, yt_video_id, yt_seconds, created_at')
-        .in('match_id', needFallbackIds.slice(0, 30))
-        .order('created_at', { ascending: false })
-        .limit(80);
+      const [{ data: hlRows }, { data: allStreams }] = await Promise.all([
+        supabase
+          .from('highlights')
+          .select('id, match_id, type, label, batter, yt_video_id, yt_seconds, created_at')
+          .in('match_id', targetIds)
+          .order('created_at', { ascending: false })
+          .limit(80),
+        supabase
+          .from('streams')
+          .select('match_id, hls_url, camera_name, rtmp_key, is_active')
+          .in('match_id', targetIds)
+          .order('is_active', { ascending: false }),
+      ]);
+      const streamYtByMatch = new Map<string, string>();
+      const groupedStreams = new Map<string, any[]>();
+      for (const s of allStreams || []) {
+        const mid = String((s as any)?.match_id || '');
+        if (!mid) continue;
+        const arr = groupedStreams.get(mid) || [];
+        arr.push(s);
+        groupedStreams.set(mid, arr);
+      }
+      for (const [mid, arr] of groupedStreams.entries()) {
+        const { stream: canonical } = pickCanonicalStream(arr);
+        const ordered = canonical ? [canonical, ...arr.filter((s) => s !== canonical)] : arr;
+        for (const s of ordered) {
+          const vid = extractYtVideoId(String((s as any)?.hls_url || ''));
+          if (YT_ID_SIMPLE_RE.test(vid)) {
+            streamYtByMatch.set(mid, vid);
+            break;
+          }
+        }
+      }
       for (const h of hlRows || []) {
-        const ytId = String((h as any)?.yt_video_id || '').trim();
+        const mid = String((h as any).match_id);
+        let ytId = String((h as any)?.yt_video_id || '').trim();
+        if (!YT_ID_SIMPLE_RE.test(ytId)) {
+          ytId = streamYtByMatch.get(mid) || '';
+        }
         if (!YT_ID_SIMPLE_RE.test(ytId)) continue;
-        const m = matchMap.get(String((h as any).match_id));
+        const m = matchMap.get(mid);
         const city = extractCity(m?.venue);
         const ytSeconds = Math.max(0, Math.round(Number((h as any)?.yt_seconds || 0)));
         const startSec = Math.max(0, ytSeconds - 6);
