@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 import {
   Highlight,
   ClipPaddingMode,
+  clampWindowToDuration,
   getHighlightWindow,
   formatTime,
   formatClipRange,
@@ -139,9 +140,21 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
     if (!activeClip || !playerHostRef.current) return;
     let cancelled = false;
     const win = getHighlightWindow(activeClip, paddingMode);
-    const targetStart = win.startSec;
-    const targetEnd = win.endSec;
-    const targetDur = win.durationSec;
+    let targetStart = win.startSec;
+    let targetEnd = win.endSec;
+    let targetDur = win.durationSec;
+
+    const syncWindowToDuration = (player: any) => {
+      const rawDur = typeof player?.getDuration === 'function' ? Number(player.getDuration()) : 0;
+      if (!Number.isFinite(rawDur) || rawDur <= 2) return false;
+      const clamped = clampWindowToDuration(win.startSec, win.endSec, rawDur);
+      if (!clamped.clamped) return false;
+      const changed = Math.abs(clamped.startSec - targetStart) >= 1 || Math.abs(clamped.endSec - targetEnd) >= 1;
+      targetStart = clamped.startSec;
+      targetEnd = clamped.endSec;
+      targetDur = Math.max(1, clamped.durationSec);
+      return changed;
+    };
 
     advancingRef.current = false;
     awaitingSeekRef.current = true;
@@ -166,6 +179,16 @@ export default function HighlightReel({ highlights, matchTitle, matchEnded = tru
       stopPolling();
       pollRef.current = window.setInterval(() => {
         if (cancelled || !player?.getCurrentTime) return;
+        if (syncWindowToDuration(player)) {
+          awaitingSeekRef.current = true;
+          seekRetriesRef.current = 0;
+          loadStartedAtRef.current = Date.now();
+          try {
+            player.seekTo(targetStart, true);
+            player.playVideo();
+          } catch {}
+          return;
+        }
         const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
         const t = Number(player.getCurrentTime()) || 0;
         const isLoading = pState === -1 || pState === 3 || pState === 5;

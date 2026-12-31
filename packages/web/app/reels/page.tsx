@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/Ui';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
 import { openWhatsAppShare, shareHighlightNative } from '@/lib/shareClip';
-import { buildClipEmbedUrl, formatTime, isTimeInClipWindow } from '@/lib/highlightClip';
+import { buildClipEmbedUrl, clampWindowToDuration, formatTime, isTimeInClipWindow } from '@/lib/highlightClip';
 import { getAdaptivePollMs, isConstrainedNetwork, isLowEndPerf } from '@/lib/perf';
 import { useAuthStore } from '@/store/authStore';
 
@@ -792,6 +792,7 @@ export default function ReelsPage() {
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }), '*'); } catch {}
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onError'] }), '*'); } catch {}
     try { win.postMessage(JSON.stringify({ event: 'command', func: 'getCurrentTime', args: [] }), '*'); } catch {}
+    try { win.postMessage(JSON.stringify({ event: 'command', func: 'getDuration', args: [] }), '*'); } catch {}
   }, []);
 
   const sendYtHandshake = useCallback(() => {
@@ -1060,13 +1061,40 @@ export default function ReelsPage() {
 
     const safeStart = Math.max(0, Math.floor(currentStartSec));
     const safeEnd = Math.max(safeStart + 2, Math.ceil(currentEndSec));
-    const dur = Math.max(1, safeEnd - safeStart);
+    let effStart = safeStart;
+    let effEnd = safeEnd;
+    let effDur = Math.max(1, effEnd - effStart);
+    let knownDuration = 0;
+    let didClampToDuration = false;
+    let lastClampAt = 0;
     let lastInfoAt = 0;
     let lastState = -1;
     let lastKnownTime: number | null = null;
     let tempMutedFallback = false;
     let revealScheduled = false;
+    let deferredGuardTimer: number | null = null;
     const mountAt = Date.now();
+
+    const applyDurationClamp = (rawDuration: number): boolean => {
+      if (!Number.isFinite(rawDuration) || rawDuration <= 2) return false;
+      knownDuration = rawDuration;
+      const clamped = clampWindowToDuration(safeStart, safeEnd, rawDuration);
+      if (!clamped.clamped) return false;
+      const changed =
+        !didClampToDuration ||
+        Math.abs(clamped.startSec - effStart) >= 1 ||
+        Math.abs(clamped.endSec - effEnd) >= 1;
+      effStart = clamped.startSec;
+      effEnd = clamped.endSec;
+      effDur = Math.max(1, clamped.durationSec);
+      didClampToDuration = true;
+      if (changed) {
+        lastClampAt = Date.now();
+        seekRetriesRef.current = 0;
+        return true;
+      }
+      return false;
+    };
 
     const applyDesiredAudio = () => {
       if (mutedRef.current || tempMutedFallback) {
@@ -1096,7 +1124,8 @@ export default function ReelsPage() {
 
     const forceSeekStart = (reason: 'init' | 'loop' | 'clamp') => {
       const now = Date.now();
-      if (now - lastSeekAtRef.current < 1000) return;
+      if (reason !== 'loop' && now - lastSeekAtRef.current < 1000) return;
+      if (reason === 'loop' && now - lastSeekAtRef.current < 700) return;
       const isBuffering = lastState === -1 || lastState === 3 || lastState === 5;
       if (reason === 'clamp' && isBuffering && now - mountAt < 12000) {
         return;
@@ -1105,6 +1134,20 @@ export default function ReelsPage() {
       if (reason === 'clamp') {
         seekRetriesRef.current += 1;
         if (seekRetriesRef.current >= 6) {
+          // Before declaring a recorded clip unavailable, check if its timestamp simply drifted past video duration
+          if (currentIsRecorded !== false && knownDuration > 2 && !didClampToDuration && applyDurationClamp(knownDuration)) {
+            postYt('seekTo', [effStart, true]);
+            postYt('playVideo', []);
+            applyDesiredAudio();
+            return;
+          }
+          if (currentIsRecorded !== false && knownDuration <= 0 && seekRetriesRef.current === 6) {
+            postYt('getDuration', []);
+            postYt('seekTo', [effStart, true]);
+            postYt('playVideo', []);
+            applyDesiredAudio();
+            return;
+          }
           postYt('pauseVideo', []);
           setClipReadyId(null);
           confirmedReadyIdRef.current = null;
@@ -1112,7 +1155,7 @@ export default function ReelsPage() {
           return;
         }
       }
-      postYt('seekTo', [safeStart, true]);
+      postYt('seekTo', [effStart, true]);
       postYt('playVideo', []);
       applyDesiredAudio();
     };
@@ -1138,21 +1181,43 @@ export default function ReelsPage() {
       const info = d.info || (d.event === 'infoDelivery' ? d.info : null);
       if (!info) return;
 
+      if (typeof info.duration === 'number' && Number.isFinite(info.duration) && info.duration > 2) {
+        const clampedNow = applyDurationClamp(info.duration);
+        if (clampedNow && pausedByUserIdRef.current !== currentId) {
+          setProgressScale(0);
+          forceSeekStart('loop');
+        }
+      }
+
       if (typeof info.playerState === 'number') {
         lastInfoAt = Date.now();
         lastState = info.playerState;
         if (info.playerState === 0) {
-          const validClipEnd = lastKnownTime !== null && lastKnownTime >= Math.max(0, safeStart - 1);
-          if (validClipEnd && currentIsRecorded !== false) {
-            seekRetriesRef.current = 0;
-            setProgressScale(0);
-            forceSeekStart('loop');
-          } else {
-            postYt('pauseVideo', []);
-            confirmedReadyIdRef.current = null;
-            setClipReadyId(null);
-            setClipBlockedId(currentId);
+          if (currentIsRecorded !== false) {
+            // Recorded PRISM/live VOD whose saved startSec exceeded actual duration: clamp & play valid window
+            if (knownDuration > 2 && safeStart >= knownDuration - 1.5 && applyDurationClamp(knownDuration)) {
+              setProgressScale(0);
+              forceSeekStart('loop');
+              return;
+            }
+            const validClipEnd = lastKnownTime !== null && lastKnownTime >= Math.max(0, effStart - 1);
+            if (validClipEnd) {
+              seekRetriesRef.current = 0;
+              setProgressScale(0);
+              forceSeekStart('loop');
+              return;
+            }
+            if (lastKnownTime === null && seekRetriesRef.current < 3) {
+              seekRetriesRef.current += 1;
+              postYt('getDuration', []);
+              forceSeekStart('init');
+              return;
+            }
           }
+          postYt('pauseVideo', []);
+          confirmedReadyIdRef.current = null;
+          setClipReadyId(null);
+          setClipBlockedId(currentId);
           return;
         } else if (info.playerState === 1 || info.playerState === 3 || info.playerState === 5) {
           if (pausedByUserIdRef.current === currentId && info.playerState === 1) {
@@ -1161,7 +1226,7 @@ export default function ReelsPage() {
           }
           // Re-apply user's persistent sound preference whenever YT buffers, cues, or starts playing
           applyDesiredAudio();
-          if (info.playerState === 1 && lastKnownTime !== null && isTimeInClipWindow(lastKnownTime, safeStart, safeEnd, 1.5, 0.45)) {
+          if (info.playerState === 1 && lastKnownTime !== null && isTimeInClipWindow(lastKnownTime, effStart, effEnd, 1.5, 0.45)) {
             scheduleCleanReveal();
           } else {
             postYt('getCurrentTime', []);
@@ -1173,16 +1238,30 @@ export default function ReelsPage() {
       if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime >= 0) {
         lastInfoAt = Date.now();
         lastKnownTime = rawTime;
-        const inside = isTimeInClipWindow(rawTime, safeStart, safeEnd, 1.5, 0.45);
+        const now = Date.now();
 
-        if (rawTime >= safeEnd - 0.15 && rawTime <= safeEnd + 1.2) {
+        // Ignore cold-start / warm-iframe seek tick at 0s before YouTube finishes jumping to effStart
+        if (rawTime === 0 && effStart > 2 && now - mountAt < 1800) {
+          return;
+        }
+
+        // Handle end-of-clip loop cleanly even if a delayed poll overshot effEnd + 1.2s
+        if (rawTime >= effEnd - 0.15) {
           seekRetriesRef.current = 0;
           setProgressScale(0);
           forceSeekStart('loop');
           return;
         }
 
+        const inside = isTimeInClipWindow(rawTime, effStart, effEnd, 1.5, 0.45);
         if (!inside) {
+          // Warm preloaded iframes start paused (state 2); give them a short seek grace before counting clamp retries
+          if (lastState === 2 && pausedByUserIdRef.current !== currentId && now - mountAt < 4500) {
+            postYt('seekTo', [effStart, true]);
+            postYt('playVideo', []);
+            applyDesiredAudio();
+            return;
+          }
           if (confirmedReadyIdRef.current === currentId) {
             confirmedReadyIdRef.current = null;
             setClipReadyId(null);
@@ -1197,8 +1276,8 @@ export default function ReelsPage() {
         }
 
         seekRetriesRef.current = 0;
-        const rel = Math.max(0, Math.min(dur, rawTime - safeStart));
-        setProgressScale(rel / dur);
+        const rel = Math.max(0, Math.min(effDur, rawTime - effStart));
+        setProgressScale(rel / effDur);
         if (lastState === 1) {
           // If playback already progressed cleanly past +0.4s, YT start overlay is already fading — reveal immediately!
           if (rel >= 0.45 && confirmedReadyIdRef.current !== currentId) {
@@ -1221,10 +1300,11 @@ export default function ReelsPage() {
     sendYtHandshake();
     applyDesiredAudio();
     if (warmReadyIdsRef.current.has(currentId)) {
-      postYt('seekTo', [safeStart, true]);
+      postYt('seekTo', [effStart, true]);
     }
     postYt('playVideo', []);
     postYt('getCurrentTime', []);
+    postYt('getDuration', []);
 
     const t0 = window.setTimeout(() => {
       if (lastState === -1) {
@@ -1247,6 +1327,9 @@ export default function ReelsPage() {
       if (pausedByUserIdRef.current === currentId) return;
       postYt('getCurrentTime', []);
       postYt('getPlayerState', []);
+      if (knownDuration <= 0) {
+        postYt('getDuration', []);
+      }
       if (Date.now() - lastInfoAt > 2500) {
         sendYtHandshake();
       }
@@ -1261,9 +1344,17 @@ export default function ReelsPage() {
     }, getAdaptivePollMs(240, 420));
 
     const guardTimer = window.setTimeout(() => {
-      if (confirmedReadyIdRef.current !== currentId) {
-        setClipBlockedId(currentId);
+      if (confirmedReadyIdRef.current === currentId) return;
+      // Give one extra buffer grace window when YouTube is actively buffering or just clamped to real VOD duration
+      if (lastState === 3 || Date.now() - lastClampAt < 6000) {
+        deferredGuardTimer = window.setTimeout(() => {
+          if (confirmedReadyIdRef.current !== currentId) {
+            setClipBlockedId(currentId);
+          }
+        }, 5000);
+        return;
       }
+      setClipBlockedId(currentId);
     }, 12000);
 
     return () => {
@@ -1272,6 +1363,7 @@ export default function ReelsPage() {
       window.clearTimeout(t0);
       window.clearTimeout(t1);
       window.clearTimeout(guardTimer);
+      if (deferredGuardTimer) window.clearTimeout(deferredGuardTimer);
       window.clearInterval(poll);
       if (ytRevealTimerRef.current) {
         clearTimeout(ytRevealTimerRef.current);

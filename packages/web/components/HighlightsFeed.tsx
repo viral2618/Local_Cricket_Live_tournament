@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Highlight,
+  clampWindowToDuration,
   getHighlightWindow,
   formatTime,
   formatClipRange,
@@ -129,9 +130,21 @@ export function ClipPlayerModal({
     if (!h || useIframeFallback) return;
     let cancelled = false;
     let pollId: number | null = null;
-    const targetStart = win.startSec;
-    const targetEnd = win.endSec;
-    const targetDur = win.durationSec;
+    let targetStart = win.startSec;
+    let targetEnd = win.endSec;
+    let targetDur = win.durationSec;
+
+    const syncWindowToDuration = (player: any) => {
+      const rawDur = typeof player?.getDuration === 'function' ? Number(player.getDuration()) : 0;
+      if (!Number.isFinite(rawDur) || rawDur <= 2) return false;
+      const clamped = clampWindowToDuration(win.startSec, win.endSec, rawDur);
+      if (!clamped.clamped) return false;
+      const changed = Math.abs(clamped.startSec - targetStart) >= 1 || Math.abs(clamped.endSec - targetEnd) >= 1;
+      targetStart = clamped.startSec;
+      targetEnd = clamped.endSec;
+      targetDur = Math.max(1, clamped.durationSec);
+      return changed;
+    };
 
     setEnded(false);
     setPlaying(false);
@@ -155,6 +168,16 @@ export function ClipPlayerModal({
       if (pollId) window.clearInterval(pollId);
       pollId = window.setInterval(() => {
         if (cancelled || !player?.getCurrentTime) return;
+        if (syncWindowToDuration(player)) {
+          awaitingSeekRef.current = true;
+          seekRetriesRef.current = 0;
+          loadStartedAtRef.current = Date.now();
+          try {
+            player.seekTo(targetStart, true);
+            player.playVideo();
+          } catch {}
+          return;
+        }
         const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : 1;
         const t = Number(player.getCurrentTime()) || 0;
         const isLoading = pState === -1 || pState === 3 || pState === 5;

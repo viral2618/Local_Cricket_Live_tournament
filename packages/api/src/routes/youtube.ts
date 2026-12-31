@@ -10,6 +10,10 @@ import {
   LATENCY_DEFAULT_DELAY_SEC,
   getMatchClockState,
   getStreamEpoch,
+  getStreamOffsetSec,
+  isManualStreamEpoch,
+  isStreamEpochCalibratedAsync,
+  markMatchClockRunning,
   pickCanonicalStream,
   resumeMatchStreamClock,
   setStreamEpoch,
@@ -927,7 +931,10 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
   const safeCamera = String(cameraName || 'Main Camera').trim().slice(0, 60) || 'Main Camera';
   const watchUrl = `https://www.youtube.com/watch?v=${safeBroadcastId}`;
 
-  async function ensureStreamAttachedAndSynced(resolvedLatency: 'ultraLow' | 'low' | 'normal' = safeLatency) {
+  async function ensureStreamAttachedAndSynced(
+    resolvedLatency: 'ultraLow' | 'low' | 'normal' = safeLatency,
+    transitionOpts?: { freshStart?: boolean }
+  ) {
     const targetDelaySec = LATENCY_SYNC_DELAY_SEC[resolvedLatency];
     await setStreamLatencyProfile(watchUrl, resolvedLatency);
     await setStreamSyncDelay(watchUrl, targetDelaySec);
@@ -1000,13 +1007,32 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
           if (attached) {
             await markStreamLive(mid, { streamUrl: watchUrl, ytVideoId: safeBroadcastId });
             const clock = await getMatchClockState(mid);
-            const resumed = clock
-              ? await resumeMatchStreamClock(mid, watchUrl)
-              : await (async () => {
-                  const ep = sharedEpochMs ?? Date.now();
-                  await setStreamEpoch(watchUrl, ep, { manual: false });
-                  return await resumeMatchStreamClock(mid, watchUrl);
-                })();
+            const [isManualEp, isCalEp, curOffset] = await Promise.all([
+              isManualStreamEpoch(watchUrl),
+              isStreamEpochCalibratedAsync(watchUrl),
+              getStreamOffsetSec(watchUrl),
+            ]);
+            const shouldFreshAnchor = Boolean(
+              transitionOpts?.freshStart &&
+              !clock?.paused &&
+              !isManualEp &&
+              !isCalEp &&
+              curOffset === 0
+            );
+            const resumed = shouldFreshAnchor
+              ? await (async () => {
+                  const ep = Date.now();
+                  await setStreamEpoch(watchUrl, ep, { manual: false, calibrated: false });
+                  await markMatchClockRunning(mid, watchUrl, 0);
+                  return { epochMs: ep, offsetSec: 0, delaySec: targetDelaySec, resumedFromSec: 0 };
+                })()
+              : clock
+                ? await resumeMatchStreamClock(mid, watchUrl)
+                : await (async () => {
+                    const ep = sharedEpochMs ?? Date.now();
+                    await setStreamEpoch(watchUrl, ep, { manual: false });
+                    return await resumeMatchStreamClock(mid, watchUrl);
+                  })();
             sharedEpochMs = resumed.epochMs;
             const nowMs = Date.now();
             emitToMatch(mid, 'stream:epoch', {
@@ -1292,7 +1318,8 @@ router.post('/transition', csrfProtection, authMiddleware, adminOnly, async (req
   let attached = false;
   let streamEnded = false;
   if (broadcastStatus === 'live') {
-    attached = await ensureStreamAttachedAndSynced(effectiveLatency);
+    const wasNotLive = currentLife === 'created' || currentLife === 'ready' || currentLife === 'testing' || currentLife === 'testStarting';
+    attached = await ensureStreamAttachedAndSynced(effectiveLatency, { freshStart: wasNotLive });
   } else if (broadcastStatus === 'complete') {
     streamEnded = await finalizeBroadcastTermination();
   }

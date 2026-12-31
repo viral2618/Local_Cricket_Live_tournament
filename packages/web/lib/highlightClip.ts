@@ -66,6 +66,34 @@ export function getHighlightWindow(
   return { startSec, endSec: startSec + durationSec, durationSec };
 }
 
+/**
+ * Clamps a highlight window into a YouTube video's actual duration when a live/PRISM
+ * stream clock drifted past the recorded VOD length (prevents false "unavailable" errors).
+ */
+export function clampWindowToDuration(
+  startSec: number,
+  endSec: number,
+  rawDuration: number
+): { startSec: number; endSec: number; durationSec: number; clamped: boolean } {
+  const baseStart = Math.max(0, Math.floor(startSec));
+  const baseEnd = Math.max(baseStart + 2, Math.ceil(endSec));
+  const targetLen = Math.max(3, Math.min(20, baseEnd - baseStart));
+  if (!Number.isFinite(rawDuration) || rawDuration <= 2) {
+    return { startSec: baseStart, endSec: baseEnd, durationSec: baseEnd - baseStart, clamped: false };
+  }
+  const safeDur = Math.max(2, rawDuration - 0.3);
+  if (baseStart >= safeDur - 1.5) {
+    const effStart = Math.max(0, Math.floor(safeDur - targetLen));
+    const effEnd = Math.max(effStart + 1.5, safeDur);
+    return { startSec: effStart, endSec: effEnd, durationSec: Math.max(1, effEnd - effStart), clamped: true };
+  }
+  if (baseEnd > safeDur) {
+    const effEnd = Math.max(baseStart + 1.5, safeDur);
+    return { startSec: baseStart, endSec: effEnd, durationSec: Math.max(1, effEnd - baseStart), clamped: true };
+  }
+  return { startSec: baseStart, endSec: baseEnd, durationSec: baseEnd - baseStart, clamped: false };
+}
+
 export function formatTime(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const h = Math.floor(safe / 3600);
