@@ -54,7 +54,7 @@ export function LiveAdOverlayStrip({ ads }: { ads: Ad[] }) {
   const inner = (
     <div className="flex items-center gap-2.5 min-w-0">
       <div className="w-14 h-9 sm:w-16 sm:h-10 rounded-lg overflow-hidden bg-black/70 border border-white/15 shrink-0 flex items-center justify-center">
-        <img src={activeAd.image_url} alt={activeAd.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+        <img src={activeAd.image_url} alt={activeAd.title} decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
       </div>
       <div className="min-w-0 flex-1 pr-1">
         <div className="flex items-center gap-1.5">
@@ -194,6 +194,8 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
             <img
               src={a.image_url}
               alt={a.title}
+              loading={isCurrent ? 'eager' : 'lazy'}
+              decoding="async"
               referrerPolicy="no-referrer"
               className="relative z-10 max-w-[92%] max-h-[78%] sm:max-h-[82%] object-contain rounded-lg shadow-[0_24px_64px_rgba(0,0,0,0.75)] ring-1 ring-white/15"
               style={{
@@ -206,14 +208,17 @@ export default function AdSlider({ ads }: { ads: Ad[] }) {
               key={a.id}
               className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${isCurrent ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
             >
-              {/* Ambient studio backdrop */}
-              <img
-                src={a.image_url}
-                alt=""
-                aria-hidden
-                referrerPolicy="no-referrer"
-                className="gc-ad-ambient-blur absolute inset-0 w-full h-full object-cover scale-125 opacity-50"
-              />
+              {/* Ambient studio backdrop — mount only for active slide to save GPU/RAM on mobile */}
+              {isCurrent && (
+                <img
+                  src={a.image_url}
+                  alt=""
+                  aria-hidden
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="gc-ad-ambient-blur absolute inset-0 w-full h-full object-cover scale-125 opacity-50"
+                />
+              )}
               {/* Studio vignette */}
               <div
                 className="absolute inset-0 z-[1]"

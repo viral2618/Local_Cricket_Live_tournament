@@ -102,9 +102,18 @@ function markAndCheckDuplicate(eventId) {
   return false;
 }
 
-const STATIC_CACHE = 'gc-static-assets-v1';
-const STATIC_CACHE_MAX = 80;
-const STATIC_PREFIXES = ['/assets/', '/posters/', '/notifications/', '/logos/', '/splash/', '/_next/static/media/'];
+const STATIC_CACHE = 'gc-static-assets-v2';
+const STATIC_CACHE_MAX = 140;
+const STATIC_PREFIXES = [
+  '/assets/',
+  '/posters/',
+  '/notifications/',
+  '/logos/',
+  '/splash/',
+  '/_next/static/media/',
+  '/_next/static/css/',
+  '/_next/static/chunks/',
+];
 const STATIC_EXACT = new Set([
   '/icon-192.png',
   '/icon-512.png',

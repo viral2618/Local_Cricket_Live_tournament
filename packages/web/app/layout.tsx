@@ -122,12 +122,10 @@ export default function RootLayout({
         <link rel="apple-touch-startup-image" href="/splash-white.png" media="(prefers-color-scheme: light)" />
         <link rel="apple-touch-startup-image" href="/splash-black.png" />
         {/* <head>'s viewport and manifest links come from Next.js typed exports */}
-        {/* warm the TLS handshake for the map tiles and live video embeds while other assets load */}
-        <link rel="preconnect" href="https://tiles.openfreemap.org" crossOrigin="" />
+        {/* warm the TLS handshake only for high-traffic media hosts (video embeds + Cloudinary) */}
         <link rel="dns-prefetch" href="https://tiles.openfreemap.org" />
         <link rel="preconnect" href="https://www.youtube-nocookie.com" crossOrigin="" />
         <link rel="dns-prefetch" href="https://www.youtube-nocookie.com" />
-        <link rel="preconnect" href="https://www.youtube.com" crossOrigin="" />
         <link rel="dns-prefetch" href="https://www.youtube.com" />
         <link rel="preconnect" href="https://i.ytimg.com" crossOrigin="" />
         <link rel="dns-prefetch" href="https://i.ytimg.com" />

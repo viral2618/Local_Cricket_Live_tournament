@@ -1,11 +1,21 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import type { Socket } from 'socket.io-client';
 import { appSocket } from '@/lib/appSocket';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
 import { Icon } from './Icon';
+
+const YouTubeThumbnailDesigner = dynamic(() => import('./YouTubeThumbnailDesigner'), {
+  ssr: false,
+  loading: () => (
+    <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-6 text-center text-xs text-[var(--gc-text-3)]">
+      Loading thumbnail designer…
+    </div>
+  ),
+});
 
 interface MatchOption {
   id: string;
@@ -93,6 +103,7 @@ export default function YouTubeGoLivePanel({
   const [templatePreviewUrl, setTemplatePreviewUrl] = useState<string | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
   const [templateNote, setTemplateNote] = useState('');
+  const [thumbMode, setThumbMode] = useState<'closed' | 'designer' | 'upload'>('closed');
 
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [showKey, setShowKey] = useState(false);
@@ -698,35 +709,44 @@ export default function YouTubeGoLivePanel({
     };
   }, [templatePreviewUrl]);
 
+  const uploadThumbnailBlob = useCallback(
+    async (file: Blob | File, filename = 'custom-thumbnail.jpg') => {
+      if (!token) return;
+      setTemplateBusy(true);
+      setTemplateNote('');
+      try {
+        const form = new FormData();
+        form.append('template', file, filename);
+        const res = await fetch('/api/youtube/thumbnail-template', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${token}` },
+          body: form,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setTemplateNote(data?.error || 'Could not upload thumbnail.');
+          return;
+        }
+        setHasCustomTemplate(true);
+        setAutoThumbnail(true);
+        await loadCustomThumbPreview(token);
+        setThumbMode('closed');
+        setTemplateNote('Custom thumbnail ready (1280×720 JPEG). It uploads in background when you go live.');
+      } catch {
+        setTemplateNote('Network error uploading thumbnail.');
+      } finally {
+        setTemplateBusy(false);
+      }
+    },
+    [token, loadCustomThumbPreview]
+  );
+
   async function handleTemplateUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.currentTarget.value = '';
-    if (!file || !token) return;
-    setTemplateBusy(true);
-    setTemplateNote('');
-    try {
-      const form = new FormData();
-      form.append('template', file);
-      const res = await fetch('/api/youtube/thumbnail-template', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { Authorization: `Bearer ${token}` },
-        body: form,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setTemplateNote(data?.error || 'Could not upload thumbnail.');
-        return;
-      }
-      setHasCustomTemplate(true);
-      setAutoThumbnail(true);
-      await loadCustomThumbPreview(token);
-      setTemplateNote('Custom thumbnail ready (1280×720 JPEG). It uploads in background when you go live.');
-    } catch {
-      setTemplateNote('Network error uploading thumbnail.');
-    } finally {
-      setTemplateBusy(false);
-    }
+    if (!file) return;
+    await uploadThumbnailBlob(file, file.name || 'custom-thumbnail.jpg');
   }
 
   async function handleResetTemplate() {
@@ -1095,7 +1115,7 @@ export default function YouTubeGoLivePanel({
                     </button>
                   ))}
                 </div>
-                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 py-2.5 flex flex-col gap-2">
+                <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] px-3 py-2.5 flex flex-col gap-2.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <label className="flex items-center gap-2 text-xs font-semibold text-[var(--gc-text)] cursor-pointer select-none">
                       <input
@@ -1105,15 +1125,26 @@ export default function YouTubeGoLivePanel({
                         onChange={(e) => setAutoThumbnail(e.target.checked)}
                         className="w-4 h-4 accent-[var(--gc-green)] disabled:opacity-40"
                       />
-                      Upload custom YouTube thumbnail (optional)
+                      Custom YouTube thumbnail
                     </label>
-                    <div className="flex items-center gap-2">
-                      <label className="text-[11px] font-semibold text-[var(--gc-brand)] hover:underline cursor-pointer whitespace-nowrap">
+                    <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)]">
+                      <button
+                        type="button"
+                        onClick={() => setThumbMode((m) => (m === 'designer' ? 'closed' : 'designer'))}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                          thumbMode === 'designer'
+                            ? 'bg-[var(--gc-ochre)] text-[#0d111f]'
+                            : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                        }`}
+                      >
+                        {thumbMode === 'designer' ? 'Hide Designer' : 'Design Custom'}
+                      </button>
+                      <label className="px-2.5 py-1 rounded-md text-[11px] font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] cursor-pointer whitespace-nowrap">
                         {templateBusy
-                          ? 'Uploading…'
+                          ? 'Saving…'
                           : hasCustomTemplate
-                            ? 'Replace image'
-                            : 'Upload thumbnail'}
+                            ? 'Replace'
+                            : 'Upload'}
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -1122,31 +1153,44 @@ export default function YouTubeGoLivePanel({
                           onChange={handleTemplateUpload}
                         />
                       </label>
-                      {hasCustomTemplate && (
-                        <button
-                          type="button"
-                          disabled={templateBusy}
-                          onClick={handleResetTemplate}
-                          className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
                     </div>
                   </div>
-                  {hasCustomTemplate && templatePreviewUrl && (
-                    <div className="overflow-hidden rounded-lg border border-[var(--gc-border)] bg-black aspect-video max-w-[260px]">
-                      <img
-                        src={templatePreviewUrl}
-                        alt="Custom YouTube thumbnail preview"
-                        className="w-full h-full object-cover"
+
+                  {thumbMode === 'designer' && (
+                    <div className="pt-1 border-t border-[var(--gc-border)]/70">
+                      <YouTubeThumbnailDesigner
+                        defaultTitle={title || matches.find((m) => m.id === matchId)?.title || ''}
+                        busy={templateBusy}
+                        onUseThumbnail={uploadThumbnailBlob}
                       />
                     </div>
                   )}
+
+                  {hasCustomTemplate && templatePreviewUrl && thumbMode !== 'designer' && (
+                    <div className="flex items-start gap-2.5 flex-wrap">
+                      <div className="overflow-hidden rounded-lg border border-[var(--gc-border)] bg-black aspect-video w-[220px] max-w-full shrink-0">
+                        <img
+                          src={templatePreviewUrl}
+                          alt="Custom YouTube thumbnail preview"
+                          decoding="async"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={templateBusy}
+                        onClick={handleResetTemplate}
+                        className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer mt-1"
+                      >
+                        Remove thumbnail
+                      </button>
+                    </div>
+                  )}
+
                   <p className="text-[11px] text-[var(--gc-text-3)] leading-snug">
                     {hasCustomTemplate
                       ? 'Auto-resized to 1280×720 JPEG and uploaded in background when you go live.'
-                      : 'Upload your own custom thumbnail (PNG, JPG, or WebP, max 6 MB). Auto-templates are disabled.'}
+                      : 'Design your own poster thumbnail or upload PNG/JPG/WebP (max 6 MB).'}
                     {templateNote ? ` · ${templateNote}` : ''}
                   </p>
                 </div>

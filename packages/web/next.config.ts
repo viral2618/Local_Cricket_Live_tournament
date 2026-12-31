@@ -47,9 +47,16 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        // Root public icons, favicons, and PWA manifest — safe to cache with SWR
+        source: '/:file(favicon\\.ico|favicon\\.svg|icon-.*\\.png|apple-touch-icon\\.png|gullycast-.*|cricket-logo\\.svg|splash-.*\\.png|manifest\\.json)',
+        headers: [
+          { key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' },
+        ],
+      },
+      {
         // Dynamic pages — no cache taaki fresh content mile
-        // Excludes /_next/* and static media directories to preserve browser & CDN caching
-        source: '/((?!_next/|assets/|posters/|splash/|notifications/|logos/).*)',
+        // Excludes /_next/* and static media/icon assets to preserve browser & CDN caching
+        source: '/((?!_next/|assets/|posters/|splash/|notifications/|logos/|favicon\\.ico|favicon\\.svg|icon-.*\\.png|apple-touch-icon\\.png|gullycast-.*|cricket-logo\\.svg|splash-.*\\.png|manifest\\.json).*)',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },

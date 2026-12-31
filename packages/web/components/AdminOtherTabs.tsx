@@ -1,13 +1,30 @@
 'use client';
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
-import ScoreControl from '@/components/ScoreControl';
 import AdSliderPreview from '@/components/AdSliderPreview';
 import type { Socket } from 'socket.io-client';
 import { quickNote } from './Feedback';
-import SponsorBannerDesigner from './SponsorBannerDesigner';
 import Link from 'next/link';
+
+const ScoreControl = dynamic(() => import('@/components/ScoreControl'), {
+  ssr: false,
+  loading: () => (
+    <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-6 text-center text-xs text-[var(--gc-text-3)]">
+      Loading live scorer…
+    </div>
+  ),
+});
+
+const SponsorBannerDesigner = dynamic(() => import('./SponsorBannerDesigner'), {
+  ssr: false,
+  loading: () => (
+    <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-6 text-center text-xs text-[var(--gc-text-3)]">
+      Loading banner designer…
+    </div>
+  ),
+});
 
 interface Match { id: string; title: string; team_home?: string; team_away?: string; team_logo_home?: string; team_logo_away?: string; }
 interface Ad { id: string; title: string; image_url: string; link_url: string | null; display_order: number; is_active: boolean; cloudinary_public_id: string; }
