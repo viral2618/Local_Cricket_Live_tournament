@@ -99,7 +99,7 @@ const NUM_6_HOMO_RE = /(?:^|\s)(?:sex|sick|sax|fix|sixt|sake|seek|chic|chicks|ch
 const NUM_4_EN_RE =
   /(?:^|\s)(?:four|fore|foor|fourr|fours|forr|boundary|boundry|chauka|choka|chauk|chawka|chaukha|chawkaa|chokaa|chaukaa|choke|chok|chouk|chouka|chokha|chhakaa|chaar|char|chhar|charr|4|४)(?=\s|$)/;
 const NUM_4_HI_RE = /चौका|चौके|चौक|चोका|चौंका|चार|फोर|फ़ोर|बाउंड्री/;
-const NUM_4_HOMO_RE = /(?:^|\s)(?:for|far|pore|poor|floor|more|door|bore|chore|shore|sore|core)(?=\s|$)/;
+const NUM_4_HOMO_RE = /(?:^|\s)(?:for|far|pore|poor|floor|door|bore|chore|shore|sore|core)(?=\s|$)/;
 
 const NUM_3_EN_RE = /(?:^|\s)(?:three|triple|teen|tiin|tin|theen|tri|tree|3|३)(?=\s|$)/;
 const NUM_3_HI_RE = /तीन|तिन|टिन|थ्री|ट्रिपल/;
@@ -428,9 +428,23 @@ const FUZZY_DICT: FuzzyEntry[] = [
   cmd: cmd as KnownVoiceCommand,
 }));
 
+const COMMON_NON_COMMAND_WORDS = new Set([
+  'ball', 'balls', 'good', 'nice', 'shot', 'well', 'play', 'played', 'come', 'stop', 'wait',
+  'call', 'fall', 'wall', 'tall', 'bowl', 'bowler', 'bat', 'batter', 'field', 'keeper',
+  'chal', 'chalo', 'check', 'sit', 'sin', 'sip', 'bit', 'hit', 'hat', 'cat', 'dog',
+  'car', 'bar', 'star', 'tour', 'your', 'sour', 'hour', 'our', 'more', 'line', 'fine', 'mine',
+  'nine', 'five', 'paanch', 'panch', 'saat', 'aath', 'dus', 'das', 'nau', 'bhai', 'yaar',
+  'arre', 'are', 'kya', 'mar', 'maaro', 'bhag', 'bhaago', 'fast', 'slow', 'spin', 'time',
+  'break', 'water', 'paani', 'hello', 'testing', 'mic', 'okay', 'yeah', 'yes', 'appeal',
+  'umpire', 'yorker', 'bouncer', 'run', 'runs', 'ran',
+]);
+
 function fuzzyAutoCorrect(t: string): VoiceCommand | null {
   const words = t.split(' ').filter(Boolean);
   if (words.length === 0 || words.length > 2) return null;
+  // Never fuzzy-coerce common cricket ground chatter into phantom runs, wickets, or no-balls
+  if (words.length === 1 && COMMON_NON_COMMAND_WORDS.has(words[0])) return null;
+  if (words.every((w) => COMMON_NON_COMMAND_WORDS.has(w))) return null;
   const candidate = words.length === 2 ? words.join('') : words[0];
   if (candidate.length < 3) return null;
 
@@ -440,13 +454,15 @@ function fuzzyAutoCorrect(t: string): VoiceCommand | null {
   // Prefer checking the whole token first, then individual tokens if 2 words
   const probes = words.length === 2 ? [candidate, ...words] : [candidate];
   for (const probe of probes) {
-    if (probe.length < 3) continue;
+    if (probe.length < 3 || COMMON_NON_COMMAND_WORDS.has(probe)) continue;
     const pFolded = foldPhonetic(probe);
     for (const entry of FUZZY_DICT) {
       // Exact match after phonetic folding (e.g. "chhaka" -> "chaka" == "chaka")
       if (pFolded === entry.folded && pFolded.length >= 3) {
         return { ...entry.cmd, autoCorrected: true };
       }
+      // Require length >= 5 for fuzzy matching "noball" so short words like "ball" never trigger it
+      if (entry.word === 'noball' && probe.length < 5) continue;
       const maxDist = entry.word.length >= 6 ? 2 : entry.word.length >= 4 ? 1 : 1;
       if (Math.abs(probe.length - entry.word.length) > maxDist && Math.abs(pFolded.length - entry.folded.length) > maxDist) {
         continue;
@@ -1045,7 +1061,7 @@ export function findBestMatchingPlayer(
     res: { score: number; dist: number; exact: boolean; skeletonMatch: boolean },
     tokenLen: number,
   ) => {
-    const threshold = res.exact ? 1 : tokenLen <= 3 ? 0.67 : 0.56;
+    const threshold = res.exact ? 0.9 : tokenLen <= 3 ? 0.67 : 0.56;
     if (res.score < threshold) return;
     const cand: CandidateMatch = {
       name,

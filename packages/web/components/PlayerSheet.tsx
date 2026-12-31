@@ -1,6 +1,7 @@
 'use client';
 
 export const MAX_TEAM_PLAYERS = 11;
+export const MAX_SQUAD_PLAYERS = 20;
 
 export interface PlayerSheetProps {
   label?: string;

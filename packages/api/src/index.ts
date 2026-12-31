@@ -2074,13 +2074,6 @@ io.on('connection', (socket) => {
     const clientEventId = typeof (score as any)?.clientEventId === 'string' ? String((score as any).clientEventId).slice(0, 80) : '';
     const isDelivery = (score as any)?.isDelivery === true;
     const isUndo = (score as any)?.isUndo === true;
-    if (clientEventId) {
-      const fresh = await claimScoreEventId(matchId, clientEventId);
-      if (!fresh) {
-        ack?.({ ok: true, duplicate: true });
-        return;
-      }
-    }
     // Cap large nested scorecard payloads defensively
     if (Array.isArray((score as any).battingCard) && (score as any).battingCard.length > 30) {
       ack?.({ ok: false, reason: 'payload_too_large' });
@@ -2105,9 +2098,10 @@ io.on('connection', (socket) => {
         }
         recordLiveScoreActivity(matchId);
         // Under Admin No-Spoiler mode, block rapid extra deliveries while the current ball is still held
+        // Check BEFORE claiming clientEventId so a hold_blocked rejection never poisons idempotency
         const activeSpoilerDelay = await getSpoilerDelaySec(matchId);
         const activeHoldUntil = matchPublicHoldUntil.get(matchId) ?? 0;
-        if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > runNowTs + 150) {
+        if (isDelivery && !isUndo && activeSpoilerDelay > 0 && activeHoldUntil > runNowTs + 350) {
           const remainingMs = Math.max(0, activeHoldUntil - runNowTs);
           socket.emit('spoiler:hold', {
             matchId,
@@ -2123,6 +2117,13 @@ io.on('connection', (socket) => {
           });
           ack?.({ ok: false, reason: 'hold_blocked' });
           return;
+        }
+        if (clientEventId) {
+          const fresh = await claimScoreEventId(matchId, clientEventId);
+          if (!fresh) {
+            ack?.({ ok: true, duplicate: true });
+            return;
+          }
         }
         const wasInsideHold = activeHoldUntil > runNowTs;
         const current = await hydrateScoreFromDb(matchId);
@@ -2499,48 +2500,84 @@ io.on('connection', (socket) => {
       }
     }
 
-    // Persist new ball to DB if lastBalls changed
+    // Persist new ball(s) to DB if lastBalls changed (handles rare multi-ball jumps safely)
     if (score.lastBalls && JSON.stringify(score.lastBalls) !== JSON.stringify(current.lastBalls)) {
-      const newBall = updated.lastBalls[updated.lastBalls.length - 1];
+      const prevArr = Array.isArray(current.lastBalls) ? current.lastBalls : [];
+      const nextArr = Array.isArray(updated.lastBalls) ? updated.lastBalls : [];
+      let newBalls: string[] = [];
+      if (nextArr.length > prevArr.length && prevArr.every((b, idx) => nextArr[idx] === b)) {
+        newBalls = nextArr.slice(prevArr.length, nextArr.length).slice(-5);
+      } else if (nextArr.length > 0 && prevArr.length > 0) {
+        // Handle capped rolling arrays by finding longest suffix-prefix overlap
+        let overlap = 0;
+        const maxCheck = Math.min(prevArr.length, nextArr.length);
+        for (let k = maxCheck; k >= 1; k--) {
+          let matched = true;
+          for (let i = 0; i < k; i++) {
+            if (prevArr[prevArr.length - k + i] !== nextArr[i]) {
+              matched = false;
+              break;
+            }
+          }
+          if (matched) {
+            overlap = k;
+            break;
+          }
+        }
+        const delta = nextArr.length - overlap;
+        if (delta >= 1 && delta <= 5) {
+          newBalls = nextArr.slice(overlap);
+        } else {
+          newBalls = [nextArr[nextArr.length - 1]];
+        }
+      } else if (nextArr.length > 0) {
+        newBalls = [nextArr[nextArr.length - 1]];
+      }
+      const newBall = newBalls[newBalls.length - 1];
       if (newBall) {
         const overLabel = Math.floor(updated.overs) + 1;
-        const ballRow = {
-          match_id: matchId,
-          inning: updated.inning,
-          over_label: overLabel,
-          ball: newBall,
-          bowler_name: updated.bowlerName || '',
-          batter1_name: updated.batter1Name || '',
-          batter1_runs: updated.batter1Runs || 0,
-          batter2_name: updated.batter2Name || '',
-          batter2_runs: updated.batter2Runs || 0,
-        };
         const cachedHistEntry = ballHistoryCache.get(matchId);
-        if (cachedHistEntry) {
-          cachedHistEntry.rows.push({
+        for (let bi = 0; bi < newBalls.length; bi++) {
+          const bCode = newBalls[bi];
+          if (!bCode) continue;
+          const ballRow = {
+            match_id: matchId,
             inning: updated.inning,
-            overLabel,
-            ball: newBall,
-            bowler: updated.bowlerName || '',
-            batter1: updated.batter1Name || '',
-            batter1Runs: updated.batter1Runs || 0,
-            batter2: updated.batter2Name || '',
-            batter2Runs: updated.batter2Runs || 0,
-          });
-          cachedHistEntry.ts = Date.now();
-        }
-        supabase.from('ball_history').insert({
-          ...ballRow,
-          client_event_id: clientEventId || null,
-        }).then(async ({ error }) => {
-          if (!error) return;
-          if (/client_event_id/i.test(error.message || '')) {
-            const { error: retryErr } = await supabase.from('ball_history').insert(ballRow);
-            if (retryErr) console.error('ball_history fallback insert error:', retryErr.message);
-            return;
+            over_label: overLabel,
+            ball: bCode,
+            bowler_name: updated.bowlerName || '',
+            batter1_name: updated.batter1Name || '',
+            batter1_runs: updated.batter1Runs || 0,
+            batter2_name: updated.batter2Name || '',
+            batter2_runs: updated.batter2Runs || 0,
+          };
+          if (cachedHistEntry) {
+            cachedHistEntry.rows.push({
+              inning: updated.inning,
+              overLabel,
+              ball: bCode,
+              bowler: updated.bowlerName || '',
+              batter1: updated.batter1Name || '',
+              batter1Runs: updated.batter1Runs || 0,
+              batter2: updated.batter2Name || '',
+              batter2Runs: updated.batter2Runs || 0,
+            });
+            cachedHistEntry.ts = Date.now();
           }
-          console.error('ball_history insert error:', error.message);
-        });
+          const evIdForRow = bi === newBalls.length - 1 ? (clientEventId || null) : (clientEventId ? `${clientEventId}:${bi}` : null);
+          supabase.from('ball_history').insert({
+            ...ballRow,
+            client_event_id: evIdForRow,
+          }).then(async ({ error }) => {
+            if (!error) return;
+            if (/client_event_id/i.test(error.message || '')) {
+              const { error: retryErr } = await supabase.from('ball_history').insert(ballRow);
+              if (retryErr) console.error('ball_history fallback insert error:', retryErr.message);
+              return;
+            }
+            console.error('ball_history insert error:', error.message);
+          });
+        }
 
         // AI Commentary on score:update — queue latest ball if previous TTS is still rendering
         console.log(`[CMT] score:update ball=${slog(newBall)} matchId=${slog(matchId)} enabled=${commentaryEnabled.get(matchId)} busy=${commentaryBusy.get(matchId)}`);
@@ -3377,13 +3414,8 @@ io.on('connection', (socket) => {
 
     const validCurrent = typeof ytSeconds === 'number' && Number.isFinite(ytSeconds) && ytSeconds >= 0 && ytSeconds <= 86400;
     const validDuration = typeof duration === 'number' && Number.isFinite(duration) && duration > 0 && duration <= 86400;
-    // Always anchor epoch to actual player currentTime (`ytSeconds`) — never overwrite valid currentTime with DVR duration!
-    const effectiveYt =
-      validCurrent && ytSeconds > 0.4
-        ? ytSeconds
-        : !validCurrent && validDuration && force
-          ? duration
-          : null;
+    // Always anchor epoch to actual player currentTime (`ytSeconds`) — NEVER fall back to DVR duration (1h/12h caps)!
+    const effectiveYt = validCurrent && ytSeconds >= 0.5 ? ytSeconds : null;
     if (effectiveYt === null) return;
 
     // Auto-infer total camera -> PRISM/RTMP -> YouTube ingest -> Watch player latency when not manually locked
@@ -3392,6 +3424,30 @@ io.on('connection', (socket) => {
     const manualDelay = await isManualSyncDelay(url);
     const offsetSec = await getStreamOffsetSec(url);
     const rawApproxYt = Math.max(0, effectiveYt - offsetSec);
+    const existing = await getStreamEpoch(url);
+    const wasCalibrated = await isStreamEpochCalibratedAsync(url);
+    const nowMs = Date.now();
+    const existingAgeSec = existing !== null ? Math.max(0, (nowMs - existing) / 1000) : null;
+
+    // Reject suspicious YouTube Live DVR cap jumps (e.g., 3600s / 1:00:00 or 43200s / 12:00:00) even when forced
+    if (validDuration && duration >= 1800) {
+      const isStandardDvrCap =
+        Math.abs(duration - 3600) <= 20 ||
+        Math.abs(duration - 7200) <= 20 ||
+        Math.abs(duration - 14400) <= 30 ||
+        Math.abs(duration - 43200) <= 45;
+      const nearDvrCeiling = rawApproxYt >= duration - 25;
+      const streamTooYoungForCap = existingAgeSec !== null && existingAgeSec < duration - 300;
+      if (nearDvrCeiling && isStandardDvrCap && (existing === null || streamTooYoungForCap)) {
+        console.warn(`[Sync] Ignoring suspicious DVR-cap epoch report match=${slog(matchId)} yt=${effectiveYt}s dur=${duration}s existingAge=${existingAgeSec ?? 'none'}s`);
+        return;
+      }
+      if (nearDvrCeiling && streamTooYoungForCap && existingAgeSec! < 25 * 60 && duration >= 3500) {
+        console.warn(`[Sync] Ignoring implausible jump to video ceiling match=${slog(matchId)} yt=${effectiveYt}s dur=${duration}s existingAge=${existingAgeSec}s`);
+        return;
+      }
+    }
+
     // Reject rewound embeds/probes (>25s behind live DVR edge) unless admin explicitly forced calibration
     if (validCurrent && validDuration && duration > 60 && duration - rawApproxYt > 25 && !force) {
       return;
@@ -3411,19 +3467,19 @@ io.on('connection', (socket) => {
       }
     }
 
-    const nowMs = Date.now();
     const implied = nowMs - Math.round(effectiveYt * 1000);
-    const existing = await getStreamEpoch(url);
-    const wasCalibrated = await isStreamEpochCalibratedAsync(url);
 
     const broadcastCalibration = async (nextEpoch: number) => {
       await setStreamEpoch(url, nextEpoch, { manual: false, calibrated: true });
       await markMatchClockRunning(matchId, url, Math.max(0, (nowMs - nextEpoch) / 1000));
-      // If first real player calibration corrected an uncalibrated boot guess by >= 3s,
-      // shift those pre-calibration timeline entries onto the true stream clock so balls reveal cleanly.
-      if (!wasCalibrated && existing !== null) {
-        const shiftSec = (existing - nextEpoch) / 1000 + (delaySec - prevDelaySec);
-        if (Math.abs(shiftSec) >= 3 && Math.abs(shiftSec) <= 7200) {
+      // Shift timeline entries on first real calibration (>= 3s) OR on a forced correction fixing a poisoned clock (>= 30s)
+      const shiftSec = existing !== null ? (existing - nextEpoch) / 1000 + (delaySec - prevDelaySec) : 0;
+      const shouldShiftTimeline =
+        existing !== null &&
+        Math.abs(shiftSec) <= 14400 &&
+        ((!wasCalibrated && Math.abs(shiftSec) >= 3) || (Boolean(force) && Math.abs(shiftSec) >= 30));
+      if (shouldShiftTimeline) {
+        if (Math.abs(shiftSec) >= 3) {
           const tl = matchScoreTimeline.get(matchId);
           if (tl && tl.length > 0 && tl.length <= 250) {
             const shifted = tl.map((e) => ({

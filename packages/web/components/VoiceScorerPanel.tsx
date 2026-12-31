@@ -16,6 +16,7 @@ interface Props {
   freeHit: boolean;
   freeHitEnabled: boolean;
   matchOver: boolean;
+  spoilerLocked?: boolean;
   batterPrompt: boolean;
   bowlerPrompt: boolean;
   eligibleBatters: string[];
@@ -346,6 +347,12 @@ export default function VoiceScorerPanel(props: Props) {
       if (p.matchOver) {
         addLog(transcript, 'Match over', false);
         feedback('Match over', 'warn');
+        return;
+      }
+
+      if (p.spoilerLocked) {
+        addLog(transcript, 'Hold active — wait', false);
+        feedback('Hold active', 'warn');
         return;
       }
 

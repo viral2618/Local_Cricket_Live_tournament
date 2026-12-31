@@ -164,12 +164,22 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean; sc
           prev.batter1Name === s.batter1Name &&
           prev.batter1Runs === s.batter1Runs &&
           prev.batter1Balls === s.batter1Balls &&
+          prev.batter1Fours === s.batter1Fours &&
+          prev.batter1Sixes === s.batter1Sixes &&
           prev.batter2Name === s.batter2Name &&
           prev.batter2Runs === s.batter2Runs &&
+          prev.batter2Balls === s.batter2Balls &&
+          prev.batter2Fours === s.batter2Fours &&
+          prev.batter2Sixes === s.batter2Sixes &&
           prev.bowlerName === s.bowlerName &&
           prev.bowlerOvers === s.bowlerOvers &&
           prev.bowlerRuns === s.bowlerRuns &&
           prev.bowlerWickets === s.bowlerWickets &&
+          prev.pendingBatterSlot === s.pendingBatterSlot &&
+          prev.pendingBowler === s.pendingBowler &&
+          prev.freeHit === s.freeHit &&
+          prev.legalBalls === s.legalBalls &&
+          prev.extras === s.extras &&
           prev.matchOver === s.matchOver &&
           prev.isInningOver === s.isInningOver &&
           prev.lastWicket === s.lastWicket &&

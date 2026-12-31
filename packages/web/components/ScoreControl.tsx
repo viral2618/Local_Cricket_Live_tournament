@@ -29,6 +29,7 @@ import {
   type DeliveryInput,
   type DismissalKind,
 } from '@/lib/scoring';
+import { isLikelyLiveDvrCeiling } from '@/lib/highlightClip';
 import PlayerSheet, { MAX_TEAM_PLAYERS } from './PlayerSheet';
 import {
   WicketModal,
@@ -179,7 +180,15 @@ export function parseClockInput(input: string): number | null {
 }
 
 const OFFLINE_QUEUE_MAX = 60;
-const OFFLINE_QUEUE_PERMANENT_REJECTS = new Set(['locked', 'unauthorized', 'invalid']);
+const OFFLINE_QUEUE_PERMANENT_REJECTS = new Set([
+  'locked',
+  'unauthorized',
+  'invalid',
+  'invalid_match',
+  'invalid_payload',
+  'payload_too_large',
+  'hold_blocked',
+]);
 
 interface QueuedScorePayload {
   matchId: string;
@@ -874,7 +883,13 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
       if (done) return;
       const hasCur = typeof latestCur === 'number' && Number.isFinite(latestCur) && latestCur >= 0.5;
       const hasDur = typeof latestDur === 'number' && Number.isFinite(latestDur) && latestDur >= 2 && latestDur <= 86400;
-      const isRewoundSample = hasCur && hasDur && latestDur! > 22 && latestDur! - latestCur! > 25;
+      const expectedElapsedSec = streamPausedRef.current.paused
+        ? (streamPausedRef.current.frozenSec ?? null)
+        : streamStartRef.current !== null
+          ? Math.max(0, Math.floor((Date.now() - streamStartRef.current) / 1000))
+          : null;
+      const dvrCeiling = hasDur && isLikelyLiveDvrCeiling(latestDur!, latestCur, expectedElapsedSec);
+      const isRewoundSample = !dvrCeiling && hasCur && hasDur && latestDur! > 22 && latestDur! - latestCur! > 25;
       if (isRewoundSample && !seekedToLive && !allowDurationFallback) {
         seekedToLive = true;
         try {
@@ -890,11 +905,18 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
         } catch {}
         return;
       }
-      // Never lock an unforced auto-probe off DVR duration alone or a rewound probe position
+      // Reject samples stuck near a YouTube Live DVR ceiling (e.g. 3600s / 1:00:00) when the stream is much younger
+      const suspiciousDvrEdgeSample =
+        dvrCeiling &&
+        hasCur &&
+        hasDur &&
+        latestDur! - latestCur! <= 25 &&
+        (expectedElapsedSec === null || expectedElapsedSec < latestDur! - 300);
+      // Never use `duration` alone as `ytSeconds` — YouTube Live embeds report DVR caps (1h/12h), not elapsed time
       const reportTime =
-        hasCur && !isRewoundSample
+        hasCur && !isRewoundSample && !suspiciousDvrEdgeSample
           ? latestCur!
-          : (allowDurationFallback && ytProbeRunKey.force && hasDur ? latestDur! : null);
+          : null;
       if (reportTime !== null) {
         done = true;
         socketRef.current?.emit('stream:time:report', {
@@ -905,6 +927,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           force: ytProbeRunKey.force,
         });
         setYtProbeRunKey(null);
+      } else if (allowDurationFallback && ytProbeRunKey.force) {
+        done = true;
+        setLastActionNote('Could not read live video time yet — keep stream playing or set time manually.');
       }
     };
 
@@ -1016,7 +1041,10 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   const [undoCount, setUndoCount] = useState(0);
   const latestScoreRef = useRef<MatchScore | null>(null);
   const lastLocalPushAtRef = useRef(0);
+  const lastDeliveryTapAtRef = useRef(0);
   const pendingAckTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const pushInFlightRef = useRef(false);
+  const pushQueueRef = useRef<Array<{ payload: QueuedScorePayload; rollback: (reason: string) => void }>>([]);
 
   // True Offline Scorer Queue (FIFO, persisted in localStorage, idempotent via clientEventId)
   const offlineQueueRef = useRef<QueuedScorePayload[]>([]);
@@ -1192,65 +1220,34 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
     };
   }, []);
 
-  function push(updated: MatchScore, snapshot?: MatchScore, opts?: { isDelivery?: boolean; isUndo?: boolean }) {
-    if (matchLocked) {
-      setLastActionNote('Match is completed. Create a new match to play again.');
-      return;
-    }
-    if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
-      console.error('ScoreControl push - invalid matchId:', matchId);
-      return;
-    }
-    if (snapshot) {
-      undoStack.current.push({
-        score: structuredClone(snapshot),
-        freeHit,
-        dismissed: [...dismissedBatters],
-        retired: [...retiredHurtBatters],
-      });
-      if (undoStack.current.length > 30) undoStack.current.shift();
-      setUndoCount(undoStack.current.length);
-    }
-    const pressedAt = Date.now();
-    const stamped: MatchScore = { ...updated, seq: (updated.seq ?? 0) + 1 };
-    latestScoreRef.current = stamped;
-    lastLocalPushAtRef.current = pressedAt;
-    writeScorerCachedScore(matchId, stamped);
-    const clientEventId =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
-    const payload: QueuedScorePayload = {
-      matchId,
-      score: {
-        ...stamped,
-        clientEventId,
-        clientPressedAtMs: pressedAt,
-        pressedAgoMs: Math.max(0, Math.min(2500, Date.now() - pressedAt)),
-        ...(opts?.isDelivery ? { isDelivery: true } : {}),
-        ...(opts?.isUndo ? { isUndo: true } : {}),
-      },
-    };
-
-    const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-    const sock = socketRef.current;
-    // Preserve strict FIFO ordering: if offline, disconnected, or earlier balls are queued, enqueue safely
-    if (browserOffline || !sock || !sock.connected || offlineQueueRef.current.length > 0) {
-      enqueueOfflinePayload(payload);
-      if (!browserOffline && sock?.connected) {
-        void flushOfflineQueue();
-      }
-      return;
-    }
+  const drainPushQueue = useCallback(() => {
+    if (pushInFlightRef.current) return;
+    const nextEntry = pushQueueRef.current.shift();
+    if (!nextEntry) return;
+    pushInFlightRef.current = true;
+    const { payload, rollback } = nextEntry;
+    const clientEventId = payload.score.clientEventId;
 
     let settled = false;
     let attempts = 0;
+    const finishItem = () => {
+      pushInFlightRef.current = false;
+      if (pushQueueRef.current.length > 0) {
+        drainPushQueue();
+      }
+    };
     const send = () => {
       attempts += 1;
       const activeSock = socketRef.current;
       if (!activeSock || !activeSock.connected || (typeof navigator !== 'undefined' && !navigator.onLine)) {
         settled = true;
         enqueueOfflinePayload(payload);
+        // Move any remaining queued pushes into offlineQueueRef in strict FIFO order
+        while (pushQueueRef.current.length > 0) {
+          const rest = pushQueueRef.current.shift();
+          if (rest) enqueueOfflinePayload(rest.payload);
+        }
+        finishItem();
         return;
       }
       let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1270,6 +1267,7 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             if (!settled) {
               settled = true;
               enqueueOfflinePayload(payload);
+              finishItem();
             }
           }, delayMs);
           pendingAckTimersRef.current.add(retryTimer);
@@ -1295,16 +1293,122 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
             settled = true;
             clearRetry();
             enqueueOfflinePayload(payload);
+            finishItem();
             return;
           }
           settled = true;
           clearRetry();
           removeQueuedEvent(clientEventId);
+          if (res && res.ok === false && !res.duplicate) {
+            const reason = res.reason || 'rejected';
+            if (OFFLINE_QUEUE_PERMANENT_REJECTS.has(reason)) {
+              rollback(reason);
+            }
+          }
+          finishItem();
         },
       );
       scheduleRetry(1000);
     };
     send();
+  }, [enqueueOfflinePayload, removeQueuedEvent, socketRef]);
+
+  function push(updated: MatchScore, snapshot?: MatchScore, opts?: { isDelivery?: boolean; isUndo?: boolean }) {
+    if (matchLocked) {
+      setLastActionNote('Match is completed. Create a new match to play again.');
+      return;
+    }
+    if (!matchId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(matchId)) {
+      console.error('ScoreControl push - invalid matchId:', matchId);
+      return;
+    }
+    const prevScore: MatchScore | null = snapshot
+      ? structuredClone(snapshot)
+      : latestScoreRef.current
+        ? structuredClone(latestScoreRef.current)
+        : score
+          ? structuredClone(score)
+          : null;
+    const prevFreeHit = freeHit;
+    const prevDismissed = [...dismissedBatters];
+    const prevRetired = [...retiredHurtBatters];
+    const prevBatterPrompt = batterPrompt;
+    const prevBowlerPrompt = bowlerPrompt;
+    const prevPendingBowlerPrompt = pendingBowlerPrompt;
+    const prevMatchOver = matchOver;
+    const prevUndoLen = undoStack.current.length;
+    if (snapshot) {
+      undoStack.current.push({
+        score: structuredClone(snapshot),
+        freeHit,
+        dismissed: [...dismissedBatters],
+        retired: [...retiredHurtBatters],
+      });
+      if (undoStack.current.length > 30) undoStack.current.shift();
+      setUndoCount(undoStack.current.length);
+    }
+    const pressedAt = Date.now();
+    const baseSeq = Math.max(updated.seq ?? 0, latestScoreRef.current?.seq ?? 0);
+    const stamped: MatchScore = { ...updated, seq: baseSeq + 1 };
+    latestScoreRef.current = stamped;
+    lastLocalPushAtRef.current = pressedAt;
+    writeScorerCachedScore(matchId, stamped);
+    const clientEventId =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${pressedAt}-${Math.random().toString(16).slice(2)}`;
+    const payload: QueuedScorePayload = {
+      matchId,
+      score: {
+        ...stamped,
+        clientEventId,
+        clientPressedAtMs: pressedAt,
+        pressedAgoMs: Math.max(0, Math.min(2500, Date.now() - pressedAt)),
+        ...(opts?.isDelivery ? { isDelivery: true } : {}),
+        ...(opts?.isUndo ? { isUndo: true } : {}),
+      },
+    };
+
+    const rollback = (reason: string) => {
+      // Only roll back if no newer optimistic update superseded this one
+      if (latestScoreRef.current?.seq !== stamped.seq) return;
+      if (prevScore) {
+        latestScoreRef.current = prevScore;
+        writeScorerCachedScore(matchId, prevScore);
+      }
+      if (snapshot && undoStack.current.length > prevUndoLen) {
+        undoStack.current.pop();
+        setUndoCount(undoStack.current.length);
+      }
+      setFreeHit(prevFreeHit);
+      setDismissedBatters(prevDismissed);
+      setRetiredHurtBatters(prevRetired);
+      setBatterPrompt(prevBatterPrompt);
+      setBowlerPrompt(prevBowlerPrompt);
+      setPendingBowlerPrompt(prevPendingBowlerPrompt);
+      setMatchOver(prevMatchOver);
+      if (reason === 'hold_blocked') {
+        setLastActionNote('No-Spoiler hold active — previous ball was not sent yet. Please wait and tap again.');
+      } else if (reason === 'locked') {
+        setLastActionNote('Match is completed — update ignored.');
+      } else if (reason === 'unauthorized') {
+        setLastActionNote('Not authorized to score this match.');
+      }
+    };
+
+    const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+    const sock = socketRef.current;
+    // Preserve strict FIFO ordering: if offline, disconnected, or earlier balls are queued, enqueue safely
+    if (browserOffline || !sock || !sock.connected || offlineQueueRef.current.length > 0) {
+      enqueueOfflinePayload(payload);
+      if (!browserOffline && sock?.connected) {
+        void flushOfflineQueue();
+      }
+      return;
+    }
+
+    pushQueueRef.current.push({ payload, rollback });
+    drainPushQueue();
   }
 
   function undoLastBall(customNote?: string) {
@@ -1414,14 +1518,17 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
   }
 
   function recordDelivery(input: DeliveryInput) {
+    const nowTap = Date.now();
+    if (nowTap - lastDeliveryTapAtRef.current < 220) return;
     const cur = latestScoreRef.current ?? score;
     if (!cur || matchOver) return;
-    if (batterPrompt || bowlerPrompt) return;
+    if (batterPrompt || bowlerPrompt || inning2OpenerStep === 'select') return;
     const remMs = getSpoilerHoldRemainingMs();
     if (remMs > 0) {
       setLastActionNote(`No-Spoiler hold active — wait ${Math.max(1, Math.ceil(remMs / 1000))}s before scoring the next ball.`);
       return;
     }
+    lastDeliveryTapAtRef.current = nowTap;
 
     const prev = structuredClone(cur);
     const outcome = applyDelivery(cur, input);
@@ -1693,8 +1800,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           <button
             disabled={!canStart}
             onClick={() => {
+              const cur = latestScoreRef.current ?? score;
               push({
-                ...score,
+                ...cur,
                 batter1Name: opener1,
                 batter1Runs: 0,
                 batter1Balls: 0,
@@ -1709,8 +1817,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 bowlerOvers: 0,
                 bowlerRuns: 0,
                 bowlerWickets: 0,
-                teamHome: teamHome || score.teamHome,
-                teamAway: teamAway || score.teamAway,
+                teamHome: teamHome || cur.teamHome,
+                teamAway: teamAway || cur.teamAway,
               });
               setOpenerStep('playing');
             }}
@@ -1816,8 +1924,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           <button
             disabled={!canStart2}
             onClick={() => {
+              const cur = latestScoreRef.current ?? score;
               push({
-                ...score,
+                ...cur,
                 batter1Name: inning2Opener1,
                 batter1Runs: 0,
                 batter1Balls: 0,
@@ -1901,8 +2010,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 onClick={() => {
                   if (squadsAlreadySaved) {
                     const bowlFirst = tossBatFirst === t1 ? t2 : t1;
+                    const cur = latestScoreRef.current ?? score;
                     push({
-                      ...score,
+                      ...cur,
                       battingTeam: tossBatFirst,
                       bowlingTeam: bowlFirst,
                       teamHome: t1,
@@ -1926,8 +2036,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
               setSetupStep('playing');
               if (tossBatFirst) {
                 const bowlFirst = tossBatFirst === t1 ? t2 : t1;
+                const cur = latestScoreRef.current ?? score;
                 push({
-                  ...score,
+                  ...cur,
                   battingTeam: tossBatFirst,
                   bowlingTeam: bowlFirst,
                   teamHome: t1,
@@ -1990,8 +2101,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                   },
                   token ?? undefined,
                 ).catch(() => {});
+                const cur = latestScoreRef.current ?? score;
                 push({
-                  ...score,
+                  ...cur,
                   battingTeam: batFirst,
                   bowlingTeam: bowlFirst,
                   teamHome: t1,
@@ -2008,8 +2120,9 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
           <button
             onClick={() => {
               setBattingTeamInning1(batFirst);
+              const cur = latestScoreRef.current ?? score;
               push({
-                ...score,
+                ...cur,
                 battingTeam: batFirst,
                 bowlingTeam: bowlFirst,
                 teamHome: t1,
@@ -2806,7 +2919,8 @@ export default function ScoreControl({ matchId, matchTitle, teamHome, teamAway }
                 isBoxCricket={isBoxCricket}
                 freeHit={freeHit}
                 freeHitEnabled={freeHitEnabled}
-                matchOver={matchOver || matchLocked || scoringLockedBySpoiler}
+                matchOver={matchOver || matchLocked}
+                spoilerLocked={scoringLockedBySpoiler}
                 batterPrompt={batterPrompt}
                 bowlerPrompt={bowlerPrompt}
                 eligibleBatters={eligibleReplacementBatters}

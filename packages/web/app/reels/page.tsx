@@ -1186,7 +1186,7 @@ export default function ReelsPage() {
       if (state === 0) {
         if (currentIsRecorded !== false) {
           // Recorded PRISM/live VOD whose saved startSec exceeded actual duration: clamp & play valid window
-          if (knownDuration > 2 && safeStart >= knownDuration - 1.5 && applyDurationClamp(knownDuration)) {
+          if (knownDuration > 2 && effStart >= knownDuration - 1.5 && !didClampToDuration && applyDurationClamp(knownDuration)) {
             setProgressScale(0);
             forceSeekStart('duration_clamp');
             return;
@@ -1198,10 +1198,12 @@ export default function ReelsPage() {
             forceSeekStart('loop');
             return;
           }
-          if (lastKnownTime === null && seekRetriesRef.current < 3) {
+          if ((lastKnownTime === null || knownDuration <= 2) && seekRetriesRef.current < 3) {
             seekRetriesRef.current += 1;
             postYt('getDuration', []);
-            forceSeekStart('init');
+            if (Date.now() - lastSeekAtRef.current >= 1000) {
+              forceSeekStart('init');
+            }
             return;
           }
         }
@@ -1873,7 +1875,10 @@ export default function ReelsPage() {
                                                 ? 'YouTube blocked embedded playback'
                                                 : 'Stream ended · Recorded clip still processing on YouTube'
                                           : r.isRecorded
-                                            ? 'Recorded clip unavailable right now'
+                                            ? (lcState?.endedAt ?? r.streamEndedAt ?? 0) > 0 &&
+                                              Date.now() - (lcState?.endedAt ?? r.streamEndedAt ?? 0) < 10 * 60 * 1000
+                                              ? 'Stream ended — YouTube is processing the replay clip'
+                                              : 'Recorded clip unavailable right now'
                                             : 'Live broadcast ended'
                                         : 'Stream still live — clip unlocks when broadcast ends'}
                                     </span>

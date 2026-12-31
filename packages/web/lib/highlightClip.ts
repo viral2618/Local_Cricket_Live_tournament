@@ -94,6 +94,45 @@ export function clampWindowToDuration(
   return { startSec: baseStart, endSec: baseEnd, durationSec: baseEnd - baseStart, clamped: false };
 }
 
+const LIVE_DVR_CEILINGS: Array<{ target: number; tol: number }> = [
+  { target: 3600, tol: 20 },  // 1h YouTube Live DVR window
+  { target: 7200, tol: 20 },  // 2h DVR window
+  { target: 14400, tol: 30 }, // 4h DVR window
+  { target: 43200, tol: 45 }, // 12h YouTube Live DVR cap
+];
+
+/**
+ * Detects YouTube Live DVR window ceilings (e.g., 3600s / 1:00:00 or 43200s / 12:00:00)
+ * that embed players report as `duration` instead of actual elapsed stream length.
+ */
+export function isLikelyLiveDvrCeiling(
+  durationSec: number,
+  currentSec?: number | null,
+  expectedElapsedSec?: number | null
+): boolean {
+  if (!Number.isFinite(durationSec) || durationSec < 1800) return false;
+  const matchesStandardCap = LIVE_DVR_CEILINGS.some(
+    ({ target, tol }) => Math.abs(durationSec - target) <= tol
+  );
+  if (matchesStandardCap) {
+    if (typeof expectedElapsedSec === 'number' && Number.isFinite(expectedElapsedSec)) {
+      return expectedElapsedSec < durationSec - 300;
+    }
+    if (typeof currentSec === 'number' && Number.isFinite(currentSec) && currentSec >= 0) {
+      return currentSec < durationSec - 300;
+    }
+    return true;
+  }
+  if (
+    typeof expectedElapsedSec === 'number' &&
+    Number.isFinite(expectedElapsedSec) &&
+    expectedElapsedSec < durationSec - 300
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function formatTime(seconds: number): string {
   const safe = Math.max(0, Math.floor(seconds));
   const h = Math.floor(safe / 3600);
