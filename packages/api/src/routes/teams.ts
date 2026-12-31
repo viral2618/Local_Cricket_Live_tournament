@@ -120,6 +120,12 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
     const trimmedName = req.body.name.trim().slice(0, 100);
     if (!trimmedName) return res.status(400).json({ error: 'Team name cannot be empty' });
     updates.name = trimmedName;
+    if (typeof req.body.short_name !== 'string') {
+      updates.short_name = trimmedName.slice(0, 3).toUpperCase();
+    }
+  }
+  if (typeof req.body.short_name === 'string' && req.body.short_name.trim()) {
+    updates.short_name = req.body.short_name.trim().slice(0, 10).toUpperCase();
   }
   if (typeof req.body.captain === 'string') updates.captain = req.body.captain.trim().slice(0, 100);
   if (Array.isArray(req.body.squad)) {

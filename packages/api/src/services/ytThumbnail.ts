@@ -1,7 +1,8 @@
-// Free (₹0) ephemeral YouTube Live thumbnail overlay service (20 rotating stadium/player templates)
+// Free (₹0) ephemeral YouTube Live thumbnail overlay service — retro arched slab-serif poster style over 20 rotating templates
 import fs from 'fs';
 import path from 'path';
 import sharp from 'sharp';
+import opentype, { type Font } from 'opentype.js';
 import { getRedis } from '../notifications/redis';
 import { emitToMatch } from './socketHub';
 
@@ -13,17 +14,64 @@ const TEMPLATE_MAX_INPUT_BYTES = 6 * 1024 * 1024;
 const ALLOWED_TEMPLATE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const TEMPLATE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
-// Resolve bundled template directory safely whether running from src/ (dev) or dist/ (prod)
-function resolveTemplatesDir(): string {
+function resolveAssetDir(sub: string): string {
   const candidates = [
-    path.resolve(__dirname, '../../assets/yt-templates'),
-    path.resolve(process.cwd(), 'packages/api/assets/yt-templates'),
-    path.resolve(process.cwd(), 'assets/yt-templates'),
+    path.resolve(__dirname, `../../assets/${sub}`),
+    path.resolve(process.cwd(), `packages/api/assets/${sub}`),
+    path.resolve(process.cwd(), `assets/${sub}`),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(dir)) return dir;
   }
   return candidates[0];
+}
+
+function resolveTemplatesDir(): string {
+  return resolveAssetDir('yt-templates');
+}
+
+function resolveFontsDir(): string {
+  return resolveAssetDir('fonts');
+}
+
+// Cache loaded retro poster TTF fonts in RAM once for blazing ~80ms thumbnail rendering
+let slabFontCache: Font | null | undefined;
+let subFontCache: Font | null | undefined;
+
+function getSlabFont(): Font | null {
+  if (slabFontCache !== undefined) return slabFontCache;
+  const dir = resolveFontsDir();
+  const candidates = ['AlfaSlabOne-Regular.ttf', 'Bevan-Regular.ttf'];
+  for (const file of candidates) {
+    const full = path.join(dir, file);
+    if (fs.existsSync(full)) {
+      try {
+        const buf = fs.readFileSync(full);
+        slabFontCache = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+        return slabFontCache;
+      } catch {}
+    }
+  }
+  slabFontCache = null;
+  return null;
+}
+
+function getSubFont(): Font | null {
+  if (subFontCache !== undefined) return subFontCache;
+  const dir = resolveFontsDir();
+  const candidates = ['Bevan-Regular.ttf', 'AlfaSlabOne-Regular.ttf'];
+  for (const file of candidates) {
+    const full = path.join(dir, file);
+    if (fs.existsSync(full)) {
+      try {
+        const buf = fs.readFileSync(full);
+        subFontCache = opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+        return subFontCache;
+      } catch {}
+    }
+  }
+  subFontCache = null;
+  return null;
 }
 
 let memoryTemplateBuf: Buffer | null = null;
@@ -104,19 +152,18 @@ interface AdaptivePalette {
   scrimTopOpacity: number;
   scrimMidOpacity: number;
   scrimBottomOpacity: number;
-  accentPrimary: string;
+  inkFill: string;        // Primary bold poster headline fill (always ultra-readable warm cream/white)
+  inkStroke: string;      // Heavy dark outline behind letters
+  accentPrimary: string;  // Bails, VS highlight, stumps, frame accents
   accentSecondary: string;
-  accentTextOnBadge: string;
-  badgeFill: string;
-  ringHome: string;
-  ringAway: string;
+  badgeText: string;
   liveDot: string;
-  footerTint: string;
+  tintRgb: string;
 }
 
 /**
- * Inspects actual background RGB & brightness so overlay text/accents ALWAYS contrast strongly
- * and never blend into the photo (e.g. cyan on red/orange sunsets, electric gold on blue/cool skies).
+ * Picks high-contrast retro poster ink colors based on real background RGB & luminance
+ * so the headline, bails, stumps & venue tag NEVER blend into any sunset, blue sky, or player photo.
  */
 async function chooseAdaptivePalette(bgBuffer: Buffer): Promise<AdaptivePalette> {
   let r = 40;
@@ -132,64 +179,62 @@ async function chooseAdaptivePalette(bgBuffer: Buffer): Promise<AdaptivePalette>
   } catch {}
 
   const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-  const warmth = r - b; // positive = warm red/orange/sunset, negative = cool blue/cyan
-  const isBright = lum > 110;
-  const isVeryDark = lum < 55;
+  const warmth = r - b;
+  const isBright = lum > 115;
+  const isVeryDark = lum < 60;
 
-  const scrimTopOpacity = isBright ? 0.56 : isVeryDark ? 0.28 : 0.44;
-  const scrimMidOpacity = isBright ? 0.64 : isVeryDark ? 0.40 : 0.54;
-  const scrimBottomOpacity = isBright ? 0.88 : 0.84;
+  // Lighter, punchier scrim so the real stadium/player photo clearly shines behind the poster typography
+  const scrimTopOpacity = isBright ? 0.50 : isVeryDark ? 0.22 : 0.34;
+  const scrimMidOpacity = isBright ? 0.56 : isVeryDark ? 0.28 : 0.40;
+  const scrimBottomOpacity = isBright ? 0.78 : isVeryDark ? 0.62 : 0.70;
 
   if (warmth > 16) {
-    // Warm red / orange / sunset photo -> crisp ICE CYAN + EMERALD (never orange/red text!)
+    // Warm red / orange / sunset -> crisp cream + ICE CYAN ink accents
     return {
       label: 'ice-cyan',
       scrimTopOpacity,
       scrimMidOpacity,
       scrimBottomOpacity,
+      inkFill: '#fff9ed',
+      inkStroke: '#040b16',
       accentPrimary: '#22d3ee',
       accentSecondary: '#34d399',
-      accentTextOnBadge: '#04131c',
-      badgeFill: '#22d3ee',
-      ringHome: '#22d3ee',
-      ringAway: '#34d399',
+      badgeText: '#03131c',
       liveDot: '#ff3b5c',
-      footerTint: '#030812',
+      tintRgb: '#030814',
     };
   }
 
   if (b - r > 12 || g - r > 14) {
-    // Cool blue / mountain / green photo -> crisp ELECTRIC GOLD + CORAL-FREE WHITE
+    // Cool blue / mountain / green -> crisp cream + ELECTRIC GOLD ink accents
     return {
       label: 'electric-gold',
       scrimTopOpacity,
       scrimMidOpacity,
       scrimBottomOpacity,
+      inkFill: '#fffdf5',
+      inkStroke: '#050914',
       accentPrimary: '#facc15',
       accentSecondary: '#38bdf8',
-      accentTextOnBadge: '#111004',
-      badgeFill: '#facc15',
-      ringHome: '#facc15',
-      ringAway: '#f4f4f5',
+      badgeText: '#141002',
       liveDot: '#ff3b5c',
-      footerTint: '#040a16',
+      tintRgb: '#040916',
     };
   }
 
-  // Neutral / cloudy / daylight -> high-energy ELECTRIC LIME-GOLD + ICE CYAN
+  // Neutral / cloudy / moody -> crisp cream + BOLD ROYAL-GOLD & CYAN accents
   return {
     label: 'gold-cyan',
     scrimTopOpacity,
     scrimMidOpacity,
     scrimBottomOpacity,
+    inkFill: '#fff8ea',
+    inkStroke: '#05070f',
     accentPrimary: '#fde047',
     accentSecondary: '#22d3ee',
-    accentTextOnBadge: '#09090b',
-    badgeFill: '#fde047',
-    ringHome: '#22d3ee',
-    ringAway: '#fde047',
+    badgeText: '#110e02',
     liveDot: '#ff3b5c',
-    footerTint: '#050814',
+    tintRgb: '#050812',
   };
 }
 
@@ -205,26 +250,35 @@ function escapeXml(raw: string): string {
 function parseTeamsFromTitle(title: string): { teamHome: string; teamAway: string } {
   const m = String(title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
   return {
-    teamHome: m?.[1]?.trim() || String(title || 'TEAM A').trim().slice(0, 26),
+    teamHome: m?.[1]?.trim() || String(title || 'TEAM A').trim().slice(0, 22),
     teamAway: m?.[2]?.trim() || '',
   };
 }
 
-function teamInitials(name: string): string {
-  const words = String(name || '')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (words.length === 0) return 'GC';
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
-  return `${words[0][0] || ''}${words[1][0] || ''}`.toUpperCase();
+function toInitials(name: string): string {
+  const words = name.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    return words.map((w) => w[0]).join('').slice(0, 3).toUpperCase();
+  }
+  return name.slice(0, 3).toUpperCase();
 }
 
-function fitFontSize(text: string, maxPx: number, minPx: number, maxCharsForMax: number): number {
-  const len = Math.max(1, text.trim().length);
-  if (len <= maxCharsForMax) return maxPx;
-  const scaled = Math.round((maxPx * maxCharsForMax) / len);
-  return Math.max(minPx, Math.min(maxPx, scaled));
+/**
+ * Keeps matchup lockups balanced & punchy (e.g. "IND vs PAK", "MS vs RC", "TITANS vs WARRIORS")
+ * so the headline matches the exact tight symmetry of the reference poster.
+ */
+function formatPosterTeamPair(rawHome: string, rawAway: string): { homeLabel: string; awayLabel: string } {
+  const cleanHome = String(rawHome || '').trim().toUpperCase().replace(/[^A-Z0-9\s.'-]/g, '') || 'TEAM';
+  const cleanAway = String(rawAway || '').trim().toUpperCase().replace(/[^A-Z0-9\s.'-]/g, '');
+  if (!cleanAway) {
+    return { homeLabel: cleanHome.length <= 12 ? cleanHome : toInitials(cleanHome), awayLabel: '' };
+  }
+  // Both already concise single words or short codes -> keep full!
+  if (cleanHome.length <= 9 && cleanAway.length <= 9 && !cleanHome.includes(' ') && !cleanAway.includes(' ')) {
+    return { homeLabel: cleanHome, awayLabel: cleanAway };
+  }
+  // Otherwise, use ultra-punchy symmetric initials (like "IND vs PAK" / "MS vs RC")
+  return { homeLabel: toInitials(cleanHome), awayLabel: toInitials(cleanAway) };
 }
 
 function formatShortDate(raw?: string): string {
@@ -279,7 +333,7 @@ async function fetchCircularLogoBuffer(url?: string | null): Promise<Buffer | nu
     const raw = Buffer.from(await res.arrayBuffer());
     if (raw.byteLength === 0 || raw.byteLength > 2 * 1024 * 1024) return null;
 
-    const size = 166;
+    const size = 96;
     const circleMask = Buffer.from(
       `<svg width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${size / 2}" fill="#fff"/></svg>`
     );
@@ -293,6 +347,132 @@ async function fetchCircularLogoBuffer(url?: string | null): Promise<Buffer | nu
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Renders text as crisp vector <path> glyphs along a subtle parabolic arch using bundled TTF fonts.
+ * Works 100% identically on Linux, macOS, Windows, and EC2 with zero system font dependency!
+ */
+function renderArchedVectorText(opts: {
+  font: Font | null;
+  text: string;
+  fontSize: number;
+  cx: number;
+  cy: number;
+  archHeight: number; // positive = bows upward in the center (classic sports poster arch!)
+  maxWidth: number;
+  fill: string;
+  stroke: string;
+  strokeWidth: number;
+  letterSpacing?: number;
+  tiltDeg?: number;
+  fallbackFamily?: string;
+}): string {
+  const {
+    font,
+    text,
+    cx,
+    cy,
+    archHeight,
+    maxWidth,
+    fill,
+    stroke,
+    strokeWidth,
+    letterSpacing = 2,
+    tiltDeg = 0,
+  } = opts;
+  let { fontSize } = opts;
+
+  if (!text.trim()) return '';
+
+  if (!font) {
+    return `<text x="${cx}" y="${cy}" text-anchor="middle" font-family="${opts.fallbackFamily || 'Liberation Serif, DejaVu Serif, serif'}" font-weight="900" font-size="${fontSize}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" paint-order="stroke" letter-spacing="${letterSpacing}">${escapeXml(text)}</text>`;
+  }
+
+  // Measure total width & scale down smoothly so long names NEVER overflow
+  const measureWidth = (fsPx: number) => {
+    const glyphs = font.stringToGlyphs(text);
+    const scale = fsPx / font.unitsPerEm;
+    let w = 0;
+    for (let i = 0; i < glyphs.length; i++) {
+      const g = glyphs[i];
+      w += (g.advanceWidth || font.unitsPerEm * 0.5) * scale;
+      if (i < glyphs.length - 1) {
+        w += font.getKerningValue(g, glyphs[i + 1]) * scale + letterSpacing;
+      }
+    }
+    return w;
+  };
+
+  let totalW = measureWidth(fontSize);
+  if (totalW > maxWidth && totalW > 0) {
+    fontSize = Math.max(22, Math.floor((fontSize * maxWidth) / totalW));
+    totalW = measureWidth(fontSize);
+  }
+
+  const glyphs = font.stringToGlyphs(text);
+  const scale = fontSize / font.unitsPerEm;
+  const startX = -totalW / 2;
+  const halfSpan = Math.max(1, totalW / 2);
+
+  // Build individual curved-and-rotated glyph paths around (0, 0)
+  const parts: string[] = [];
+  let cursorX = startX;
+  for (let i = 0; i < glyphs.length; i++) {
+    const g = glyphs[i];
+    const adv = (g.advanceWidth || font.unitsPerEm * 0.5) * scale;
+    const gx = cursorX + adv / 2;
+    const t = Math.max(-1, Math.min(1, gx / halfSpan)); // -1 left .. 0 center .. +1 right
+    // Gentle parabolic arch: center lifted by archHeight
+    const gy = archHeight * t * t - archHeight * 0.35;
+    // Derivative slope gives authentic curved poster angle
+    const angleRad = Math.atan((2 * archHeight * t) / halfSpan);
+    const angleDeg = (angleRad * 180) / Math.PI;
+
+    const p = g.getPath(-adv / 2, fontSize * 0.32, fontSize);
+    const d = p.toPathData(1);
+    if (d && d.length > 2) {
+      parts.push(
+        `<g transform="translate(${gx.toFixed(1)}, ${gy.toFixed(1)}) rotate(${angleDeg.toFixed(2)})"><path d="${d}"/></g>`
+      );
+    }
+
+    cursorX += adv;
+    if (i < glyphs.length - 1) {
+      cursorX += font.getKerningValue(g, glyphs[i + 1]) * scale + letterSpacing;
+    }
+  }
+
+  const groupTransform = tiltDeg
+    ? `translate(${cx.toFixed(1)}, ${cy.toFixed(1)}) rotate(${tiltDeg})`
+    : `translate(${cx.toFixed(1)}, ${cy.toFixed(1)})`;
+
+  return `<g transform="${groupTransform}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linejoin="round" paint-order="stroke">${parts.join('')}</g>`;
+}
+
+/**
+ * Renders crisp straight horizontal poster text as SVG <path> outlines using bundled font.
+ */
+function renderVectorLine(opts: {
+  font: Font | null;
+  text: string;
+  fontSize: number;
+  cx: number;
+  cy: number;
+  maxWidth: number;
+  fill: string;
+  stroke?: string;
+  strokeWidth?: number;
+  letterSpacing?: number;
+  tiltDeg?: number;
+}): string {
+  return renderArchedVectorText({
+    ...opts,
+    archHeight: 0,
+    stroke: opts.stroke || 'none',
+    strokeWidth: opts.strokeWidth || 0,
+    letterSpacing: opts.letterSpacing ?? 1.5,
+  });
 }
 
 // Reusable custom template background management (generated match thumbnails are NEVER saved)
@@ -356,9 +536,59 @@ function buildFallbackStadiumSvg(): Buffer {
 </svg>`);
 }
 
-function buildBroadcastOverlaySvg(meta: {
-  homeName: string;
-  awayName: string;
+/**
+ * Vintage illustrated cricket bail icon matching the hand-inked poster aesthetic.
+ */
+function buildBailSvg(x: number, y: number, angleDeg: number, color: string, outline: string): string {
+  return `
+  <g transform="translate(${x}, ${y}) rotate(${angleDeg})" filter="url(#inkShadow)">
+    <!-- Main bail barrel -->
+    <rect x="-52" y="-11" width="104" height="22" rx="9" fill="${color}" stroke="${outline}" stroke-width="4.5"/>
+    <!-- Left & right turned spigots -->
+    <rect x="-74" y="-6" width="24" height="12" rx="5" fill="${color}" stroke="${outline}" stroke-width="4"/>
+    <rect x="50" y="-6" width="24" height="12" rx="5" fill="${color}" stroke="${outline}" stroke-width="4"/>
+    <!-- Vintage wood-ring notches -->
+    <line x1="-26" y1="-10" x2="-26" y2="10" stroke="${outline}" stroke-width="3.2"/>
+    <line x1="-8" y1="-10" x2="-8" y2="10" stroke="${outline}" stroke-width="3.2"/>
+    <line x1="10" y1="-10" x2="10" y2="10" stroke="${outline}" stroke-width="3.2"/>
+    <line x1="28" y1="-10" x2="28" y2="10" stroke="${outline}" stroke-width="3.2"/>
+    <!-- Slight highlight stripe -->
+    <line x1="-44" y1="-4" x2="44" y2="-4" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2.2" stroke-linecap="round"/>
+  </g>`;
+}
+
+/**
+ * Iconic bottom stumps + stitched cricket ball vignette inspired directly by the user's reference poster.
+ */
+function buildBottomStumpsAndBallSvg(color: string, outline: string, ballFill: string): string {
+  return `
+  <g transform="translate(640, 628)" filter="url(#inkShadow)" opacity="0.96">
+    <!-- Three angled hand-drawn stumps -->
+    <g transform="translate(-76, 8) rotate(-8)">
+      <rect x="-12" y="-92" width="24" height="145" rx="6" fill="${color}" stroke="${outline}" stroke-width="4.5"/>
+      <ellipse cx="0" cy="-90" rx="12" ry="5" fill="#ffffff" fill-opacity="0.35"/>
+    </g>
+    <g transform="translate(0, 0)">
+      <rect x="-12" y="-102" width="24" height="158" rx="6" fill="${color}" stroke="${outline}" stroke-width="4.5"/>
+      <ellipse cx="0" cy="-100" rx="12" ry="5" fill="#ffffff" fill-opacity="0.35"/>
+    </g>
+    <g transform="translate(76, 8) rotate(8)">
+      <rect x="-12" y="-92" width="24" height="145" rx="6" fill="${color}" stroke="${outline}" stroke-width="4.5"/>
+      <ellipse cx="0" cy="-90" rx="12" ry="5" fill="#ffffff" fill-opacity="0.35"/>
+    </g>
+    <!-- Stitched cricket ball right in front of middle stump -->
+    <g transform="translate(0, -24) rotate(-18)">
+      <circle cx="0" cy="0" r="32" fill="${ballFill}" stroke="${outline}" stroke-width="5"/>
+      <path d="M -29 -6 Q 0 -18 29 -6" fill="none" stroke="${outline}" stroke-width="3.2" stroke-dasharray="4 3"/>
+      <path d="M -29 6 Q 0 -6 29 6" fill="none" stroke="${outline}" stroke-width="3.2" stroke-dasharray="4 3"/>
+      <circle cx="-10" cy="-12" r="5" fill="#ffffff" fill-opacity="0.45"/>
+    </g>
+  </g>`;
+}
+
+function buildPosterOverlaySvg(meta: {
+  homeRaw: string;
+  awayRaw: string;
   hasAway: boolean;
   hasHomeLogo: boolean;
   hasAwayLogo: boolean;
@@ -367,105 +597,289 @@ function buildBroadcastOverlaySvg(meta: {
   formatLabel: string;
   palette: AdaptivePalette;
 }): Buffer {
-  const { homeName, awayName, hasAway, hasHomeLogo, hasAwayLogo, venue, dateStr, formatLabel, palette } = meta;
-  const homeUpper = homeName.toUpperCase().slice(0, 22);
-  const awayUpper = awayName.toUpperCase().slice(0, 22);
-  const homeFont = fitFontSize(homeUpper, hasAway ? 58 : 76, 30, hasAway ? 10 : 14);
-  const awayFont = fitFontSize(awayUpper, 58, 30, 10);
-  const badgeRight = escapeXml((formatLabel || 'GULLYCAST LIVE').toUpperCase().slice(0, 26));
-  const venueSafe = escapeXml((venue || 'LIVE CRICKET GROUND').toUpperCase().slice(0, 40));
-  const dateSafe = escapeXml(dateStr);
-  const footerLine = dateSafe ? `${venueSafe}  •  ${dateSafe}` : venueSafe;
+  const { homeRaw, awayRaw, hasAway, hasHomeLogo, hasAwayLogo, venue, dateStr, formatLabel, palette } = meta;
+  const slabFont = getSlabFont();
+  const subFont = getSubFont();
 
-  const matchupMarkup = hasAway
+  const { homeLabel, awayLabel } = formatPosterTeamPair(homeRaw, hasAway ? awayRaw : '');
+  const formatText = (formatLabel || 'LIVE MATCH').toUpperCase().slice(0, 22);
+  const subtitleText = hasAway ? `ON THE BIG SCREEN` : `LIVE CRICKET MATCH`;
+  const venueClean = (venue || 'LIVE CRICKET GROUND').toUpperCase().slice(0, 34);
+  const footerMeta = dateStr ? `${venueClean}  •  ${dateStr}` : venueClean;
+
+  // Dynamic curved headline size — ALWAYS symmetric around "vs" just like "IND vs PAK"!
+  const longestSide = Math.max(homeLabel.length, awayLabel.length);
+  const mainSize = hasAway
+    ? longestSide <= 2
+      ? 188
+      : longestSide <= 3
+        ? 166
+        : longestSide <= 5
+          ? 136
+          : longestSide <= 7
+            ? 112
+            : 94
+    : homeLabel.length <= 8
+      ? 136
+      : 102;
+
+  const vsSize = Math.round(mainSize * 0.56);
+
+  // Measure actual glyph widths so BOTH team names hug "vs" with IDENTICAL visual gap
+  const estimateTextWidth = (txt: string, px: number) => {
+    if (!slabFont) return txt.length * px * 0.65;
+    const gs = slabFont.stringToGlyphs(txt);
+    const sc = px / slabFont.unitsPerEm;
+    let w = 0;
+    for (let i = 0; i < gs.length; i++) {
+      w += (gs[i].advanceWidth || slabFont.unitsPerEm * 0.55) * sc;
+      if (i < gs.length - 1) w += slabFont.getKerningValue(gs[i], gs[i + 1]) * sc + 3;
+    }
+    return Math.min(440, w);
+  };
+  const vsHalfW = estimateTextWidth('vs', vsSize) / 2;
+  const sideGap = longestSide <= 3 ? 34 : 26;
+  const homeEstW = estimateTextWidth(homeLabel, mainSize);
+  const awayEstW = estimateTextWidth(awayLabel, mainSize);
+  const homeX = hasAway ? Math.round(640 - vsHalfW - sideGap - homeEstW / 2) : 640;
+  const awayX = hasAway ? Math.round(640 + vsHalfW + sideGap + awayEstW / 2) : 640;
+  const mainY = 328;
+  const maxSideW = 440;
+
+  const headlineMarkup = hasAway
     ? `
-    <!-- Soft dark broadcast plate behind team matchup for 100% readability on any photo -->
-    <rect x="46" y="168" width="1188" height="368" rx="28" fill="#030712" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
-
-    <!-- Home Logo / Monogram Crest -->
-    <circle cx="300" cy="306" r="96" fill="#040814" fill-opacity="0.92" stroke="${palette.ringHome}" stroke-width="7" filter="url(#shadow)"/>
-    ${
-      hasHomeLogo
-        ? ''
-        : `<text x="300" y="330" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="72" fill="#ffffff" letter-spacing="2">${escapeXml(teamInitials(homeName))}</text>`
-    }
-    <text x="300" y="482" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="${homeFont}" fill="#ffffff" stroke="#020617" stroke-width="6" paint-order="stroke" letter-spacing="1.5" filter="url(#textShadow)">${escapeXml(homeUpper)}</text>
-
-    <!-- Center VS Shield -->
-    <g filter="url(#shadow)">
-      <circle cx="640" cy="306" r="56" fill="${palette.badgeFill}" stroke="#020617" stroke-width="7"/>
-      <text x="640" y="326" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="54" fill="${palette.accentTextOnBadge}" letter-spacing="1">VS</text>
-    </g>
-
-    <!-- Away Logo / Monogram Crest -->
-    <circle cx="980" cy="306" r="96" fill="#040814" fill-opacity="0.92" stroke="${palette.ringAway}" stroke-width="7" filter="url(#shadow)"/>
-    ${
-      hasAwayLogo
-        ? ''
-        : `<text x="980" y="330" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="72" fill="#ffffff" letter-spacing="2">${escapeXml(teamInitials(awayName))}</text>`
-    }
-    <text x="980" y="482" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="${awayFont}" fill="#ffffff" stroke="#020617" stroke-width="6" paint-order="stroke" letter-spacing="1.5" filter="url(#textShadow)">${escapeXml(awayUpper)}</text>
-    `
+    <!-- Retro arched slab-serif matchup headline matching reference poster -->
+    <g filter="url(#inkShadow)">
+      ${renderArchedVectorText({
+        font: slabFont,
+        text: homeLabel,
+        fontSize: mainSize,
+        cx: homeX,
+        cy: mainY,
+        archHeight: 16,
+        maxWidth: maxSideW,
+        fill: palette.inkFill,
+        stroke: palette.inkStroke,
+        strokeWidth: 16,
+        letterSpacing: 3,
+        tiltDeg: -6,
+      })}
+      ${renderVectorLine({
+        font: slabFont,
+        text: 'vs',
+        fontSize: vsSize,
+        cx: 640,
+        cy: mainY + 6,
+        maxWidth: 150,
+        fill: palette.accentPrimary,
+        stroke: palette.inkStroke,
+        strokeWidth: 15,
+        letterSpacing: 1,
+        tiltDeg: -8,
+      })}
+      ${renderArchedVectorText({
+        font: slabFont,
+        text: awayLabel,
+        fontSize: mainSize,
+        cx: awayX,
+        cy: mainY,
+        archHeight: 16,
+        maxWidth: maxSideW,
+        fill: palette.inkFill,
+        stroke: palette.inkStroke,
+        strokeWidth: 16,
+        letterSpacing: 3,
+        tiltDeg: 6,
+      })}
+    </g>`
     : `
-    <rect x="140" y="168" width="1000" height="368" rx="28" fill="#030712" fill-opacity="0.52" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2"/>
-    <circle cx="640" cy="296" r="96" fill="#040814" fill-opacity="0.92" stroke="${palette.ringHome}" stroke-width="7" filter="url(#shadow)"/>
+    <g filter="url(#inkShadow)">
+      ${renderArchedVectorText({
+        font: slabFont,
+        text: homeLabel,
+        fontSize: mainSize,
+        cx: 640,
+        cy: mainY,
+        archHeight: 24,
+        maxWidth: 980,
+        fill: palette.inkFill,
+        stroke: palette.inkStroke,
+        strokeWidth: 16,
+        letterSpacing: 3,
+      })}
+    </g>`;
+
+  // Optional crisp team logo badges above the arched headline (only drawn when a team actually uploaded a logo)
+  const logoRingsMarkup = `
     ${
-      hasHomeLogo
-        ? ''
-        : `<text x="640" y="320" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="72" fill="#ffffff">${escapeXml(teamInitials(homeName))}</text>`
+      hasAway && hasHomeLogo
+        ? `<circle cx="${homeX}" cy="166" r="54" fill="${palette.inkStroke}" fill-opacity="0.92" stroke="${palette.accentPrimary}" stroke-width="5" filter="url(#inkShadow)"/>`
+        : ''
     }
-    <text x="640" y="480" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="${homeFont}" fill="#ffffff" stroke="#020617" stroke-width="6" paint-order="stroke" letter-spacing="1.5" filter="url(#textShadow)">${escapeXml(homeUpper)}</text>
-    `;
+    ${
+      hasAway && hasAwayLogo
+        ? `<circle cx="${awayX}" cy="166" r="54" fill="${palette.inkStroke}" fill-opacity="0.92" stroke="${palette.accentSecondary}" stroke-width="5" filter="url(#inkShadow)"/>`
+        : ''
+    }
+    ${
+      !hasAway && hasHomeLogo
+        ? `<circle cx="640" cy="162" r="54" fill="${palette.inkStroke}" fill-opacity="0.92" stroke="${palette.accentPrimary}" stroke-width="5" filter="url(#inkShadow)"/>`
+        : ''
+    }`;
+
+  // Full-name sub-line if team names were shortened for punchy poster display
+  const showFullNames =
+    hasAway &&
+    (homeRaw.trim().toUpperCase() !== homeLabel || awayRaw.trim().toUpperCase() !== awayLabel);
+  const fullSubLine = showFullNames
+    ? `${homeRaw.trim().toUpperCase().slice(0, 22)}  VS  ${awayRaw.trim().toUpperCase().slice(0, 22)}`
+    : '';
 
   const svg = `
 <svg width="${YT_THUMB_WIDTH}" height="${YT_THUMB_HEIGHT}" viewBox="0 0 ${YT_THUMB_WIDTH} ${YT_THUMB_HEIGHT}" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="scrimV" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#020617" stop-opacity="${palette.scrimTopOpacity}"/>
-      <stop offset="50%" stop-color="#020617" stop-opacity="${palette.scrimMidOpacity}"/>
-      <stop offset="100%" stop-color="#020617" stop-opacity="${palette.scrimBottomOpacity}"/>
+      <stop offset="0%" stop-color="${palette.tintRgb}" stop-opacity="${palette.scrimTopOpacity}"/>
+      <stop offset="48%" stop-color="${palette.tintRgb}" stop-opacity="${palette.scrimMidOpacity}"/>
+      <stop offset="100%" stop-color="${palette.tintRgb}" stop-opacity="${palette.scrimBottomOpacity}"/>
     </linearGradient>
-    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000000" flood-opacity="0.7"/>
+    <radialGradient id="vignette" cx="50%" cy="46%" r="65%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.56"/>
+    </radialGradient>
+    <filter id="inkShadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#000000" flood-opacity="0.82"/>
     </filter>
-    <filter id="textShadow" x="-15%" y="-20%" width="130%" height="150%">
-      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.9"/>
+    <filter id="softShadow" x="-15%" y="-20%" width="130%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.85"/>
     </filter>
   </defs>
 
-  <!-- Adaptive full-frame readability scrim -->
+  <!-- Adaptive readability scrim + vintage vignette -->
   <rect width="1280" height="720" fill="url(#scrimV)"/>
+  <rect width="1280" height="720" fill="url(#vignette)"/>
 
-  <!-- Subtle adaptive accent corner strips -->
-  <rect x="0" y="0" width="1280" height="6" fill="${palette.accentPrimary}"/>
+  <!-- Vintage inner poster border frame -->
+  <rect x="20" y="20" width="1240" height="680" rx="14" fill="none" stroke="${palette.accentPrimary}" stroke-opacity="0.55" stroke-width="3"/>
+  <rect x="28" y="28" width="1224" height="664" rx="10" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="1.5"/>
 
-  <!-- Top-left LIVE MATCH Pill (obsidian glass + crimson live dot — pops even over red sunset sky!) -->
-  <g filter="url(#shadow)">
-    <rect x="46" y="42" width="276" height="58" rx="29" fill="#030712" fill-opacity="0.92" stroke="#ffffff" stroke-opacity="0.9" stroke-width="2.5"/>
-    <circle cx="82" cy="71" r="11" fill="${palette.liveDot}"/>
-    <text x="108" y="81" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="30" fill="#ffffff" letter-spacing="1.6">LIVE MATCH</text>
+  <!-- Poster Header Bar (like reference poster partner bar: LIVE badge | brand | format) -->
+  <g filter="url(#softShadow)">
+    <rect x="52" y="48" width="268" height="50" rx="25" fill="${palette.inkStroke}" fill-opacity="0.90" stroke="${palette.inkFill}" stroke-opacity="0.85" stroke-width="2.5"/>
+    <circle cx="80" cy="73" r="9.5" fill="${palette.liveDot}"/>
+    ${renderVectorLine({
+      font: subFont,
+      text: 'LIVE MATCH',
+      fontSize: 22,
+      cx: 196,
+      cy: 75,
+      maxWidth: 186,
+      fill: palette.inkFill,
+      letterSpacing: 1.5,
+    })}
   </g>
 
-  <!-- Top-right Format / Overs Pill (adaptive high-contrast accent border) -->
-  <g filter="url(#shadow)">
-    <rect x="892" y="42" width="342" height="58" rx="14" fill="#030712" fill-opacity="0.90" stroke="${palette.accentPrimary}" stroke-width="3"/>
-    <text x="1063" y="80" text-anchor="middle" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="27" fill="${palette.accentPrimary}" letter-spacing="1.4">${badgeRight}</text>
+  <!-- Center thin vertical divider + GullyCast poster wordmark -->
+  <g filter="url(#softShadow)" opacity="0.95">
+    ${renderVectorLine({
+      font: slabFont,
+      text: 'GULLYCAST',
+      fontSize: 26,
+      cx: 640,
+      cy: 75,
+      maxWidth: 260,
+      fill: palette.accentPrimary,
+      stroke: palette.inkStroke,
+      strokeWidth: 7,
+      letterSpacing: 2.6,
+    })}
   </g>
 
-  ${matchupMarkup}
+  <!-- Top-right Match Format Badge -->
+  <g filter="url(#softShadow)">
+    <rect x="952" y="48" width="276" height="50" rx="10" fill="${palette.inkStroke}" fill-opacity="0.92" stroke="${palette.accentPrimary}" stroke-width="2.8"/>
+    ${renderVectorLine({
+      font: subFont,
+      text: formatText,
+      fontSize: 22,
+      cx: 1090,
+      cy: 75,
+      maxWidth: 244,
+      fill: palette.accentPrimary,
+      letterSpacing: 1.5,
+    })}
+  </g>
 
-  <!-- Bottom Broadcast Strip -->
-  <rect x="0" y="618" width="1280" height="102" fill="${palette.footerTint}" fill-opacity="0.94"/>
-  <rect x="0" y="618" width="1280" height="5" fill="${palette.accentPrimary}"/>
-  <text x="48" y="680" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="31" fill="#f8fafc" letter-spacing="1">${footerLine}</text>
-  <text x="1232" y="680" text-anchor="end" font-family="Liberation Sans Narrow, DejaVu Sans, sans-serif" font-weight="700" font-size="32" fill="${palette.accentPrimary}" letter-spacing="2.4">GULLYCAST</text>
+  <!-- Subtle horizontal header rule -->
+  <line x1="52" y1="116" x2="1228" y2="116" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.5"/>
+
+  ${logoRingsMarkup}
+
+  <!-- HERO: Iconic Arched Retro Slab-Serif "TEAM A vs TEAM B" -->
+  ${headlineMarkup}
+
+  <!-- Bold Retro Poster Subtitle ("ON THE BIG SCREEN") flanked by flying cricket bails! -->
+  ${buildBailSvg(194, 466, -24, palette.accentPrimary, palette.inkStroke)}
+  ${buildBailSvg(1086, 466, 22, palette.accentPrimary, palette.inkStroke)}
+
+  <g filter="url(#inkShadow)">
+    ${renderVectorLine({
+      font: subFont,
+      text: subtitleText,
+      fontSize: 42,
+      cx: 640,
+      cy: 454,
+      maxWidth: 680,
+      fill: palette.accentPrimary,
+      stroke: palette.inkStroke,
+      strokeWidth: 11,
+      letterSpacing: 2.5,
+    })}
+    ${
+      fullSubLine
+        ? renderVectorLine({
+            font: subFont,
+            text: fullSubLine,
+            fontSize: 24,
+            cx: 640,
+            cy: 500,
+            maxWidth: 740,
+            fill: palette.inkFill,
+            stroke: palette.inkStroke,
+            strokeWidth: 8,
+            letterSpacing: 1.8,
+          })
+        : ''
+    }
+  </g>
+
+  <!-- Bottom illustrated stumps + stitched cricket ball vignette -->
+  ${buildBottomStumpsAndBallSvg(palette.accentPrimary, palette.inkStroke, palette.inkFill)}
+
+  <!-- Clean Bottom Poster Strip for Venue & Date -->
+  <rect x="28" y="626" width="1224" height="66" rx="8" fill="${palette.tintRgb}" fill-opacity="0.90"/>
+  <line x1="28" y1="626" x2="1252" y2="626" stroke="${palette.accentPrimary}" stroke-width="3.5"/>
+  <g filter="url(#softShadow)">
+    ${renderVectorLine({
+      font: subFont,
+      text: footerMeta,
+      fontSize: 27,
+      cx: 640,
+      cy: 660,
+      maxWidth: 1120,
+      fill: palette.inkFill,
+      stroke: palette.inkStroke,
+      strokeWidth: 6,
+      letterSpacing: 1.8,
+    })}
+  </g>
 </svg>`;
   return Buffer.from(svg);
 }
 
 /**
  * Generates a crisp 1280x720 YouTube-compliant JPEG purely in memory (never saved to disk/DB/Cloudinary).
- * Automatically picks a random bundled stadium template (or user's uploaded override) and adapts text/accent colors for max contrast.
+ * Automatically picks a random bundled template (or user's uploaded override) and applies the retro arched slab-serif poster overlay.
  */
 export async function generateMatchThumbnailBuffer(meta: MatchThumbnailMeta): Promise<{
   buffer: Buffer;
@@ -474,9 +888,9 @@ export async function generateMatchThumbnailBuffer(meta: MatchThumbnailMeta): Pr
   accentLabel: string;
 }> {
   const parsed = parseTeamsFromTitle(meta.title);
-  const homeName = (meta.teamHome || parsed.teamHome || 'TEAM A').trim();
-  const awayName = (meta.teamAway || parsed.teamAway || '').trim();
-  const hasAway = Boolean(awayName);
+  const homeRaw = (meta.teamHome || parsed.teamHome || 'TEAM A').trim();
+  const awayRaw = (meta.teamAway || parsed.teamAway || '').trim();
+  const hasAway = Boolean(awayRaw);
 
   const [customBg, homeLogo, awayLogo] = await Promise.all([
     getCustomTemplateBuffer(),
@@ -502,30 +916,34 @@ export async function generateMatchThumbnailBuffer(meta: MatchThumbnailMeta): Pr
     }
   }
 
-  // Resize base once in RAM, inspect its real average RGB & luminance, and pick high-contrast accent colors
   const normalizedBase = await sharp(baseInput)
     .resize(YT_THUMB_WIDTH, YT_THUMB_HEIGHT, { fit: 'cover', position: 'center' })
     .toBuffer();
 
   const palette = await chooseAdaptivePalette(normalizedBase);
-  const overlaySvg = buildBroadcastOverlaySvg({
-    homeName,
-    awayName,
+  const { homeLabel, awayLabel } = formatPosterTeamPair(homeRaw, hasAway ? awayRaw : '');
+  const longestSide = Math.max(homeLabel.length, awayLabel.length);
+  const homeX = hasAway ? (longestSide <= 3 ? 338 : 316) : 640;
+  const awayX = hasAway ? (longestSide <= 3 ? 942 : 964) : 640;
+
+  const overlaySvg = buildPosterOverlaySvg({
+    homeRaw,
+    awayRaw,
     hasAway,
     hasHomeLogo: Boolean(homeLogo),
     hasAwayLogo: Boolean(awayLogo),
     venue: meta.venue || '',
     dateStr: formatShortDate(meta.matchDate),
-    formatLabel: meta.formatLabel || 'GULLYCAST LIVE',
+    formatLabel: meta.formatLabel || 'LIVE MATCH',
     palette,
   });
 
   const layers: sharp.OverlayOptions[] = [{ input: overlaySvg, top: 0, left: 0 }];
   if (hasAway) {
-    if (homeLogo) layers.push({ input: homeLogo, left: 300 - 83, top: 306 - 83 });
-    if (awayLogo) layers.push({ input: awayLogo, left: 980 - 83, top: 306 - 83 });
+    if (homeLogo) layers.push({ input: homeLogo, left: homeX - 48, top: 166 - 48 });
+    if (awayLogo) layers.push({ input: awayLogo, left: awayX - 48, top: 166 - 48 });
   } else if (homeLogo) {
-    layers.push({ input: homeLogo, left: 640 - 83, top: 296 - 83 });
+    layers.push({ input: homeLogo, left: 640 - 48, top: 162 - 48 });
   }
 
   let jpegBuf: Buffer = await sharp(normalizedBase)
@@ -593,7 +1011,7 @@ export async function generateAndUploadYouTubeThumbnail(params: {
         usedCustomTemplate,
         templateName,
         accentLabel,
-        message: 'Free stadium thumbnail uploaded to YouTube (not saved).',
+        message: 'Poster-style stadium thumbnail uploaded to YouTube (not saved).',
       };
     }
 

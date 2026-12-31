@@ -67,7 +67,8 @@ export default function AdminSetupWizard({
   const [tStatus, setTStatus] = useState<'upcoming' | 'live' | 'completed'>('upcoming');
   const [savingTournament, setSavingTournament] = useState(false);
 
-  // Step 2: Add team with sheet (max 11)
+  // Step 2: Add or edit team with sheet (max 11)
+  const [editingTeamId, setEditingTeamId] = useState<string | null>(null);
   const [teamName, setTeamName] = useState('');
   const [teamCaptain, setTeamCaptain] = useState('');
   const [teamPlayers, setTeamPlayers] = useState<string[]>(['', '', '']);
@@ -147,6 +148,24 @@ export default function AdminSetupWizard({
     }
   }
 
+  function startEditTeam(t: Team) {
+    setError('');
+    setNotice('');
+    setEditingTeamId(t.id);
+    setTeamName(t.name || '');
+    setTeamCaptain(t.captain || '');
+    const existing = Array.isArray(t.squad) ? t.squad.slice(0, MAX_TEAM_PLAYERS) : [];
+    setTeamPlayers(existing.length > 0 ? existing : ['', '', '']);
+  }
+
+  function cancelEditTeam() {
+    setEditingTeamId(null);
+    setTeamName('');
+    setTeamCaptain('');
+    setTeamPlayers(['', '', '']);
+    setError('');
+  }
+
   async function handleSaveTeam() {
     setError('');
     setNotice('');
@@ -172,25 +191,43 @@ export default function AdminSetupWizard({
 
     setSavingTeam(true);
     try {
-      const saved = await apiFetch(
-        '/api/admin/teams',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            name: cleanedName,
-            captain: cleanedCaptain,
-            squad: finalSquad,
-          }),
-        },
-        token || undefined
-      );
-      setTeams((prev) => [saved, ...prev]);
-      setTeamName('');
-      setTeamCaptain('');
-      setTeamPlayers(['', '', '']);
-      if (!homeTeamId) setHomeTeamId(saved.id);
-      else if (!awayTeamId && saved.id !== homeTeamId) setAwayTeamId(saved.id);
-      setNotice(`Saved "${saved.name}" (Captain: ${saved.captain}, ${finalSquad.length} players).`);
+      if (editingTeamId) {
+        const updated = await apiFetch(
+          `/api/admin/teams/${editingTeamId}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              name: cleanedName,
+              captain: cleanedCaptain,
+              squad: finalSquad,
+            }),
+          },
+          token || undefined
+        );
+        setTeams((prev) => prev.map((t) => (t.id === editingTeamId ? updated : t)));
+        cancelEditTeam();
+        setNotice(`Updated "${updated.name}" (Captain: ${updated.captain}, ${finalSquad.length} players).`);
+      } else {
+        const saved = await apiFetch(
+          '/api/admin/teams',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              name: cleanedName,
+              captain: cleanedCaptain,
+              squad: finalSquad,
+            }),
+          },
+          token || undefined
+        );
+        setTeams((prev) => [saved, ...prev]);
+        setTeamName('');
+        setTeamCaptain('');
+        setTeamPlayers(['', '', '']);
+        if (!homeTeamId) setHomeTeamId(saved.id);
+        else if (!awayTeamId && saved.id !== homeTeamId) setAwayTeamId(saved.id);
+        setNotice(`Saved "${saved.name}" (Captain: ${saved.captain}, ${finalSquad.length} players).`);
+      }
     } catch (e: any) {
       setError(e?.message || 'Could not save team.');
     } finally {
@@ -496,9 +533,22 @@ export default function AdminSetupWizard({
       {step === 2 && (
         <div className="flex flex-col gap-4">
           <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] p-4 flex flex-col gap-3">
-            <p className="text-xs font-semibold text-[var(--gc-text)]">
-              Add a team (row-by-row sheet, max {MAX_TEAM_PLAYERS} players)
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[var(--gc-text)]">
+                {editingTeamId
+                  ? `Edit team (${teamName.trim() || 'Selected'})`
+                  : `Add a team (row-by-row sheet, max ${MAX_TEAM_PLAYERS} players)`}
+              </p>
+              {editingTeamId && (
+                <button
+                  type="button"
+                  onClick={cancelEditTeam}
+                  className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-text)]"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
             <div className="grid sm:grid-cols-2 gap-2.5">
               <input
                 className={inputCls}
@@ -524,20 +574,37 @@ export default function AdminSetupWizard({
               maxPlayers={MAX_TEAM_PLAYERS}
             />
 
-            <button
-              type="button"
-              disabled={savingTeam || !teamName.trim()}
-              onClick={handleSaveTeam}
-              className="w-full py-2.5 rounded-xl bg-[var(--gc-green)] text-[var(--gc-text)] font-bold text-sm hover:brightness-110 disabled:opacity-40"
-            >
-              {savingTeam ? 'Saving team…' : '+ Save Team to Roster'}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={savingTeam || !teamName.trim()}
+                onClick={handleSaveTeam}
+                className="flex-1 py-2.5 rounded-xl bg-[var(--gc-green)] text-[var(--gc-text)] font-bold text-sm hover:brightness-110 disabled:opacity-40"
+              >
+                {savingTeam
+                  ? editingTeamId
+                    ? 'Updating team…'
+                    : 'Saving team…'
+                  : editingTeamId
+                    ? 'Save Team Changes'
+                    : '+ Save Team to Roster'}
+              </button>
+              {editingTeamId && (
+                <button
+                  type="button"
+                  onClick={cancelEditTeam}
+                  className="px-4 py-2.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-bg)]/60 text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)]"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--gc-text-3)]">
-                Saved teams ({teams.length})
+                Saved teams ({teams.length}) · tap to edit
               </span>
               {loadingData && (
                 <span className="text-[11px] text-[var(--gc-text-3)]">Loading…</span>
@@ -549,19 +616,41 @@ export default function AdminSetupWizard({
               </p>
             ) : (
               <div className="grid sm:grid-cols-2 gap-2">
-                {teams.map((t) => (
-                  <div
-                    key={t.id}
-                    className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-bg)]/60 px-3 py-2.5 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold text-[var(--gc-text)] truncate">{t.name}</p>
-                      <p className="text-[11px] text-[var(--gc-ochre-ink)] truncate">
-                        Capt: {t.captain || '—'} · {(t.squad || []).length} players
-                      </p>
+                {teams.map((t) => {
+                  const isEditing = editingTeamId === t.id;
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => startEditTeam(t)}
+                      className={`rounded-xl border px-3 py-2.5 flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                        isEditing
+                          ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]/60'
+                          : 'border-[var(--gc-border)] bg-[var(--gc-bg)]/60 hover:border-[var(--gc-ochre)]/60'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[var(--gc-text)] truncate">{t.name}</p>
+                        <p className="text-[11px] text-[var(--gc-ochre-ink)] truncate">
+                          Capt: {t.captain || '—'} · {(t.squad || []).length} players
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEditTeam(t);
+                        }}
+                        className={`shrink-0 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors ${
+                          isEditing
+                            ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre)] text-[var(--gc-bg)]'
+                            : 'border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)]'
+                        }`}
+                      >
+                        {isEditing ? 'Editing' : 'Edit'}
+                      </button>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
