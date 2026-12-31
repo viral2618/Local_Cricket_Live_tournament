@@ -99,7 +99,7 @@ const NUM_6_HOMO_RE = /(?:^|\s)(?:sex|sick|sax|fix|sixt|sake|seek|chic|chicks|ch
 const NUM_4_EN_RE =
   /(?:^|\s)(?:four|fore|foor|fourr|fours|forr|boundary|boundry|chauka|choka|chauk|chawka|chaukha|chawkaa|chokaa|chaukaa|choke|chok|chouk|chouka|chokha|chhakaa|chaar|char|chhar|charr|4|४)(?=\s|$)/;
 const NUM_4_HI_RE = /चौका|चौके|चौक|चोका|चौंका|चार|फोर|फ़ोर|बाउंड्री/;
-const NUM_4_HOMO_RE = /(?:^|\s)(?:for|far|pore|poor|floor|more|door|bore|chore|shore|sore|core|score)(?=\s|$)/;
+const NUM_4_HOMO_RE = /(?:^|\s)(?:for|far|pore|poor|floor|more|door|bore|chore|shore|sore|core)(?=\s|$)/;
 
 const NUM_3_EN_RE = /(?:^|\s)(?:three|triple|teen|tiin|tin|theen|tri|tree|3|३)(?=\s|$)/;
 const NUM_3_HI_RE = /तीन|तिन|टिन|थ्री|ट्रिपल/;

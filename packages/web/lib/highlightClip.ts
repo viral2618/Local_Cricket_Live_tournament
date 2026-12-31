@@ -112,6 +112,7 @@ export function buildClipEmbedUrl(
     controls: opts.controls ? '1' : '0',
     disablekb: '1',
     fs: '0',
+    cc_load_policy: '0',
     iv_load_policy: '3',
     modestbranding: '1',
     playsinline: '1',

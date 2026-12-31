@@ -23,6 +23,7 @@ const MUTED_STORAGE_KEY = 'gc-reels-muted';
 const FEED_CACHE_KEY = 'gc-reels-feed-cache-v1';
 const FEED_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const MP4_PREFETCH_BYTES = 524_288; // 512 KB opening segment for instant start
+const YT_REVEAL_DELAY_MS = 700; // Wait for YouTube start title/overlay to fade underneath the poster
 
 function ReelsSkeleton() {
   return (
@@ -171,6 +172,12 @@ export default function ReelsPage() {
   const prefetchedMp4Ref = useRef<Set<string>>(new Set());
   const warmReadyIdsRef = useRef<Set<string>>(new Set());
   const mp4PrefetchAbortRef = useRef<AbortController | null>(null);
+  const userInteractedRef = useRef(false);
+  const ytRevealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [showSpinnerId, setShowSpinnerId] = useState<string | null>(null);
+  const [pausedByUserId, setPausedByUserId] = useState<string | null>(null);
+  const pausedByUserIdRef = useRef<string | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Respect hardware low-end / reduced-motion, constrained-network flags, saved speaker preference & warm CDN connections
   useEffect(() => {
@@ -299,7 +306,9 @@ export default function ReelsPage() {
       let hydratedFromSession = false;
       if (isDefaultFeed && !opts?.forceFresh && !opts?.silent && reelsCountRef.current === 0) {
         try {
-          const raw = window.sessionStorage.getItem(FEED_CACHE_KEY);
+          const raw =
+            window.localStorage.getItem(FEED_CACHE_KEY) ||
+            window.sessionStorage.getItem(FEED_CACHE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
             if (
@@ -340,9 +349,9 @@ export default function ReelsPage() {
         .then((res) => {
           if (reqSeq !== fetchSeqRef.current) return;
           if (isDefaultFeed && Array.isArray(res?.reels) && res.reels.length > 0) {
-            try {
-              window.sessionStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ ts: Date.now(), payload: res }));
-            } catch {}
+            const serialized = JSON.stringify({ ts: Date.now(), payload: res });
+            try { window.sessionStorage.setItem(FEED_CACHE_KEY, serialized); } catch {}
+            try { window.localStorage.setItem(FEED_CACHE_KEY, serialized); } catch {}
           }
           applyFeedPayload(res, { preserveScroll: opts?.preserveScroll || hydratedFromSession });
         })
@@ -372,6 +381,8 @@ export default function ReelsPage() {
       if (fetchAbortRef.current) fetchAbortRef.current.abort();
       if (mp4PrefetchAbortRef.current) mp4PrefetchAbortRef.current.abort();
       if (burstTimerRef.current) clearTimeout(burstTimerRef.current);
+      if (ytRevealTimerRef.current) clearTimeout(ytRevealTimerRef.current);
+      if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
     };
   }, []);
 
@@ -634,14 +645,55 @@ export default function ReelsPage() {
   }, [toggleLike]);
 
   const handleSurfaceTap = useCallback((id: string) => {
+    userInteractedRef.current = true;
     const now = Date.now();
     const prev = lastTapRef.current;
-    if (prev && prev.id === id && now - prev.at < 290) {
+    if (prev && prev.id === id && now - prev.at < 280) {
       lastTapRef.current = null;
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
       triggerHeartBurst(id);
       return;
     }
     lastTapRef.current = { id, at: now };
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      // Single tap toggles play/pause on our overlay — never passes click to YouTube's iframe!
+      const vid = videoRefsMap.current[id];
+      if (!vid && confirmedReadyIdRef.current !== id) return;
+      const nextPaused = pausedByUserIdRef.current !== id;
+      pausedByUserIdRef.current = nextPaused ? id : null;
+      setPausedByUserId(nextPaused ? id : null);
+      if (vid) {
+        if (nextPaused) {
+          vid.pause();
+        } else {
+          vid.muted = mutedRef.current;
+          if (!mutedRef.current) vid.volume = 1;
+          vid.play().catch(() => {});
+        }
+      } else {
+        const win = iframeRefsMap.current[id]?.contentWindow;
+        if (win) {
+          try {
+            if (nextPaused) {
+              win.postMessage(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }), '*');
+            } else {
+              if (mutedRef.current) {
+                win.postMessage(JSON.stringify({ event: 'command', func: 'mute', args: [] }), '*');
+              } else {
+                win.postMessage(JSON.stringify({ event: 'command', func: 'unMute', args: [] }), '*');
+                win.postMessage(JSON.stringify({ event: 'command', func: 'setVolume', args: [100] }), '*');
+              }
+              win.postMessage(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }), '*');
+            }
+          } catch {}
+        }
+      }
+    }, 280);
   }, [triggerHeartBurst]);
 
   // GPU-friendly active slide tracking
@@ -696,6 +748,7 @@ export default function ReelsPage() {
         e.preventDefault();
         jumpTo(activeIdx - 1);
       } else if (e.key.toLowerCase() === 'm') {
+        userInteractedRef.current = true;
         const nextMuted = !mutedRef.current;
         mutedRef.current = nextMuted;
         setMuted(nextMuted);
@@ -793,6 +846,7 @@ export default function ReelsPage() {
   );
 
   const toggleMuted = useCallback(() => {
+    userInteractedRef.current = true;
     const nextMuted = !mutedRef.current;
     mutedRef.current = nextMuted;
     setMuted(nextMuted);
@@ -808,18 +862,18 @@ export default function ReelsPage() {
     applyMuteToActive(muted);
   }, [muted, currentId, applyMuteToActive]);
 
-  // Unlock background 5-10 reel preloading right after Reel 1 confirms ready (or 1.8s fallback) so initial load stays blazing fast
+  // Unlock background preloading right away after Reel 1 loads (700ms fallback) so Reel 2+ opens near-instantly
   useEffect(() => {
     if (reels.length === 0 || warmUnlocked) return;
     if (clipReadyId) {
       setWarmUnlocked(true);
       return;
     }
-    const timer = window.setTimeout(() => setWarmUnlocked(true), 1800);
+    const timer = window.setTimeout(() => setWarmUnlocked(true), 700);
     return () => window.clearTimeout(timer);
   }, [reels.length, clipReadyId, warmUnlocked]);
 
-  // Stagger-mount next warm YouTube iframes (up to +5 on normal, +3 low-end, +2 constrained net) so swiping is instant
+  // Stagger-mount next warm YouTube iframes quickly (up to +5 on normal, +3 low-end, +2 constrained net) so swiping is instant
   useEffect(() => {
     if (!warmUnlocked || reels.length <= 1) {
       setWarmIframeBudget(0);
@@ -836,7 +890,7 @@ export default function ReelsPage() {
       } else {
         setWarmIframeBudget(count);
       }
-    }, 320);
+    }, 180);
     return () => window.clearInterval(timer);
   }, [warmUnlocked, activeIdx, reels.length, lowPowerMode, constrainedNet]);
 
@@ -941,12 +995,12 @@ export default function ReelsPage() {
           setClipReadyId(id);
           setClipBlockedId(null);
         }
-        vid.play().catch(() => {
-          // Retry muted for this playback attempt only without overwriting the user's saved mute preference
-          vid.muted = true;
-          setMuted(true);
-          mutedRef.current = true;
-          vid.play().catch(() => {});
+        vid.play().catch((err) => {
+          // Only fall back to muted on a genuine browser NotAllowedError — NEVER overwrite the user's saved mute preference!
+          if (err?.name === 'NotAllowedError') {
+            vid.muted = true;
+            vid.play().catch(() => {});
+          }
         });
       } else {
         vid.muted = true;
@@ -963,15 +1017,22 @@ export default function ReelsPage() {
     }
   }, [currentId, reels, postYtTo]);
 
-  // Strict active clip window controller: cuts live DVR streams to [startSec, endSec] and avoids aborting YouTube's initial buffer
+  // Strict active clip window controller: cuts live DVR streams to [startSec, endSec] and holds poster briefly so YouTube start overlay never flashes
   useEffect(() => {
     if (!currentId) return;
     confirmedReadyIdRef.current = null;
     seekRetriesRef.current = 0;
     lastSeekAtRef.current = 0;
+    pausedByUserIdRef.current = null;
+    setPausedByUserId(null);
     setClipReadyId(null);
     setClipBlockedId(null);
+    setShowSpinnerId(null);
     setProgressScale(0);
+    if (ytRevealTimerRef.current) {
+      clearTimeout(ytRevealTimerRef.current);
+      ytRevealTimerRef.current = null;
+    }
     setErroredClipIds((prev) => {
       if (!prev[currentId]) return prev;
       const next = { ...prev };
@@ -979,13 +1040,22 @@ export default function ReelsPage() {
       return next;
     });
 
+    // Delay loading spinner slightly so warm instant swipes show zero flicker
+    const spinnerDelayTimer = window.setTimeout(() => {
+      if (confirmedReadyIdRef.current !== currentId) {
+        setShowSpinnerId(currentId);
+      }
+    }, 450);
+
     const activeVideo = videoRefsMap.current[currentId];
     if (activeVideo) {
       if (activeVideo.readyState >= 2) {
         confirmedReadyIdRef.current = currentId;
         setClipReadyId(currentId);
       }
-      return;
+      return () => {
+        window.clearTimeout(spinnerDelayTimer);
+      };
     }
 
     const safeStart = Math.max(0, Math.floor(currentStartSec));
@@ -994,8 +1064,35 @@ export default function ReelsPage() {
     let lastInfoAt = 0;
     let lastState = -1;
     let lastKnownTime: number | null = null;
-    let autoplayFallbackTried = false;
+    let tempMutedFallback = false;
+    let revealScheduled = false;
     const mountAt = Date.now();
+
+    const applyDesiredAudio = () => {
+      if (mutedRef.current || tempMutedFallback) {
+        postYt('mute', []);
+        postYt('setVolume', [0]);
+      } else {
+        postYt('unMute', []);
+        postYt('setVolume', [100]);
+      }
+    };
+
+    const scheduleCleanReveal = () => {
+      if (confirmedReadyIdRef.current === currentId || revealScheduled) return;
+      revealScheduled = true;
+      ytRevealTimerRef.current = setTimeout(() => {
+        ytRevealTimerRef.current = null;
+        if (activeReelRef.current?.id === currentId && lastState === 1) {
+          confirmedReadyIdRef.current = currentId;
+          setClipReadyId(currentId);
+          setClipBlockedId(null);
+          setShowSpinnerId(null);
+        } else {
+          revealScheduled = false;
+        }
+      }, YT_REVEAL_DELAY_MS);
+    };
 
     const forceSeekStart = (reason: 'init' | 'loop' | 'clamp') => {
       const now = Date.now();
@@ -1008,7 +1105,6 @@ export default function ReelsPage() {
       if (reason === 'clamp') {
         seekRetriesRef.current += 1;
         if (seekRetriesRef.current >= 6) {
-          // Stream appears to be live without DVR support OR ended mid-stream — never show raw live feed
           postYt('pauseVideo', []);
           setClipReadyId(null);
           confirmedReadyIdRef.current = null;
@@ -1018,11 +1114,7 @@ export default function ReelsPage() {
       }
       postYt('seekTo', [safeStart, true]);
       postYt('playVideo', []);
-      if (mutedRef.current) postYt('mute', []);
-      else {
-        postYt('unMute', []);
-        postYt('setVolume', [100]);
-      }
+      applyDesiredAudio();
     };
 
     const onMessage = (e: MessageEvent) => {
@@ -1050,7 +1142,6 @@ export default function ReelsPage() {
         lastInfoAt = Date.now();
         lastState = info.playerState;
         if (info.playerState === 0) {
-          // Only loop when playback actually reached inside/near the clip window; otherwise the broadcast itself ended or isn't available yet
           const validClipEnd = lastKnownTime !== null && lastKnownTime >= Math.max(0, safeStart - 1);
           if (validClipEnd && currentIsRecorded !== false) {
             seekRetriesRef.current = 0;
@@ -1063,18 +1154,15 @@ export default function ReelsPage() {
             setClipBlockedId(currentId);
           }
           return;
-        } else if (info.playerState === 1 || info.playerState === 5) {
-          if (mutedRef.current) postYt('mute', []);
-          else {
-            postYt('unMute', []);
-            postYt('setVolume', [100]);
+        } else if (info.playerState === 1 || info.playerState === 3 || info.playerState === 5) {
+          if (pausedByUserIdRef.current === currentId && info.playerState === 1) {
+            postYt('pauseVideo', []);
+            return;
           }
+          // Re-apply user's persistent sound preference whenever YT buffers, cues, or starts playing
+          applyDesiredAudio();
           if (info.playerState === 1 && lastKnownTime !== null && isTimeInClipWindow(lastKnownTime, safeStart, safeEnd, 1.5, 0.45)) {
-            if (confirmedReadyIdRef.current !== currentId) {
-              confirmedReadyIdRef.current = currentId;
-              setClipReadyId(currentId);
-              setClipBlockedId(null);
-            }
+            scheduleCleanReveal();
           } else {
             postYt('getCurrentTime', []);
           }
@@ -1088,7 +1176,6 @@ export default function ReelsPage() {
         const inside = isTimeInClipWindow(rawTime, safeStart, safeEnd, 1.5, 0.45);
 
         if (rawTime >= safeEnd - 0.15 && rawTime <= safeEnd + 1.2) {
-          // Clean end-of-clip loop
           seekRetriesRef.current = 0;
           setProgressScale(0);
           forceSeekStart('loop');
@@ -1096,63 +1183,83 @@ export default function ReelsPage() {
         }
 
         if (!inside) {
-          // Live stream jumped to live edge OR started at 0:00 — keep masked & clamp back to exact clip start!
           if (confirmedReadyIdRef.current === currentId) {
             confirmedReadyIdRef.current = null;
             setClipReadyId(null);
+          }
+          revealScheduled = false;
+          if (ytRevealTimerRef.current) {
+            clearTimeout(ytRevealTimerRef.current);
+            ytRevealTimerRef.current = null;
           }
           forceSeekStart('clamp');
           return;
         }
 
-        // Confirmed inside exact clip window! Update progress rail directly via GPU scaleX (zero React re-renders!)
         seekRetriesRef.current = 0;
         const rel = Math.max(0, Math.min(dur, rawTime - safeStart));
         setProgressScale(rel / dur);
-        if (lastState === 1 && confirmedReadyIdRef.current !== currentId) {
-          confirmedReadyIdRef.current = currentId;
-          setClipReadyId(currentId);
-          setClipBlockedId(null);
+        if (lastState === 1) {
+          // If playback already progressed cleanly past +0.4s, YT start overlay is already fading — reveal immediately!
+          if (rel >= 0.45 && confirmedReadyIdRef.current !== currentId) {
+            if (ytRevealTimerRef.current) {
+              clearTimeout(ytRevealTimerRef.current);
+              ytRevealTimerRef.current = null;
+            }
+            confirmedReadyIdRef.current = currentId;
+            setClipReadyId(currentId);
+            setClipBlockedId(null);
+            setShowSpinnerId(null);
+          } else {
+            scheduleCleanReveal();
+          }
         }
       }
     };
 
     window.addEventListener('message', onMessage);
-    // Start handshake & play immediately (no blind seekTo that aborts YouTube's initial buffer download!)
     sendYtHandshake();
-    if (mutedRef.current) postYt('mute', []);
-    else {
-      postYt('unMute', []);
-      postYt('setVolume', [100]);
+    applyDesiredAudio();
+    if (warmReadyIdsRef.current.has(currentId)) {
+      postYt('seekTo', [safeStart, true]);
     }
     postYt('playVideo', []);
     postYt('getCurrentTime', []);
 
+    const t0 = window.setTimeout(() => {
+      if (lastState === -1) {
+        sendYtHandshake();
+        applyDesiredAudio();
+        postYt('playVideo', []);
+      }
+    }, 150);
+
     const t1 = window.setTimeout(() => {
       sendYtHandshake();
-      if (lastState !== 1) postYt('playVideo', []);
-    }, 320);
+      if (lastState !== 1 && pausedByUserIdRef.current !== currentId) {
+        applyDesiredAudio();
+        postYt('playVideo', []);
+      }
+    }, 380);
 
-    // Poll player state + currentTime tightly so clip cuts accurately and never leaks live
     const poll = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
+      if (pausedByUserIdRef.current === currentId) return;
       postYt('getCurrentTime', []);
       postYt('getPlayerState', []);
       if (Date.now() - lastInfoAt > 2500) {
         sendYtHandshake();
       }
-      // If mobile browser silently blocked unmuted autoplay, retry muted for this attempt without clobbering saved preference
-      if (!mutedRef.current && !autoplayFallbackTried && lastState !== 1 && Date.now() - mountAt > 2400) {
-        autoplayFallbackTried = true;
-        mutedRef.current = true;
-        setMuted(true);
+      // ONLY if user has NOT interacted in this session yet AND browser blocked initial cold unmuted autoplay,
+      // temporarily mute THIS single playback attempt without EVER changing the user's saved mute toggle!
+      if (!mutedRef.current && !userInteractedRef.current && !tempMutedFallback && lastState !== 1 && lastState !== 3 && Date.now() - mountAt > 3200) {
+        tempMutedFallback = true;
         postYt('mute', []);
         postYt('setVolume', [0]);
         postYt('playVideo', []);
       }
-    }, getAdaptivePollMs(260, 450));
+    }, getAdaptivePollMs(240, 420));
 
-    // Hard safety cap: if YouTube iframe never confirms being inside [safeStart, safeEnd] within 12s, keep poster visible instead of flashing live/controls
     const guardTimer = window.setTimeout(() => {
       if (confirmedReadyIdRef.current !== currentId) {
         setClipBlockedId(currentId);
@@ -1161,9 +1268,15 @@ export default function ReelsPage() {
 
     return () => {
       window.removeEventListener('message', onMessage);
+      window.clearTimeout(spinnerDelayTimer);
+      window.clearTimeout(t0);
       window.clearTimeout(t1);
       window.clearTimeout(guardTimer);
       window.clearInterval(poll);
+      if (ytRevealTimerRef.current) {
+        clearTimeout(ytRevealTimerRef.current);
+        ytRevealTimerRef.current = null;
+      }
     };
   }, [currentId, currentStartSec, currentEndSec, currentIsRecorded, postYt, sendYtHandshake, clipReloadNonce, reloadNonceById, setProgressScale]);
 
@@ -1345,8 +1458,13 @@ export default function ReelsPage() {
                         <button
                           type="button"
                           onClick={toggleMuted}
-                          aria-label={muted ? 'Unmute clip' : 'Mute clip'}
-                          className="w-[38px] h-[38px] rounded-full bg-black/58 text-white grid place-items-center cursor-pointer active:scale-90 transition-transform"
+                          aria-label={muted ? 'Unmute all reels' : 'Mute all reels'}
+                          title={muted ? 'Sound OFF (tap to turn ON for all reels)' : 'Sound ON for all reels'}
+                          className={`w-[38px] h-[38px] rounded-full grid place-items-center cursor-pointer active:scale-90 transition-all ${
+                            muted
+                              ? 'bg-black/60 text-white border border-white/15'
+                              : 'bg-white text-black border border-white shadow-md'
+                          }`}
                         >
                           <Icon name={muted ? 'volX' : 'vol'} size={17} />
                         </button>
@@ -1556,6 +1674,8 @@ export default function ReelsPage() {
                                   }
                                   postYtTo(r.id, 'playVideo', []);
                                   postYtTo(r.id, 'getCurrentTime', []);
+                                  // Kick off Reel 2+ warm preloading as soon as Reel 1's iframe loads
+                                  setWarmUnlocked(true);
                                 } else {
                                   warmReadyIdsRef.current.add(r.id);
                                   postYtTo(r.id, 'mute', []);
@@ -1621,19 +1741,31 @@ export default function ReelsPage() {
                                       </button>
                                     )}
                                   </>
-                                ) : (
+                                ) : showSpinnerId === r.id ? (
                                   <span className="w-7 h-7 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                                )}
+                                ) : null}
                               </div>
                             )}
                           </div>
                         </div>
                       )}
 
-                      {/* Double-tap anywhere to burst IG heart */}
+                      {/* Crisp center pause cue (only when user taps to pause via our overlay — zero YT chrome!) */}
+                      {isActive && pausedByUserId === r.id && playerReady && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 z-[5] grid place-items-center"
+                        >
+                          <span className="w-14 h-14 rounded-full bg-black/55 border border-white/25 text-white grid place-items-center shadow-lg">
+                            <Icon name="play" size={24} className="ml-0.5" />
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Intercept single-tap (play/pause) & double-tap (like) so taps NEVER hit the YouTube iframe or show YT overlay */}
                       <button
                         type="button"
-                        aria-label="Double tap to like reel"
+                        aria-label={pausedByUserId === r.id ? 'Play reel' : 'Pause reel or double tap to like'}
                         onClick={() => handleSurfaceTap(r.id)}
                         className="absolute inset-0 z-[4] bg-transparent cursor-default"
                       />

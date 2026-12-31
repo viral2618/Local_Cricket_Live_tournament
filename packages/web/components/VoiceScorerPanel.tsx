@@ -58,6 +58,26 @@ function getSpeechCtor(): (new () => SpeechRecognitionLike) | null {
   return (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition || null;
 }
 
+/** Canonical signature that ignores autoCorrected/label so "single", "1", and echo "won" all match "run:1". */
+function commandSig(cmd: ReturnType<typeof pickBestVoiceAlternative>['cmd']): string {
+  switch (cmd.type) {
+    case 'run':
+      return `run:${cmd.runs}`;
+    case 'wide':
+      return `wide:${cmd.extraRuns}:${cmd.dismissal || ''}`;
+    case 'noball':
+      return `noball:${cmd.batRuns}:${cmd.dismissal || ''}`;
+    case 'bye':
+      return `bye:${cmd.extraRuns}`;
+    case 'legbye':
+      return `legbye:${cmd.extraRuns}`;
+    case 'wicket':
+      return `wicket:${cmd.kind}`;
+    default:
+      return cmd.type;
+  }
+}
+
 const MAX_LOGS = 6;
 const QUICK_COMMANDS: { group: string; examples: string }[] = [
   { group: 'Runs', examples: '"0/Dot/Khali", "1/Ek", "2/Do", "3/Teen", "4/Chauka", "6/Chakka" (Hindi + English)' },
@@ -106,7 +126,10 @@ export default function VoiceScorerPanel(props: Props) {
   const logIdRef = useRef(1);
   const lastCmdRef = useRef<{ sig: string; at: number }>({ sig: '', at: 0 });
   const lastDeliveryAtRef = useRef(0);
-  const selfSpeakUntilRef = useRef(0);
+  const lastSpokenRef = useRef<{ sig: string; until: number }>({ sig: '', until: 0 });
+  const sessionSeqRef = useRef(0);
+  const restartAttemptsRef = useRef(0);
+  const lastNetErrorRef = useRef(false);
   const pttSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -145,13 +168,15 @@ export default function VoiceScorerPanel(props: Props) {
     }
   }, []);
 
-  const feedback = useCallback((speech: string, tone: 'ok' | 'boundary' | 'wicket' | 'undo' | 'warn') => {
+  const feedback = useCallback((speech: string, tone: 'ok' | 'boundary' | 'wicket' | 'undo' | 'warn', echoSig = '') => {
     if (beepsRef.current) playVoiceTone(tone);
     if (speakBackRef.current && speech) {
-      // Short echo guard while browser TTS speaks confirmation
-      selfSpeakUntilRef.current = Date.now() + 1400;
+      // Guard ONLY the echoed command signature so Chrome TTS echo never double-scores a ball
+      // (which caused 5 spoken balls to count as 6 / early "Over complete"),
+      // while NEVER blocking a different real command spoken right after!
+      lastSpokenRef.current = { sig: echoSig, until: Date.now() + 3000 };
       speakVoiceFeedback(speech, langRef.current, () => {
-        selfSpeakUntilRef.current = Date.now() + 250;
+        lastSpokenRef.current = { sig: echoSig, until: Date.now() + 1200 };
       });
     }
   }, []);
@@ -168,14 +193,18 @@ export default function VoiceScorerPanel(props: Props) {
   }, []);
 
   const stopMic = useCallback(() => {
+    sessionSeqRef.current += 1;
     listeningRef.current = false;
     pttHeldRef.current = false;
+    restartAttemptsRef.current = 0;
+    lastNetErrorRef.current = false;
     setListening(false);
     setPttHeld(false);
     setInterimText('');
     clearTimers();
     if (recRef.current) {
       try {
+        recRef.current.onstart = null;
         recRef.current.onresult = null;
         recRef.current.onerror = null;
         recRef.current.onend = null;
@@ -190,8 +219,6 @@ export default function VoiceScorerPanel(props: Props) {
     (alternatives: SttAlternative[], fromPtt: boolean) => {
       if (!alternatives.length) return;
       const now = Date.now();
-      // Ignore echo right after our own earbud feedback
-      if (!fromPtt && now < selfSpeakUntilRef.current) return;
 
       const p = propsRef.current;
       const primary = alternatives[0];
@@ -252,9 +279,10 @@ export default function VoiceScorerPanel(props: Props) {
         return;
       }
 
-      // Deduplicate repeated transcript results from SpeechRecognition
-      const sig = JSON.stringify(cmd);
-      if (sig === lastCmdRef.current.sig && now - lastCmdRef.current.at < 1400) return;
+      // Deduplicate repeated transcript results & TTS speaker echo using canonical command signature
+      const sig = commandSig(cmd);
+      if (sig === lastCmdRef.current.sig && now - lastCmdRef.current.at < 1500) return;
+      if (!fromPtt && sig && sig === lastSpokenRef.current.sig && now < lastSpokenRef.current.until) return;
 
       // Undo & Swap run instantly without delivery cooldown
       if (cmd.type === 'undo') {
@@ -262,21 +290,21 @@ export default function VoiceScorerPanel(props: Props) {
         lastDeliveryAtRef.current = now;
         p.onUndo();
         addLog(transcript, cmd.label, true);
-        feedback('Undo', 'undo');
+        feedback('Undo', 'undo', sig);
         return;
       }
       if (cmd.type === 'swap_strike') {
         lastCmdRef.current = { sig, at: now };
         p.onSwapStrike();
         addLog(transcript, cmd.label, true);
-        feedback('Strike swapped', 'ok');
+        feedback('Strike swapped', 'ok', sig);
         return;
       }
       if (cmd.type === 'skip_prompt') {
         if (p.bowlerPrompt) {
           p.onSkipBowlerPrompt();
           addLog(transcript, 'Skipped prompt', true);
-          feedback('Skipped', 'ok');
+          feedback('Skipped', 'ok', sig);
         }
         return;
       }
@@ -287,8 +315,8 @@ export default function VoiceScorerPanel(props: Props) {
         return;
       }
 
-      // 1-second cooldown prevents accidental double-ball scoring
-      if (!fromPtt && now - lastDeliveryAtRef.current < 1000) return;
+      // Short cross-command cooldown (700ms) avoids noise bounce without dropping the next spoken ball
+      if (!fromPtt && now - lastDeliveryAtRef.current < 700) return;
 
       lastCmdRef.current = { sig, at: now };
       lastDeliveryAtRef.current = now;
@@ -308,6 +336,7 @@ export default function VoiceScorerPanel(props: Props) {
         feedback(
           cmd.runs === 6 ? 'Six' : cmd.runs === 4 ? 'Four' : cmd.runs === 0 ? 'Dot' : String(cmd.runs),
           cmd.runs >= 4 ? 'boundary' : 'ok',
+          sig,
         );
         return;
       }
@@ -323,7 +352,7 @@ export default function VoiceScorerPanel(props: Props) {
             : {}),
         });
         addLog(transcript, formatLabel(cmd.label), true);
-        feedback(cmd.label, allowDismissal ? 'wicket' : 'ok');
+        feedback(cmd.label, allowDismissal ? 'wicket' : 'ok', sig);
         return;
       }
 
@@ -339,21 +368,21 @@ export default function VoiceScorerPanel(props: Props) {
             : {}),
         });
         addLog(transcript, formatLabel(cmd.label), true);
-        feedback(cmd.label, allowDismissal ? 'wicket' : cmd.batRuns >= 4 ? 'boundary' : 'ok');
+        feedback(cmd.label, allowDismissal ? 'wicket' : cmd.batRuns >= 4 ? 'boundary' : 'ok', sig);
         return;
       }
 
       if (cmd.type === 'bye') {
         p.onRecordDelivery({ ...baseFlags, delivery: 'bye', extraRuns: cmd.extraRuns });
         addLog(transcript, formatLabel(cmd.label), true);
-        feedback(cmd.label, 'ok');
+        feedback(cmd.label, 'ok', sig);
         return;
       }
 
       if (cmd.type === 'legbye') {
         p.onRecordDelivery({ ...baseFlags, delivery: 'legbye', extraRuns: cmd.extraRuns });
         addLog(transcript, formatLabel(cmd.label), true);
-        feedback(cmd.label, 'ok');
+        feedback(cmd.label, 'ok', sig);
         return;
       }
 
@@ -372,13 +401,13 @@ export default function VoiceScorerPanel(props: Props) {
             dismissal: { kind: cmd.kind, outSlot: 'striker' },
           });
           addLog(transcript, formatLabel(cmd.label), true);
-          feedback(cmd.label, 'wicket');
+          feedback(cmd.label, 'wicket', sig);
         } else {
           // Close the Voice Scoring bottom sheet (z-210) so the WicketModal (z-200) is always visible on top
           setOpen(false);
           p.onOpenWicketModal(cmd.kind);
           addLog(transcript, `Opening ${formatLabel(cmd.label)} panel`, true);
-          feedback(cmd.label, 'wicket');
+          feedback(cmd.label, 'wicket', sig);
         }
       }
     },
@@ -394,8 +423,13 @@ export default function VoiceScorerPanel(props: Props) {
         return;
       }
 
+      const sessionId = ++sessionSeqRef.current;
+      // Track processed final result indices so Android Chrome never replays result[0] on later utterances!
+      const processedFinalIndices = new Set<number>();
+
       if (recRef.current) {
         try {
+          recRef.current.onstart = null;
           recRef.current.onresult = null;
           recRef.current.onerror = null;
           recRef.current.onend = null;
@@ -411,26 +445,50 @@ export default function VoiceScorerPanel(props: Props) {
       rec.interimResults = true;
       rec.maxAlternatives = 5;
 
+      const scheduleAutoRestart = (baseDelay?: number) => {
+        if (!listeningRef.current || listenModeRef.current !== 'auto') return;
+        const attempt = restartAttemptsRef.current++;
+        const delay = baseDelay ?? (lastNetErrorRef.current ? 1200 : Math.min(1200, 280 + attempt * 180));
+        lastNetErrorRef.current = false;
+        if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = setTimeout(() => {
+          if (listeningRef.current && listenModeRef.current === 'auto' && sessionId === sessionSeqRef.current) {
+            startRecognitionSession(false);
+          }
+        }, delay);
+      };
+
       rec.onstart = () => {
+        if (sessionId !== sessionSeqRef.current) return;
+        restartAttemptsRef.current = 0;
+        lastNetErrorRef.current = false;
         setListening(true);
         setError('');
       };
 
       rec.onresult = (event: any) => {
+        if (sessionId !== sessionSeqRef.current) return;
+        restartAttemptsRef.current = 0;
         let interim = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
+        const startIdx = typeof event.resultIndex === 'number' && event.resultIndex >= 0 ? event.resultIndex : 0;
+        for (let i = startIdx; i < event.results.length; i++) {
           const result = event.results[i];
           if (result.isFinal) {
+            if (processedFinalIndices.has(i)) continue;
+            processedFinalIndices.add(i);
             const alts: SttAlternative[] = [];
             for (let a = 0; a < result.length; a++) {
+              const t = String(result[a]?.transcript || '').trim();
+              if (!t) continue;
               alts.push({
-                transcript: String(result[a]?.transcript || ''),
+                transcript: t,
                 confidence: typeof result[a]?.confidence === 'number' ? result[a].confidence : undefined,
               });
             }
             setInterimText('');
-            executeAlternatives(alts, isPtt);
-          } else {
+            setError('');
+            if (alts.length > 0) executeAlternatives(alts, isPtt);
+          } else if (!processedFinalIndices.has(i)) {
             interim += String(result[0]?.transcript || '');
           }
         }
@@ -438,6 +496,7 @@ export default function VoiceScorerPanel(props: Props) {
       };
 
       rec.onerror = (event: any) => {
+        if (sessionId !== sessionSeqRef.current) return;
         const code = String(event?.error || '');
         if (code === 'no-speech' || code === 'aborted') return;
         if (code === 'not-allowed' || code === 'service-not-allowed') {
@@ -451,32 +510,28 @@ export default function VoiceScorerPanel(props: Props) {
           return;
         }
         if (code === 'network') {
-          setError('Speech service offline. Check internet and retry.');
+          lastNetErrorRef.current = true;
+          setError('Speech service offline. Retrying…');
           return;
         }
         setError(`Mic error: ${code}`);
       };
 
       rec.onend = () => {
+        if (sessionId !== sessionSeqRef.current) return;
         setInterimText('');
+        recRef.current = null;
         if (isPtt) {
           pttHeldRef.current = false;
           setPttHeld(false);
           setListening(false);
-          recRef.current = null;
           return;
         }
-        // Clean backoff auto-restart for hands-free mode
+        // Clean backoff auto-restart so hands-free mode keeps listening reliably after every ball
         if (listeningRef.current && listenModeRef.current === 'auto') {
-          if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
-          restartTimerRef.current = setTimeout(() => {
-            if (listeningRef.current && listenModeRef.current === 'auto') {
-              startRecognitionSession(false);
-            }
-          }, 260);
+          scheduleAutoRestart();
         } else {
           setListening(false);
-          recRef.current = null;
         }
       };
 
@@ -484,14 +539,11 @@ export default function VoiceScorerPanel(props: Props) {
       try {
         rec.start();
       } catch {
-        setListening(false);
         recRef.current = null;
-        if (!isPtt && listeningRef.current) {
-          restartTimerRef.current = setTimeout(() => {
-            if (listeningRef.current && listenModeRef.current === 'auto') {
-              startRecognitionSession(false);
-            }
-          }, 500);
+        if (!isPtt && listeningRef.current && listenModeRef.current === 'auto') {
+          scheduleAutoRestart(550);
+        } else {
+          setListening(false);
         }
       }
     },
