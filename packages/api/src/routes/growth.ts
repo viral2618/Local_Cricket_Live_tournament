@@ -543,6 +543,33 @@ router.get('/player', async (req, res) => {
   res.json({ player: found });
 });
 
+async function isVerifiedCardOwner(
+  client: ReturnType<typeof getRedis>,
+  userId: string,
+  slug: string
+): Promise<boolean> {
+  if (!userId || !slug) return false;
+  const [ownerRaw, userClaimRaw] = await Promise.all([
+    client.get(`gc:claimed:slug:${slug}`).catch(() => null),
+    client.get(`gc:claimed:user:${userId}`).catch(() => null),
+  ]);
+  if (!ownerRaw) return false;
+  try {
+    const owner = JSON.parse(ownerRaw);
+    if (String(owner?.userId || '') !== userId || owner?.status !== 'verified') {
+      return false;
+    }
+    if (userClaimRaw) {
+      const userClaim = JSON.parse(userClaimRaw);
+      if (userClaim?.slug && String(userClaim.slug) !== slug) return false;
+      if (userClaim?.status && userClaim.status !== 'verified') return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // GET /api/growth/my-claimed — signed-in user's claimed handle + stats + status + profile photo
 router.get('/my-claimed', authMiddleware, async (req, res) => {
   const userId = String((req as any).user?.id || '');
@@ -553,14 +580,15 @@ router.get('/my-claimed', authMiddleware, async (req, res) => {
     if (!raw) return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null, profilePhotoUrl });
     const parsed = JSON.parse(raw);
     const slug = parsed.slug || nameSlug(parsed.name || '');
-    const status = parsed.status === 'pending' ? 'pending' : 'verified';
+    const status: 'verified' | 'pending' | 'unclaimed' =
+      parsed?.status === 'verified' ? 'verified' : parsed?.status === 'pending' ? 'pending' : 'unclaimed';
     const base = await computeAggregates('all');
     const player = base.players.find((p) => p.slug === slug) || null;
     return res.json({
       claimedName: parsed.name || null,
       claimStatus: status,
       player,
-      profilePhotoUrl: profilePhotoUrl || player?.photoUrl || null,
+      profilePhotoUrl: profilePhotoUrl || (status === 'verified' ? player?.photoUrl : null) || null,
     });
   } catch {
     return res.json({ claimedName: null, claimStatus: 'unclaimed', player: null, profilePhotoUrl });
@@ -576,7 +604,6 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
 }, async (req, res) => {
   const user = (req as any).user;
   const userId = String(user?.id || '');
-  const isAdminUser = user?.role === 'admin';
   if (!userId) return res.status(401).json({ error: 'Sign in required to upload a player photo' });
   if (!req.file?.buffer) return res.status(400).json({ error: 'Photo file is required' });
 
@@ -586,16 +613,11 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
 
   try {
     const client = getRedis();
-    // Only the verified claimed owner of this card (or an admin) can upload/change its photo
-    if (!isAdminUser) {
-      const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
-      if (!ownerRaw) {
-        return res.status(403).json({ error: 'Claim and verify this player card before uploading a photo.' });
-      }
-      const owner = JSON.parse(ownerRaw);
-      if (String(owner?.userId || '') !== userId || owner?.status !== 'verified') {
-        return res.status(403).json({ error: 'Only the verified card owner or an admin can update this player photo.' });
-      }
+    // Strictly only the verified owner of this specific card can upload/change its photo
+    if (!(await isVerifiedCardOwner(client, userId, slug))) {
+      return res.status(403).json({
+        error: 'Only the verified owner of this player card can upload or change its photo.',
+      });
     }
 
     const [photoMap, pubIdMap] = await Promise.all([
@@ -643,22 +665,16 @@ router.post('/player-photo', authMiddleware, (req, res, next) => {
 router.delete('/player-photo/:slug', authMiddleware, async (req, res) => {
   const user = (req as any).user;
   const userId = String(user?.id || '');
-  const isAdminUser = user?.role === 'admin';
   const slug = nameSlug(req.params.slug);
   if (!userId) return res.status(401).json({ error: 'Unauthorized' });
   if (!slug) return res.status(400).json({ error: 'Invalid player slug' });
 
   try {
     const client = getRedis();
-    if (!isAdminUser) {
-      const ownerRaw = await client.get(`gc:claimed:slug:${slug}`).catch(() => null);
-      if (!ownerRaw) {
-        return res.status(403).json({ error: 'Only the verified card owner or an admin can remove this photo.' });
-      }
-      const owner = JSON.parse(ownerRaw);
-      if (String(owner?.userId || '') !== userId || owner?.status !== 'verified') {
-        return res.status(403).json({ error: 'Only the verified card owner or an admin can remove this photo.' });
-      }
+    if (!(await isVerifiedCardOwner(client, userId, slug))) {
+      return res.status(403).json({
+        error: 'Only the verified owner of this player card can remove its photo.',
+      });
     }
 
     const [photoMap, pubIdMap] = await Promise.all([
@@ -719,13 +735,13 @@ router.post('/my-photo', authMiddleware, (req, res, next) => {
       void moveImageToTemp(prevPubId, 'profiles');
     }
 
-    // If user owns a claimed player handle, also mirror the photo onto their leaderboard card if none exists yet
+    // Only mirror onto the public leaderboard card when the user holds a verified claim for that slug
     try {
       const claimRaw = await client.get(`gc:claimed:user:${userId}`);
       if (claimRaw) {
         const claim = JSON.parse(claimRaw);
-        const slug = claim?.slug;
-        if (slug) {
+        const slug = typeof claim?.slug === 'string' ? nameSlug(claim.slug) : '';
+        if (slug && claim?.status === 'verified' && (await isVerifiedCardOwner(client, userId, slug))) {
           const photoMap = await getJsonMap(PHOTO_HASH_KEY);
           if (!photoMap[slug]) {
             photoMap[slug] = promoted.url;
@@ -906,6 +922,16 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
       await client.set(`gc:claimed:user:${record.userId}`, JSON.stringify(updated), 'EX', TTL);
       await client.sadd('gc:claimed:names_set', slug);
       await client.expire('gc:claimed:names_set', TTL);
+
+      const userAvatar = await getUserPhotoUrl(String(record.userId || ''));
+      if (userAvatar) {
+        const photoMap = await getJsonMap(PHOTO_HASH_KEY);
+        if (!photoMap[slug]) {
+          photoMap[slug] = userAvatar;
+          memoryPlayerPhotos.set(slug, userAvatar);
+          await client.set(PHOTO_HASH_KEY, JSON.stringify(photoMap), 'EX', TTL);
+        }
+      }
     } else {
       await client.del(`gc:claimed:slug:${slug}`);
       await client.del(`gc:claimed:user:${record.userId}`);

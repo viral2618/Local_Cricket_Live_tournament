@@ -15,6 +15,7 @@ import {
 import { CornerFrost, SnowCap } from '@/components/WinterFrost';
 import type { MatchScore } from '@/hooks/useLiveScore';
 import { useAuthStore } from '@/store/authStore';
+import { useIsDeveloper } from '@/hooks/useIsDeveloper';
 import { useAllLiveScores } from '@/hooks/useAllLiveScores';
 import { apiFetch } from '@/lib/api';
 import { anim } from '@/lib/motion';
@@ -541,6 +542,7 @@ function ChallengeBoard() {
 /* --------------------------------------------------------------- Home */
 export default function Home() {
   const { token, isAdmin } = useAuthStore();
+  const isDev = useIsDeveloper();
   const router = useRouter();
 
   const [matches, setMatches] = useState<Match[]>([]);
@@ -703,8 +705,8 @@ export default function Home() {
                 </section>
               ) : (
                 <>
-                  {/* the day strip: today's date, live count, and mobile frosted-ice Admin shortcut */}
-                  {(dayNow || live.length > 0 || (mounted && isAdmin())) && (
+                  {/* the day strip: today's date, live count, and mobile frosted-ice Admin / Dev shortcuts */}
+                  {(dayNow || live.length > 0 || (mounted && (isAdmin() || isDev))) && (
                     <header className="opacity-0 animate-fade-in flex items-center gap-2.5" style={anim(0)}>
                       <p className="text-[11.5px] font-semibold uppercase tracking-[.22em] text-[var(--gc-text-3)] gc-truncate">
                         {dayNow ? dayNow : '\u00a0'}
@@ -717,6 +719,12 @@ export default function Home() {
                         <Link href="/admin" className="lg:hidden gc-ice-admin-btn">
                           <Icon name="shield" size={14} strokeWidth={2.2} />
                           Admin
+                        </Link>
+                      )}
+                      {mounted && isDev && (
+                        <Link href="/dev" className="lg:hidden gc-ice-dev-btn">
+                          <Icon name="sliders" size={14} strokeWidth={2.2} />
+                          Dev
                         </Link>
                       )}
                     </header>

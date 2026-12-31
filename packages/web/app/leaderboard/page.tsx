@@ -398,7 +398,12 @@ export default function LeaderboardPage() {
   const styleRejectedReason = rejectedStyles[cardStyle] || '';
   const canEditCardPhoto = Boolean(
     cardPlayer &&
-      (isAdmin || (myClaimStatus === 'verified' && myClaimedSlug && myClaimedSlug === cardPlayer.slug))
+      isAuthenticated() &&
+      token &&
+      myClaimStatus === 'verified' &&
+      myClaimedSlug &&
+      myClaimedSlug === cardPlayer.slug &&
+      (cardPlayer.claimStatus === 'verified' || cardPlayer.claimed)
   );
 
   // Re-render card preview (clean PNG data URL when unlocked; protected watermarked DOM canvas when locked)
@@ -498,7 +503,7 @@ export default function LeaderboardPage() {
     e.currentTarget.value = '';
     if (!file || !cardPlayer) return;
     if (!canEditCardPhoto) {
-      quickNote('Only the verified owner of this card (or an admin) can change the photo.');
+      quickNote('Only the verified owner of this card can upload or change its photo.');
       return;
     }
     if (!file.type.startsWith('image/')) {
@@ -514,6 +519,7 @@ export default function LeaderboardPage() {
       return;
     }
 
+    const previousSavedUrl = cardPlayer.photoUrl || null;
     const previewBlobUrl = URL.createObjectURL(file);
     setCardPhotoUrl(previewBlobUrl);
 
@@ -546,7 +552,11 @@ export default function LeaderboardPage() {
       setCardPlayer((cp) => (cp && cp.slug === cardPlayer.slug ? { ...cp, photoUrl: savedUrl } : cp));
       quickNote(`Player photo saved${sizeText}`);
     } catch (err: any) {
-      setPhotoSavedNote('Save failed — preview only');
+      try {
+        URL.revokeObjectURL(previewBlobUrl);
+      } catch {}
+      setCardPhotoUrl(previousSavedUrl);
+      setPhotoSavedNote(previousSavedUrl ? 'Could not update photo' : '');
       quickNote(err?.message || 'Could not save player photo');
     } finally {
       setPhotoUploading(false);
@@ -556,7 +566,7 @@ export default function LeaderboardPage() {
   async function handleRemovePhoto() {
     if (!cardPlayer) return;
     if (!canEditCardPhoto) {
-      quickNote('Only the verified owner of this card (or an admin) can remove the photo.');
+      quickNote('Only the verified owner of this card can remove its photo.');
       return;
     }
     const hadCloudPhoto = Boolean(cardPlayer.photoUrl);
@@ -627,6 +637,7 @@ export default function LeaderboardPage() {
           : cp
       );
       quickNote(res?.message || (nextStatus === 'verified' ? 'Player card verified' : 'Claim sent for approval'));
+      fetchMyClaim();
       if (isAdmin) fetchClaimRequests();
     } catch (e: any) {
       quickNote(e?.message || 'Could not claim handle');
@@ -735,7 +746,7 @@ export default function LeaderboardPage() {
               City Leaderboard
             </h1>
             <p className="text-[13px] text-[var(--gc-text-2)] mt-1.5">
-              Tap any player to create and download a shareable card with your own photo.
+              Tap any player to customize and download a shareable card. Verified owners can upload their card photo.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1234,10 +1245,10 @@ export default function LeaderboardPage() {
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--gc-ochre)]" />
                     <span>
                       {(cardPlayer.claimStatus === 'verified' || cardPlayer.claimed)
-                        ? 'Only the verified card owner can change this photo'
+                        ? 'Verified card — only its verified owner can upload or change this photo'
                         : cardPlayer.claimStatus === 'pending'
-                          ? 'Photo upload unlocks once claim verification is approved'
-                          : 'Claim & verify this card to customize photo'}
+                          ? 'Verification pending — photo upload unlocks once approved'
+                          : 'Only verified card owners can upload photos — verify this card first'}
                     </span>
                   </div>
                 )}

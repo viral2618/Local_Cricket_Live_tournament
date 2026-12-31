@@ -9,6 +9,7 @@ import TrialBanner from './TrialBanner';
 import { CornerFrost, SnowCap } from './WinterFrost';
 import { SantaDockRider } from './SantaFestive';
 import { useAuthStore } from '@/store/authStore';
+import { useIsDeveloper } from '@/hooks/useIsDeveloper';
 import { apiFetch } from '@/lib/api';
 
 type NavItem = { key: string; label: string; href: string; icon: IconName; badge?: 'live' | 'count' };
@@ -34,6 +35,10 @@ const NAV: NavItem[] = [
 
 const ADMIN_NAV: NavItem[] = [
   { key: 'admin', label: 'Admin', href: '/admin', icon: 'shield' },
+];
+
+const DEV_NAV: NavItem[] = [
+  { key: 'dev', label: 'Dev', href: '/dev', icon: 'sliders' },
 ];
 
 /* A tiny local index for the spotlight search: teams, venue, turf names.
@@ -64,6 +69,7 @@ export default function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const { user, isAdmin } = useAuthStore();
+  const isDev = useIsDeveloper();
   const [q, setQ] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
@@ -161,6 +167,7 @@ export default function AppShell({
   useEffect(() => { onSearch?.(q); }, [q, onSearch]);
 
   const activeKey = useMemo(() => {
+    if (pathname.startsWith('/dev')) return 'dev';
     if (pathname.startsWith('/admin')) return 'admin';
     if (pathname.startsWith('/match')) return 'matches';
     const hit = NAV.find((n) => n.href !== '/home' && pathname.startsWith(n.href));
@@ -168,7 +175,12 @@ export default function AppShell({
   }, [pathname]);
 
   const adminVisible = mounted && isAdmin();
-  const nav = adminVisible ? [...NAV, ...ADMIN_NAV] : NAV;
+  const devVisible = mounted && isDev;
+  const nav = [
+    ...NAV,
+    ...(adminVisible ? ADMIN_NAV : []),
+    ...(devVisible ? DEV_NAV : []),
+  ];
   /* the desktop bar keeps the four destinations; the avatar stands in for
      Profile so nothing in the bar says the same thing twice */
   const desktopNav = nav.filter((n) => n.key !== 'profile');

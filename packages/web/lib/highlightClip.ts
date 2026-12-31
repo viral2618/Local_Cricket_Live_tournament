@@ -147,7 +147,10 @@ export function buildClipEmbedUrl(
     rel: '0',
     enablejsapi: '1',
   });
-  if (opts.origin) params.set('origin', opts.origin);
+  if (opts.origin) {
+    params.set('origin', opts.origin);
+    params.set('widget_referrer', opts.origin);
+  }
   return `https://www.youtube.com/embed/${ytVideoId}?${params.toString()}`;
 }
 

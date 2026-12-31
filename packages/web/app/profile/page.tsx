@@ -9,6 +9,7 @@ import CareerClipsVault from '@/components/CareerClipsVault';
 import { Icon } from '@/components/Icon';
 import { Button, Segmented, Select, Toggle } from '@/components/Ui';
 import { useAuthStore } from '@/store/authStore';
+import { useIsDeveloper } from '@/hooks/useIsDeveloper';
 import { apiFetch } from '@/lib/api';
 import {
   CAST,
@@ -82,6 +83,7 @@ function getInitials(label: string): string {
 
 export default function ProfilePage() {
   const { user, token, isAdmin, logout } = useAuthStore();
+  const isDev = useIsDeveloper();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<ProfileTab>('overview');
   const [theme, setTheme] = useState<'dark' | 'daylight'>('dark');
@@ -294,7 +296,11 @@ export default function ProfilePage() {
         throw new Error(json?.error || 'Could not upload photo');
       }
       setProfilePhotoUrl(json.photoUrl);
-      quickNote('Profile photo updated');
+      quickNote(
+        claimedName && claimStatus !== 'verified'
+          ? 'Profile photo updated (syncs to leaderboard card once verified)'
+          : 'Profile photo updated'
+      );
     } catch (err: any) {
       setProfilePhotoUrl(prevPhotoUrl);
       quickNote(err?.message || 'Could not save profile photo');
@@ -517,6 +523,16 @@ export default function ProfilePage() {
                   >
                     <Icon name="shield" size={15} strokeWidth={2.2} />
                     Open Admin Desk
+                  </Link>
+                )}
+
+                {ready && isDev && (
+                  <Link
+                    href="/dev"
+                    className="gc-ice-dev-btn w-full min-h-[44px] text-[13px] whitespace-nowrap"
+                  >
+                    <Icon name="sliders" size={15} strokeWidth={2.2} />
+                    Open Dev Console
                   </Link>
                 )}
 

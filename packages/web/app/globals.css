@@ -626,6 +626,38 @@ a, button, [role="button"], select, summary, input, textarea {
 .gc-ice-admin-btn:active {
   transform: scale(0.95);
 }
+/* Frosted obsidian-amber Dev shortcut button — rendered strictly for the verified dev account */
+.gc-ice-dev-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #fff6df;
+  text-shadow: 0 1px 2px rgba(24, 16, 4, 0.7);
+  background:
+    radial-gradient(120% 90% at 20% 0%, rgba(254, 215, 118, 0.45) 0%, rgba(245, 158, 11, 0) 58%),
+    linear-gradient(165deg, rgba(217, 139, 18, 0.56) 0%, rgba(120, 68, 12, 0.72) 56%, rgba(36, 22, 8, 0.92) 100%);
+  border: 1px solid rgba(253, 224, 148, 0.62);
+  border-top-color: rgba(255, 248, 220, 0.9);
+  box-shadow:
+    0 6px 18px rgba(18, 12, 4, 0.42),
+    inset 0 1.5px 0 rgba(255, 243, 199, 0.7),
+    inset 0 -2px 5px rgba(24, 14, 4, 0.5);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 120ms ease, filter 120ms ease;
+}
+.gc-ice-dev-btn:active {
+  transform: scale(0.95);
+}
 .gc-dock .gc-islider { display: none; }
 .gc-dock__link {
   position: relative;
@@ -6740,6 +6772,7 @@ html[data-gc-video-fs="1"] .gc-player-stage-fs {
    Capable phones and desktops (data-perf="high") keep every blur, shadow, and motion untouched.
    All Winter Frost / SnowCap / Santa decorative layers remain 100% visible here — only GPU cost is reduced. */
 html[data-perf="low"] .gc-ice-admin-btn,
+html[data-perf="low"] .gc-ice-dev-btn,
 html[data-perf="low"] .gc-glass,
 html[data-perf="low"] .gc-island,
 html[data-perf="low"] .gc-notch,

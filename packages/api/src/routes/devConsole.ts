@@ -345,6 +345,16 @@ telemetryBeaconRouter.post('/pageview', (req: Request, res: Response) => {
 export const devConsoleRouter = Router();
 devConsoleRouter.use(applyDevSecurityHeaders);
 
+// Lightweight boolean check for showing the /dev shortcut strictly to the developer account
+devConsoleRouter.get('/access', devStatusLimiter, authMiddleware, (req: AuthRequest, res: Response) => {
+  const configuredEmail = getConfiguredDeveloperEmail();
+  const userEmail = String(req.user?.email || '').trim().toLowerCase();
+  const isDeveloper = Boolean(
+    configuredEmail && userEmail && timingSafeStringMatch(userEmail, configuredEmail),
+  );
+  return res.json({ isDeveloper });
+});
+
 // Gate 1 status check
 devConsoleRouter.get('/status', devStatusLimiter, authMiddleware, async (req: AuthRequest, res: Response) => {
   const configuredEmail = getConfiguredDeveloperEmail();
