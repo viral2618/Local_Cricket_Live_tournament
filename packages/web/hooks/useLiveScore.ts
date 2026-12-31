@@ -110,12 +110,20 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean; sc
   const syncToVideo = opts?.syncToVideo === true;
   const scorerMode = opts?.scorerMode === true;
   const [score, setScore] = useState<MatchScore | null>(() => readCachedScore(matchId, syncToVideo));
+  const mountedMatchRef = useRef<string | null>(null);
+  const currentScoreRef = useRef<MatchScore | null>(score);
+  useEffect(() => {
+    currentScoreRef.current = score;
+  }, [score]);
 
   useEffect(() => {
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!matchId || !uuidRegex.test(matchId)) return;
 
-    const cached = readCachedScore(matchId, syncToVideo);
+    const isInitialForMatch = mountedMatchRef.current !== matchId;
+    mountedMatchRef.current = matchId;
+
+    const cached = isInitialForMatch ? readCachedScore(matchId, syncToVideo) : null;
     if (cached && isMeaningfulScore(cached)) {
       setScore(cached);
     }
@@ -123,7 +131,17 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean; sc
     const socket = acquireMatchSocket(matchId);
     let syncMode = false;
     let spoilerActive = false;
-    let latestLive: MatchScore | null = cached && isMeaningfulScore(cached) ? cached : null;
+    // On mode toggle (Real-Time <-> Video-Sync), keep in-memory valid score ONLY as a visual placeholder
+    // while fresh authoritative server state loads — never lock latestLive to stale localStorage cache.
+    const existingMem = currentScoreRef.current;
+    let latestLive: MatchScore | null =
+      cached && isMeaningfulScore(cached)
+        ? cached
+        : existingMem && isMeaningfulScore(existingMem) && !syncToVideo
+          ? null
+          : existingMem && isMeaningfulScore(existingMem)
+            ? existingMem
+            : null;
     let active = true;
 
     const commitScore = (s: MatchScore, opts?: { allowBlank?: boolean }) => {
@@ -298,6 +316,13 @@ export function useLiveScore(matchId: string, opts?: { syncToVideo?: boolean; sc
             latestLive = dbScore;
             commitScore(dbScore, { allowBlank: !dbMeaningful });
             apply();
+            return;
+          }
+          // In viewer Real-Time mode, fresh server live_score is always authoritative
+          // (never let a stale localStorage seq block or pin the display at an older score like 1/0).
+          if (!syncToVideo && !scorerMode) {
+            latestLive = dbScore;
+            commitScore(dbScore, { allowBlank: !dbMeaningful });
             return;
           }
           if (!latestLive || (dbMeaningful && !liveMeaningful) || (dbScore.seq ?? 0) >= (latestLive.seq ?? 0)) {

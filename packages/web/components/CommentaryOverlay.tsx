@@ -38,7 +38,7 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
   const [speaking, setSpeaking] = useState(false);
   const [text, setText] = useState('');
   const [unlocked, setUnlocked] = useState(false);
-  const [sfxEnabled, setSfxEnabled] = useState(true);
+  const [sfxEnabled, setSfxEnabled] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestAudioUrlRef = useRef<string>('');
@@ -423,8 +423,8 @@ export default function CommentaryOverlay({ matchId, hasRightRail = false, syncT
                 type="button"
                 onClick={toggleSfx}
                 aria-pressed={sfxEnabled}
-                aria-label={sfxEnabled ? 'Mute stadium ambience and SFX' : 'Enable stadium ambience and SFX'}
-                title={sfxEnabled ? 'Stadium Ambience & SFX: On (click to mute)' : 'Stadium Ambience & SFX: Muted (click to enable)'}
+                aria-label={sfxEnabled ? 'Mute cricket sound cues' : 'Enable cricket sound cues'}
+                title={sfxEnabled ? 'Bat & stump cues: On (click to mute)' : 'Bat & stump cues: Off (clean voice only)'}
                 className={`inline-flex items-center justify-center w-8 h-8 rounded-md border transition-colors cursor-pointer shrink-0 ${
                   sfxEnabled
                     ? 'border-[var(--gc-border-strong)] bg-[var(--gc-surface)] text-[var(--gc-brand)] hover:bg-[var(--gc-raised)]'

@@ -46,9 +46,9 @@ import { markStreamLive, terminateMatchStreams } from '../services/streamLifecyc
 import {
   clearCustomTemplate,
   enqueueYouTubeThumbnailJob,
+  getCustomTemplateBuffer,
   getThumbnailJobStatus,
   hasCustomTemplate,
-  listBuiltInTemplateFiles,
   saveCustomTemplateImage,
 } from '../services/ytThumbnail';
 
@@ -772,47 +772,15 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
       detail: `${safeCamera} (${safePrivacy}, ${safeLatency})`,
     });
 
-    // 6. Optional FREE (₹0) ephemeral YouTube thumbnail — non-blocking background task, strictly in RAM, never saved
+    // 6. Optional custom YouTube thumbnail upload (non-blocking background task, no bundled templates/auto-poster)
     let thumbnailStatus: 'queued' | 'applied' | 'skipped' | 'failed' = 'skipped';
     let thumbnailMessage = '';
-    const usedCustomTemplate = false;
-    const templateCount = listBuiltInTemplateFiles().length;
-    if (shouldAutoThumb) {
-      let thumbMeta = {
-        title: cleanTitle,
-        venue: '',
-        matchDate: undefined as string | undefined,
-        formatLabel: 'GULLYCAST LIVE',
-        teamLogoHome: null as string | null,
-        teamLogoAway: null as string | null,
-      };
-      if (matchId) {
-        try {
-          const { data: mRow } = await supabase
-            .from('matches')
-            .select('title, venue, match_date, team_logo_home, team_logo_away, live_score')
-            .eq('id', String(matchId))
-            .single();
-          if (mRow) {
-            const ls: any = (mRow as any).live_score || {};
-            const ov = Number(ls.totalOvers) > 0 ? `${Math.round(Number(ls.totalOvers))} OV` : '';
-            const mType = typeof ls.matchType === 'string' && ls.matchType.trim() ? ls.matchType.trim() : '';
-            thumbMeta = {
-              title: String((mRow as any).title || cleanTitle),
-              venue: String((mRow as any).venue || ''),
-              matchDate: (mRow as any).match_date ? String((mRow as any).match_date) : undefined,
-              formatLabel: [mType, ov].filter(Boolean).join(' · ') || 'GULLYCAST LIVE',
-              teamLogoHome: (mRow as any).team_logo_home || null,
-              teamLogoAway: (mRow as any).team_logo_away || null,
-            };
-          }
-        } catch {}
-      }
+    const customThumbReady = shouldAutoThumb ? await hasCustomTemplate() : false;
+    if (shouldAutoThumb && customThumbReady) {
       const queued = enqueueYouTubeThumbnailJob({
         accessToken: token,
         broadcastId,
         matchId: matchId ? String(matchId) : undefined,
-        meta: thumbMeta,
       });
       thumbnailStatus = queued.status;
       thumbnailMessage = queued.message;
@@ -836,8 +804,7 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
       relayAvailable,
       thumbnailStatus,
       thumbnailMessage,
-      usedCustomTemplate,
-      templateCount,
+      usedCustomTemplate: customThumbReady,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Unexpected error creating YouTube live broadcast' });
@@ -858,13 +825,23 @@ router.get('/thumbnail-status/:broadcastId', authMiddleware, adminOnly, (req, re
   return res.json(job);
 });
 
-// GET /api/youtube/thumbnail-template — check if a custom reusable background template is set & how many built-in templates rotate (admin only)
+// GET /api/youtube/thumbnail-template — check if a custom thumbnail image is uploaded (admin only)
 router.get('/thumbnail-template', authMiddleware, adminOnly, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const custom = await hasCustomTemplate();
-  return res.json({ hasCustomTemplate: custom, templateCount: listBuiltInTemplateFiles().length });
+  return res.json({ hasCustomTemplate: custom });
 });
 
-// POST /api/youtube/thumbnail-template — upload a reusable background template image (generated match thumbnails are never saved)
+// GET /api/youtube/thumbnail-template/image — preview current custom thumbnail (admin only)
+router.get('/thumbnail-template/image', authMiddleware, adminOnly, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const buf = await getCustomTemplateBuffer();
+  if (!buf) return res.status(404).end();
+  res.setHeader('Content-Type', 'image/jpeg');
+  return res.send(buf);
+});
+
+// POST /api/youtube/thumbnail-template — upload a custom thumbnail image (normalized to 1280x720 JPEG <2MB in RAM)
 router.post(
   '/thumbnail-template',
   csrfProtection,
@@ -872,25 +849,25 @@ router.post(
   adminOnly,
   (req, res, next) => {
     templateUpload.single('template')(req, res, (err: any) => {
-      if (err) return res.status(400).json({ error: err?.message || 'Invalid template image' });
+      if (err) return res.status(400).json({ error: err?.message || 'Invalid thumbnail image' });
       next();
     });
   },
   async (req, res) => {
     if (!requireSameOriginMutation(req, res)) return;
     if (!req.file?.buffer) {
-      return res.status(400).json({ error: 'Select a PNG, JPG, or WebP template image.' });
+      return res.status(400).json({ error: 'Select a PNG, JPG, or WebP thumbnail image.' });
     }
     try {
       const saved = await saveCustomTemplateImage(req.file.buffer, req.file.mimetype);
       return res.json({ success: true, hasCustomTemplate: true, bytes: saved.bytes });
     } catch (err: any) {
-      return res.status(400).json({ error: err?.message || 'Could not process template image.' });
+      return res.status(400).json({ error: err?.message || 'Could not process thumbnail image.' });
     }
   }
 );
 
-// DELETE /api/youtube/thumbnail-template — reset back to the built-in free GullyCast stadium template
+// DELETE /api/youtube/thumbnail-template — clear the uploaded custom thumbnail
 router.delete('/thumbnail-template', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
   if (!requireSameOriginMutation(req, res)) return;
   await clearCustomTemplate();

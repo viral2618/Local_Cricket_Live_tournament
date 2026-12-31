@@ -39,8 +39,8 @@ export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
     tagline: 'Warm, punchy stadium caller with desi swag',
     geminiVoice: 'Fenrir',
     edgeVoice: 'hi-IN-MadhurNeural',
-    baseRate: '+2%',
-    basePitch: '+0Hz',
+    baseRate: '+0%',
+    basePitch: '-2Hz',
     freeProvider: 'edge-neural',
   },
   meera: {
@@ -53,8 +53,8 @@ export const TTS_VOICES: Record<string, TtsVoiceMeta> = {
     tagline: 'Expressive, witty Hinglish host with crisp energy',
     geminiVoice: 'Kore',
     edgeVoice: 'hi-IN-SwaraNeural',
-    baseRate: '+2%',
-    basePitch: '+1Hz',
+    baseRate: '+0%',
+    basePitch: '-1Hz',
     freeProvider: 'edge-neural',
   },
 };
@@ -102,25 +102,25 @@ function speakerDisplayName(key: 'kabir' | 'meera'): string {
 function getGeminiStyleForSpeaker(key: 'kabir' | 'meera', excitement: TtsExcitement, isReaction = false): string {
   const persona =
     key === 'meera'
-      ? 'Warm, bright, articulate Indian female live cricket co-host speaking natural Hindi with studio clarity'
-      : 'Warm, confident, energetic Indian male live cricket commentator speaking natural Hindi with rich broadcast presence';
+      ? 'Authentic Indian female TV cricket presenter, warm natural voice, grounded studio tone, smooth conversational Hindi like a live broadcast desk'
+      : 'Authentic Indian male TV cricket commentator, deep warm chest voice, natural broadcast cadence, relaxed authority like a seasoned stadium caller';
 
   if (excitement === 'hype') {
     return isReaction
-      ? `${persona}; smiling, excited, punchy reaction to a huge shot`
-      : `${persona}; thrilling, energetic call with rising stadium excitement and crisp pacing`;
+      ? `${persona}; genuine joyful excitement, natural laugh in voice, never shouting or shrill`
+      : `${persona}; electrifying call that rises naturally on the key shot, punchy rhythm, crisp pauses, clear diction`;
   }
   if (excitement === 'drama') {
     return isReaction
-      ? `${persona}; surprised, expressive reaction to a game-changing moment`
-      : `${persona}; dramatic tension, crisp pauses, and punchy delivery`;
+      ? `${persona}; stunned, hushed disbelief with natural breath before reacting`
+      : `${persona}; gripping tension, deliberate beat before the reveal, controlled power`;
   }
   if (excitement === 'lively') {
     return isReaction
-      ? `${persona}; upbeat, conversational, and warm`
-      : `${persona}; lively, smooth broadcast rhythm and natural breathing`;
+      ? `${persona}; warm, effortless, friendly studio banter`
+      : `${persona}; smooth flowing broadcast rhythm with natural micro-pauses`;
   }
-  return `${persona}; relaxed, clear, natural conversational tone`;
+  return `${persona}; calm, grounded, crisp observational tone`;
 }
 
 // Wrap raw headerless L16 PCM (24kHz mono 16-bit LE) in a standard RIFF WAV header if ever returned unexpectedly.
@@ -264,27 +264,28 @@ async function geminiTTS(
   return { buffer, mimeType, provider: 'gemini' };
 }
 
-// Smoother, warmer prosody curves tuned for Devanagari Hindi broadcast delivery (less shrill/robotic).
+// Warm, natural broadcast prosody curves for Edge Neural Hindi voices.
+// Avoids shrill high pitch (+4Hz) and rushed pacing (+10%) that made commentary sound robotic.
 function getProsodyForExcitement(meta: TtsVoiceMeta, excitement: TtsExcitement): { rate: string; pitch: string; volume: string } {
   if (excitement === 'hype') {
     return {
-      rate: meta.gender === 'male' ? '+10%' : '+9%',
-      pitch: meta.gender === 'male' ? '+4Hz' : '+4Hz',
-      volume: '+10%',
+      rate: meta.gender === 'male' ? '+4%' : '+3%',
+      pitch: meta.gender === 'male' ? '+0Hz' : '+0Hz',
+      volume: '+6%',
     };
   }
   if (excitement === 'drama') {
     return {
-      rate: meta.gender === 'male' ? '+5%' : '+4%',
-      pitch: meta.gender === 'male' ? '+3Hz' : '+3Hz',
-      volume: '+8%',
+      rate: meta.gender === 'male' ? '+1%' : '+1%',
+      pitch: meta.gender === 'male' ? '-2Hz' : '-1Hz',
+      volume: '+4%',
     };
   }
   if (excitement === 'lively') {
     return {
-      rate: meta.gender === 'male' ? '+6%' : '+5%',
-      pitch: meta.gender === 'male' ? '+2Hz' : '+2Hz',
-      volume: '+4%',
+      rate: meta.gender === 'male' ? '+2%' : '+2%',
+      pitch: meta.gender === 'male' ? '-1Hz' : '-1Hz',
+      volume: '+2%',
     };
   }
   return {
@@ -294,13 +295,22 @@ function getProsodyForExcitement(meta: TtsVoiceMeta, excitement: TtsExcitement):
   };
 }
 
-async function synthesizeEdgeSingle(text: string, meta: TtsVoiceMeta, excitement: TtsExcitement): Promise<Buffer> {
-  const tts = new MsEdgeTTS();
-  await tts.setMetadata(meta.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
-
-  const clean = stripSpeechTags(text)
+function polishSpeechText(raw: string): string {
+  return stripSpeechTags(raw)
+    .replace(/!{2,}/g, '!')
+    .replace(/\?{2,}/g, '?')
+    .replace(/\.{3,}/g, ', ')
+    .replace(/\s*[—–]\s*/g, ', ')
+    .replace(/\s+([,।!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+async function synthesizeEdgeSingle(text: string, meta: TtsVoiceMeta, excitement: TtsExcitement): Promise<Buffer> {
+  const tts = new MsEdgeTTS();
+  await tts.setMetadata(meta.edgeVoice, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+
+  const clean = polishSpeechText(text);
 
   if (!clean) throw new Error('Empty commentary text');
 

@@ -427,6 +427,7 @@ router.get('/:id', async (req, res) => {
       }
     } catch {}
   }
+  res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Cache', cacheSource);
   res.json({
     ...data,

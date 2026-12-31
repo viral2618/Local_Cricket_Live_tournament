@@ -900,10 +900,17 @@ function getPublicScore(matchId: string): MatchScore | null {
   const raw = matchScores.get(matchId);
   if (delaySec > 0) {
     const pub = matchPublicScores.get(matchId);
-    if (pub) return pub;
     const hasPending =
       (matchPendingBallCount.get(matchId) ?? 0) > 0 ||
       (matchPublicHoldUntil.get(matchId) ?? 0) > Date.now();
+    if (pub) {
+      if (hasPending || !raw || (pub.seq ?? 0) >= (raw.seq ?? 0)) {
+        return pub;
+      }
+      // Public snapshot fell behind after hold ended — sync cleanly to latest real score
+      matchPublicScores.set(matchId, raw);
+      return raw;
+    }
     if (hasPending) return raw ? zeroBaselineScore(raw) : null;
   }
   return raw && isMeaningfulScore(raw) ? raw : null;

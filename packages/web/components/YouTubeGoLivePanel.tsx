@@ -90,7 +90,7 @@ export default function YouTubeGoLivePanel({
   const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('ultraLow');
   const [autoThumbnail, setAutoThumbnail] = useState(true);
   const [hasCustomTemplate, setHasCustomTemplate] = useState(false);
-  const [templateCount, setTemplateCount] = useState<number>(20);
+  const [templatePreviewUrl, setTemplatePreviewUrl] = useState<string | null>(null);
   const [templateBusy, setTemplateBusy] = useState(false);
   const [templateNote, setTemplateNote] = useState('');
 
@@ -298,7 +298,7 @@ export default function YouTubeGoLivePanel({
         if (data.message) {
           setNotice((prev) => {
             const base = prev
-              .replace(/\s*Generating & uploading free thumbnail in background \(not saved\)…/g, '')
+              .replace(/\s*Uploading custom thumbnail in background…/g, '')
               .trim();
             return base ? `${base} ${data.message}` : data.message;
           });
@@ -658,6 +658,23 @@ export default function YouTubeGoLivePanel({
     }
   }
 
+  const loadCustomThumbPreview = useCallback(async (authToken: string) => {
+    try {
+      const res = await fetch('/api/youtube/thumbnail-template/image', {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${authToken}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      setTemplatePreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return objUrl;
+      });
+    } catch {}
+  }, []);
+
   useEffect(() => {
     if (!token) return;
     fetch('/api/youtube/thumbnail-template', {
@@ -667,13 +684,19 @@ export default function YouTubeGoLivePanel({
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (typeof d?.hasCustomTemplate === 'boolean') setHasCustomTemplate(d.hasCustomTemplate);
-        if (typeof d?.templateCount === 'number' && d.templateCount > 0) {
-          setTemplateCount(d.templateCount);
+        if (typeof d?.hasCustomTemplate === 'boolean') {
+          setHasCustomTemplate(d.hasCustomTemplate);
+          if (d.hasCustomTemplate) void loadCustomThumbPreview(token);
         }
       })
       .catch(() => {});
-  }, [token]);
+  }, [token, loadCustomThumbPreview]);
+
+  useEffect(() => {
+    return () => {
+      if (templatePreviewUrl) URL.revokeObjectURL(templatePreviewUrl);
+    };
+  }, [templatePreviewUrl]);
 
   async function handleTemplateUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -692,13 +715,15 @@ export default function YouTubeGoLivePanel({
       });
       const data = await res.json();
       if (!res.ok) {
-        setTemplateNote(data?.error || 'Could not save template.');
+        setTemplateNote(data?.error || 'Could not upload thumbnail.');
         return;
       }
       setHasCustomTemplate(true);
-      setTemplateNote('Custom template ready! Match thumbnails still upload directly without saving.');
+      setAutoThumbnail(true);
+      await loadCustomThumbPreview(token);
+      setTemplateNote('Custom thumbnail ready (1280×720 JPEG). It uploads in background when you go live.');
     } catch {
-      setTemplateNote('Network error uploading template.');
+      setTemplateNote('Network error uploading thumbnail.');
     } finally {
       setTemplateBusy(false);
     }
@@ -716,10 +741,14 @@ export default function YouTubeGoLivePanel({
       });
       if (res.ok) {
         setHasCustomTemplate(false);
-        setTemplateNote(`Switched back to ${templateCount} rotating stadium templates.`);
+        setTemplatePreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+        setTemplateNote('Custom thumbnail removed.');
       }
     } catch {
-      setTemplateNote('Could not reset template.');
+      setTemplateNote('Could not remove thumbnail.');
     } finally {
       setTemplateBusy(false);
     }
@@ -1072,18 +1101,19 @@ export default function YouTubeGoLivePanel({
                       <input
                         type="checkbox"
                         checked={autoThumbnail}
+                        disabled={!hasCustomTemplate}
                         onChange={(e) => setAutoThumbnail(e.target.checked)}
-                        className="w-4 h-4 accent-[var(--gc-green)]"
+                        className="w-4 h-4 accent-[var(--gc-green)] disabled:opacity-40"
                       />
-                      Auto-upload free YouTube thumbnail (₹0 · not saved)
+                      Upload custom YouTube thumbnail (optional)
                     </label>
                     <div className="flex items-center gap-2">
                       <label className="text-[11px] font-semibold text-[var(--gc-brand)] hover:underline cursor-pointer whitespace-nowrap">
                         {templateBusy
                           ? 'Uploading…'
                           : hasCustomTemplate
-                            ? 'Replace template'
-                            : 'Upload template'}
+                            ? 'Replace image'
+                            : 'Upload thumbnail'}
                         <input
                           type="file"
                           accept="image/png,image/jpeg,image/webp"
@@ -1099,15 +1129,24 @@ export default function YouTubeGoLivePanel({
                           onClick={handleResetTemplate}
                           className="text-[11px] font-semibold text-[var(--gc-text-3)] hover:text-[var(--gc-live-ink)] cursor-pointer"
                         >
-                          Reset
+                          Remove
                         </button>
                       )}
                     </div>
                   </div>
+                  {hasCustomTemplate && templatePreviewUrl && (
+                    <div className="overflow-hidden rounded-lg border border-[var(--gc-border)] bg-black aspect-video max-w-[260px]">
+                      <img
+                        src={templatePreviewUrl}
+                        alt="Custom YouTube thumbnail preview"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
                   <p className="text-[11px] text-[var(--gc-text-3)] leading-snug">
                     {hasCustomTemplate
-                      ? 'Using your custom template + adaptive high-contrast colors in background.'
-                      : `Picks randomly from ${templateCount} stadium templates + adaptive high-contrast colors in background.`}
+                      ? 'Auto-resized to 1280×720 JPEG and uploaded in background when you go live.'
+                      : 'Upload your own custom thumbnail (PNG, JPG, or WebP, max 6 MB). Auto-templates are disabled.'}
                     {templateNote ? ` · ${templateNote}` : ''}
                   </p>
                 </div>
