@@ -66,8 +66,6 @@ interface LiveSession {
   cameraName?: string;
   thumbnailStatus?: 'queued' | 'applied' | 'skipped' | 'failed';
   thumbnailMessage?: string;
-  embedEnabled?: boolean;
-  embedWarning?: string;
 }
 
 interface Props {
@@ -956,24 +954,6 @@ export default function YouTubeGoLivePanel({
         {notice && (
           <div className="rounded-xl border border-[var(--gc-green)]/30 bg-[var(--gc-green-tint)] px-3 py-2 text-xs text-[var(--gc-green-ink)]">
             {notice}
-          </div>
-        )}
-        {liveSession?.embedWarning && (
-          <div className="rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] px-3.5 py-3 text-xs text-[var(--gc-ochre-ink)] flex flex-col gap-2">
-            <div className="leading-relaxed">{liveSession.embedWarning}</div>
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href="https://studio.youtube.com/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--gc-ochre)] text-[#090c12] font-bold text-[11px] hover:opacity-90"
-              >
-                Open YouTube Studio →
-              </a>
-              <span className="text-[11px] text-[var(--gc-text-2)]">
-                Settings → Channel → Feature eligibility → Advanced features
-              </span>
-            </div>
           </div>
         )}
 

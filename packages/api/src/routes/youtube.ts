@@ -616,58 +616,32 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
     const streamKey = String(ingestion.streamName || '');
     const rtmpFullUrl = rtmpServerUrl && streamKey ? `${rtmpServerUrl}/${streamKey}` : '';
 
-    // 2. Create broadcast with embed + ultra-low latency + auto-start enabled.
-    // If the channel hasn't unlocked YouTube's Advanced Features ("Embed live streams"),
-    // YouTube rejects `enableEmbed: true` with invalidEmbedSetting — retry without the flag
-    // so Go Live still succeeds smoothly and return a clear warning for the organiser.
-    const startIso = new Date(Date.now() + 5000).toISOString();
-    const createBroadcast = (includeEmbed: boolean) => {
-      const contentDetails: Record<string, unknown> = {
-        enableAutoStart: true,
-        enableAutoStop: false,
-        enableDvr: true,
-        latencyPreference: safeLatency,
-      };
-      if (includeEmbed) contentDetails.enableEmbed = true;
-      return ytFetch(
-        token,
-        '/liveBroadcasts?part=snippet,status,contentDetails',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            snippet: {
-              title: cleanTitle,
-              description: String(description).slice(0, 4000),
-              scheduledStartTime: startIso,
-            },
-            status: {
-              privacyStatus: safePrivacy,
-              selfDeclaredMadeForKids: false,
-            },
-            contentDetails,
-          }),
-        }
-      );
-    };
-
-    let broadcastRes = await createBroadcast(true);
-    let retriedWithoutEmbed = false;
-    if (!broadcastRes.ok) {
-      const firstInfo = extractYtError(broadcastRes.data, 'Failed to create YouTube broadcast.');
-      if (isEmbedSettingError(firstInfo)) {
-        retriedWithoutEmbed = true;
-        console.warn('[YouTube] invalidEmbedSetting on broadcast insert — retrying without enableEmbed flag.');
-        broadcastRes = await createBroadcast(false);
-      } else {
-        const classified = classifyYtError(firstInfo);
-        return res.status(broadcastRes.status >= 400 && broadcastRes.status < 500 ? 400 : 500).json({
-          error: classified.setupError || firstInfo.message,
-          reason: firstInfo.reason,
-          errorCode: classified.errorCode,
-          enableApiUrl: classified.enableApiUrl,
-        });
+    // 2. Create broadcast with embed + ultra-low latency + auto-start enabled
+    const broadcastRes = await ytFetch(
+      token,
+      '/liveBroadcasts?part=snippet,status,contentDetails',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          snippet: {
+            title: cleanTitle,
+            description: String(description).slice(0, 4000),
+            scheduledStartTime: new Date(Date.now() + 5000).toISOString(),
+          },
+          status: {
+            privacyStatus: safePrivacy,
+            selfDeclaredMadeForKids: false,
+          },
+          contentDetails: {
+            enableAutoStart: true,
+            enableAutoStop: false,
+            enableDvr: true,
+            enableEmbed: true,
+            latencyPreference: safeLatency,
+          },
+        }),
       }
-    }
+    );
     if (!broadcastRes.ok) {
       const info = extractYtError(broadcastRes.data, 'Failed to create YouTube broadcast.');
       const classified = classifyYtError(info);
@@ -680,13 +654,6 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
     }
 
     const broadcastId = broadcastRes.data.id as string;
-    const ytEmbedFlag = broadcastRes.data?.contentDetails?.enableEmbed;
-    const embedEnabled = retriedWithoutEmbed
-      ? ytEmbedFlag === true
-      : ytEmbedFlag !== false;
-    const embedWarning = embedEnabled
-      ? undefined
-      : 'Broadcast ready hai! Lekin is YouTube channel par "Embed live streams" abhi OFF hai, isliye GullyCast Watch / Reels player me video block ho sakta hai. Permanent fix: YouTube Studio → Settings → Channel → Feature eligibility → Advanced features enable karein.';
 
     // 3. Bind broadcast to RTMP stream
     const bindParams = new URLSearchParams({
@@ -862,8 +829,6 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
       thumbnailStatus,
       thumbnailMessage,
       usedCustomTemplate: customThumbReady,
-      embedEnabled,
-      embedWarning,
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Unexpected error creating YouTube live broadcast' });
