@@ -131,9 +131,20 @@ export default function VoiceScorerPanel(props: Props) {
   const restartAttemptsRef = useRef(0);
   const lastNetErrorRef = useRef(false);
   const pttSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isAndroidRef = useRef(false);
+  const speakDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastFinalRawRef = useRef<{ text: string; at: number }>({ text: '', at: 0 });
 
   useEffect(() => {
     setSupported(Boolean(getSpeechCtor()));
+    // Android Chrome plays loud speaker TTS while SpeechRecognition is open (iOS Safari suppresses it),
+    // which causes an annoying second audio + mic echo. Default Earbud Reply OFF on Android only;
+    // users wearing earbuds can still toggle it ON manually anytime.
+    if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) {
+      isAndroidRef.current = true;
+      setSpeakBack(false);
+      speakBackRef.current = false;
+    }
   }, []);
 
   const addLog = useCallback((heard: string, action: string, ok: boolean) => {
@@ -170,14 +181,28 @@ export default function VoiceScorerPanel(props: Props) {
 
   const feedback = useCallback((speech: string, tone: 'ok' | 'boundary' | 'wicket' | 'undo' | 'warn', echoSig = '') => {
     if (beepsRef.current) playVoiceTone(tone);
+    if (speakDelayTimerRef.current) {
+      clearTimeout(speakDelayTimerRef.current);
+      speakDelayTimerRef.current = null;
+    }
     if (speakBackRef.current && speech) {
       // Guard ONLY the echoed command signature so Chrome TTS echo never double-scores a ball
       // (which caused 5 spoken balls to count as 6 / early "Over complete"),
       // while NEVER blocking a different real command spoken right after!
-      lastSpokenRef.current = { sig: echoSig, until: Date.now() + 3000 };
-      speakVoiceFeedback(speech, langRef.current, () => {
-        lastSpokenRef.current = { sig: echoSig, until: Date.now() + 1200 };
-      });
+      lastSpokenRef.current = { sig: echoSig, until: Date.now() + 3200 };
+      const runSpeak = () => {
+        speakDelayTimerRef.current = null;
+        if (!speakBackRef.current) return;
+        speakVoiceFeedback(speech, langRef.current, () => {
+          lastSpokenRef.current = { sig: echoSig, until: Date.now() + 1200 };
+        });
+      };
+      // On Android, wait briefly after the beep so AudioContext and TTS don't clash for audio focus
+      if (isAndroidRef.current && beepsRef.current) {
+        speakDelayTimerRef.current = setTimeout(runSpeak, 140);
+      } else {
+        runSpeak();
+      }
     }
   }, []);
 
@@ -189,6 +214,10 @@ export default function VoiceScorerPanel(props: Props) {
     if (pttSafetyTimerRef.current) {
       clearTimeout(pttSafetyTimerRef.current);
       pttSafetyTimerRef.current = null;
+    }
+    if (speakDelayTimerRef.current) {
+      clearTimeout(speakDelayTimerRef.current);
+      speakDelayTimerRef.current = null;
     }
   }, []);
 
@@ -202,6 +231,11 @@ export default function VoiceScorerPanel(props: Props) {
     setPttHeld(false);
     setInterimText('');
     clearTimers();
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch {}
     if (recRef.current) {
       try {
         recRef.current.onstart = null;
@@ -448,7 +482,10 @@ export default function VoiceScorerPanel(props: Props) {
       const scheduleAutoRestart = (baseDelay?: number) => {
         if (!listeningRef.current || listenModeRef.current !== 'auto') return;
         const attempt = restartAttemptsRef.current++;
-        const delay = baseDelay ?? (lastNetErrorRef.current ? 1200 : Math.min(1200, 280 + attempt * 180));
+        // On Android Chrome, use a calmer restart gap so the mic doesn't spam start/stop chimes
+        const minGap = isAndroidRef.current ? 650 : 280;
+        const maxGap = isAndroidRef.current ? 1600 : 1200;
+        const delay = baseDelay ?? (lastNetErrorRef.current ? 1200 : Math.min(maxGap, minGap + attempt * 200));
         lastNetErrorRef.current = false;
         if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
         restartTimerRef.current = setTimeout(() => {
@@ -487,7 +524,16 @@ export default function VoiceScorerPanel(props: Props) {
             }
             setInterimText('');
             setError('');
-            if (alts.length > 0) executeAlternatives(alts, isPtt);
+            if (alts.length > 0) {
+              // Extra cross-restart duplicate guard for Android Chrome re-emitting the same final phrase
+              const norm = alts[0].transcript.toLowerCase().replace(/\s+/g, ' ').trim();
+              const nowMs = Date.now();
+              if (!isPtt && norm && norm === lastFinalRawRef.current.text && nowMs - lastFinalRawRef.current.at < 1800) {
+                continue;
+              }
+              lastFinalRawRef.current = { text: norm, at: nowMs };
+              executeAlternatives(alts, isPtt);
+            }
           } else if (!processedFinalIndices.has(i)) {
             interim += String(result[0]?.transcript || '');
           }
