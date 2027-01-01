@@ -41,6 +41,52 @@ export function invalidateMatchesCache(matchId?: string) {
   }
 }
 
+async function loadTeamsLogoMap(): Promise<{ byId: Map<string, string>; byName: Map<string, string> }> {
+  const byId = new Map<string, string>();
+  const byName = new Map<string, string>();
+  try {
+    const { data, error } = await supabase
+      .from('teams')
+      .select('id, name, logo_url')
+      .limit(100);
+    if (!error && Array.isArray(data)) {
+      for (const t of data as any[]) {
+        const logo = typeof t?.logo_url === 'string' && t.logo_url.trim() ? t.logo_url.trim() : '';
+        if (!logo) continue;
+        if (t?.id) byId.set(String(t.id), logo);
+        const key = String(t?.name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        if (key && !byName.has(key)) byName.set(key, logo);
+      }
+    }
+  } catch {}
+  return { byId, byName };
+}
+
+function normTeamNameKey(raw: unknown): string {
+  return String(raw || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function fillMatchTeamLogos<T extends Record<string, any>>(
+  m: T,
+  logos: { byId: Map<string, string>; byName: Map<string, string> }
+): T {
+  const parsed = String(m?.title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  const homeName = m?.team_home_name || parsed?.[1]?.trim() || m?.live_score?.teamHome || '';
+  const awayName = m?.team_away_name || parsed?.[2]?.trim() || m?.live_score?.teamAway || '';
+  const homeLogo =
+    m?.team_logo_home ||
+    (typeof m?.team_home === 'string' ? logos.byId.get(m.team_home) : undefined) ||
+    logos.byName.get(normTeamNameKey(homeName)) ||
+    null;
+  const awayLogo =
+    m?.team_logo_away ||
+    (typeof m?.team_away === 'string' ? logos.byId.get(m.team_away) : undefined) ||
+    logos.byName.get(normTeamNameKey(awayName)) ||
+    null;
+  if (homeLogo === m?.team_logo_home && awayLogo === m?.team_logo_away) return m;
+  return { ...m, team_logo_home: homeLogo, team_logo_away: awayLogo };
+}
+
 let liveScoreProvider: ((matchId: string) => any | null) | null = null;
 export function setLiveScoreProvider(fn: (matchId: string) => any | null) {
   liveScoreProvider = fn;
@@ -62,14 +108,18 @@ router.get('/', async (_req, res) => {
     const { value, source } = await getOrSetCached(
       MATCHES_LIST_CACHE_KEY,
       async () => {
-        const { data, error } = await supabase
-          .from('matches')
-          .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
-          .order('match_date', { ascending: false });
+        const [{ data, error }, logos] = await Promise.all([
+          supabase
+            .from('matches')
+            .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_home, team_away, team_logo_home, team_logo_away')
+            .order('match_date', { ascending: false }),
+          loadTeamsLogoMap(),
+        ]);
         if (error) throw new Error(error.message);
         return (data || []).map((m: any) => {
+          const withLogos = fillMatchTeamLogos(m, logos);
           const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-          return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+          return { ...withLogos, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
         });
       },
       { l1TtlSec: 5, l2TtlSec: 15 }
@@ -84,15 +134,19 @@ router.get('/', async (_req, res) => {
 // GET /api/matches/mine — admin only, returns only their own matches
 router.get('/mine', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
-  const { data, error } = await supabase
-    .from('matches')
-    .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away')
-    .eq('created_by', (req as any).user.id)
-    .order('match_date', { ascending: false });
+  const [{ data, error }, logos] = await Promise.all([
+    supabase
+      .from('matches')
+      .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_home, team_away, team_logo_home, team_logo_away')
+      .eq('created_by', (req as any).user.id)
+      .order('match_date', { ascending: false }),
+    loadTeamsLogoMap(),
+  ]);
   if (error) return res.status(500).json({ error: error.message });
   const enriched = (data || []).map((m: any) => {
+    const withLogos = fillMatchTeamLogos(m, logos);
     const teams = m.title?.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-    return { ...m, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
+    return { ...withLogos, team_home: teams?.[1]?.trim() || '', team_away: teams?.[2]?.trim() || '' };
   });
   res.json(enriched);
 });
@@ -394,13 +448,16 @@ router.get('/:id', async (req, res) => {
     const cached = await getOrSetCached(
       matchRowCacheKey(matchId),
       async () => {
-        const { data: row, error } = await supabase
-          .from('matches')
-          .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
-          .eq('id', matchId)
-          .single();
+        const [{ data: row, error }, logos] = await Promise.all([
+          supabase
+            .from('matches')
+            .select('id, title, venue, status, match_date, streaming_enabled, created_by, reel_clips, team_home, team_away, team_logo_home, team_logo_away, home_squad, away_squad, live_score')
+            .eq('id', matchId)
+            .single(),
+          loadTeamsLogoMap(),
+        ]);
         if (error || !row) return null;
-        return row;
+        return fillMatchTeamLogos(row, logos);
       },
       { l1TtlSec: 5, l2TtlSec: 20, shouldCache: (row) => Boolean(row) }
     );
@@ -532,17 +589,30 @@ router.post('/', authMiddleware, async (req, res) => {
   if ((req as any).user?.role !== 'admin') return res.status(403).json({ error: 'Forbidden' });
   const { title, venue, match_date, status } = req.body;
   if (!title) return res.status(400).json({ error: 'title required' });
+  const parsedTeams = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  const logos = await loadTeamsLogoMap();
+  const autoHomeLogo = logos.byName.get(normTeamNameKey(parsedTeams?.[1])) || null;
+  const autoAwayLogo = logos.byName.get(normTeamNameKey(parsedTeams?.[2])) || null;
   const { data, error } = await supabase
     .from('matches')
-    .insert({ title, venue: venue || null, match_date: match_date || null, status: status || 'upcoming', created_by: (req as any).user.id })
+    .insert({
+      title,
+      venue: venue || null,
+      match_date: match_date || null,
+      status: status || 'upcoming',
+      created_by: (req as any).user.id,
+      ...(autoHomeLogo ? { team_logo_home: autoHomeLogo } : {}),
+      ...(autoAwayLogo ? { team_logo_away: autoAwayLogo } : {}),
+    })
     .select()
     .single();
   if (error) return res.status(400).json({ error: error.message });
-  const teams = title.match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
   const responseData = {
     ...data,
-    team_home: teams?.[1]?.trim() || '',
-    team_away: teams?.[2]?.trim() || '',
+    team_logo_home: data.team_logo_home || autoHomeLogo,
+    team_logo_away: data.team_logo_away || autoAwayLogo,
+    team_home: parsedTeams?.[1]?.trim() || '',
+    team_away: parsedTeams?.[2]?.trim() || '',
   };
   // Only notify "match started" when the admin explicitly goes live at
   invalidateMatchesCache();

@@ -23,6 +23,7 @@ import { teamPair, toMatchCard } from '@/lib/matchDisplay';
 import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
 import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import HomeAuctionBanner from '@/components/HomeAuctionBanner';
+import HomeEventBanner from '@/components/HomeEventBanner';
 
 interface Match {
   id: string;
@@ -629,6 +630,9 @@ export default function Home() {
 
           {/* Live / Upcoming / Replay Auction Stream card (zero URL typing needed) */}
           <HomeAuctionBanner />
+
+          {/* Live / Upcoming / Champion Ceremony Finals card */}
+          <HomeEventBanner />
 
           {/* loading — animated bowl-out pitch loader + skeletons */}
           {loading && (

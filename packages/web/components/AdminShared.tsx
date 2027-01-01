@@ -89,6 +89,7 @@ export const TABS: { key: AdminTabKey; label: string; hint: string; icon: ReactN
 
 export const PAGE_LINKS: { href: string; label: string; group: 'matchday' | 'desk' }[] = [
   { href: '/admin/auction', label: 'Live Auction', group: 'matchday' },
+  { href: '/admin/events', label: 'Ceremony & Finals', group: 'matchday' },
   { href: '/admin/live', label: 'Live Studio', group: 'matchday' },
   { href: '/admin/teams', label: 'Teams & Players', group: 'matchday' },
   { href: '/admin/tournaments', label: 'Tournaments', group: 'matchday' },

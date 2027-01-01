@@ -4,6 +4,7 @@ import { supabase } from '../services/supabase';
 import { authMiddleware } from '../middleware/auth';
 import { invalidateGrowthCache } from './growth';
 import { invalidateMatchesCache } from './matches';
+import { invalidateEventCache } from './events';
 import {
   discardTempImage,
   extractCloudinaryPublicIdFromUrl,
@@ -343,6 +344,7 @@ async function propagateTeamUpdate(params: {
   }
   invalidateMatchesCache();
   invalidateGrowthCache();
+  invalidateEventCache();
 }
 
 // GET /api/admin/teams
@@ -399,6 +401,7 @@ router.post('/', authMiddleware, adminOnly, async (req, res) => {
     return res.status(400).json({ error: error.message });
   }
   invalidateGrowthCache();
+  invalidateEventCache();
   res.status(201).json(data);
 });
 
@@ -535,6 +538,7 @@ router.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
     });
   } else {
     invalidateGrowthCache();
+  invalidateEventCache();
   }
 
   res.json(data);
@@ -557,6 +561,7 @@ router.delete('/:id', authMiddleware, adminOnly, async (req, res) => {
     }
   }
   invalidateGrowthCache();
+  invalidateEventCache();
   res.json({ success: true });
 });
 

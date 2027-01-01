@@ -58,6 +58,15 @@ import {
 } from './routes/auction';
 import { appendAuctionChatMessage, isValidAuctionId } from './services/auctionStreamStore';
 import {
+  eventPublicRouter,
+  eventAdminRouter,
+  addEventViewer,
+  removeEventViewer,
+  removeSocketFromAllEventViewers,
+  getEventViewerCount,
+} from './routes/events';
+import { appendEventChatMessage, isValidEventId } from './services/eventStreamStore';
+import {
   VALID_PREDICT_PICKS,
   type PredictPick,
   normalizeActorKey,
@@ -489,6 +498,8 @@ app.use('/api/dev', devConsoleRouter);
 app.use('/api/telemetry', telemetryBeaconRouter);
 app.use('/api/auctions', auctionPublicRouter);
 app.use('/api/admin/auctions', auctionAdminRouter);
+app.use('/api/events', eventPublicRouter);
+app.use('/api/admin/events', eventAdminRouter);
 
 app.get('/health', (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -1685,6 +1696,72 @@ io.on('connection', (socket) => {
       if (typeof ack === 'function') ack({ ok: true, message: res.message });
     }
   );
+
+  // Isolated Ceremony / Finals Event Stream rooms (Opening & Champion streams)
+  socket.on('event:lobby:join', () => {
+    socket.join('events:lobby');
+  });
+  socket.on('event:lobby:leave', () => {
+    socket.leave('events:lobby');
+  });
+  socket.on('event:join', (rawId: unknown) => {
+    const eventId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!isValidEventId(eventId)) return;
+    socket.join(`event:${eventId}`);
+    const count = addEventViewer(eventId, socket.id);
+    io.to(`event:${eventId}`).emit('event:viewers', { id: eventId, viewerCount: count });
+  });
+  socket.on('event:leave', (rawId: unknown) => {
+    const eventId = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!isValidEventId(eventId)) return;
+    socket.leave(`event:${eventId}`);
+    const count = removeEventViewer(eventId, socket.id);
+    io.to(`event:${eventId}`).emit('event:viewers', { id: eventId, viewerCount: count });
+  });
+  let lastEventChatTs = 0;
+  socket.on(
+    'event:chat:send',
+    async (
+      payload: { eventId?: unknown; text?: unknown; clientId?: unknown } | undefined,
+      ack?: (res: any) => void
+    ) => {
+      const now = Date.now();
+      if (now - lastEventChatTs < 700) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Slow down a moment.' });
+        return;
+      }
+      const eventId = typeof payload?.eventId === 'string' ? payload.eventId.trim() : '';
+      if (!isValidEventId(eventId)) {
+        if (typeof ack === 'function') ack({ ok: false, error: 'Invalid event' });
+        return;
+      }
+      lastEventChatTs = now;
+      const author = resolveSocketDisplayName(socket);
+      const res = await appendEventChatMessage(eventId, author, payload?.text, payload?.clientId);
+      if (res.error || !res.message) {
+        if (typeof ack === 'function') ack({ ok: false, error: res.error || 'Could not send' });
+        return;
+      }
+      if (!res.duplicate) {
+        io.to(`event:${eventId}`).emit('event:chat:message', res.message);
+      }
+      if (typeof ack === 'function') ack({ ok: true, message: res.message });
+    }
+  );
+  let lastEventReactTs = 0;
+  const ALLOWED_EVENT_REACTIONS = new Set(['🏆', '🔥', '👏', '🎉', '❤️']);
+  socket.on('event:reaction:send', (payload: { eventId?: unknown; emoji?: unknown } | undefined) => {
+    const now = Date.now();
+    if (now - lastEventReactTs < 350) return;
+    const eventId = typeof payload?.eventId === 'string' ? payload.eventId.trim() : '';
+    const emoji = typeof payload?.emoji === 'string' ? payload.emoji.trim() : '';
+    if (!isValidEventId(eventId) || !ALLOWED_EVENT_REACTIONS.has(emoji)) return;
+    lastEventReactTs = now;
+    io.to(`event:${eventId}`).emit('event:reaction', {
+      id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+      emoji,
+    });
+  });
 
   // Private double-gated real-time telemetry subscription for Developer Console
   socket.on('dev:subscribe', async (payload: { authToken?: string; devToken?: string } | undefined, ack?: (res: any) => void) => {
@@ -4610,6 +4687,10 @@ io.on('connection', (socket) => {
     const affectedAuctions = removeSocketFromAllAuctionViewers(socket.id);
     for (const aid of affectedAuctions) {
       io.to(`auction:${aid}`).emit('auction:viewers', { id: aid, viewerCount: getAuctionViewerCount(aid) });
+    }
+    const affectedEvents = removeSocketFromAllEventViewers(socket.id);
+    for (const eid of affectedEvents) {
+      io.to(`event:${eid}`).emit('event:viewers', { id: eid, viewerCount: getEventViewerCount(eid) });
     }
     // WebRTC cleanup â€” detour through every camera slot of this socket:
     // publisher drop â†’ viewers must see offline state; viewer drop â†’ slot free
