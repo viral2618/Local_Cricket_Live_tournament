@@ -55,6 +55,11 @@ import {
   hasCustomTemplate,
   saveCustomTemplateImage,
 } from '../services/ytThumbnail';
+import {
+  deleteSavedBroadcast,
+  listSavedBroadcasts,
+  saveBroadcastToVault,
+} from '../services/streamKeyVault';
 
 const router = Router();
 const templateUpload = multer({
@@ -572,6 +577,7 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
     latencyPreference = 'ultraLow',
     cameraName = 'Main Camera',
     autoThumbnail = true,
+    purpose,
   } = req.body || {};
 
   const cleanTitle = String(title || '').trim().slice(0, 95);
@@ -779,6 +785,20 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
 
     const [relayAvailable] = await Promise.all([isFfmpegAvailable()]);
     const ownerUserId = String((req as any).user?.id || '');
+    await saveBroadcastToVault({
+      broadcastId,
+      streamId,
+      purpose,
+      matchId: matchId ? String(matchId) : null,
+      title: cleanTitle,
+      cameraName: safeCamera,
+      watchUrl,
+      rtmpServerUrl,
+      streamKey,
+      rtmpFullUrl,
+      privacyStatus: safePrivacy,
+      createdBy: ownerUserId || null,
+    }).catch(() => {});
     const relayId = registerRelayTarget({
       rtmpServerUrl,
       streamKey,
@@ -832,6 +852,31 @@ router.post('/go-live', csrfProtection, authMiddleware, adminOnly, async (req, r
     });
   } catch (err: any) {
     return res.status(500).json({ error: err?.message || 'Unexpected error creating YouTube live broadcast' });
+  }
+});
+
+// GET /api/youtube/saved-streams — admin-only list of all created YouTube broadcasts with RTMP URL & Stream Key backup
+router.get('/saved-streams', authMiddleware, adminOnly, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const list = await listSavedBroadcasts();
+    return res.json({ streams: list });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to load saved streams' });
+  }
+});
+
+// DELETE /api/youtube/saved-streams/:broadcastId — admin-only remove a saved entry from the vault
+router.delete('/saved-streams/:broadcastId', csrfProtection, authMiddleware, adminOnly, async (req, res) => {
+  if (!requireSameOriginMutation(req, res)) return;
+  const broadcastId = String(req.params.broadcastId || '').trim();
+  if (!broadcastId) return res.status(400).json({ error: 'broadcastId is required' });
+  try {
+    const removed = await deleteSavedBroadcast(broadcastId);
+    if (!removed) return res.status(404).json({ error: 'Saved stream not found' });
+    return res.json({ ok: true, broadcastId });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message || 'Failed to delete saved stream' });
   }
 });
 

@@ -803,8 +803,6 @@ export default function YouTubeGoLivePanel({
 
       const payload: Record<string, unknown> = {
         youtubeUrl: session.watchUrl,
-        rtmpUrl: session.rtmpServerUrl,
-        streamKey: session.streamKey,
         status: 'live',
         exclusiveLive: true,
       };
@@ -844,7 +842,7 @@ export default function YouTubeGoLivePanel({
       if (eventId) {
         setSavedEventUrl(`/events/${eventId}`);
         setNotice(
-          `Saved to ${targetKind === 'opening' ? 'Opening Ceremony' : 'Final Champion'} with RTMP URL & Stream Key backup! Viewers can watch at /events/${eventId}.`
+          `Linked YouTube URL to ${targetKind === 'opening' ? 'Opening Ceremony' : 'Final Champion'} (/events/${eventId}). Your RTMP URL & Stream Key backup stays safely in All Streams below.`
         );
       }
     } catch {
@@ -912,6 +910,7 @@ export default function YouTubeGoLivePanel({
         headers,
         body: JSON.stringify({
           matchId: activeMatchId || undefined,
+          purpose: streamPurpose,
           title: effectiveTitle,
           privacyStatus: privacy,
           latencyPreference: latency,
@@ -936,14 +935,14 @@ export default function YouTubeGoLivePanel({
       const thumbNote = data.thumbnailMessage ? ` ${data.thumbnailMessage}` : '';
       setNotice(
         (data.savedToMatch
-          ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s.${offsetNote}`
+          ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s. URL & Stream Key saved below in All Streams.${offsetNote}`
           : streamPurpose === 'auction'
-          ? 'Standalone Auction broadcast created! Copy the YouTube URL & RTMP details below into /admin/auction.'
+          ? 'Auction broadcast created & saved below in All Streams (YouTube URL + RTMP & Stream Key backup).'
           : streamPurpose === 'opening' || streamPurpose === 'champion'
-          ? `Standalone ${streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'} broadcast created! Click "Save to ${streamPurpose === 'opening' ? 'Opening' : 'Final Champion'}" below to link URL + Stream Key automatically.`
-          : 'YouTube broadcast created! Copy the RTMP details below into your camera app.') + thumbNote
+          ? `${streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'} broadcast created & saved below in All Streams (YouTube URL + RTMP & Stream Key backup).`
+          : 'YouTube broadcast created & saved below in All Streams (YouTube URL + RTMP & Stream Key backup).') + thumbNote
       );
-      if (data.savedToMatch) onStreamCreated();
+      onStreamCreated();
     } catch {
       setError('Network error while creating YouTube broadcast.');
     } finally {
@@ -1255,10 +1254,10 @@ export default function YouTubeGoLivePanel({
                 {streamPurpose !== 'match' && (
                   <p className="rounded-xl border border-[var(--gc-ochre)]/30 bg-[var(--gc-ochre-tint)] px-3 py-2 text-[11.5px] text-[var(--gc-ochre-ink)]">
                     {streamPurpose === 'auction'
-                      ? 'Standalone Auction stream — will NOT create a match or touch match scoring.'
+                      ? 'Standalone Auction stream — saved automatically in All Streams below with YouTube URL & Stream Key backup.'
                       : `Standalone ${
                           streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'
-                        } stream — will NOT touch matches. After creating, tap Save to link URL + Stream Key into /admin/events.`}
+                        } stream — saved automatically in All Streams below with YouTube URL & Stream Key backup.`}
                   </p>
                 )}
 

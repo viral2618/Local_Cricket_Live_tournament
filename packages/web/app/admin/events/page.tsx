@@ -15,12 +15,10 @@ import {
 } from '@/components/AdminShared';
 import {
   EVENT_TROPHY_ARENA_POSTER,
-  YOUTUBE_DEFAULT_RTMP_URL,
   buildEventShareUrl,
   formatCompactCount,
   formatEventSchedule,
   getYouTubeThumbUrl,
-  maskStreamKey,
   parseYouTubeVideoId,
   toDateTimeLocalValue,
   type EventStream,
@@ -36,8 +34,6 @@ interface SlotFormState {
   status: EventStreamStatus;
   headline: string;
   youtubeUrl: string;
-  rtmpUrl: string;
-  streamKey: string;
   scheduledAt: string;
   venue: string;
   winnerTeamId: string;
@@ -51,8 +47,6 @@ const SLOT_DEFAULTS: Record<EventStreamKind, SlotFormState> = {
     status: 'upcoming',
     headline: 'OPENING NIGHT',
     youtubeUrl: '',
-    rtmpUrl: YOUTUBE_DEFAULT_RTMP_URL,
-    streamKey: '',
     scheduledAt: '',
     venue: '',
     winnerTeamId: '',
@@ -64,8 +58,6 @@ const SLOT_DEFAULTS: Record<EventStreamKind, SlotFormState> = {
     status: 'upcoming',
     headline: 'ONE LAST BATTLE',
     youtubeUrl: '',
-    rtmpUrl: YOUTUBE_DEFAULT_RTMP_URL,
-    streamKey: '',
     scheduledAt: '',
     venue: '',
     winnerTeamId: '',
@@ -80,8 +72,6 @@ function streamToForm(s: EventStream): SlotFormState {
     status: s.status,
     headline: s.headline || (s.kind === 'opening' ? 'OPENING NIGHT' : 'ONE LAST BATTLE'),
     youtubeUrl: s.youtubeVideoId ? `https://www.youtube.com/watch?v=${s.youtubeVideoId}` : '',
-    rtmpUrl: s.rtmpUrl || YOUTUBE_DEFAULT_RTMP_URL,
-    streamKey: s.streamKey || '',
     scheduledAt: toDateTimeLocalValue(s.scheduledAt),
     venue: s.venue || '',
     winnerTeamId: s.winnerTeamId || '',
@@ -103,8 +93,6 @@ export default function AdminEventsPage() {
   const [activeSlot, setActiveSlot] = useState<EventStreamKind>('opening');
   const [editingExtraId, setEditingExtraId] = useState<string | null>(null);
   const [form, setForm] = useState<SlotFormState>({ ...SLOT_DEFAULTS.opening });
-  const [showKey, setShowKey] = useState(false);
-  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({});
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -189,7 +177,6 @@ export default function AdminEventsPage() {
   const selectSlot = (kind: EventStreamKind) => {
     setErr('');
     setMsg('');
-    setShowKey(false);
     setEditingExtraId(null);
     setActiveSlot(kind);
     const existing = kind === 'opening' ? openingStream : championStream;
@@ -230,10 +217,6 @@ export default function AdminEventsPage() {
       setErr('Invalid YouTube URL. Paste a live, watch, youtu.be, or shorts link.');
       return;
     }
-    if (form.rtmpUrl.trim() && !/^(rtmps?|https?):\/\//i.test(form.rtmpUrl.trim())) {
-      setErr('Stream Server URL must start with rtmp://, rtmps://, or https://');
-      return;
-    }
     if (form.status === 'live' && !parsedVideoId) {
       setErr('Paste a YouTube Watch / Live URL before setting status to Live.');
       return;
@@ -249,8 +232,6 @@ export default function AdminEventsPage() {
         status: form.status,
         headline: form.headline.trim() || null,
         youtubeUrl: form.youtubeUrl.trim() || '',
-        rtmpUrl: form.rtmpUrl.trim() || null,
-        streamKey: form.streamKey.trim() || null,
         scheduledAt: form.scheduledAt ? new Date(form.scheduledAt).toISOString() : null,
         venue: form.venue.trim() || null,
         winnerTeamId: kind === 'champion' ? form.winnerTeamId || null : null,
@@ -370,7 +351,6 @@ export default function AdminEventsPage() {
   const handleEditExtra = (s: EventStream) => {
     setErr('');
     setMsg('');
-    setShowKey(false);
     setActiveSlot(s.kind);
     setEditingExtraId(s.id);
     setForm(streamToForm(s));
@@ -382,7 +362,6 @@ export default function AdminEventsPage() {
     const isSelected = !editingExtraId && activeSlot === kind;
     const isLive = s?.status === 'live';
     const isBusy = Boolean(s && busyId === s.id);
-    const hasKey = Boolean(s?.streamKey);
     const hasVideo = Boolean(s?.youtubeVideoId);
 
     return (
@@ -435,10 +414,6 @@ export default function AdminEventsPage() {
             <span className={hasVideo ? 'text-[var(--gc-green-ink)] font-semibold' : ''}>
               {hasVideo ? 'YouTube linked' : 'No YouTube URL'}
             </span>
-            <span aria-hidden="true">·</span>
-            <span className={hasKey ? 'text-amber-300 font-semibold' : ''}>
-              {hasKey ? 'Stream Key saved' : 'No key saved'}
-            </span>
             {s?.winnerTeamName && !isOpening && (
               <>
                 <span aria-hidden="true">·</span>
@@ -453,56 +428,6 @@ export default function AdminEventsPage() {
             )}
           </div>
         </div>
-
-        {/* Saved Stream Key Quick-Copy right inside the slot card */}
-        {s && (s.rtmpUrl || s.streamKey) && (
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-400/25 bg-black/40 p-2.5 text-xs"
-          >
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-amber-300/90">
-                Saved Stream Key
-              </p>
-              <p className="truncate font-mono text-[11.5px] text-white/90">
-                {s.streamKey
-                  ? revealedKeys[s.id]
-                    ? s.streamKey
-                    : maskStreamKey(s.streamKey)
-                  : 'No key saved'}
-              </p>
-            </div>
-            {s.streamKey && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setRevealedKeys((prev) => ({ ...prev, [s.id]: !prev[s.id] }))
-                  }
-                  className="min-h-[32px] rounded-lg border border-amber-300/35 bg-black/60 px-2.5 text-[11px] font-semibold text-amber-100"
-                >
-                  {revealedKeys[s.id] ? 'Hide' : 'Show'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => copyText(`card-key-${s.id}`, s.streamKey || '')}
-                  className="min-h-[32px] rounded-lg bg-gradient-to-r from-amber-300 to-yellow-500 px-2.5 text-[11px] font-bold text-black"
-                >
-                  {copiedKey === `card-key-${s.id}` ? 'Copied!' : 'Copy Key'}
-                </button>
-              </>
-            )}
-            {s.rtmpUrl && (
-              <button
-                type="button"
-                onClick={() => copyText(`card-url-${s.id}`, s.rtmpUrl || '')}
-                className="min-h-[32px] rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] px-2.5 text-[11px] font-semibold text-[var(--gc-text)]"
-              >
-                {copiedKey === `card-url-${s.id}` ? 'Copied!' : 'Copy RTMP'}
-              </button>
-            )}
-          </div>
-        )}
 
         {/* Quick 1-Tap Broadcast Buttons */}
         <div
@@ -562,7 +487,7 @@ export default function AdminEventsPage() {
     <main className="mx-auto flex w-full max-w-[1120px] flex-col gap-6 px-4 pb-24 pt-6 sm:px-6">
       <AdminSubHeader
         title="Ceremony & Finals"
-        subtitle="Switch smoothly between Opening Ceremony & Final Champion. Save your Stream Server URL + Stream Key here so you can always recover & re-copy them."
+        subtitle="Switch smoothly between Opening Ceremony & Final Champion. Saved RTMP URLs & Stream Keys are kept in Admin → Streams → All Streams."
         action={
           <Link href="/events" target="_blank" className={btnGhost}>
             Open Public Lobby
@@ -672,98 +597,6 @@ export default function AdminEventsPage() {
           <p className="py-6 text-center text-sm text-[var(--gc-text-2)]">Loading stream slots…</p>
         ) : (
           <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            {/* STREAM URL & STREAM KEY RECOVERY VAULT — prominent right near the top! */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-amber-400/40 bg-gradient-to-br from-[#1d1506] via-[#100c05] to-[#171106] p-4 sm:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-bold uppercase tracking-[0.14em] text-amber-300">
-                    Stream URL & Key Backup Vault (Admin-Only)
-                  </h3>
-                  <p className="mt-0.5 text-[11.5px] text-amber-100/75">
-                    Save your RTMP Server URL + Stream Key here. Viewers can NEVER see these — copy or recover them anytime if you half-copied or forgot.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setForm((f) => ({ ...f, rtmpUrl: YOUTUBE_DEFAULT_RTMP_URL }))}
-                  className="min-h-[32px] rounded-lg border border-amber-300/40 bg-black/50 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-black/75"
-                >
-                  Use YouTube RTMP
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-amber-100/90">
-                  Stream Server URL (RTMP / Ingest)
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={form.rtmpUrl}
-                      onChange={(e) => setForm((f) => ({ ...f, rtmpUrl: e.target.value }))}
-                      placeholder="rtmp://a.rtmp.youtube.com/live2"
-                      className={`${inputCls} flex-1 font-mono text-xs`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => copyText('form-rtmp', form.rtmpUrl)}
-                      className="min-h-[42px] shrink-0 rounded-xl border border-amber-300/40 bg-black/60 px-3 text-xs font-semibold text-amber-100 hover:bg-black/80"
-                    >
-                      {copiedKey === 'form-rtmp' ? 'Copied!' : 'Copy'}
-                    </button>
-                  </div>
-                </label>
-
-                <label className="flex flex-col gap-1.5 text-xs font-semibold text-amber-100/90">
-                  Stream Key (Saved Backup)
-                  <div className="flex gap-2">
-                    <input
-                      type={showKey ? 'text' : 'password'}
-                      value={form.streamKey}
-                      onChange={(e) => setForm((f) => ({ ...f, streamKey: e.target.value }))}
-                      placeholder="Paste YouTube / PRISM stream key"
-                      autoComplete="off"
-                      className={`${inputCls} flex-1 font-mono text-xs`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((v) => !v)}
-                      className="min-h-[42px] shrink-0 rounded-xl border border-amber-300/40 bg-black/60 px-3 text-xs font-semibold text-amber-100 hover:bg-black/80"
-                    >
-                      {showKey ? 'Hide' : 'Show'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyText('form-key', form.streamKey)}
-                      className="min-h-[42px] shrink-0 rounded-xl bg-gradient-to-r from-amber-300 to-yellow-500 px-3 text-xs font-bold text-black hover:opacity-90"
-                    >
-                      {copiedKey === 'form-key' ? 'Copied!' : 'Copy'}
-                    </button>
-                  </div>
-                </label>
-              </div>
-
-              {form.rtmpUrl.trim() && form.streamKey.trim() && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/15 pt-2">
-                  <span className="text-[11px] text-amber-100/70">
-                    Need full combined URL for mobile encoders (PRISM / Larix)?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyText(
-                        'form-full-rtmp',
-                        `${form.rtmpUrl.trim().replace(/\/+$/, '')}/${form.streamKey.trim()}`
-                      )
-                    }
-                    className="min-h-[32px] rounded-lg border border-amber-300/40 bg-black/60 px-3 text-[11px] font-semibold text-amber-200 hover:bg-black/85"
-                  >
-                    {copiedKey === 'form-full-rtmp'
-                      ? 'Copied Full URL!'
-                      : 'Copy Full RTMP URL + Key'}
-                  </button>
-                </div>
-              )}
-            </div>
 
             {/* Public YouTube Watch URL for viewers */}
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--gc-text-2)] sm:col-span-2">

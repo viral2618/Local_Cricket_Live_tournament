@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { AdminCard, inputCls, selectCls } from './AdminShared';
 import { PitchLoader } from './Ui';
@@ -11,6 +11,21 @@ interface Stream {
   id: string; match_id: string; camera_name: string;
   rtmp_key: string; hls_url: string; stream_key: string; is_active: boolean;
   health_state?: string;
+}
+
+interface SavedBroadcastEntry {
+  broadcastId: string;
+  streamId: string;
+  purpose: 'match' | 'auction' | 'opening' | 'champion';
+  matchId: string | null;
+  title: string;
+  cameraName: string;
+  watchUrl: string;
+  rtmpServerUrl: string;
+  streamKey: string;
+  rtmpFullUrl: string;
+  privacyStatus: 'unlisted' | 'public';
+  createdAt: string;
 }
 
 interface Props {
@@ -31,8 +46,245 @@ interface Props {
   onStreamCreated?: () => void;
 }
 
-function StreamCard({ stream: s, matchTitle, index, onToggle, onDelete, onUpdateUrl, onForceReload }: {
-  stream: Stream; matchTitle: string; index: number;
+function extractYtId(url: string): string {
+  const s = String(url || '').trim();
+  const m = s.match(/(?:youtube\.com\/(?:watch\?v=|live\/|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/i);
+  return m ? m[1] : '';
+}
+
+function maskKey(key: string): string {
+  const clean = String(key || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 8) return '••••••••';
+  return `${clean.slice(0, 4)}••••••••${clean.slice(-4)}`;
+}
+
+function purposeBadge(purpose: SavedBroadcastEntry['purpose']): { label: string; cls: string; href?: string; hrefLabel?: string } {
+  if (purpose === 'auction') {
+    return {
+      label: 'Auction',
+      cls: 'text-[var(--gc-ochre-ink)]',
+      href: '/admin/auction',
+      hrefLabel: 'Open Auction →',
+    };
+  }
+  if (purpose === 'opening') {
+    return {
+      label: 'Opening Ceremony',
+      cls: 'text-amber-300',
+      href: '/admin/events',
+      hrefLabel: 'Open Opening / Final →',
+    };
+  }
+  if (purpose === 'champion') {
+    return {
+      label: 'Final Champion',
+      cls: 'text-amber-300',
+      href: '/admin/events',
+      hrefLabel: 'Open Opening / Final →',
+    };
+  }
+  return { label: 'YouTube', cls: 'text-[var(--gc-live-ink)]' };
+}
+
+function SavedKeyBackupRow({ entry }: { entry: SavedBroadcastEntry }) {
+  const [showKey, setShowKey] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const copy = (label: string, val: string) => {
+    if (!val) return;
+    navigator.clipboard?.writeText(val).catch(() => {});
+    setCopied(label);
+    window.setTimeout(() => setCopied((cur) => (cur === label ? null : cur)), 1600);
+  };
+
+  if (!entry.rtmpServerUrl && !entry.streamKey) return null;
+
+  return (
+    <div className="rounded-xl border border-amber-400/30 bg-[var(--gc-sunken)] p-3 flex flex-col gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[10.5px] font-bold uppercase tracking-[0.06em] text-amber-300">
+          Saved RTMP &amp; Stream Key (Admin Only)
+        </span>
+        {entry.rtmpFullUrl && (
+          <button
+            type="button"
+            onClick={() => copy('full', entry.rtmpFullUrl)}
+            className="min-h-[28px] px-2.5 rounded-lg border border-amber-400/35 bg-black/40 text-[10.5px] font-semibold text-amber-200 hover:bg-black/70 cursor-pointer"
+          >
+            {copied === 'full' ? 'Copied Full!' : 'Copy Full RTMP'}
+          </button>
+        )}
+      </div>
+      {entry.rtmpServerUrl && (
+        <div className="flex items-center gap-2">
+          <span className="w-16 shrink-0 text-[10.5px] text-[var(--gc-text-3)]">RTMP URL</span>
+          <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2 py-1 font-mono text-[11px] text-[var(--gc-text)]">
+            {entry.rtmpServerUrl}
+          </code>
+          <button
+            type="button"
+            onClick={() => copy('rtmp', entry.rtmpServerUrl)}
+            className="min-h-[28px] shrink-0 px-2.5 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[10.5px] font-semibold text-[var(--gc-text)] cursor-pointer"
+          >
+            {copied === 'rtmp' ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
+      {entry.streamKey && (
+        <div className="flex items-center gap-2">
+          <span className="w-16 shrink-0 text-[10.5px] text-[var(--gc-text-3)]">Key</span>
+          <code className="flex-1 min-w-0 truncate rounded-lg bg-[var(--gc-surface)] border border-[var(--gc-border)] px-2 py-1 font-mono text-[11px] text-[var(--gc-text)]">
+            {showKey ? entry.streamKey : maskKey(entry.streamKey)}
+          </code>
+          <button
+            type="button"
+            onClick={() => setShowKey((v) => !v)}
+            className="min-h-[28px] shrink-0 px-2 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-[10.5px] font-semibold text-[var(--gc-text-2)] cursor-pointer"
+          >
+            {showKey ? 'Hide' : 'Show'}
+          </button>
+          <button
+            type="button"
+            onClick={() => copy('key', entry.streamKey)}
+            className="min-h-[28px] shrink-0 px-2.5 rounded-lg bg-[var(--gc-ochre)] text-[#0d111f] text-[10.5px] font-bold cursor-pointer"
+          >
+            {copied === 'key' ? 'Copied!' : 'Copy'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StandaloneSavedCard({
+  entry,
+  index,
+  onDelete,
+}: {
+  entry: SavedBroadcastEntry;
+  index: number;
+  onDelete: (broadcastId: string) => Promise<void>;
+}) {
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const badge = purposeBadge(entry.purpose);
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await onDelete(entry.broadcastId);
+    } finally {
+      setDeleting(false);
+      setConfirmingDelete(false);
+    }
+  };
+
+  return (
+    <div
+      className="opacity-0 animate-float-up bg-[var(--gc-surface)] border border-amber-400/30 rounded-2xl p-4 sm:p-5 flex flex-col gap-3.5"
+      style={{ animationDelay: `${index * 45}ms`, animationFillMode: 'forwards' }}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div className="min-w-0 flex flex-col gap-1">
+          <div className="flex items-center gap-2 flex-wrap text-[11px] font-semibold uppercase tracking-[0.05em]">
+            <span className={badge.cls}>{badge.label}</span>
+            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+            <span className="text-[var(--gc-live-ink)]">YouTube</span>
+            <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
+            <span className="text-[var(--gc-text-3)]">{entry.privacyStatus}</span>
+          </div>
+          <h3 className="text-[var(--gc-text)] font-semibold text-[15px] leading-snug truncate">
+            {entry.title || entry.cameraName}
+          </h3>
+          <p className="text-[var(--gc-text-3)] text-xs truncate">
+            Angle: {entry.cameraName}
+            {entry.createdAt ? ` · ${new Date(entry.createdAt).toLocaleString()}` : ''}
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {badge.href && (
+            <Link
+              href={badge.href}
+              className="inline-flex items-center min-h-[36px] text-xs font-semibold px-3 rounded-lg border border-[var(--gc-ochre)]/40 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] whitespace-nowrap"
+            >
+              {badge.hrefLabel}
+            </Link>
+          )}
+          {confirmingDelete ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleDelete()}
+                className="min-h-[36px] text-xs font-semibold px-3 rounded-lg bg-[var(--gc-live-tint)] border border-[var(--gc-live)]/45 text-[var(--gc-live-ink)] cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? 'Deleting…' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setConfirmingDelete(false)}
+                className="min-h-[36px] text-xs font-medium px-2.5 rounded-lg bg-[var(--gc-glass-field)] border border-[var(--gc-border)] text-[var(--gc-text-2)] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(true)}
+              className="min-h-[36px] text-xs font-medium px-3 rounded-lg bg-[var(--gc-glass-field)] hover:bg-[var(--gc-live-tint)] border border-[var(--gc-border)] hover:border-[var(--gc-live)]/25 text-[var(--gc-text-3)] hover:text-[var(--gc-maroon-ink)] cursor-pointer"
+            >
+              Delete
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5 pt-3 border-t border-[var(--gc-border)]">
+        <label className="text-[var(--gc-text-3)] text-[11px] font-medium uppercase tracking-[0.05em]">
+          YouTube Watch URL
+        </label>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            readOnly
+            value={entry.watchUrl}
+            onFocus={(e) => e.currentTarget.select()}
+            className="flex-1 min-h-[38px] bg-[var(--gc-glass-field)] border border-[var(--gc-border)] rounded-xl px-3 py-1.5 text-xs text-[var(--gc-text)] font-mono outline-none min-w-0"
+          />
+          <div className="flex gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(entry.watchUrl).catch(() => {});
+                setCopiedUrl(true);
+                window.setTimeout(() => setCopiedUrl(false), 1600);
+              }}
+              className="min-h-[38px] px-3 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold cursor-pointer"
+            >
+              {copiedUrl ? 'Copied!' : 'Copy URL'}
+            </button>
+            <a
+              href={entry.watchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] text-xs font-semibold text-[var(--gc-text)]"
+            >
+              Open
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <SavedKeyBackupRow entry={entry} />
+    </div>
+  );
+}
+
+function StreamCard({ stream: s, matchTitle, savedBackup, index, onToggle, onDelete, onUpdateUrl, onForceReload }: {
+  stream: Stream; matchTitle: string; savedBackup?: SavedBroadcastEntry; index: number;
   onToggle: () => void; onDelete: () => Promise<void> | void;
   onUpdateUrl: (url: string) => void; onForceReload: () => void;
 }) {
@@ -131,6 +383,7 @@ function StreamCard({ stream: s, matchTitle, index, onToggle, onDelete, onUpdate
           </button>
         </div>
       </div>
+      {savedBackup && <SavedKeyBackupRow entry={savedBackup} />}
     </div>
   );
 }
@@ -141,6 +394,77 @@ export default function AdminStreamsTab({
   onCreateStream, onToggle, onDelete, onUpdateUrl, onForceReload,
   token, onStreamCreated,
 }: Props) {
+  const [savedBroadcasts, setSavedBroadcasts] = useState<SavedBroadcastEntry[]>([]);
+  const [vaultTick, setVaultTick] = useState(0);
+
+  const loadSavedBroadcasts = useCallback(async () => {
+    try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch('/api/youtube/saved-streams', {
+        credentials: 'include',
+        cache: 'no-store',
+        headers,
+      });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.streams)) {
+        setSavedBroadcasts(data.streams as SavedBroadcastEntry[]);
+      }
+    } catch {}
+  }, [token]);
+
+  useEffect(() => {
+    void loadSavedBroadcasts();
+  }, [loadSavedBroadcasts, vaultTick, streams.length]);
+
+  const handleDeleteSaved = async (broadcastId: string) => {
+    try {
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/youtube/saved-streams/${encodeURIComponent(broadcastId)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers,
+      });
+      if (res.ok) {
+        setSavedBroadcasts((prev) => prev.filter((item) => item.broadcastId !== broadcastId));
+      }
+    } catch {}
+  };
+
+  // Match vault entries to existing DB match streams so keys recover inside their Match card too.
+  // Any non-match entry (Auction, Opening Ceremony, Final Champion) or unattached stream displays directly in All Streams.
+  const { backupByStreamId, standaloneSaved } = useMemo(() => {
+    const byBroadcastId = new Map<string, SavedBroadcastEntry>();
+    for (const entry of savedBroadcasts) {
+      byBroadcastId.set(entry.broadcastId, entry);
+    }
+    const matchedBroadcastIds = new Set<string>();
+    const map = new Map<string, SavedBroadcastEntry>();
+
+    for (const s of streams) {
+      const sk = String(s.stream_key || '');
+      let found: SavedBroadcastEntry | undefined;
+      if (sk.startsWith('yt_')) {
+        found = byBroadcastId.get(sk.slice(3));
+      }
+      if (!found) {
+        const vid = extractYtId(s.hls_url);
+        if (vid) found = byBroadcastId.get(vid);
+      }
+      if (found) {
+        map.set(s.id, found);
+        matchedBroadcastIds.add(found.broadcastId);
+      }
+    }
+
+    const standalone = savedBroadcasts.filter((e) => !matchedBroadcastIds.has(e.broadcastId));
+    return { backupByStreamId: map, standaloneSaved: standalone };
+  }, [savedBroadcasts, streams]);
+
+  const totalCount = streams.length + standaloneSaved.length;
+
   return (
     <div className="flex flex-col gap-6">
       {/* Direct jump to dedicated Live Studio (PRISM/OBS 2-step + phone backup) */}
@@ -161,7 +485,10 @@ export default function AdminStreamsTab({
         matches={matches}
         selectedMatchId={sMatchId}
         token={token}
-        onStreamCreated={() => onStreamCreated?.()}
+        onStreamCreated={() => {
+          setVaultTick((t) => t + 1);
+          onStreamCreated?.();
+        }}
       />
 
       {/* Add stream form */}
@@ -182,25 +509,35 @@ export default function AdminStreamsTab({
         </form>
       </AdminCard>
 
-      {/* Streams list */}
+      {/* Streams list — shows ALL Match streams AND standalone Auction / Opening / Final streams with saved keys */}
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between px-0.5">
           <h2 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[var(--gc-text-3)]">All Streams</h2>
-          <span className="text-[12.5px] text-[var(--gc-text-3)] tabular-nums">{streams.length} total</span>
+          <span className="text-[12.5px] text-[var(--gc-text-3)] tabular-nums">{totalCount} total</span>
         </div>
 
-        {loading ? (
+        {loading && standaloneSaved.length === 0 ? (
           <div className="flex justify-center py-12">
             <PitchLoader sm text="Loading streams…" />
           </div>
-        ) : streams.length === 0 ? (
+        ) : totalCount === 0 ? (
           <div className="text-center py-12 rounded-2xl border border-dashed border-[var(--gc-border)] text-[var(--gc-text-3)] text-sm">No streams yet. Add one above.</div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {standaloneSaved.map((entry, i) => (
+              <StandaloneSavedCard
+                key={`saved-${entry.broadcastId}`}
+                entry={entry}
+                index={i}
+                onDelete={handleDeleteSaved}
+              />
+            ))}
             {streams.map((s, i) => {
               const matchTitle = matches.find(m => m.id === s.match_id)?.title || s.match_id;
               return (
-                <StreamCard key={s.id} stream={s} matchTitle={matchTitle} index={i}
+                <StreamCard key={s.id} stream={s} matchTitle={matchTitle}
+                  savedBackup={backupByStreamId.get(s.id)}
+                  index={standaloneSaved.length + i}
                   onToggle={() => onToggle(s.id, s.is_active)}
                   onDelete={() => onDelete(s.id)}
                   onUpdateUrl={url => onUpdateUrl(s.id, url)}
