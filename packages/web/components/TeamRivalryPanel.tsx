@@ -9,6 +9,8 @@ import { Icon } from '@/components/Icon';
 interface TeamStandingRow {
   team: string;
   teamKey: string;
+  shortName?: string;
+  logoUrl?: string | null;
   city: string;
   played: number;
   wins: number;
@@ -161,10 +163,21 @@ export default function TeamRivalryPanel({
                       {idx + 1}
                     </td>
                     <td className="py-3 px-2 min-w-[160px]">
-                      <p className="font-semibold text-[var(--gc-text)] leading-tight">{row.team}</p>
-                      <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">
-                        {row.city} · {row.winRate}% win rate
-                      </p>
+                      <div className="flex items-center gap-2.5">
+                        {row.logoUrl && (
+                          <img
+                            src={row.logoUrl}
+                            alt=""
+                            className="w-7 h-7 rounded-md object-contain bg-[var(--gc-sunken)] border border-[var(--gc-border)] shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[var(--gc-text)] leading-tight truncate">{row.team}</p>
+                          <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">
+                            {row.played > 0 ? `${row.city} · ${row.winRate}% win rate` : `${row.city} · No matches yet`}
+                          </p>
+                        </div>
+                      </div>
                     </td>
                     <td className="py-3 px-2 text-center tabular-nums text-[var(--gc-text-2)]">{row.played}</td>
                     <td className="py-3 px-2 text-center tabular-nums font-semibold text-[var(--gc-green-ink)]">{row.wins}</td>
@@ -206,6 +219,7 @@ export default function TeamRivalryPanel({
       </section>
 
       {/* Full Badla Rivalries */}
+      {rivalries.length > 0 && (
       <section className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 sm:p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div>
@@ -304,6 +318,7 @@ export default function TeamRivalryPanel({
           })}
         </div>
       </section>
+      )}
     </div>
   );
 }

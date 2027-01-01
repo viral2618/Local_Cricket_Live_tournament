@@ -1543,19 +1543,67 @@ function normVenueKey(name: unknown): string {
     .trim();
 }
 
-function matchTeams(m: any): [string, string] {
-  const lsHome = normName(m?.live_score?.teamHome);
-  const lsAway = normName(m?.live_score?.teamAway);
-  if (lsHome && lsAway && !UUID_RE.test(lsHome) && !UUID_RE.test(lsAway)) return [lsHome, lsAway];
-  const parsed = String(m?.title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
-  if (parsed) return [normName(parsed[1]), normName(parsed[2])];
-  const parts = String(m?.title || '').split(/\s+vs\.?\s+/i);
-  return [normName(parts[0]), normName(parts[1])];
+interface TeamMeta {
+  id: string;
+  name: string;
+  short_name: string;
+  logo_url: string | null;
 }
 
-function resolveMatchWinner(m: any, scoreOverride?: any): string | null {
+async function loadTeamsLookup(): Promise<{
+  list: TeamMeta[];
+  byId: Map<string, TeamMeta>;
+  byKey: Map<string, TeamMeta>;
+}> {
+  const list: TeamMeta[] = [];
+  const byId = new Map<string, TeamMeta>();
+  const byKey = new Map<string, TeamMeta>();
+  if (!isSupabaseConfigured) return { list, byId, byKey };
+  try {
+    const { data, error } = await supabase
+      .from('teams')
+      .select('id, name, short_name, logo_url')
+      .order('created_at', { ascending: true });
+    if (!error && Array.isArray(data)) {
+      for (const row of data as any[]) {
+        const id = String(row?.id || '').trim();
+        const name = normName(row?.name);
+        if (!id || !name) continue;
+        const meta: TeamMeta = {
+          id,
+          name,
+          short_name: String(row?.short_name || '').trim(),
+          logo_url: typeof row?.logo_url === 'string' && row.logo_url.trim() ? row.logo_url.trim() : null,
+        };
+        list.push(meta);
+        byId.set(id, meta);
+        const key = normTeamKey(name);
+        if (key && !byKey.has(key)) byKey.set(key, meta);
+      }
+    }
+  } catch {}
+  return { list, byId, byKey };
+}
+
+function matchTeams(m: any, teamsById?: Map<string, TeamMeta>): [string, string] {
+  const fkHome = typeof m?.team_home === 'string' && teamsById ? teamsById.get(m.team_home)?.name || '' : '';
+  const fkAway = typeof m?.team_away === 'string' && teamsById ? teamsById.get(m.team_away)?.name || '' : '';
+  if (fkHome && fkAway) return [fkHome, fkAway];
+
+  const lsHome = normName(m?.live_score?.teamHome);
+  const lsAway = normName(m?.live_score?.teamAway);
+  if (lsHome && lsAway && !UUID_RE.test(lsHome) && !UUID_RE.test(lsAway)) {
+    return [fkHome || lsHome, fkAway || lsAway];
+  }
+  const parsed = String(m?.title || '').match(/^(.+?)\s+vs\.?\s+(.+?)(?:\s*[-–|,]|$)/i);
+  if (parsed) return [fkHome || normName(parsed[1]), fkAway || normName(parsed[2])];
+  const parts = String(m?.title || '').split(/\s+vs\.?\s+/i);
+  return [fkHome || normName(parts[0]), fkAway || normName(parts[1])];
+}
+
+function resolveMatchWinner(m: any, scoreOverride?: any, teamsById?: Map<string, TeamMeta>): string | null {
   const s = scoreOverride || m?.live_score;
-  const [teamA, teamB] = matchTeams(m);
+  const [teamA, teamB] = matchTeams(m, teamsById);
   if (!s || typeof s !== 'object') return null;
 
   const explicit = normName(s.winner);
@@ -1597,7 +1645,7 @@ async function computeCompletedMatchesWithScores() {
   try {
     const { data, error } = await supabase
       .from('matches')
-      .select('id, title, venue, status, match_date, live_score')
+      .select('id, title, venue, status, match_date, live_score, team_home, team_away')
       .eq('status', 'completed')
       .order('match_date', { ascending: false })
       .limit(150);
@@ -1631,7 +1679,10 @@ async function computeCompletedMatchesWithScores() {
 }
 
 async function computeTurfKings(): Promise<{ kings: TurfKingEntry[] }> {
-  const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+  const [{ rows, summaryScoreByMatch }, teamsLookup] = await Promise.all([
+    computeCompletedMatchesWithScores(),
+    loadTeamsLookup(),
+  ]);
   const byVenue = new Map<
     string,
     {
@@ -1653,12 +1704,12 @@ async function computeTurfKings(): Promise<{ kings: TurfKingEntry[] }> {
     }
     bucket.matchesPlayed++;
 
-    const winner = resolveMatchWinner(m, summaryScoreByMatch.get(String(m.id)));
+    const winner = resolveMatchWinner(m, summaryScoreByMatch.get(String(m.id)), teamsLookup.byId);
     if (!winner) continue;
     const wKey = normTeamKey(winner);
-    const [teamA, teamB] = matchTeams(m);
+    const [teamA, teamB] = matchTeams(m, teamsLookup.byId);
     const opp = normTeamKey(teamA) === wKey ? teamB : teamA;
-    const cur = bucket.wins.get(wKey) || { team: winner, count: 0, lastDate: '', lastOpponent: '' };
+    const cur = bucket.wins.get(wKey) || { team: teamsLookup.byKey.get(wKey)?.name || winner, count: 0, lastDate: '', lastOpponent: '' };
     cur.count++;
     const mDate = String(m.match_date || '');
     if (!cur.lastDate || Date.parse(mDate) > Date.parse(cur.lastDate)) {
@@ -1716,7 +1767,10 @@ router.get('/h2h', async (req, res) => {
   const { value, source } = await getOrSetCached(
     `growth:h2h:${pairKey}`,
     async () => {
-      const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+      const [{ rows, summaryScoreByMatch }, teamsLookup] = await Promise.all([
+        computeCompletedMatchesWithScores(),
+        loadTeamsLookup(),
+      ]);
       let winsFirst = 0;
       let winsSecond = 0;
       let ties = 0;
@@ -1724,14 +1778,14 @@ router.get('/h2h', async (req, res) => {
       const recent: { matchId: string; title: string; venue: string; date: string; winner: string; resultText: string }[] = [];
 
       for (const m of rows) {
-        const [home, away] = matchTeams(m);
+        const [home, away] = matchTeams(m, teamsLookup.byId);
         const hK = normTeamKey(home);
         const aK = normTeamKey(away);
         const isPair = (hK === firstKey && aK === secondKey) || (hK === secondKey && aK === firstKey);
         if (!isPair) continue;
 
         const scoreObj = summaryScoreByMatch.get(String(m.id)) || m.live_score;
-        const winner = resolveMatchWinner(m, scoreObj);
+        const winner = resolveMatchWinner(m, scoreObj, teamsLookup.byId);
         const wK = winner ? normTeamKey(winner) : '';
         if (wK === firstKey) winsFirst++;
         else if (wK === secondKey) winsSecond++;
@@ -1771,6 +1825,8 @@ router.get('/h2h', async (req, res) => {
 interface TeamStandingRow {
   team: string;
   teamKey: string;
+  shortName?: string;
+  logoUrl?: string | null;
   city: string;
   played: number;
   wins: number;
@@ -1809,7 +1865,10 @@ async function computeTeamStandingsAndRivalries(): Promise<{
   rivalries: RivalryPairRow[];
   cities: string[];
 }> {
-  const { rows, summaryScoreByMatch } = await computeCompletedMatchesWithScores();
+  const [{ rows, summaryScoreByMatch }, teamsLookup] = await Promise.all([
+    computeCompletedMatchesWithScores(),
+    loadTeamsLookup(),
+  ]);
   // Rows arrive newest-first; sort ascending for accurate streak/form calculation
   const chrono = rows.slice().sort((a, b) => (Date.parse(String(a.match_date || '')) || 0) - (Date.parse(String(b.match_date || '')) || 0));
 
@@ -1850,7 +1909,7 @@ async function computeTeamStandingsAndRivalries(): Promise<{
     let t = teamsMap.get(key);
     if (!t) {
       t = {
-        team: label,
+        team: teamsLookup.byKey.get(key)?.name || label,
         cityCounts: new Map(),
         played: 0,
         wins: 0,
@@ -1866,7 +1925,7 @@ async function computeTeamStandingsAndRivalries(): Promise<{
   };
 
   for (const m of chrono) {
-    const [homeRaw, awayRaw] = matchTeams(m);
+    const [homeRaw, awayRaw] = matchTeams(m, teamsLookup.byId);
     const home = String(homeRaw || '').trim();
     const away = String(awayRaw || '').trim();
     const hKey = normTeamKey(home);
@@ -1878,7 +1937,7 @@ async function computeTeamStandingsAndRivalries(): Promise<{
     citiesSet.add(city);
     const matchDate = String(m.match_date || '');
     const scoreObj = summaryScoreByMatch.get(String(m.id)) || m.live_score;
-    const winner = resolveMatchWinner(m, scoreObj);
+    const winner = resolveMatchWinner(m, scoreObj, teamsLookup.byId);
     const wKey = winner ? normTeamKey(winner) : '';
 
     const homeRec = ensureTeam(hKey, home);
@@ -1975,9 +2034,12 @@ async function computeTeamStandingsAndRivalries(): Promise<{
       }
       streak = lastRes === 'W' ? count : -count;
     }
+    const meta = teamsLookup.byKey.get(teamKey);
     standings.push({
-      team: t.team,
+      team: meta?.name || t.team,
       teamKey,
+      shortName: meta?.short_name || undefined,
+      logoUrl: meta?.logo_url || null,
       city: topCity(t.cityCounts),
       played: t.played,
       wins: t.wins,
@@ -1991,7 +2053,39 @@ async function computeTeamStandingsAndRivalries(): Promise<{
       lastVenue: t.lastVenue,
     });
   }
-  standings.sort((a, b) => b.points - a.points || b.wins - a.wins || b.winRate - a.winRate || b.played - a.played);
+
+  // Include registered tournament teams that haven't completed a match yet so edited names show up right away
+  for (const meta of teamsLookup.list) {
+    const teamKey = normTeamKey(meta.name);
+    if (!teamKey || teamsMap.has(teamKey)) continue;
+    standings.push({
+      team: meta.name,
+      teamKey,
+      shortName: meta.short_name || undefined,
+      logoUrl: meta.logo_url || null,
+      city: 'Tournament',
+      played: 0,
+      wins: 0,
+      losses: 0,
+      ties: 0,
+      points: 0,
+      winRate: 0,
+      streak: 0,
+      form: [],
+      lastMatchDate: '',
+      lastVenue: '',
+    });
+  }
+
+  standings.sort(
+    (a, b) =>
+      Number(b.played > 0) - Number(a.played > 0) ||
+      b.points - a.points ||
+      b.wins - a.wins ||
+      b.winRate - a.winRate ||
+      b.played - a.played ||
+      a.team.localeCompare(b.team)
+  );
 
   const rivalries: RivalryPairRow[] = [];
   for (const [pairKey, p] of pairsMap.entries()) {
