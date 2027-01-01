@@ -21,6 +21,9 @@ export interface EventStream {
   winnerTeamId: string | null;
   winnerTeamName: string | null;
   winnerTeamLogo: string | null;
+  /** Admin-only recoverable backup fields (never returned by public /api/events) */
+  rtmpUrl?: string | null;
+  streamKey?: string | null;
   createdAt: string;
   updatedAt: string;
   viewerCount?: number;
@@ -39,6 +42,14 @@ export const EVENT_REACTION_EMOJIS = ['🏆', '🔥', '👏', '🎉', '❤️'] 
 
 export const EVENT_TROPHY_ARENA_POSTER = '/posters/championship_trophy_arena.jpg';
 export const EVENT_FINALS_PITCH_BANNER = '/posters/finals_pitch_banner.jpg';
+export const YOUTUBE_DEFAULT_RTMP_URL = 'rtmp://a.rtmp.youtube.com/live2';
+
+export function maskStreamKey(key: string | null | undefined): string {
+  const clean = (key || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '••••';
+  return `••••-••••-${clean.slice(-4)}`;
+}
 
 export {
   buildYouTubeLiveEmbedUrl,

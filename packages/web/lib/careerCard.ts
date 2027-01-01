@@ -54,7 +54,7 @@ export interface CareerCardPlayer {
   claimed?: boolean;
   claimStatus?: 'unclaimed' | 'pending' | 'verified';
   rank?: number;
-  teamName?: string;
+  teamName?: string | null;
 }
 
 export interface CareerCardRenderOptions {

@@ -75,6 +75,12 @@ function attachLiveMeta(stream: EventStream, teams: EventTeamSummary[]) {
   };
 }
 
+function toPublicEventStream(stream: EventStream, teams: EventTeamSummary[]) {
+  const withMeta = attachLiveMeta(stream, teams);
+  const { rtmpUrl: _rtmp, streamKey: _key, ...safePublic } = withMeta;
+  return safePublic;
+}
+
 export function invalidateEventCache(id?: string) {
   invalidateCache(CACHE_LIST_KEY, CACHE_TEAMS_KEY);
   if (id) invalidateCache(`${CACHE_ITEM_PREFIX}${id}`);
@@ -84,9 +90,15 @@ export function invalidateEventCache(id?: string) {
 function emitEventUpdated(stream: EventStream, teams: EventTeamSummary[]) {
   const io = getSocketServer();
   if (!io) return;
-  const payload = attachLiveMeta(stream, teams);
+  const payload = toPublicEventStream(stream, teams);
   io.to(`event:${stream.id}`).emit('event:update', payload);
   io.to('events:lobby').emit('event:list:update', { reason: 'updated', stream: payload });
+}
+
+function emitEventListChanged() {
+  const io = getSocketServer();
+  if (!io) return;
+  io.to('events:lobby').emit('event:list:update', { reason: 'bulk' });
 }
 
 function emitEventDeleted(id: string) {
@@ -121,7 +133,7 @@ eventPublicRouter.get('/', async (_req, res) => {
     ]);
     res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=30');
     res.json({
-      streams: streams.map((s) => attachLiveMeta(s, teams)),
+      streams: streams.map((s) => toPublicEventStream(s, teams)),
       teams,
     });
   } catch (err: any) {
@@ -144,7 +156,7 @@ eventPublicRouter.get('/:id', async (req, res) => {
     if (!stream) return res.status(404).json({ error: 'Event not found' });
     res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=30');
     res.json({
-      stream: attachLiveMeta(stream, teams),
+      stream: toPublicEventStream(stream, teams),
       teams,
     });
   } catch (err: any) {
@@ -207,12 +219,28 @@ eventAdminRouter.post('/', authMiddleware, adminOnly, async (req, res) => {
       winnerTeamId: body.winnerTeamId,
       winnerTeamName,
       winnerTeamLogo,
+      rtmpUrl: body.rtmpUrl,
+      streamKey: body.streamKey,
+      exclusiveLive: body.exclusiveLive === true,
     });
     if (result.error || !result.stream) {
       return res.status(400).json({ error: result.error || 'Could not create event' });
     }
-    invalidateEventCache(result.stream.id);
+    const isExclusive = body.exclusiveLive === true && result.stream.status === 'live';
+    invalidateEventCache(isExclusive ? undefined : result.stream.id);
     emitEventUpdated(result.stream, teams);
+    if (isExclusive) {
+      const all = await listEventStreams();
+      const io = getSocketServer();
+      if (io) {
+        for (const s of all) {
+          if (s.id !== result.stream.id) {
+            io.to(`event:${s.id}`).emit('event:update', toPublicEventStream(s, teams));
+          }
+        }
+      }
+      emitEventListChanged();
+    }
     logAdminAction({
       actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
       action: 'event.create',
@@ -248,8 +276,22 @@ eventAdminRouter.patch('/:id', authMiddleware, adminOnly, async (req, res) => {
     if (result.error || !result.stream) {
       return res.status(400).json({ error: result.error || 'Could not update event' });
     }
-    invalidateEventCache(result.stream.id);
+    const isExclusive = body.exclusiveLive === true && result.stream.status === 'live';
+    invalidateEventCache(isExclusive ? undefined : result.stream.id);
     emitEventUpdated(result.stream, teams);
+    if (isExclusive) {
+      // Notify any other open stage rooms whose status switched to 'ended'
+      const all = await listEventStreams();
+      const io = getSocketServer();
+      if (io) {
+        for (const s of all) {
+          if (s.id !== result.stream.id) {
+            io.to(`event:${s.id}`).emit('event:update', toPublicEventStream(s, teams));
+          }
+        }
+      }
+      emitEventListChanged();
+    }
     logAdminAction({
       actor: String((req as any).user?.email || (req as any).user?.id || 'admin'),
       action: 'event.update',

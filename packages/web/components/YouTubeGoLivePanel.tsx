@@ -94,9 +94,12 @@ export default function YouTubeGoLivePanel({
   const [errorCode, setErrorCode] = useState<string>('');
   const [notice, setNotice] = useState('');
 
+  const [streamPurpose, setStreamPurpose] = useState<'match' | 'auction' | 'opening' | 'champion'>('match');
   const [matchId, setMatchId] = useState(selectedMatchId || '');
   const [cameraName, setCameraName] = useState('Main Camera');
   const [title, setTitle] = useState('');
+  const [savingToEvent, setSavingToEvent] = useState(false);
+  const [savedEventUrl, setSavedEventUrl] = useState<string | null>(null);
   const [privacy, setPrivacy] = useState<'unlisted' | 'public'>('unlisted');
   const [latency, setLatency] = useState<'ultraLow' | 'low' | 'normal'>('ultraLow');
   const [autoThumbnail, setAutoThumbnail] = useState(true);
@@ -775,15 +778,117 @@ export default function YouTubeGoLivePanel({
     }
   }
 
+  async function handleSaveToCeremony(targetKind: 'opening' | 'champion', session: LiveSession) {
+    if (!token) {
+      setError('Admin login token missing — please sign in again.');
+      return;
+    }
+    setSavingToEvent(true);
+    setError('');
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      };
+      const listRes = await fetch('/api/admin/events', { headers, cache: 'no-store' });
+      const listData = await listRes.json().catch(() => ({}));
+      const list = Array.isArray(listData?.streams) ? listData.streams : [];
+      const existing = list.find((s: any) => s.kind === targetKind);
+
+      const defaultTitle =
+        title.trim() ||
+        (targetKind === 'opening'
+          ? 'Opening Ceremony — Match Kickoff'
+          : 'Grand Finale — Champion Ceremony');
+
+      const payload: Record<string, unknown> = {
+        youtubeUrl: session.watchUrl,
+        rtmpUrl: session.rtmpServerUrl,
+        streamKey: session.streamKey,
+        status: 'live',
+        exclusiveLive: true,
+      };
+
+      let eventId = existing?.id || '';
+      if (existing) {
+        const res = await fetch(`/api/admin/events/${encodeURIComponent(existing.id)}`, {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          setError(errData?.error || 'Could not update Ceremony event.');
+          return;
+        }
+      } else {
+        const res = await fetch('/api/admin/events', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            id: targetKind === 'opening' ? 'opening-ceremony' : 'final-champion',
+            title: defaultTitle,
+            kind: targetKind,
+            headline: targetKind === 'opening' ? 'OPENING NIGHT' : 'ONE LAST BATTLE',
+            ...payload,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data?.error || 'Could not create Ceremony event.');
+          return;
+        }
+        eventId = data?.stream?.id || '';
+      }
+
+      if (eventId) {
+        setSavedEventUrl(`/events/${eventId}`);
+        setNotice(
+          `Saved to ${targetKind === 'opening' ? 'Opening Ceremony' : 'Final Champion'} with RTMP URL & Stream Key backup! Viewers can watch at /events/${eventId}.`
+        );
+      }
+    } catch {
+      setError('Network error while saving to Ceremony page.');
+    } finally {
+      setSavingToEvent(false);
+    }
+  }
+
+  function handleSelectPurpose(next: 'match' | 'auction' | 'opening' | 'champion') {
+    setStreamPurpose(next);
+    setSavedEventUrl(null);
+    setError('');
+    if (next === 'match') {
+      setCameraName('Main Camera');
+      const found = matches.find((m) => m.id === matchId);
+      if (found) setTitle(found.title);
+    } else if (next === 'auction') {
+      setCameraName('Auction Stage');
+      setTitle('Live Player Auction');
+    } else if (next === 'opening') {
+      setCameraName('Opening Ceremony');
+      setTitle('Opening Ceremony — Match Kickoff');
+    } else {
+      setCameraName('Ceremony');
+      setTitle('Grand Finale — Champion Ceremony');
+    }
+  }
+
   async function handleGoLive(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setErrorCode('');
     setNotice('');
+    setSavedEventUrl(null);
+    const activeMatchId = streamPurpose === 'match' ? matchId : '';
     const effectiveTitle =
-      title.trim() || matches.find((m) => m.id === matchId)?.title || '';
+      title.trim() || (activeMatchId ? matches.find((m) => m.id === activeMatchId)?.title : '') || '';
     if (!effectiveTitle) {
-      setError('Select a match or enter a broadcast title.');
+      setError(
+        streamPurpose === 'match'
+          ? 'Select a match or enter a broadcast title.'
+          : 'Enter a broadcast title.'
+      );
       return;
     }
 
@@ -792,16 +897,25 @@ export default function YouTubeGoLivePanel({
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
+      const defaultCam =
+        streamPurpose === 'auction'
+          ? 'Auction Stage'
+          : streamPurpose === 'opening'
+          ? 'Opening Ceremony'
+          : streamPurpose === 'champion'
+          ? 'Ceremony'
+          : 'Main Camera';
+
       const res = await fetch('/api/youtube/go-live', {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify({
-          matchId: matchId || undefined,
+          matchId: activeMatchId || undefined,
           title: effectiveTitle,
           privacyStatus: privacy,
           latencyPreference: latency,
-          cameraName: cameraName.trim() || 'Main Camera',
+          cameraName: cameraName.trim() || defaultCam,
           autoThumbnail,
         }),
       });
@@ -811,7 +925,7 @@ export default function YouTubeGoLivePanel({
         setError(data?.error || 'Failed to create YouTube broadcast.');
         return;
       }
-      const resolvedCam = cameraName.trim() || 'Main Camera';
+      const resolvedCam = cameraName.trim() || defaultCam;
       setLiveSession({ ...data, cameraName: resolvedCam });
       setEverActive(false);
       setIngestState({ streamStatus: 'ready', healthStatus: 'noData', lifeCycleStatus: 'created' });
@@ -823,6 +937,10 @@ export default function YouTubeGoLivePanel({
       setNotice(
         (data.savedToMatch
           ? `YouTube broadcast created and attached to the match! Sync delay set to ${data.syncDelaySec}s.${offsetNote}`
+          : streamPurpose === 'auction'
+          ? 'Standalone Auction broadcast created! Copy the YouTube URL & RTMP details below into /admin/auction.'
+          : streamPurpose === 'opening' || streamPurpose === 'champion'
+          ? `Standalone ${streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'} broadcast created! Click "Save to ${streamPurpose === 'opening' ? 'Opening' : 'Final Champion'}" below to link URL + Stream Key automatically.`
           : 'YouTube broadcast created! Copy the RTMP details below into your camera app.') + thumbNote
       );
       if (data.savedToMatch) onStreamCreated();
@@ -843,6 +961,7 @@ export default function YouTubeGoLivePanel({
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
+      const activeMatchId = streamPurpose === 'match' ? matchId : '';
 
       const res = await fetch('/api/youtube/transition', {
         method: 'POST',
@@ -852,7 +971,7 @@ export default function YouTubeGoLivePanel({
           broadcastId: liveSession.broadcastId,
           broadcastStatus,
           latencyPreference: liveSession.latencyPreference,
-          matchId: matchId || undefined,
+          matchId: activeMatchId || undefined,
           cameraName: cameraName.trim() || 'Main Camera',
         }),
       });
@@ -1080,26 +1199,80 @@ export default function YouTubeGoLivePanel({
             {/* One-click broadcast creation form */}
             {!liveSession ? (
               <form onSubmit={handleGoLive} className="flex flex-col gap-2.5">
-                <select
-                  className={`${selectCls} w-full`}
-                  value={matchId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setMatchId(id);
-                    const found = matches.find((m) => m.id === id);
-                    if (found) setTitle(found.title);
-                  }}
-                >
-                  <option value="">-- Attach to Match (recommended) --</option>
-                  {matches.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.title}
-                    </option>
-                  ))}
-                </select>
+                {/* Stream purpose toggle: hides Match dropdown for Auction / Opening / Final */}
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-[var(--gc-text-3)]">
+                    Stream For
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] p-1">
+                    {(
+                      [
+                        { id: 'match', label: 'Match' },
+                        { id: 'auction', label: 'Auction' },
+                        { id: 'opening', label: 'Opening Ceremony' },
+                        { id: 'champion', label: 'Final Champion' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = streamPurpose === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectPurpose(opt.id)}
+                          className={`min-h-[36px] rounded-lg px-2.5 text-[11.5px] font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--gc-ochre)] text-[#0d111f]'
+                              : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {streamPurpose === 'match' && (
+                  <select
+                    className={`${selectCls} w-full`}
+                    value={matchId}
+                    onChange={(e) => {
+                      const id = e.target.value;
+                      setMatchId(id);
+                      const found = matches.find((m) => m.id === id);
+                      if (found) setTitle(found.title);
+                    }}
+                  >
+                    <option value="">-- Attach to Match (recommended) --</option>
+                    {matches.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {streamPurpose !== 'match' && (
+                  <p className="rounded-xl border border-[var(--gc-ochre)]/30 bg-[var(--gc-ochre-tint)] px-3 py-2 text-[11.5px] text-[var(--gc-ochre-ink)]">
+                    {streamPurpose === 'auction'
+                      ? 'Standalone Auction stream — will NOT create a match or touch match scoring.'
+                      : `Standalone ${
+                          streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'
+                        } stream — will NOT touch matches. After creating, tap Save to link URL + Stream Key into /admin/events.`}
+                  </p>
+                )}
+
                 <input
                   className={inputCls}
-                  placeholder="Broadcast Title (e.g. Mumbai XI vs Pune Royals)"
+                  placeholder={
+                    streamPurpose === 'match'
+                      ? 'Broadcast Title (e.g. Mumbai XI vs Pune Royals)'
+                      : streamPurpose === 'auction'
+                      ? 'Broadcast Title (e.g. Live Player Auction)'
+                      : streamPurpose === 'opening'
+                      ? 'Broadcast Title (e.g. Opening Ceremony)'
+                      : 'Broadcast Title (e.g. Grand Finale — Champion Ceremony)'
+                  }
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   required
@@ -1107,7 +1280,7 @@ export default function YouTubeGoLivePanel({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <input
                     className={inputCls}
-                    placeholder="Camera Name"
+                    placeholder="Camera / Angle Name"
                     value={cameraName}
                     onChange={(e) => setCameraName(e.target.value)}
                   />
@@ -1132,8 +1305,15 @@ export default function YouTubeGoLivePanel({
                   </select>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10.5px] font-semibold text-[var(--gc-text-3)] mr-1">Multi-cam preset:</span>
-                  {['Main Camera', 'Bowler End', 'Boundary Cam', 'Side Angle'].map((preset) => (
+                  <span className="text-[10.5px] font-semibold text-[var(--gc-text-3)] mr-1">
+                    {streamPurpose === 'match' ? 'Multi-cam preset:' : 'Angle preset:'}
+                  </span>
+                  {(streamPurpose === 'match'
+                    ? ['Main Camera', 'Bowler End', 'Boundary Cam', 'Side Angle', 'Ceremony']
+                    : streamPurpose === 'auction'
+                    ? ['Auction Stage', 'Ceremony', 'Host Cam', 'Wide Angle']
+                    : ['Ceremony', 'Opening Ceremony', 'Stage Cam', 'Trophy Cam', 'Main Camera']
+                  ).map((preset) => (
                     <button
                       key={preset}
                       type="button"
@@ -1664,13 +1844,42 @@ export default function YouTubeGoLivePanel({
                           </button>
                         );
                       })()}
-                      {matchId && (
+                      {streamPurpose === 'match' && matchId && (
                         <Link
                           href={`/match/${encodeURIComponent(matchId)}/watch`}
                           className="py-2.5 px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-glass-field)] text-[var(--gc-text)] text-xs font-semibold"
                         >
                           Watch Match →
                         </Link>
+                      )}
+                      {streamPurpose === 'auction' && (
+                        <Link
+                          href="/admin/auction"
+                          className="py-2.5 px-3 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] text-[var(--gc-ochre-ink)] text-xs font-bold"
+                        >
+                          Open Auction Manager →
+                        </Link>
+                      )}
+                      {(streamPurpose === 'opening' || streamPurpose === 'champion') && liveSession && (
+                        savedEventUrl ? (
+                          <Link
+                            href={savedEventUrl}
+                            className="py-2.5 px-3 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold"
+                          >
+                            Open {streamPurpose === 'opening' ? 'Opening' : 'Champion'} Stage →
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={savingToEvent}
+                            onClick={() => handleSaveToCeremony(streamPurpose, liveSession)}
+                            className="py-2.5 px-3 rounded-xl bg-[var(--gc-ochre)] text-[#0d111f] text-xs font-bold disabled:opacity-50"
+                          >
+                            {savingToEvent
+                              ? 'Saving…'
+                              : `Save to ${streamPurpose === 'opening' ? 'Opening Ceremony' : 'Final Champion'}`}
+                          </button>
+                        )
                       )}
                       <button
                         type="button"

@@ -19,6 +19,7 @@ export default function EventsLobbyPage() {
   const [streams, setStreams] = useState<EventStream[]>([]);
   const [teams, setTeams] = useState<EventTeamSummary[]>([]);
   const [loading, setLoading] = useState(true);
+  const [kindFilter, setKindFilter] = useState<'all' | 'opening' | 'champion'>('all');
 
   const load = useCallback(async (forceFresh = false) => {
     try {
@@ -86,6 +87,48 @@ export default function EventsLobbyPage() {
           </div>
         </section>
 
+        {/* Opening / Final Champion Switcher Toggle */}
+        {!loading && streams.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-amber-400/35 bg-[var(--gc-surface)] p-1">
+              {(
+                [
+                  { id: 'all', label: 'All Events' },
+                  { id: 'opening', label: 'Opening Ceremony' },
+                  { id: 'champion', label: 'Final Champion' },
+                ] as const
+              ).map((tab) => {
+                const active = kindFilter === tab.id;
+                const hasLive =
+                  tab.id !== 'all' &&
+                  streams.some((s) => s.kind === tab.id && s.status === 'live');
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setKindFilter(tab.id)}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                      active
+                        ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-black'
+                        : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    {hasLive && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          active ? 'bg-red-600' : 'bg-[var(--gc-live)]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Events Grid */}
         {loading ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -118,7 +161,9 @@ export default function EventsLobbyPage() {
           </section>
         ) : (
           <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {streams.map((s) => {
+            {streams
+              .filter((s) => kindFilter === 'all' || s.kind === kindFilter)
+              .map((s) => {
               const isLive = s.status === 'live';
               const isUpcoming = s.status === 'upcoming';
               const isChampion = s.kind === 'champion';

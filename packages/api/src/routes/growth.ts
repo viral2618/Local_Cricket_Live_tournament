@@ -139,6 +139,9 @@ export interface PlayerAgg {
   claimed: boolean;
   claimStatus: 'unclaimed' | 'pending' | 'verified';
   photoUrl?: string | null;
+  teamName?: string | null;
+  teamLogo?: string | null;
+  isRosterOnly?: boolean;
   recentMatches: { matchId: string; title: string; venue: string; date: string; runs: number; sixes: number; wickets: number }[];
 }
 
@@ -396,7 +399,7 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
     }
   }
 
-  const players: PlayerAgg[] = Array.from(map.values())
+  const playedPlayers: PlayerAgg[] = Array.from(map.values())
     .map((entry) => {
       let topCity = entry.city;
       let topCityN = 0;
@@ -428,14 +431,103 @@ async function computeAggregates(period: 'week' | 'all' = 'all'): Promise<{ play
         claimed: entry.claimed,
         claimStatus: entry.claimStatus,
         photoUrl: entry.photoUrl || null,
+        isRosterOnly: false,
         recentMatches: entry.recentMatches,
       };
     })
     .filter((p) => p.runs > 0 || p.wickets > 0 || p.balls > 0)
     .sort((a, b) => b.impactScore - a.impactScore || b.runs - a.runs || b.sixes - a.sixes);
 
+  // For 'all' standings, also include registered players from public.teams.squad & public.players
+  // so players can see, share, verify & upload photos on their cards BEFORE their first match.
+  // Existing played rankings and 'week' period stay 100% untouched.
+  const rosterPlayers: PlayerAgg[] = [];
+  if (period === 'all') {
+    const playedBySlug = new Map<string, PlayerAgg>();
+    for (const p of playedPlayers) playedBySlug.set(p.slug, p);
+    const rosterSeen = new Set<string>();
+
+    const registerRosterPlayer = (rawName: unknown, teamName: string | null, teamLogo: string | null) => {
+      const clean = normName(rawName);
+      const slug = nameSlug(clean);
+      if (!clean || !slug || clean.length < 2) return;
+
+      const existingPlayed = playedBySlug.get(slug);
+      if (existingPlayed) {
+        if (teamName && !existingPlayed.teamName) {
+          existingPlayed.teamName = teamName;
+          existingPlayed.teamLogo = teamLogo;
+        }
+        return;
+      }
+      if (rosterSeen.has(slug)) return;
+      rosterSeen.add(slug);
+
+      const claimStatus: 'unclaimed' | 'pending' | 'verified' = claimedSet.has(slug)
+        ? 'verified'
+        : pendingSet.has(slug)
+          ? 'pending'
+          : 'unclaimed';
+
+      rosterPlayers.push({
+        slug,
+        name: clean,
+        city: 'Tournament Squad',
+        matches: 0,
+        runs: 0,
+        balls: 0,
+        fours: 0,
+        sixes: 0,
+        wickets: 0,
+        ballsBowled: 0,
+        runsConceded: 0,
+        bestScore: 0,
+        strikeRate: 0,
+        economy: 0,
+        impactScore: 0,
+        claimed: claimStatus === 'verified',
+        claimStatus,
+        photoUrl: photoMap.get(slug) || null,
+        teamName,
+        teamLogo,
+        isRosterOnly: true,
+        recentMatches: [],
+      });
+    };
+
+    try {
+      const [teamsRes, playersRes] = await Promise.all([
+        supabase.from('teams').select('id, name, logo_url, squad').limit(60),
+        supabase.from('players').select('name, team_id').limit(400),
+      ]);
+      const teamInfo = new Map<string, { name: string; logoUrl: string | null }>();
+      for (const t of (teamsRes?.data || []) as any[]) {
+        const tid = String(t?.id || '').trim();
+        const tName = normName(t?.name || '') || null;
+        const tLogo = typeof t?.logo_url === 'string' && t.logo_url.trim() ? t.logo_url.trim() : null;
+        if (tid && tName) teamInfo.set(tid, { name: tName, logoUrl: tLogo });
+        if (Array.isArray(t?.squad)) {
+          for (const member of t.squad) {
+            registerRosterPlayer(member, tName, tLogo);
+          }
+        }
+      }
+      for (const p of (playersRes?.data || []) as any[]) {
+        const tid = String(p?.team_id || '').trim();
+        const info = tid ? teamInfo.get(tid) : undefined;
+        registerRosterPlayer(p?.name, info?.name || null, info?.logoUrl || null);
+      }
+    } catch {}
+
+    rosterPlayers.sort((a, b) => {
+      const tDiff = String(a.teamName || 'ZZZ').localeCompare(String(b.teamName || 'ZZZ'));
+      if (tDiff !== 0) return tDiff;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
   return {
-    players,
+    players: [...playedPlayers, ...rosterPlayers],
     cities: Array.from(allCities).sort((a, b) => a.localeCompare(b)),
   };
 }
@@ -511,7 +603,15 @@ router.get('/leaderboard', async (req, res) => {
     list = list.filter((p) => p.city.toLowerCase() === lc);
   }
 
+  // Keep played players ranked first regardless of sort; unplayed roster cards always stay underneath
   const sorted = list.slice().sort((a, b) => {
+    const ar = a.isRosterOnly ? 1 : 0;
+    const br = b.isRosterOnly ? 1 : 0;
+    if (ar !== br) return ar - br;
+    if (ar === 1) {
+      const tDiff = String(a.teamName || 'ZZZ').localeCompare(String(b.teamName || 'ZZZ'));
+      return tDiff !== 0 ? tDiff : a.name.localeCompare(b.name);
+    }
     if (sort === 'runs') return b.runs - a.runs || b.impactScore - a.impactScore;
     if (sort === 'sixes') return b.sixes - a.sixes || b.runs - a.runs;
     if (sort === 'wickets') return b.wickets - a.wickets || (a.economy || Infinity) - (b.economy || Infinity);
@@ -522,7 +622,7 @@ router.get('/leaderboard', async (req, res) => {
     period,
     city: city || 'all',
     cities: base.cities,
-    players: sorted.slice(0, 50),
+    players: sorted.slice(0, 250),
   });
 });
 
@@ -885,9 +985,12 @@ router.get('/claim-requests', authMiddleware, async (req, res) => {
     for (const slug of merged) {
       const raw = await client.get(`gc:claimed:slug:${slug}`);
       if (!raw) continue;
-      const parsed = JSON.parse(raw);
-      if (parsed.status === 'pending') requests.push(parsed);
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed?.status === 'pending') requests.push(parsed);
+      } catch {}
     }
+    requests.sort((a, b) => Date.parse(b.requestedAt || '') - Date.parse(a.requestedAt || ''));
     return res.json({ requests });
   } catch (e: any) {
     return res.status(500).json({ error: e?.message || 'Failed to load claim requests' });
@@ -909,18 +1012,30 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
     if (!raw) return res.status(404).json({ error: 'Claim request not found' });
     const record = JSON.parse(raw);
 
+    if (record.status === 'verified' && action === 'reject') {
+      return res.status(409).json({ error: 'This player claim is already approved and verified.' });
+    }
+
     await client.srem('gc:claimed:pending_set', slug);
     const rawPending = await client.get('gc:claimed:pending_list');
     if (rawPending) {
-      const pSet = new Set<string>(JSON.parse(rawPending));
-      pSet.delete(slug);
-      await client.set('gc:claimed:pending_list', JSON.stringify(Array.from(pSet)), 'EX', TTL);
+      try {
+        const pSet = new Set<string>(JSON.parse(rawPending));
+        pSet.delete(slug);
+        await client.set('gc:claimed:pending_list', JSON.stringify(Array.from(pSet)), 'EX', TTL);
+      } catch {}
     }
 
     if (action === 'approve') {
-      const updated = { ...record, status: 'verified', reviewedAt: new Date().toISOString() };
+      const updated = {
+        ...record,
+        status: 'verified',
+        reviewedAt: record.reviewedAt || new Date().toISOString(),
+      };
       await client.set(`gc:claimed:slug:${slug}`, JSON.stringify(updated), 'EX', TTL);
-      await client.set(`gc:claimed:user:${record.userId}`, JSON.stringify(updated), 'EX', TTL);
+      if (record.userId) {
+        await client.set(`gc:claimed:user:${record.userId}`, JSON.stringify(updated), 'EX', TTL);
+      }
       await client.sadd('gc:claimed:names_set', slug);
       await client.expire('gc:claimed:names_set', TTL);
 
@@ -935,13 +1050,27 @@ router.post('/claim-requests/:slug/review', authMiddleware, async (req, res) => 
       }
     } else {
       await client.del(`gc:claimed:slug:${slug}`);
-      await client.del(`gc:claimed:user:${record.userId}`);
+      if (record.userId) {
+        const userClaimRaw = await client.get(`gc:claimed:user:${record.userId}`);
+        if (userClaimRaw) {
+          try {
+            const userClaim = JSON.parse(userClaimRaw);
+            if (!userClaim?.slug || userClaim.slug === slug) {
+              await client.del(`gc:claimed:user:${record.userId}`);
+            }
+          } catch {
+            await client.del(`gc:claimed:user:${record.userId}`);
+          }
+        }
+      }
       await client.srem('gc:claimed:names_set', slug);
       const rawList = await client.get('gc:claimed:names_list');
       if (rawList) {
-        const set = new Set<string>(JSON.parse(rawList));
-        set.delete(slug);
-        await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+        try {
+          const set = new Set<string>(JSON.parse(rawList));
+          set.delete(slug);
+          await client.set('gc:claimed:names_list', JSON.stringify(Array.from(set)), 'EX', TTL);
+        } catch {}
       }
     }
 

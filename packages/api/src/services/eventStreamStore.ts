@@ -28,6 +28,8 @@ export interface EventStream {
   winnerTeamId: string | null;
   winnerTeamName: string | null;
   winnerTeamLogo: string | null;
+  rtmpUrl?: string | null;
+  streamKey?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -98,6 +100,21 @@ function sanitizeImageUrl(input: unknown): string | null {
   if (!t) return null;
   if (/^https?:\/\//i.test(t) || t.startsWith('/')) return t.slice(0, 500);
   return null;
+}
+
+function sanitizeRtmpUrl(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const t = input.trim();
+  if (!t) return null;
+  if (/^(rtmps?|https?):\/\//i.test(t)) return t.slice(0, 300);
+  return null;
+}
+
+function sanitizeStreamKey(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const t = input.replace(/[\r\n\t]+/g, '').trim();
+  if (!t) return null;
+  return t.slice(0, 200);
 }
 
 function sortEvents(list: EventStream[]): EventStream[] {
@@ -195,6 +212,9 @@ export async function createEventStream(input: {
   winnerTeamId?: unknown;
   winnerTeamName?: unknown;
   winnerTeamLogo?: unknown;
+  rtmpUrl?: unknown;
+  streamKey?: unknown;
+  exclusiveLive?: unknown;
 }): Promise<{ stream?: EventStream; error?: string }> {
   const title = sanitizeText(input.title, 100);
   if (!title) return { error: 'Event title is required' };
@@ -231,11 +251,21 @@ export async function createEventStream(input: {
     winnerTeamId: typeof input.winnerTeamId === 'string' && input.winnerTeamId.trim() ? input.winnerTeamId.trim().slice(0, 64) : null,
     winnerTeamName: sanitizeText(input.winnerTeamName, 80) || null,
     winnerTeamLogo: sanitizeImageUrl(input.winnerTeamLogo),
+    rtmpUrl: sanitizeRtmpUrl(input.rtmpUrl),
+    streamKey: sanitizeStreamKey(input.streamKey),
     createdAt: now,
     updatedAt: now,
   };
 
-  await persistAll([stream, ...all]);
+  const nextList = [stream, ...all];
+  if (input.exclusiveLive === true && stream.status === 'live') {
+    for (let i = 1; i < nextList.length; i++) {
+      if (nextList[i].status === 'live') {
+        nextList[i] = { ...nextList[i], status: 'ended', updatedAt: now };
+      }
+    }
+  }
+  await persistAll(nextList);
   return { stream };
 }
 
@@ -297,6 +327,15 @@ export async function updateEventStream(
   if (input.winnerTeamLogo === null || typeof input.winnerTeamLogo === 'string') {
     next.winnerTeamLogo = sanitizeImageUrl(input.winnerTeamLogo);
   }
+  if (input.rtmpUrl === null || typeof input.rtmpUrl === 'string') {
+    if (typeof input.rtmpUrl === 'string' && input.rtmpUrl.trim() && !sanitizeRtmpUrl(input.rtmpUrl)) {
+      return { error: 'RTMP / Stream Server URL must start with rtmp://, rtmps://, or https://' };
+    }
+    next.rtmpUrl = sanitizeRtmpUrl(input.rtmpUrl);
+  }
+  if (input.streamKey === null || typeof input.streamKey === 'string') {
+    next.streamKey = sanitizeStreamKey(input.streamKey);
+  }
 
   if (next.status === 'live' && !next.youtubeVideoId) {
     return { error: 'Paste a YouTube link before setting status to Live' };
@@ -305,6 +344,21 @@ export async function updateEventStream(
   next.updatedAt = new Date().toISOString();
   const updatedList = [...all];
   updatedList[idx] = next;
+
+  // Optional 1-tap exclusive live switcher: ends other live ceremonies when switching Opening <-> Champion
+  const exclusiveLive = input.exclusiveLive === true;
+  if (exclusiveLive && next.status === 'live') {
+    for (let i = 0; i < updatedList.length; i++) {
+      if (i !== idx && updatedList[i].status === 'live') {
+        updatedList[i] = {
+          ...updatedList[i],
+          status: 'ended',
+          updatedAt: next.updatedAt,
+        };
+      }
+    }
+  }
+
   await persistAll(updatedList);
   return { stream: next };
 }

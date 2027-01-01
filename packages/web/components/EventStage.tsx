@@ -472,6 +472,7 @@ function TrophyArenaStage({
 
 export default function EventStage({ selectedId }: { selectedId: string }) {
   const [stream, setStream] = useState<EventStream | null>(null);
+  const [allStreams, setAllStreams] = useState<EventStream[]>([]);
   const [teams, setTeams] = useState<EventTeamSummary[]>([]);
   const [messages, setMessages] = useState<EventChatMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -495,9 +496,10 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
     setNotFound(false);
     try {
       invalidateCache(`/api/events/${selectedId}`);
-      const [detailRes, chatRes] = await Promise.all([
+      const [detailRes, chatRes, listRes] = await Promise.all([
         apiFetch(`/api/events/${selectedId}`, { cache: 'no-store' }),
         apiFetch(`/api/events/${selectedId}/chat`, { cache: 'no-store' }).catch(() => ({ messages: [] })),
+        apiFetch('/api/events').catch(() => ({ streams: [] })),
       ]);
       const fetchedStream = detailRes?.stream as EventStream | undefined;
       if (!fetchedStream) {
@@ -508,6 +510,7 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
         setTeams(Array.isArray(detailRes?.teams) ? (detailRes.teams as EventTeamSummary[]) : []);
         setViewerCount(Number(fetchedStream.viewerCount || 0));
       }
+      setAllStreams(Array.isArray(listRes?.streams) ? (listRes.streams as EventStream[]) : []);
       setMessages(Array.isArray(chatRes?.messages) ? (chatRes.messages as EventChatMessage[]) : []);
     } catch (err: any) {
       if (err?.status === 404 || String(err?.message || '').toLowerCase().includes('not found')) {
@@ -543,13 +546,38 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
     const socket = appSocket(apiBase);
     socketRef.current = socket;
 
-    const joinRoom = () => socket.emit('event:join', selectedId);
+    const joinRoom = () => {
+      socket.emit('event:join', selectedId);
+      socket.emit('event:lobby:join');
+    };
 
     socket.on('connect', joinRoom);
     if (socket.connected) joinRoom();
 
+    socket.on('event:list:update', (payload: { stream?: EventStream }) => {
+      if (payload?.stream?.id) {
+        const u = payload.stream;
+        setAllStreams((prev) => {
+          const exists = prev.some((s) => s.id === u.id);
+          return exists ? prev.map((s) => (s.id === u.id ? u : s)) : [...prev, u];
+        });
+      } else {
+        invalidateCache('/api/events');
+        apiFetch('/api/events', { cache: 'no-store' })
+          .then((r) => {
+            if (Array.isArray(r?.streams)) setAllStreams(r.streams as EventStream[]);
+          })
+          .catch(() => {});
+      }
+    });
+
     socket.on('event:update', (updated: EventStream) => {
-      if (!updated || updated.id !== selectedId) return;
+      if (!updated) return;
+      setAllStreams((prev) => {
+        const exists = prev.some((s) => s.id === updated.id);
+        return exists ? prev.map((s) => (s.id === updated.id ? updated : s)) : [...prev, updated];
+      });
+      if (updated.id !== selectedId) return;
       setStream((prev) => {
         const gainedWinner =
           updated.kind === 'champion' &&
@@ -598,6 +626,7 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
 
     return () => {
       socket.emit('event:leave', selectedId);
+      socket.emit('event:lobby:leave');
       socket.disconnect();
       socketRef.current = null;
     };
@@ -718,6 +747,49 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
             </div>
           )}
         </div>
+
+        {/* 2-Way Ceremony Switcher (Opening Ceremony | Final Champion) */}
+        {(() => {
+          const openingTarget = allStreams.find((s) => s.kind === 'opening');
+          const championTarget = allStreams.find((s) => s.kind === 'champion');
+          if (!openingTarget || !championTarget) return null;
+          const items = [
+            { stream: openingTarget, label: 'Opening Ceremony' },
+            { stream: championTarget, label: 'Final Champion' },
+          ];
+          return (
+            <nav
+              aria-label="Switch ceremony stream"
+              className="inline-flex w-full max-w-md self-center rounded-xl border border-amber-400/35 bg-[var(--gc-surface)] p-1 sm:self-start"
+            >
+              {items.map(({ stream: item, label }) => {
+                const active = item.id === selectedId || item.kind === stream?.kind;
+                const itemLive = item.status === 'live';
+                return (
+                  <Link
+                    key={item.id}
+                    href={`/events/${item.id}`}
+                    className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                      active
+                        ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-black'
+                        : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
+                    }`}
+                  >
+                    {itemLive && (
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          active ? 'bg-red-600' : 'bg-[var(--gc-live)] animate-pulse motion-reduce:animate-none'
+                        }`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{label}</span>
+                  </Link>
+                );
+              })}
+            </nav>
+          );
+        })()}
 
         {/* Loading */}
         {loading && (
