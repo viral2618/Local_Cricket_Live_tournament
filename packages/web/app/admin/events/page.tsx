@@ -16,9 +16,11 @@ import {
 import {
   EVENT_TROPHY_ARENA_POSTER,
   buildEventShareUrl,
+  buildYouTubeLiveEmbedUrl,
   formatCompactCount,
   formatEventSchedule,
   getYouTubeThumbUrl,
+  getYouTubeWatchUrl,
   parseYouTubeVideoId,
   toDateTimeLocalValue,
   type EventStream,
@@ -95,6 +97,12 @@ export default function AdminEventsPage() {
   const [form, setForm] = useState<SlotFormState>({ ...SLOT_DEFAULTS.opening });
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const [mountedOrigin, setMountedOrigin] = useState('');
+  const [previewNonce, setPreviewNonce] = useState(0);
+
+  useEffect(() => {
+    setMountedOrigin(window.location.origin);
+  }, []);
 
   const openingStream = useMemo(
     () => streams.find((s) => s.kind === 'opening') || null,
@@ -246,7 +254,7 @@ export default function AdminEventsPage() {
         );
         const saved = res?.stream as EventStream | undefined;
         setMsg(
-          `Saved ${kind === 'opening' ? 'Opening Ceremony' : 'Final Champion'} (Stream URL & Key backed up safely).`
+          `Saved ${kind === 'opening' ? 'Opening Ceremony' : 'Final Champion'}! Public page updated.`
         );
         if (saved) setForm(streamToForm(saved));
       } else {
@@ -609,18 +617,61 @@ export default function AdminEventsPage() {
                 className={inputCls}
               />
               {parsedVideoId && (
-                <div className="mt-1 flex items-center gap-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] p-2">
-                  <img
-                    src={getYouTubeThumbUrl(parsedVideoId, 'mqdefault')}
-                    alt="YouTube preview"
-                    className="h-12 w-20 rounded-lg object-cover"
-                  />
-                  <div className="min-w-0 text-xs">
-                    <p className="font-semibold text-[var(--gc-green-ink)]">Valid YouTube Video</p>
-                    <p className="truncate font-mono text-[11px] text-[var(--gc-text-3)]">
-                      ID: {parsedVideoId}
-                    </p>
+                <div className="mt-2 overflow-hidden rounded-2xl border border-amber-400/35 bg-[#090d14]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--gc-border)] bg-[var(--gc-raised)] px-3 py-2">
+                    <div className="flex min-w-0 items-center gap-2 text-xs">
+                      <span className="h-2 w-2 rounded-full bg-[var(--gc-green-ink)]" aria-hidden="true" />
+                      <span className="font-semibold text-[var(--gc-green-ink)]">Live YouTube Preview</span>
+                      <span className="truncate font-mono text-[11px] text-[var(--gc-text-3)]">
+                        {parsedVideoId}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewNonce((n) => n + 1)}
+                        className="min-h-[30px] rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] px-2.5 text-[11px] font-semibold text-[var(--gc-text)] hover:bg-[var(--gc-raised)]"
+                      >
+                        Reload
+                      </button>
+                      <a
+                        href={getYouTubeWatchUrl(parsedVideoId)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[30px] items-center rounded-lg border border-amber-400/40 bg-amber-300/10 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-300/20"
+                      >
+                        Open on YouTube ↗
+                      </a>
+                    </div>
                   </div>
+                  <div className="relative aspect-video w-full bg-black">
+                    {mountedOrigin ? (
+                      <iframe
+                        key={`${parsedVideoId}-${previewNonce}`}
+                        src={buildYouTubeLiveEmbedUrl(parsedVideoId, {
+                          autoplay: false,
+                          muted: true,
+                          hideControls: false,
+                          enableJsApi: true,
+                          origin: mountedOrigin,
+                          widgetReferrer: mountedOrigin,
+                        })}
+                        title="Ceremony YouTube live preview"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                        allowFullScreen
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        className="h-full w-full border-0"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center">
+                        <span className="text-xs text-[var(--gc-text-3)]">Loading preview…</span>
+                      </div>
+                    )}
+                  </div>
+                  <p className="px-3 py-2 text-[11px] font-normal text-[var(--gc-text-3)]">
+                    Preview blocked or unavailable? In YouTube Studio → Edit broadcast → turn ON{' '}
+                    <span className="font-semibold text-[var(--gc-text-2)]">Allow embedding</span>.
+                  </p>
                 </div>
               )}
             </label>

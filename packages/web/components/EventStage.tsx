@@ -14,6 +14,7 @@ import {
   formatCompactCount,
   formatEventSchedule,
   getCountdownParts,
+  getYouTubeWatchUrl,
   splitArenaHeadline,
   type EventChatMessage,
   type EventStream,
@@ -485,21 +486,29 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
   const [chatError, setChatError] = useState('');
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
   const [confettiTick, setConfettiTick] = useState(0);
+  const [mountedOrigin, setMountedOrigin] = useState('');
+  const [previewReloadNonce, setPreviewReloadNonce] = useState(0);
 
   const socketRef = useRef<ReturnType<typeof appSocket> | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const celebratedRef = useRef(false);
 
+  useEffect(() => {
+    setMountedOrigin(window.location.origin);
+  }, []);
+
   const loadInitial = useCallback(async () => {
+    if (!selectedId) return;
     setLoading(true);
     setNotFound(false);
     try {
       invalidateCache(`/api/events/${selectedId}`);
+      invalidateCache('/api/events');
       const [detailRes, chatRes, listRes] = await Promise.all([
         apiFetch(`/api/events/${selectedId}`, { cache: 'no-store' }),
         apiFetch(`/api/events/${selectedId}/chat`, { cache: 'no-store' }).catch(() => ({ messages: [] })),
-        apiFetch('/api/events').catch(() => ({ streams: [] })),
+        apiFetch('/api/events', { cache: 'no-store' }).catch(() => ({ streams: [] })),
       ]);
       const fetchedStream = detailRes?.stream as EventStream | undefined;
       if (!fetchedStream) {
@@ -861,16 +870,30 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                 className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-black shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
               >
                 <div className="relative aspect-video w-full bg-black">
-                  <iframe
-                    src={buildYouTubeLiveEmbedUrl(stream.youtubeVideoId, {
-                      autoplay: isLive,
-                      enableJsApi: false,
-                    })}
-                    title={stream.title}
-                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                    allowFullScreen
-                    className="h-full w-full border-0"
-                  />
+                  {mountedOrigin ? (
+                    <iframe
+                      key={`${stream.youtubeVideoId}-${previewReloadNonce}`}
+                      src={buildYouTubeLiveEmbedUrl(stream.youtubeVideoId, {
+                        autoplay: isLive,
+                        muted: isLive,
+                        hideControls: false,
+                        enableJsApi: true,
+                        origin: mountedOrigin,
+                        widgetReferrer: mountedOrigin,
+                      })}
+                      title={stream.title}
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                      allowFullScreen
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      className="h-full w-full border-0"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-[#090d14]">
+                      <span className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-200/75">
+                        Loading live player…
+                      </span>
+                    </div>
+                  )}
 
                   {/* Floating live emoji reactions */}
                   <div
@@ -889,13 +912,32 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                   </div>
                 </div>
 
-                {/* Compact video footer */}
-                {(stream.subtitle || stream.venue) && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/20 bg-[#0d0a05] px-4 py-3 text-xs text-amber-100/85">
-                    <span className="truncate">{stream.subtitle || stream.title}</span>
-                    {stream.venue && <span className="shrink-0 text-amber-200/75">{stream.venue}</span>}
+                {/* Compact video footer with reliable Reload & Open on YouTube fallback */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/20 bg-[#0d0a05] px-4 py-2.5 text-xs text-amber-100/85">
+                  <div className="min-w-0 truncate">
+                    <span>{stream.subtitle || stream.title}</span>
+                    {stream.venue && (
+                      <span className="ml-2 text-amber-200/70">· {stream.venue}</span>
+                    )}
                   </div>
-                )}
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewReloadNonce((n) => n + 1)}
+                      className="inline-flex min-h-[30px] items-center rounded-lg border border-amber-300/30 bg-white/5 px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-white/10"
+                    >
+                      Reload
+                    </button>
+                    <a
+                      href={getYouTubeWatchUrl(stream.youtubeVideoId)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[30px] items-center rounded-lg border border-amber-300/35 bg-amber-300/10 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-300/20"
+                    >
+                      Open on YouTube ↗
+                    </a>
+                  </div>
+                </div>
               </section>
             ) : (
               <div className="relative">

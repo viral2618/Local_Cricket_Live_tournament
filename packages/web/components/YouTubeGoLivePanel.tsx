@@ -790,8 +790,16 @@ export default function YouTubeGoLivePanel({
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       };
-      const listRes = await fetch('/api/admin/events', { headers, cache: 'no-store' });
+      const listRes = await fetch('/api/admin/events', {
+        headers,
+        credentials: 'include',
+        cache: 'no-store',
+      });
       const listData = await listRes.json().catch(() => ({}));
+      if (!listRes.ok) {
+        setError(listData?.error || 'Could not load existing ceremony events.');
+        return;
+      }
       const list = Array.isArray(listData?.streams) ? listData.streams : [];
       const existing = list.find((s: any) => s.kind === targetKind);
 

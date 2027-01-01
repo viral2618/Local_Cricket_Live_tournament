@@ -81,6 +81,13 @@ export function parseYouTubeVideoId(input: unknown): string | null {
         return YT_VIDEO_ID_RE.test(parts[1]) ? parts[1] : null;
       }
     }
+
+    if (host === 'studio.youtube.com') {
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (parts.length >= 2 && parts[0] === 'video') {
+        return YT_VIDEO_ID_RE.test(parts[1]) ? parts[1] : null;
+      }
+    }
   } catch {
     return null;
   }
