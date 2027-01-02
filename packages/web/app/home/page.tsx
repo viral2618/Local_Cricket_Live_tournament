@@ -23,7 +23,7 @@ import { teamPair, toMatchCard } from '@/lib/matchDisplay';
 import { ballChipText, isNoBallBall, isFreeHitBall } from '@/lib/scoring';
 import HighlightCapsuleCard from '@/components/HighlightCapsuleCard';
 import HomeAuctionBanner from '@/components/HomeAuctionBanner';
-import HomeEventBanner from '@/components/HomeEventBanner';
+import HomeEventBanner, { HomeEndedEventsSection, useHomeEvents } from '@/components/HomeEventBanner';
 
 interface Match {
   id: string;
@@ -545,6 +545,7 @@ export default function Home() {
   const { token, isAdmin } = useAuthStore();
   const isDev = useIsDeveloper();
   const router = useRouter();
+  const { streams: eventStreams, teamCount: eventTeamCount } = useHomeEvents();
 
   const [matches, setMatches] = useState<Match[]>([]);
   const [turfs, setTurfs] = useState<Turf[]>([]);
@@ -631,8 +632,8 @@ export default function Home() {
           {/* Live / Upcoming / Replay Auction Stream card (zero URL typing needed) */}
           <HomeAuctionBanner />
 
-          {/* Live / Upcoming / Champion Ceremony Finals card */}
-          <HomeEventBanner />
+          {/* Live / Upcoming Ceremony Finals card */}
+          <HomeEventBanner streams={eventStreams} teamCount={eventTeamCount} />
 
           {/* loading — animated bowl-out pitch loader + skeletons */}
           {loading && (
@@ -654,13 +655,16 @@ export default function Home() {
 
           {/* nothing at all */}
           {!loading && showEmpty && (
-            <div className="gc-card">
-              <EmptyState
-                art="radio"
-                title="No matches yet"
-                text="When a ground goes live it will show up here. Turn on alerts so you never miss a start."
-              />
-            </div>
+            <>
+              <div className="gc-card">
+                <EmptyState
+                  art="radio"
+                  title="No matches yet"
+                  text="When a ground goes live it will show up here. Turn on alerts so you never miss a start."
+                />
+              </div>
+              <HomeEndedEventsSection streams={eventStreams} />
+            </>
           )}
 
           {!loading && !showEmpty && (
@@ -836,6 +840,9 @@ export default function Home() {
                       </div>
                     </section>
                   )}
+
+                  {/* finished Opening & Champion ceremonies — separate section like ended matches */}
+                  <HomeEndedEventsSection streams={eventStreams} />
                 </>
               )}
             </>
