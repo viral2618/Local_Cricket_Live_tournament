@@ -362,7 +362,7 @@ export function AdminSubNav({
               )}
               {on && (
                 <span
-                  className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--gc-ochre)]"
+                  className="absolute bottom-0 inset-x-0 h-[2px] bg-[var(--gc-brand)]"
                   aria-hidden="true"
                 />
               )}

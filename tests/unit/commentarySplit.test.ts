@@ -172,4 +172,70 @@ describe('commentary Roman/Devanagari split and dual-host banter', () => {
       expect(res.lines[0].text.toLowerCase().startsWith('arre bhai')).toBe(false);
     }
   });
+
+  it('classifies variant ball codes accurately and triggers dual-host banter where appropriate', async () => {
+    const cases: Array<{ ball: string; tag: string; banter: boolean }> = [
+      { ball: 'WD+2', tag: 'WIDE', banter: false },
+      { ball: 'WD+3', tag: 'WIDE', banter: false },
+      { ball: 'WD+4', tag: 'WIDE', banter: false },
+      { ball: 'WD+RO', tag: 'WICKET', banter: true },
+      { ball: 'NB-N', tag: 'FREE HIT', banter: true },
+      { ball: 'NB-H', tag: 'FREE HIT', banter: true },
+      { ball: 'NB-L', tag: 'FREE HIT', banter: true },
+      { ball: 'NB+4', tag: 'FREE HIT', banter: true },
+      { ball: 'NB+6', tag: 'FREE HIT', banter: true },
+      { ball: 'NB+RO', tag: 'WICKET', banter: true },
+      { ball: 'FH-4', tag: 'FOUR', banter: true },
+      { ball: 'FH-6', tag: 'SIX', banter: true },
+      { ball: 'FH-RO', tag: 'WICKET', banter: true },
+      { ball: 'C+RO', tag: 'WICKET', banter: true },
+      { ball: 'RET', tag: 'WICKET', banter: true },
+      { ball: 'TO', tag: 'WICKET', banter: true },
+      { ball: 'B1', tag: 'BYE', banter: false },
+      { ball: 'LB2', tag: 'LEG BYE', banter: false },
+      { ball: 'PEN5', tag: 'PENALTY', banter: false },
+    ];
+
+    for (const c of cases) {
+      const ctx = makeCtx({ ball: c.ball, lastBalls: ['1', c.ball], overs: 1.3 });
+      const moment = detectMatchMoment(ctx);
+      expect(moment.tag, `ball ${c.ball} tag`).toBe(c.tag);
+      expect(shouldUseDualHostBanter(ctx, moment), `ball ${c.ball} banter`).toBe(c.banter);
+      const res = await generateCommentaryWithMeta(ctx);
+      expect(DEVANAGARI_RE.test(res.speechText), `ball ${c.ball} Devanagari`).toBe(true);
+      expect(DEVANAGARI_RE.test(res.text), `ball ${c.ball} Roman UI`).toBe(false);
+      expect(res.text).not.toMatch(/<laugh>|<gasp>|<cheer>|\|wah\|/i);
+      expect(res.speechText).not.toMatch(/<laugh>|<gasp>|<cheer>|\|wah\|/i);
+    }
+  });
+
+  it('prevents back-to-back duplicate openers across a long fallback sequence', async () => {
+    const seq = [
+      '0', '1', '4', 'WD+2', '0', '6', '2', 'W',
+      '0', 'NB+4', 'FH-6', '1', 'WD', '0', '0', '0',
+      '4', '4', '1', 'LB2', 'B1', '6', '6', '1',
+      'WD+RO', 'NB-H', 'FH-4', '2', '0', '1', '6', 'W',
+    ];
+    const recent: string[] = [];
+    let prevOpener = '';
+    let repeats = 0;
+
+    for (let i = 0; i < seq.length; i++) {
+      const ball = seq[i];
+      const ctx = makeCtx({
+        ball,
+        lastBalls: seq.slice(Math.max(0, i - 4), i + 1),
+        recentLines: recent.slice(-4),
+        persona: i % 2 === 0 ? 'kabir' : 'meera',
+      });
+      const res = await generateCommentaryWithMeta(ctx);
+      const [opener = ''] = extractOverusedOpeners([res.text]);
+      if (opener && opener === prevOpener) repeats++;
+      prevOpener = opener;
+      recent.push(res.text);
+    }
+
+    expect(repeats).toBe(0);
+  });
 });
+

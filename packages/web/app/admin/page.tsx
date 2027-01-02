@@ -385,41 +385,51 @@ export default function AdminPage() {
   const activeStreamCount = streams.filter(s => s.is_active).length;
 
   return (
-      <main className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-7 flex flex-col gap-5 sm:gap-6">
-        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-6">
+      <main className="w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 flex flex-col gap-6">
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6 pb-5 border-b border-[var(--gc-border)]">
           <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.1em] text-[var(--gc-ochre-ink)] mb-1.5">
+              Organiser Console
+            </p>
             <h1
-              className="font-anton text-[clamp(30px,4.5vw,44px)] leading-[0.96] tracking-[0.01em] text-[var(--gc-text)]"
+              className="font-anton text-[clamp(32px,4.6vw,46px)] leading-[0.95] tracking-[0.01em] text-[var(--gc-text)]"
               style={{ textWrap: 'balance' }}
             >
               {TAB_META[tab].title}
             </h1>
-            <p className="text-[14px] text-[var(--gc-text-2)] mt-1.5 max-w-2xl leading-relaxed">
+            <p className="text-[14px] text-[var(--gc-text-2)] mt-2 max-w-2xl leading-relaxed">
               {TAB_META[tab].sub}
             </p>
           </div>
-          <div className="flex flex-col sm:items-end gap-2.5 shrink-0">
+          <div className="flex flex-col sm:items-end gap-3 shrink-0">
             <div data-tour="admin-stats" className="flex items-center gap-3 text-[13px] text-[var(--gc-text-2)] tabular-nums flex-wrap">
-              <span>{matches.length} {matches.length === 1 ? 'match' : 'matches'}</span>
-              <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
-              <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>
-                {liveCount} live
+              <span>
+                <strong className="font-semibold text-[var(--gc-text)]">{matches.length}</strong>{' '}
+                {matches.length === 1 ? 'match' : 'matches'}
               </span>
-              <span aria-hidden="true" className="text-[var(--gc-text-3)]">·</span>
-              <span>{activeStreamCount} active {activeStreamCount === 1 ? 'stream' : 'streams'}</span>
+              <span aria-hidden="true" className="text-[var(--gc-border-strong)]">·</span>
+              <span className={liveCount > 0 ? 'text-[var(--gc-live-ink)] font-semibold' : ''}>
+                <strong className={liveCount > 0 ? 'font-bold' : 'font-semibold text-[var(--gc-text)]'}>{liveCount}</strong>{' '}
+                live
+              </span>
+              <span aria-hidden="true" className="text-[var(--gc-border-strong)]">·</span>
+              <span>
+                <strong className="font-semibold text-[var(--gc-text)]">{activeStreamCount}</strong>{' '}
+                active {activeStreamCount === 1 ? 'stream' : 'streams'}
+              </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2 self-start sm:self-end">
+            <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-end">
               {isDev && (
                 <Link
                   href="/dev"
-                  className="gc-ice-dev-btn min-h-[42px] px-4 rounded-xl text-[13px] whitespace-nowrap shrink-0"
+                  className="gc-ice-dev-btn min-h-[40px] px-4 rounded-xl text-[13px] whitespace-nowrap shrink-0"
                 >
                   <span>Dev Console</span>
                 </Link>
               )}
               <Link
                 href="/admin/auction"
-                className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl border border-[var(--gc-ochre)]/45 bg-[var(--gc-ochre-tint)] hover:opacity-90 text-[var(--gc-ochre-ink)] text-[13px] font-semibold whitespace-nowrap shrink-0 transition-opacity"
+                className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 rounded-xl bg-[var(--gc-brand)] text-[var(--gc-brand-on)] hover:opacity-92 text-[13px] font-semibold whitespace-nowrap shrink-0 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/45"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14" />
@@ -432,114 +442,139 @@ export default function AdminPage() {
         </header>
 
         {/* Simple 6-card Matchday Launchpad — obvious on mobile & desktop, zero hunting inside menus */}
-        <section aria-label="Main admin actions" className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+        <section aria-label="Main admin actions" className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-2 px-0.5">
+            <h2 className="text-[11px] font-semibold uppercase tracking-[0.09em] text-[var(--gc-text-3)]">
+              Matchday Launchpad
+            </h2>
+            <span className="hidden sm:inline text-[11px] text-[var(--gc-text-3)] tabular-nums">
+              Steps 1–4 run a match · Finals &amp; Auction for special streams
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
             <Link
               href="/admin/teams"
-              className="min-w-0 min-h-[76px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-ochre)]/60 hover:bg-[var(--gc-raised)] p-3 flex flex-col justify-between gap-2 transition-colors"
+              className="group min-w-0 min-h-[92px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)] p-3.5 flex flex-col justify-between gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] grid place-items-center text-[var(--gc-ochre-ink)] shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className="w-8 h-8 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] grid place-items-center text-[var(--gc-ochre-ink)] shrink-0 transition-colors">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
                     <circle cx="9" cy="7" r="4" />
                     <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
                     <path d="M16 3.13a4 4 0 0 1 0 7.75" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-[var(--gc-text-3)]">Step 1</span>
+                <span className="text-[11px] font-semibold text-[var(--gc-text-3)] tabular-nums">Step 1</span>
               </div>
               <div className="min-w-0">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Teams &amp; Players</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">Squads &amp; logos</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Teams &amp; Players</p>
+                <p className="text-[11.5px] text-[var(--gc-text-3)] truncate mt-0.5">Squads &amp; logos</p>
               </div>
             </Link>
 
             <button
               type="button"
               onClick={() => setTab('matches')}
-              className={`min-w-0 min-h-[76px] rounded-2xl border p-3 flex flex-col justify-between gap-2 text-left transition-colors cursor-pointer ${
+              className={`group min-w-0 min-h-[92px] rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40 ${
                 tab === 'matches'
-                  ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]'
-                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)]'
+                  ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
+                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]'
               }`}
             >
               <div className="flex items-center justify-between gap-2 w-full">
-                <span className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] grid place-items-center text-[var(--gc-ochre-ink)] shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className={`w-8 h-8 rounded-xl border grid place-items-center shrink-0 transition-colors ${
+                  tab === 'matches'
+                    ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                    : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] text-[var(--gc-ochre-ink)]'
+                }`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <rect x="3" y="4" width="18" height="18" rx="2" />
                     <path d="M16 2v4M8 2v4M3 10h18" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-[var(--gc-text-3)] tabular-nums">
+                <span className={`text-[11px] font-semibold tabular-nums ${tab === 'matches' ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-3)]'}`}>
                   {matches.length > 0 ? `${matches.length} ready` : 'Step 2'}
                 </span>
               </div>
               <div className="min-w-0 w-full">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Matches</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">Create &amp; schedule</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Matches</p>
+                <p className="text-[11.5px] text-[var(--gc-text-2)] opacity-80 truncate mt-0.5">Create &amp; schedule</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('streams')}
-              className={`min-w-0 min-h-[76px] rounded-2xl border p-3 flex flex-col justify-between gap-2 text-left transition-colors cursor-pointer ${
+              className={`group min-w-0 min-h-[92px] rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40 ${
                 tab === 'streams'
-                  ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]'
-                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)]'
+                  ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
+                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]'
               }`}
             >
               <div className="flex items-center justify-between gap-2 w-full">
-                <span className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] grid place-items-center text-[var(--gc-live-ink)] shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className={`w-8 h-8 rounded-xl border grid place-items-center shrink-0 transition-colors ${
+                  tab === 'streams'
+                    ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                    : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] text-[var(--gc-live-ink)]'
+                }`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14" />
                     <rect x="3" y="6" width="12" height="12" rx="2" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-[var(--gc-text-3)] tabular-nums">
+                <span className={`text-[11px] font-semibold tabular-nums ${
+                  activeStreamCount > 0 ? 'text-[var(--gc-live-ink)]' : tab === 'streams' ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-3)]'
+                }`}>
                   {activeStreamCount > 0 ? `${activeStreamCount} active` : 'Step 3'}
                 </span>
               </div>
               <div className="min-w-0 w-full">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Go Live</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">YouTube / PRISM</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Go Live</p>
+                <p className="text-[11.5px] text-[var(--gc-text-2)] opacity-80 truncate mt-0.5">YouTube / PRISM</p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setTab('score')}
-              className={`min-w-0 min-h-[76px] rounded-2xl border p-3 flex flex-col justify-between gap-2 text-left transition-colors cursor-pointer ${
+              className={`group min-w-0 min-h-[92px] rounded-2xl border p-3.5 flex flex-col justify-between gap-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40 ${
                 tab === 'score'
-                  ? 'border-[var(--gc-ochre)] bg-[var(--gc-ochre-tint)]'
-                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:bg-[var(--gc-raised)]'
+                  ? 'border-[var(--gc-brand)] bg-[var(--gc-brand-tint)]'
+                  : 'border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)]'
               }`}
             >
               <div className="flex items-center justify-between gap-2 w-full">
-                <span className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] grid place-items-center text-[var(--gc-green-ink)] shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className={`w-8 h-8 rounded-xl border grid place-items-center shrink-0 transition-colors ${
+                  tab === 'score'
+                    ? 'bg-[var(--gc-brand)] border-[var(--gc-brand)] text-[var(--gc-brand-on)]'
+                    : 'bg-[var(--gc-sunken)] border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] text-[var(--gc-green-ink)]'
+                }`}>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M3 3v18h18" />
                     <path d="M7 16l4-4 4 4 5-6" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-[var(--gc-text-3)]">
+                <span className={`text-[11px] font-semibold tabular-nums ${
+                  liveCount > 0 ? 'text-[var(--gc-green-ink)]' : tab === 'score' ? 'text-[var(--gc-text)]' : 'text-[var(--gc-text-3)]'
+                }`}>
                   {liveCount > 0 ? `${liveCount} live` : 'Step 4'}
                 </span>
               </div>
               <div className="min-w-0 w-full">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Score Match</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">Ball-by-ball</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Score Match</p>
+                <p className="text-[11.5px] text-[var(--gc-text-2)] opacity-80 truncate mt-0.5">Ball-by-ball</p>
               </div>
             </button>
 
             <Link
               href="/admin/events"
-              className="min-w-0 min-h-[76px] rounded-2xl border border-amber-400/40 bg-gradient-to-br from-[#231907]/90 to-[var(--gc-surface)] hover:border-amber-300 p-3 flex flex-col justify-between gap-2 transition-colors"
+              className="group min-w-0 min-h-[92px] rounded-2xl border border-[var(--gc-ochre-ink)]/35 bg-[var(--gc-surface)] hover:border-[var(--gc-ochre-ink)]/65 hover:bg-[var(--gc-ochre-tint)] p-3.5 flex flex-col justify-between gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="w-7 h-7 rounded-lg bg-black/50 border border-amber-300/35 grid place-items-center text-amber-300 shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className="w-8 h-8 rounded-xl bg-[var(--gc-ochre-tint)] border border-[var(--gc-ochre-ink)]/30 grid place-items-center text-[var(--gc-ochre-ink)] shrink-0">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
                     <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
                     <path d="M4 22h16" />
@@ -548,21 +583,21 @@ export default function AdminPage() {
                     <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-amber-300">Finals</span>
+                <span className="text-[11px] font-semibold text-[var(--gc-ochre-ink)]">Finals</span>
               </div>
               <div className="min-w-0">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Opening &amp; Final</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">Trophy &amp; key vault</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Opening &amp; Final</p>
+                <p className="text-[11.5px] text-[var(--gc-text-3)] truncate mt-0.5">Trophy &amp; key vault</p>
               </div>
             </Link>
 
             <Link
               href="/admin/auction"
-              className="min-w-0 min-h-[76px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-ochre)]/60 hover:bg-[var(--gc-raised)] p-3 flex flex-col justify-between gap-2 transition-colors"
+              className="group min-w-0 min-h-[92px] rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)] p-3.5 flex flex-col justify-between gap-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--gc-brand)]/40"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="w-7 h-7 rounded-lg bg-[var(--gc-sunken)] border border-[var(--gc-border)] grid place-items-center text-[var(--gc-ochre-ink)] shrink-0">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <span className="w-8 h-8 rounded-xl bg-[var(--gc-sunken)] border border-[var(--gc-border)] group-hover:border-[var(--gc-border-strong)] grid place-items-center text-[var(--gc-plum-ink)] shrink-0 transition-colors">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="m14.5 12.5-8 8a2.119 2.119 0 1 1-3-3l8-8" />
                     <path d="m16 16 6-6" />
                     <path d="m8 8 6-6" />
@@ -570,30 +605,54 @@ export default function AdminPage() {
                     <path d="m21 11-8-8" />
                   </svg>
                 </span>
-                <span className="text-[10px] font-bold text-[var(--gc-text-3)]">Live</span>
+                <span className="text-[11px] font-semibold text-[var(--gc-text-3)]">Live</span>
               </div>
               <div className="min-w-0">
-                <p className="text-[13px] font-bold text-[var(--gc-text)] leading-tight truncate">Live Auction</p>
-                <p className="text-[11px] text-[var(--gc-text-3)] truncate mt-0.5">Bidding stream</p>
+                <p className="text-[13.5px] font-semibold text-[var(--gc-text)] leading-tight truncate">Live Auction</p>
+                <p className="text-[11.5px] text-[var(--gc-text-3)] truncate mt-0.5">Bidding stream</p>
               </div>
             </Link>
           </div>
 
           {/* Expandable plain-English More Settings bar so nothing stays hidden inside a mystery dropdown */}
-          <div className="rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] overflow-hidden">
+          <div className="rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] overflow-hidden">
             <button
               type="button"
               onClick={() => setShowMoreSettings((v) => !v)}
               aria-expanded={showMoreSettings}
-              className="w-full min-h-[42px] px-4 flex items-center justify-between gap-3 text-left text-xs font-semibold text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)]/50 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] px-4 flex items-center justify-between gap-3 text-left text-[12.5px] font-medium text-[var(--gc-text-2)] hover:text-[var(--gc-text)] hover:bg-[var(--gc-raised)]/60 transition-colors cursor-pointer"
             >
-              <span>More Settings (Tournaments, Scorers, Highlights, Ads, Notifications &amp; Reports)</span>
-              <span className="shrink-0 font-bold text-[var(--gc-ochre-ink)]">
-                {showMoreSettings ? 'Hide' : 'Show'}
+              <span className="flex items-center gap-2.5 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className="text-[var(--gc-text-3)] shrink-0" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.5" />
+                </svg>
+                <span className="truncate">
+                  More Settings — Tournaments, Scorers, Highlights, Turfs, Ads, Notifications &amp; Reports
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 shrink-0 text-[12px] font-semibold text-[var(--gc-ochre-ink)] whitespace-nowrap">
+                <span>{showMoreSettings ? 'Hide' : 'Show'}</span>
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={`transition-transform duration-200 ${showMoreSettings ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                >
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
               </span>
             </button>
             {showMoreSettings && (
-              <div className="px-3 pb-3 pt-1 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 border-t border-[var(--gc-border)]">
+              <div className="p-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 border-t border-[var(--gc-border)] bg-[var(--gc-sunken)]/45">
                 {[
                   { href: '/admin/tournaments', label: 'Tournaments' },
                   { href: '/admin/scorers', label: 'Scorers & Roles' },
@@ -608,7 +667,7 @@ export default function AdminPage() {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] hover:bg-[var(--gc-raised)] flex items-center justify-center text-center text-xs font-semibold text-[var(--gc-text)] transition-colors"
+                    className="min-h-[40px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)] flex items-center justify-center text-center text-[12.5px] font-medium text-[var(--gc-text)] transition-colors"
                   >
                     {item.label}
                   </Link>
@@ -616,7 +675,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => { setTab('advertise'); setShowMoreSettings(false); }}
-                  className="min-h-[38px] px-3 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-sunken)] hover:bg-[var(--gc-raised)] flex items-center justify-center text-center text-xs font-semibold text-[var(--gc-text)] transition-colors cursor-pointer"
+                  className="min-h-[40px] px-3 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] hover:border-[var(--gc-border-strong)] hover:bg-[var(--gc-raised)] flex items-center justify-center text-center text-[12.5px] font-medium text-[var(--gc-text)] transition-colors cursor-pointer"
                 >
                   Sponsor Ads
                 </button>
@@ -635,7 +694,7 @@ export default function AdminPage() {
 
         <AdminAlerts msg={msg} err={err} onClearMsg={() => setMsg('')} onClearErr={() => setErr('')} />
 
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-6 pt-1">
               {tab === 'matches' && (
                 <AdminMatchesTab
                   matches={matches} loading={loading}
