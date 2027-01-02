@@ -550,7 +550,7 @@ export function AdminCard({
       {(title || action) && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           {title && (
-            <h2 className="text-[15.5px] font-semibold text-[var(--gc-text)] tracking-[-0.01em]">
+            <h2 className="min-w-0 break-words text-[15.5px] font-semibold text-[var(--gc-text)] tracking-[-0.01em]">
               {title}
             </h2>
           )}

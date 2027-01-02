@@ -1058,7 +1058,7 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                     maxLength={280}
                     placeholder="Say something to the crowd…"
                     aria-label="Chat message"
-                    className="min-h-[44px] flex-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-amber-400/70"
+                    className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-amber-400/70"
                   />
                   <button
                     type="submit"

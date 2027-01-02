@@ -161,15 +161,32 @@ function StandaloneSavedCard({
   entry,
   index,
   onDelete,
+  onSendToCeremony,
 }: {
   entry: SavedBroadcastEntry;
   index: number;
   onDelete: (broadcastId: string) => Promise<void>;
+  onSendToCeremony?: (entry: SavedBroadcastEntry, kind: 'opening' | 'champion') => Promise<string | null>;
 }) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sentNote, setSentNote] = useState<string | null>(null);
   const badge = purposeBadge(entry.purpose);
+  const isCeremony = entry.purpose === 'opening' || entry.purpose === 'champion';
+
+  const handleSend = async () => {
+    if (!onSendToCeremony || !isCeremony) return;
+    setSending(true);
+    setSentNote(null);
+    try {
+      const msg = await onSendToCeremony(entry, entry.purpose as 'opening' | 'champion');
+      setSentNote(msg);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -276,6 +293,27 @@ function StandaloneSavedCard({
             </a>
           </div>
         </div>
+        {isCeremony && onSendToCeremony && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              disabled={sending}
+              onClick={() => void handleSend()}
+              className="min-h-[34px] px-3 rounded-lg bg-gradient-to-r from-amber-300 to-yellow-500 text-black text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {sending
+                ? 'Linking…'
+                : entry.purpose === 'opening'
+                ? 'Send to Opening Ceremony'
+                : 'Send to Final Champion'}
+            </button>
+            {sentNote && (
+              <span className="text-[11px] font-semibold text-[var(--gc-green-ink)]">
+                {sentNote}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       <SavedKeyBackupRow entry={entry} />
@@ -433,6 +471,56 @@ export default function AdminStreamsTab({
     } catch {}
   };
 
+  const handleSendToCeremony = async (
+    entry: SavedBroadcastEntry,
+    targetKind: 'opening' | 'champion'
+  ): Promise<string> => {
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const listRes = await fetch('/api/admin/events', { headers, credentials: 'include', cache: 'no-store' });
+      const listData = await listRes.json().catch(() => ({}));
+      if (!listRes.ok) return listData?.error || 'Could not load events.';
+      const list = Array.isArray(listData?.streams) ? listData.streams : [];
+      const existing = list.find((s: any) => s.kind === targetKind);
+
+      if (existing) {
+        const res = await fetch(`/api/admin/events/${encodeURIComponent(existing.id)}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ youtubeUrl: entry.watchUrl }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          return errData?.error || 'Failed to update slot.';
+        }
+        return `Updated ${targetKind === 'opening' ? 'Opening Ceremony' : 'Final Champion'}!`;
+      }
+
+      const res = await fetch('/api/admin/events', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          id: targetKind === 'opening' ? 'opening-ceremony' : 'final-champion',
+          title: entry.title || (targetKind === 'opening' ? 'Opening Ceremony — Match Kickoff' : 'Grand Finale — Champion Ceremony'),
+          kind: targetKind,
+          status: 'upcoming',
+          headline: targetKind === 'opening' ? 'OPENING NIGHT' : 'ONE LAST BATTLE',
+          youtubeUrl: entry.watchUrl,
+        }),
+      });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return errData?.error || 'Failed to create slot.';
+      }
+      return `Added to ${targetKind === 'opening' ? 'Opening Ceremony' : 'Final Champion'}!`;
+    } catch {
+      return 'Network error — try again.';
+    }
+  };
+
   // Match vault entries to existing DB match streams so keys recover inside their Match card too.
   // Any non-match entry (Auction, Opening Ceremony, Final Champion) or unattached stream displays directly in All Streams.
   const { backupByStreamId, standaloneSaved } = useMemo(() => {
@@ -530,6 +618,7 @@ export default function AdminStreamsTab({
                 entry={entry}
                 index={i}
                 onDelete={handleDeleteSaved}
+                onSendToCeremony={handleSendToCeremony}
               />
             ))}
             {streams.map((s, i) => {

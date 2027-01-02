@@ -41,6 +41,14 @@ interface SlotFormState {
   winnerTeamId: string;
 }
 
+interface SavedYouTubeOption {
+  broadcastId: string;
+  purpose: 'match' | 'auction' | 'opening' | 'champion';
+  title: string;
+  watchUrl: string;
+  createdAt: string;
+}
+
 const SLOT_DEFAULTS: Record<EventStreamKind, SlotFormState> = {
   opening: {
     id: 'opening-ceremony',
@@ -85,6 +93,7 @@ export default function AdminEventsPage() {
 
   const [streams, setStreams] = useState<EventStream[]>([]);
   const [teams, setTeams] = useState<EventTeamSummary[]>([]);
+  const [savedYtOptions, setSavedYtOptions] = useState<SavedYouTubeOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -152,6 +161,37 @@ export default function AdminEventsPage() {
     },
     [token]
   );
+
+  // Load saved YouTube broadcast URLs (title + watchUrl only — stream keys stay in Streams → All Streams)
+  useEffect(() => {
+    if (!isAdmin || !token) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await apiFetch('/api/youtube/saved-streams', { cache: 'no-store' }, token);
+        if (!active) return;
+        const raw = Array.isArray(res?.streams) ? res.streams : [];
+        const clean: SavedYouTubeOption[] = raw
+          .filter((item: any) => item?.broadcastId && item?.watchUrl)
+          .map((item: any) => ({
+            broadcastId: String(item.broadcastId),
+            purpose:
+              item.purpose === 'opening' || item.purpose === 'champion' || item.purpose === 'auction'
+                ? item.purpose
+                : 'match',
+            title: String(item.title || item.cameraName || 'YouTube Live'),
+            watchUrl: String(item.watchUrl),
+            createdAt: String(item.createdAt || ''),
+          }));
+        setSavedYtOptions(clean);
+      } catch {
+        // Non-blocking: manual URL paste always works
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, token]);
 
   // Initial load picks whichever slot is live (or Opening by default)
   useEffect(() => {
@@ -343,12 +383,13 @@ export default function AdminEventsPage() {
     if (!token) return;
     setBusyId(id);
     setErr('');
+    const deletedWasSelected = selectedExistingStream?.id === id || editingExtraId === id;
     try {
       await apiFetch(`/api/admin/events/${id}`, { method: 'DELETE' }, token);
       setConfirmDeleteId(null);
       if (editingExtraId === id) setEditingExtraId(null);
       setMsg('Event deleted.');
-      await loadData(activeSlot);
+      await loadData(deletedWasSelected ? activeSlot : null);
     } catch (e: any) {
       setErr(e?.message || 'Could not delete event');
     } finally {
@@ -466,6 +507,35 @@ export default function AdminEventsPage() {
               >
                 {copiedKey === `link-${s.id}` ? 'Copied!' : 'Copy Link'}
               </button>
+              {confirmDeleteId === s.id ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleDelete(s.id)}
+                    className="min-h-[36px] rounded-lg bg-[var(--gc-live)] px-3 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {isBusy ? 'Deleting…' : 'Confirm Delete'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => setConfirmDeleteId(null)}
+                    className="min-h-[36px] rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] px-2.5 text-xs font-semibold text-[var(--gc-text)]"
+                  >
+                    Cancel
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setConfirmDeleteId(s.id)}
+                  className="min-h-[36px] rounded-lg border border-[var(--gc-live)]/35 bg-[var(--gc-live-tint)] px-3 text-xs font-semibold text-[var(--gc-live-ink)] hover:border-[var(--gc-live)]/60 disabled:opacity-50"
+                >
+                  Delete
+                </button>
+              )}
             </>
           ) : (
             <button
@@ -557,7 +627,7 @@ export default function AdminEventsPage() {
         </div>
       </section>
 
-      {/* 2. DEDICATED SLOT EDITOR + STREAM URL & KEY RECOVERY VAULT */}
+      {/* 2. DEDICATED SLOT EDITOR */}
       <AdminCard
         title={
           editingExtraId
@@ -577,7 +647,7 @@ export default function AdminEventsPage() {
                 type="button"
                 disabled={busyId === selectedExistingStream.id}
                 onClick={() => handleSwitchLive(selectedExistingStream, 'upcoming')}
-                className={btnGhost}
+                className={`${btnGhost} !px-3 !text-xs sm:!px-4 sm:!text-sm`}
               >
                 Waiting Screen
               </button>
@@ -585,7 +655,7 @@ export default function AdminEventsPage() {
                 type="button"
                 disabled={busyId === selectedExistingStream.id}
                 onClick={() => handleSwitchLive(selectedExistingStream, 'live', true)}
-                className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[var(--gc-live)] px-4 text-sm font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-45"
+                className="inline-flex min-h-[42px] items-center justify-center whitespace-nowrap rounded-xl bg-[var(--gc-live)] px-3.5 text-xs font-bold text-white transition-opacity hover:opacity-90 disabled:opacity-45 sm:px-4 sm:text-sm"
               >
                 Go Live
               </button>
@@ -593,7 +663,7 @@ export default function AdminEventsPage() {
                 type="button"
                 disabled={busyId === selectedExistingStream.id}
                 onClick={() => handleSwitchLive(selectedExistingStream, 'ended')}
-                className={btnGhost}
+                className={`${btnGhost} !px-3 !text-xs sm:!px-4 sm:!text-sm`}
               >
                 End / Replay
               </button>
@@ -605,6 +675,36 @@ export default function AdminEventsPage() {
           <p className="py-6 text-center text-sm text-[var(--gc-text-2)]">Loading stream slots…</p>
         ) : (
           <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+            {/* Quick picker from Streams -> All Streams (URL & title only, no stream keys) */}
+            {savedYtOptions.length > 0 && (
+              <div className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--gc-text-2)] sm:col-span-2">
+                <span>Pick URL from All Streams (or paste below)</span>
+                <select
+                  value={
+                    savedYtOptions.some((o) => o.watchUrl === form.youtubeUrl.trim())
+                      ? form.youtubeUrl.trim()
+                      : ''
+                  }
+                  onChange={(e) => {
+                    const picked = savedYtOptions.find((o) => o.watchUrl === e.target.value);
+                    if (picked) {
+                      setForm((f) => ({ ...f, youtubeUrl: picked.watchUrl }));
+                      setPreviewNonce((n) => n + 1);
+                      setMsg(`Loaded "${picked.title}" URL — check preview below and click Save or Go Live.`);
+                    }
+                  }}
+                  className={selectCls}
+                >
+                  <option value="">-- Choose a YouTube stream created in Streams tab --</option>
+                  {savedYtOptions.map((opt) => (
+                    <option key={opt.broadcastId} value={opt.watchUrl}>
+                      [{opt.purpose === 'opening' ? 'Opening' : opt.purpose === 'champion' ? 'Final' : opt.purpose === 'auction' ? 'Auction' : 'Match'}] {opt.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
 
             {/* Public YouTube Watch URL for viewers */}
             <label className="flex flex-col gap-1.5 text-xs font-semibold text-[var(--gc-text-2)] sm:col-span-2">
@@ -804,6 +904,35 @@ export default function AdminEventsPage() {
                     >
                       {copiedKey === 'bottom-link' ? 'Copied Link!' : 'Copy Share Link'}
                     </button>
+                    {confirmDeleteId === selectedExistingStream.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyId === selectedExistingStream.id}
+                          onClick={() => handleDelete(selectedExistingStream.id)}
+                          className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[var(--gc-live)] px-4 text-xs font-bold text-white disabled:opacity-50"
+                        >
+                          {busyId === selectedExistingStream.id ? 'Deleting…' : 'Confirm Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === selectedExistingStream.id}
+                          onClick={() => setConfirmDeleteId(null)}
+                          className={btnGhost}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyId === selectedExistingStream.id}
+                        onClick={() => setConfirmDeleteId(selectedExistingStream.id)}
+                        className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-[var(--gc-live)]/35 bg-[var(--gc-live-tint)] px-4 text-xs font-semibold text-[var(--gc-live-ink)] hover:border-[var(--gc-live)]/60 disabled:opacity-50"
+                      >
+                        Delete Event
+                      </button>
+                    )}
                   </>
                 )}
               </div>
