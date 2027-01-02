@@ -3,18 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import AppShell from '@/components/AppShell';
+import AuctionStreamPlayer from '@/components/AuctionStreamPlayer';
 import { apiFetch, invalidateCache } from '@/lib/api';
 import { appSocket } from '@/lib/appSocket';
 import {
   EVENT_REACTION_EMOJIS,
   EVENT_TROPHY_ARENA_POSTER,
   buildEventShareUrl,
-  buildYouTubeLiveEmbedUrl,
   formatChatTime,
   formatCompactCount,
   formatEventSchedule,
   getCountdownParts,
-  getYouTubeWatchUrl,
   splitArenaHeadline,
   type EventChatMessage,
   type EventStream,
@@ -32,7 +31,7 @@ function TeamEmblem({
   size = 'md',
 }: {
   team: { name: string; shortName?: string; logoUrl?: string | null };
-  size?: 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'sm' | 'md' | 'lg';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
   const short = (
@@ -42,18 +41,16 @@ function TeamEmblem({
   ).toUpperCase();
 
   const dims =
-    size === 'xl'
-      ? 'h-20 w-20 sm:h-24 sm:w-24 text-2xl sm:text-3xl'
-      : size === 'lg'
+    size === 'lg'
       ? 'h-14 w-14 sm:h-16 sm:w-16 text-lg sm:text-xl'
       : size === 'md'
-      ? 'h-11 w-11 sm:h-12 sm:w-12 text-sm'
-      : 'h-9 w-9 text-xs';
+      ? 'h-11 w-11 text-sm'
+      : 'h-8 w-8 text-[11px]';
 
   if (team.logoUrl && !imgFailed) {
     return (
       <div
-        className={`${dims} shrink-0 overflow-hidden rounded-xl border border-amber-300/40 bg-black/75 p-1 shadow-[0_0_20px_rgba(245,184,61,0.25)]`}
+        className={`${dims} shrink-0 overflow-hidden rounded-xl border border-amber-300/35 bg-[#0c1020] p-1`}
       >
         <img
           src={team.logoUrl}
@@ -69,7 +66,7 @@ function TeamEmblem({
 
   return (
     <div
-      className={`${dims} grid shrink-0 place-items-center rounded-xl border border-amber-300/50 bg-gradient-to-br from-[#2a200d] via-[#12100b] to-[#2e2008] font-anton tracking-wider text-amber-200 shadow-[0_0_20px_rgba(245,184,61,0.25)]`}
+      className={`${dims} grid shrink-0 place-items-center rounded-xl border border-amber-300/40 bg-[#1a1f36] font-anton tracking-wider text-amber-200`}
       aria-hidden="true"
     >
       {short.slice(0, 3)}
@@ -88,16 +85,16 @@ function OrbitTeamCard({
   index: number;
   isWinner: boolean;
 }) {
-  const rowTilt = (index % 3 === 0 ? -4 : index % 3 === 1 ? 0 : 4) * (side === 'left' ? 1 : -1);
-  const rotateY = side === 'left' ? 20 : -20;
+  const rowTilt = (index % 3 === 0 ? -3 : index % 3 === 1 ? 0 : 3) * (side === 'left' ? 1 : -1);
+  const rotateY = side === 'left' ? 16 : -16;
   const nudge =
     index % 2 === 0
       ? side === 'left'
-        ? '-translate-x-2'
-        : 'translate-x-2'
+        ? '-translate-x-1.5'
+        : 'translate-x-1.5'
       : side === 'left'
-      ? 'translate-x-3'
-      : '-translate-x-3';
+      ? 'translate-x-2'
+      : '-translate-x-2';
 
   return (
     <div
@@ -105,23 +102,19 @@ function OrbitTeamCard({
       style={{
         transform: `perspective(900px) rotateY(${rotateY}deg) rotateZ(${rowTilt}deg)`,
       }}
-      className={`group relative flex w-[78px] flex-col items-center gap-1.5 rounded-xl border p-2 transition-transform duration-300 hover:scale-105 lg:w-[92px] ${nudge} ${
+      className={`relative flex w-[76px] flex-col items-center gap-1.5 rounded-xl border p-2 transition-transform duration-300 hover:scale-105 lg:w-[86px] ${nudge} ${
         isWinner
-          ? 'border-amber-200 bg-gradient-to-b from-[#3d2b06]/95 via-[#181207]/95 to-[#2b1d04]/95 shadow-[0_0_28px_rgba(251,191,36,0.65)]'
-          : 'border-amber-400/55 bg-gradient-to-b from-[#171209]/92 via-[#090807]/92 to-[#1f1608]/92 shadow-[0_10px_28px_rgba(0,0,0,0.75)]'
+          ? 'border-[#f3c53a] bg-[#2a2109]/92 shadow-[0_0_24px_rgba(243,197,58,0.45)]'
+          : 'border-white/18 bg-[#0e1428]/88 shadow-[0_10px_24px_rgba(0,0,0,0.55)]'
       }`}
     >
-      <div
-        className="pointer-events-none absolute inset-[2px] rounded-[9px] border border-amber-200/20"
-        aria-hidden="true"
-      />
       {isWinner && (
-        <span className="absolute -top-2.5 text-[14px] leading-none drop-shadow" aria-hidden="true">
+        <span className="absolute -top-2.5 text-[13px] leading-none" aria-hidden="true">
           👑
         </span>
       )}
       <TeamEmblem team={team} size="md" />
-      <span className="max-w-full truncate font-anton text-[10.5px] uppercase tracking-[0.12em] text-amber-100 lg:text-[11.5px]">
+      <span className="max-w-full truncate font-anton text-[10px] uppercase tracking-[0.12em] text-[#f1eee4] lg:text-[11px]">
         {team.shortName}
       </span>
     </div>
@@ -147,22 +140,21 @@ function ChampionConfetti({ triggerKey }: { triggerKey: number }) {
     };
     resize();
 
-    const colors = ['#fde047', '#f59e0b', '#ffffff', '#fbbf24', '#fcd34d', '#d97706'];
-    const particles = Array.from({ length: 90 }, () => ({
+    const colors = ['#f3c53a', '#fde047', '#ffffff', '#fbbf24', '#d9a929'];
+    const particles = Array.from({ length: 84 }, () => ({
       x: Math.random() * canvas.width,
       y: -20 - Math.random() * canvas.height * 0.4,
       w: 5 + Math.random() * 6,
       h: 3 + Math.random() * 4,
-      vx: (Math.random() - 0.5) * 3.2,
-      vy: 2.2 + Math.random() * 3.4,
+      vx: (Math.random() - 0.5) * 3.1,
+      vy: 2.2 + Math.random() * 3.2,
       rot: Math.random() * Math.PI * 2,
       vRot: (Math.random() - 0.5) * 0.22,
       color: colors[Math.floor(Math.random() * colors.length)],
-      alpha: 1,
     }));
 
     const start = performance.now();
-    const duration = 4200;
+    const duration = 4000;
     let raf = 0;
 
     const draw = (now: number) => {
@@ -176,7 +168,7 @@ function ChampionConfetti({ triggerKey }: { triggerKey: number }) {
         p.rot += p.vRot;
         p.vy += 0.03;
         ctx.save();
-        ctx.globalAlpha = p.alpha * fade;
+        ctx.globalAlpha = fade;
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot);
         ctx.fillStyle = p.color;
@@ -204,37 +196,52 @@ function ChampionConfetti({ triggerKey }: { triggerKey: number }) {
   );
 }
 
+function FloatingReactionsLayer({ reactions }: { reactions: FloatingReaction[] }) {
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-y-0 right-2 z-[6] w-24 overflow-hidden"
+    >
+      {reactions.map((r) => (
+        <span
+          key={r.id}
+          style={{ left: `${r.offsetX}%` }}
+          className="absolute bottom-4 text-2xl drop-shadow animate-[gcFloatUp_2.2s_ease-out_forwards] motion-reduce:hidden"
+        >
+          {r.emoji}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function TrophyArenaStage({
   stream,
   teams,
+  nowMs,
   onShare,
   copied,
   onReplayConfetti,
+  reactions,
 }: {
   stream: EventStream;
   teams: EventTeamSummary[];
+  nowMs: number;
   onShare: () => void;
   copied: boolean;
   onReplayConfetti: () => void;
+  reactions: FloatingReaction[];
 }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const isUpcoming = stream.status === 'upcoming';
   const isChampionWithWinner = stream.kind === 'champion' && Boolean(stream.winnerTeamName);
   const headline = splitArenaHeadline(stream.headline, stream.kind);
   const scheduleText = formatEventSchedule(stream.scheduledAt);
-
-  useEffect(() => {
-    if (!isUpcoming || !stream.scheduledAt) return;
-    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [isUpcoming, stream.scheduledAt]);
 
   const countdown = useMemo(
     () => (isUpcoming ? getCountdownParts(stream.scheduledAt, nowMs) : null),
     [isUpcoming, stream.scheduledAt, nowMs]
   );
 
-  // Cap orbiting visual slots to 12 balanced cards (6 left, 6 right) matching Image 2
   const arenaTeams = useMemo(() => teams.slice(0, 12), [teams]);
   const { leftTeams, rightTeams } = useMemo(() => {
     const left: EventTeamSummary[] = [];
@@ -264,58 +271,49 @@ function TrophyArenaStage({
   return (
     <section
       aria-label="Championship arena waiting screen"
-      className="relative isolate overflow-hidden rounded-2xl border border-amber-400/45 bg-[#090704] shadow-[0_24px_80px_rgba(245,158,11,0.18)]"
+      className="relative isolate overflow-hidden rounded-2xl border border-[var(--gc-border-strong)] bg-[#0c1124]"
     >
-      {/* Background artwork matching Image 2 */}
       <img
         src={EVENT_TROPHY_ARENA_POSTER}
         alt=""
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover object-center opacity-90"
+        className="pointer-events-none absolute inset-0 -z-20 h-full w-full object-cover object-center opacity-85"
       />
-      {/* Cinematic molten vignette for crisp text readability */}
       <div
-        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_38%,rgba(255,200,55,0.08)_0%,rgba(8,6,4,0.45)_52%,rgba(4,3,2,0.92)_100%)]"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_50%_38%,rgba(243,197,58,0.08)_0%,rgba(12,17,36,0.48)_54%,rgba(8,11,24,0.92)_100%)]"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[55%] bg-gradient-to-t from-black via-black/75 to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[56%] bg-gradient-to-t from-[#080c1a] via-[#0c1124]/72 to-transparent"
         aria-hidden="true"
       />
 
       {/* Top status bar inside arena */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-6">
-        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-amber-200/95">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              isUpcoming ? 'bg-amber-300' : 'bg-emerald-400'
-            }`}
-            aria-hidden="true"
-          />
-          <span>
-            {stream.kind === 'opening' ? 'Opening Ceremony' : 'Championship Ceremony'}
+      <div className="relative z-10 flex items-center justify-between gap-2 border-b border-white/10 bg-black/30 px-4 py-2.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-[#f3c53a]">
+          <span className="truncate">
+            {stream.kind === 'opening' ? 'Opening Ceremony' : 'Championship Finale'}
           </span>
-          <span aria-hidden="true" className="text-amber-300/50">·</span>
-          <span className="text-amber-100/80">
-            {isUpcoming ? 'Waiting Screen' : 'Standby'}
+          <span aria-hidden="true" className="text-white/35">·</span>
+          <span className="shrink-0 text-white/80">
+            {isUpcoming ? 'Starting Soon' : 'Standby'}
           </span>
         </div>
 
         <button
           type="button"
           onClick={onShare}
-          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-amber-300/40 bg-black/55 px-3 text-xs font-semibold text-amber-100 backdrop-blur-sm transition-colors hover:bg-black/75"
+          className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center rounded-lg border border-white/18 bg-black/45 px-3 text-xs font-semibold text-white transition-colors hover:bg-black/65 whitespace-nowrap"
         >
-          <span>{copied ? 'Link copied' : 'Share'}</span>
+          {copied ? 'Link copied' : 'Share'}
         </button>
       </div>
 
       {/* Central Arena with Left & Right Orbiting Team Cards (md+) */}
-      <div className="relative z-10 flex min-h-[360px] flex-col items-center justify-between px-4 pb-6 pt-6 sm:min-h-[460px] sm:px-6 sm:pb-8 md:min-h-[540px]">
-        <div className="relative flex w-full max-w-[980px] flex-1 items-center justify-center">
-          {/* Left orbiting cards */}
+      <div className="relative z-10 flex min-h-[360px] flex-col items-center justify-between px-4 pb-6 pt-5 sm:min-h-[440px] sm:px-6 sm:pb-8">
+        <div className="relative flex w-full max-w-[900px] flex-1 items-center justify-center">
           {leftTeams.length > 0 && (
-            <div className="hidden flex-1 flex-col items-start justify-center gap-3 pl-1 md:flex lg:gap-4 lg:pl-4">
+            <div className="hidden flex-1 flex-col items-start justify-center gap-3 pl-1 md:flex lg:gap-3.5">
               {leftTeams.map((t, i) => (
                 <OrbitTeamCard
                   key={t.id}
@@ -328,11 +326,10 @@ function TrophyArenaStage({
             </div>
           )}
 
-          {/* Central clear breathing zone framing the trophy in the poster artwork */}
-          <div className="flex flex-[1.5] flex-col items-center justify-center py-4 text-center md:py-10">
-            {isChampionWithWinner && (
-              <div className="mb-3 flex flex-col items-center gap-2 rounded-2xl border border-amber-300/60 bg-black/65 px-5 py-3.5 backdrop-blur-md shadow-[0_0_40px_rgba(251,191,36,0.35)]">
-                <span className="text-[10.5px] font-bold uppercase tracking-[0.22em] text-amber-300">
+          <div className="flex flex-[1.5] flex-col items-center justify-center py-4 text-center md:py-8">
+            {isChampionWithWinner ? (
+              <div className="mb-3 flex flex-col items-center gap-2 rounded-2xl border border-[#f3c53a]/50 bg-[#0d1226]/82 px-5 py-3.5 backdrop-blur-sm">
+                <span className="text-[10.5px] font-bold uppercase tracking-[0.2em] text-[#f3c53a]">
                   Champions
                 </span>
                 <TeamEmblem
@@ -342,45 +339,40 @@ function TrophyArenaStage({
                   }}
                   size="lg"
                 />
-                <p className="font-anton text-2xl uppercase tracking-wide text-amber-100 sm:text-3xl">
+                <p className="font-anton text-2xl uppercase tracking-wide text-white sm:text-3xl">
                   {stream.winnerTeamName}
                 </p>
                 <button
                   type="button"
                   onClick={onReplayConfetti}
-                  className="mt-1 inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-300 to-yellow-500 px-3 text-[11px] font-bold uppercase tracking-wider text-black transition-opacity hover:opacity-90"
+                  className="mt-1 inline-flex min-h-[34px] cursor-pointer items-center rounded-lg bg-[#f3c53a] px-3.5 text-[11px] font-bold uppercase tracking-wider text-[#151b34] transition-opacity hover:opacity-90 whitespace-nowrap"
                 >
                   Celebrate Again
                 </button>
               </div>
+            ) : (
+              <div className="h-[116px] sm:h-[164px] md:h-[188px]" aria-hidden="true" />
             )}
 
-            {/* Spacer so trophy in background shines cleanly above headline on non-winner view */}
-            {!isChampionWithWinner && (
-              <div className="h-[130px] sm:h-[180px] md:h-[210px]" aria-hidden="true" />
-            )}
-
-            {/* Signature Image 2 White + Gold Stacked Headline */}
-            <h1 className="flex flex-col items-center uppercase leading-[0.86] drop-shadow-[0_10px_28px_rgba(0,0,0,0.92)]">
+            <h1 className="flex flex-col items-center uppercase leading-[0.88] drop-shadow-[0_8px_24px_rgba(0,0,0,0.88)]">
               {headline.top && (
-                <span className="font-anton text-[clamp(34px,6.8vw,68px)] tracking-[0.04em] text-white">
+                <span className="font-anton text-[clamp(30px,5.8vw,58px)] tracking-[0.04em] text-white">
                   {headline.top}
                 </span>
               )}
-              <span className="bg-gradient-to-b from-[#fff5bd] via-[#ffd447] to-[#e69205] bg-clip-text font-anton text-[clamp(44px,8.6vw,88px)] tracking-[0.03em] text-transparent">
+              <span className="font-anton text-[clamp(40px,7.6vw,76px)] tracking-[0.03em] text-[#f3c53a]">
                 {headline.bottom}
               </span>
             </h1>
 
-            <p className="mt-3 text-[12px] font-bold uppercase tracking-[0.22em] text-white/95 drop-shadow sm:text-[13.5px]">
+            <p className="mt-3 text-[11.5px] font-bold uppercase tracking-[0.2em] text-white/90 sm:text-[13px]">
               {subtitleLine}
             </p>
 
-            {/* Countdown Timer */}
             {countdown?.active && (
               <div
                 aria-label="Countdown to start"
-                className="mt-5 grid grid-cols-4 gap-2 sm:gap-3"
+                className="mt-5 grid grid-cols-4 gap-2 sm:gap-2.5"
               >
                 {[
                   { label: 'DAYS', value: countdown.days },
@@ -390,12 +382,12 @@ function TrophyArenaStage({
                 ].map((unit) => (
                   <div
                     key={unit.label}
-                    className="flex min-w-[58px] flex-col items-center rounded-xl border border-amber-300/45 bg-black/70 px-2.5 py-2 backdrop-blur-sm sm:min-w-[68px]"
+                    className="flex min-w-[54px] flex-col items-center rounded-xl border border-white/16 bg-[#0f152c]/88 px-2.5 py-2 sm:min-w-[64px]"
                   >
-                    <span className="font-anton text-2xl leading-none tabular-nums text-amber-200 sm:text-3xl">
+                    <span className="font-anton text-2xl leading-none tabular-nums text-[#f3c53a] sm:text-3xl">
                       {String(unit.value).padStart(2, '0')}
                     </span>
-                    <span className="mt-1 text-[9.5px] font-bold tracking-[0.16em] text-white/75">
+                    <span className="mt-1 text-[9.5px] font-bold tracking-[0.14em] text-white/70">
                       {unit.label}
                     </span>
                   </div>
@@ -403,31 +395,23 @@ function TrophyArenaStage({
               </div>
             )}
 
-            {/* Schedule & Venue meta line */}
             {(scheduleText || stream.venue) && (
-              <p className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-amber-100/90 sm:text-sm">
+              <p className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-white/85 sm:text-sm">
                 {scheduleText && <span>{scheduleText}</span>}
                 {scheduleText && stream.venue && <span aria-hidden="true">·</span>}
                 {stream.venue && <span>{stream.venue}</span>}
               </p>
             )}
 
-            {stream.subtitle && (
-              <p className="mt-1.5 max-w-md text-xs text-white/80 sm:text-sm">
-                {stream.subtitle}
-              </p>
-            )}
-
-            <p className="mt-4 text-[11.5px] font-semibold uppercase tracking-[0.16em] text-amber-300/90">
+            <p className="mt-3.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#f3c53a]/90">
               {isUpcoming
-                ? 'Stream starting soon · Live chat open below'
-                : 'Champion showcase · Live chat open below'}
+                ? 'Live video begins here automatically'
+                : 'Champion showcase · Live chat open'}
             </p>
           </div>
 
-          {/* Right orbiting cards */}
           {rightTeams.length > 0 && (
-            <div className="hidden flex-1 flex-col items-end justify-center gap-3 pr-1 md:flex lg:gap-4 lg:pr-4">
+            <div className="hidden flex-1 flex-col items-end justify-center gap-3 pr-1 md:flex lg:gap-3.5">
               {rightTeams.map((t, i) => (
                 <OrbitTeamCard
                   key={t.id}
@@ -441,23 +425,23 @@ function TrophyArenaStage({
           )}
         </div>
 
-        {/* Mobile Team Strip (<md) so every team logo shines cleanly with zero overlap */}
+        {/* Mobile Team Strip (<md) */}
         {arenaTeams.length > 0 && (
           <div className="mt-4 w-full md:hidden">
-            <div className="flex gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
               {arenaTeams.map((t) => {
                 const winner = isTeamWinner(t);
                 return (
                   <div
                     key={t.id}
-                    className={`flex w-[74px] shrink-0 flex-col items-center gap-1 rounded-xl border p-2 ${
+                    className={`flex w-[70px] shrink-0 flex-col items-center gap-1 rounded-xl border p-2 ${
                       winner
-                        ? 'border-amber-200 bg-amber-950/80 shadow-[0_0_18px_rgba(251,191,36,0.5)]'
-                        : 'border-amber-400/45 bg-black/75'
+                        ? 'border-[#f3c53a] bg-[#2a2109]/88'
+                        : 'border-white/16 bg-[#0f152c]/88'
                     }`}
                   >
                     <TeamEmblem team={t} size="sm" />
-                    <span className="max-w-full truncate font-anton text-[10px] uppercase tracking-[0.1em] text-amber-100">
+                    <span className="max-w-full truncate font-anton text-[10px] uppercase tracking-[0.1em] text-white">
                       {t.shortName}
                     </span>
                   </div>
@@ -467,6 +451,8 @@ function TrophyArenaStage({
           </div>
         )}
       </div>
+
+      <FloatingReactionsLayer reactions={reactions} />
     </section>
   );
 }
@@ -486,17 +472,12 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
   const [chatError, setChatError] = useState('');
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
   const [confettiTick, setConfettiTick] = useState(0);
-  const [mountedOrigin, setMountedOrigin] = useState('');
-  const [previewReloadNonce, setPreviewReloadNonce] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const socketRef = useRef<ReturnType<typeof appSocket> | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickToBottomRef = useRef(true);
   const celebratedRef = useRef(false);
-
-  useEffect(() => {
-    setMountedOrigin(window.location.origin);
-  }, []);
 
   const loadInitial = useCallback(async () => {
     if (!selectedId) return;
@@ -548,6 +529,16 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
     }
   }, [stream]);
 
+  // Live 1s clock while waiting for upcoming scheduled start
+  const needsLiveClock = Boolean(stream && stream.status === 'upcoming' && stream.scheduledAt);
+
+  useEffect(() => {
+    if (!needsLiveClock) return;
+    setNowMs(Date.now());
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [needsLiveClock]);
+
   // Socket.IO realtime updates, viewers, chat & floating reactions
   useEffect(() => {
     if (!selectedId) return;
@@ -595,6 +586,7 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
         if (gainedWinner) setConfettiTick((n) => n + 1);
         return updated;
       });
+      setNowMs(Date.now());
       if (typeof updated.viewerCount === 'number') setViewerCount(updated.viewerCount);
     });
 
@@ -698,64 +690,76 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
   };
 
   const hasVideo = Boolean(stream?.youtubeVideoId);
-  const showPlayer = Boolean(stream && hasVideo && (stream.status === 'live' || stream.status === 'ended'));
   const isLive = stream?.status === 'live';
+  const showLivePlayer = Boolean(isLive && hasVideo);
+  const showReplayPlayer = Boolean(stream?.status === 'ended' && hasVideo);
+  const showPlayer = showLivePlayer || showReplayPlayer;
   const showChampionBanner = Boolean(
     showPlayer && stream?.kind === 'champion' && stream?.winnerTeamName
   );
+  const scheduleLabel = stream ? formatEventSchedule(stream.scheduledAt) : '';
+  const metaParts = [stream?.subtitle, stream?.venue, scheduleLabel].filter(Boolean);
+  const playerFooterMeta = metaParts.join(' · ') || stream?.title || '';
 
   return (
-    <AppShell>
+    <AppShell liveCount={allStreams.filter((s) => s.status === 'live').length}>
       <ChampionConfetti triggerKey={confettiTick} />
 
-      <main className="mx-auto flex w-full max-w-[1040px] flex-col gap-5 px-4 pb-24 pt-4 sm:px-5 sm:pt-6">
-        {/* Top utility row */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 px-4 pb-24 pt-4 sm:px-6 sm:pt-6">
+        {/* Top Broadcast Bar */}
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--gc-border)] pb-4">
           <div className="flex min-w-0 items-center gap-3">
             <Link
               href="/events"
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3 text-xs font-semibold text-[var(--gc-text)] transition-colors hover:bg-[var(--gc-raised)]"
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3 text-xs font-semibold text-[var(--gc-text)] transition-colors hover:bg-[var(--gc-raised)] whitespace-nowrap"
             >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" aria-hidden="true">
                 <path d="m15 18-6-6 6-6" />
               </svg>
               Finals
             </Link>
             {stream && (
               <div className="min-w-0">
-                <p className="truncate text-sm font-bold text-[var(--gc-text)] sm:text-base">
+                <h1 className="truncate font-anton text-xl uppercase tracking-wide text-[var(--gc-text)] sm:text-2xl">
                   {stream.title}
+                </h1>
+                <p className="truncate text-xs text-[var(--gc-text-3)]">
+                  {stream.kind === 'opening' ? 'Opening Ceremony' : 'Championship Finale'}
+                  {stream.venue ? ` · ${stream.venue}` : ''}
+                  {scheduleLabel ? ` · ${scheduleLabel}` : ''}
                 </p>
               </div>
             )}
           </div>
 
           {stream && (
-            <div className="flex items-center gap-2.5 text-xs text-[var(--gc-text-2)]">
+            <div className="flex shrink-0 items-center gap-3 text-xs">
               {isLive && (
-                <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[var(--gc-live)]">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--gc-live)] motion-reduce:animate-none" />
+                <span className="inline-flex shrink-0 items-center gap-1.5 font-bold uppercase tracking-[0.12em] text-[var(--gc-live-ink)]">
+                  <span className="h-2 w-2 rounded-full bg-[var(--gc-live)] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
                   Live
                 </span>
               )}
+              {showReplayPlayer && (
+                <span className="shrink-0 font-bold uppercase tracking-[0.12em] text-[var(--gc-text-2)]">
+                  Replay
+                </span>
+              )}
               {viewerCount > 0 && (
-                <>
-                  {isLive && <span aria-hidden="true">·</span>}
-                  <span className="tabular-nums font-semibold">
-                    {formatCompactCount(viewerCount)} watching
-                  </span>
-                </>
+                <span className="shrink-0 font-semibold tabular-nums text-[var(--gc-text-2)]">
+                  {formatCompactCount(viewerCount)} watching
+                </span>
               )}
               <button
                 type="button"
                 onClick={handleShare}
-                className="inline-flex min-h-[36px] items-center rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3 text-xs font-semibold text-[var(--gc-text)] hover:bg-[var(--gc-raised)]"
+                className="inline-flex min-h-[38px] shrink-0 cursor-pointer items-center rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3.5 text-xs font-semibold text-[var(--gc-text)] transition-colors hover:bg-[var(--gc-raised)] whitespace-nowrap"
               >
-                {copied ? 'Copied!' : 'Share'}
+                {copied ? 'Copied' : 'Share'}
               </button>
             </div>
           )}
-        </div>
+        </header>
 
         {/* 2-Way Ceremony Switcher (Opening Ceremony | Final Champion) */}
         {(() => {
@@ -769,7 +773,7 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
           return (
             <nav
               aria-label="Switch ceremony stream"
-              className="inline-flex w-full max-w-md self-center rounded-xl border border-amber-400/35 bg-[var(--gc-surface)] p-1 sm:self-start"
+              className="flex w-full max-w-md items-center gap-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-1"
             >
               {items.map(({ stream: item, label }) => {
                 const active = item.id === selectedId || item.kind === stream?.kind;
@@ -778,16 +782,16 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                   <Link
                     key={item.id}
                     href={`/events/${item.id}`}
-                    className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors ${
+                    className={`inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-bold transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-black'
+                        ? 'bg-[var(--gc-brand)] text-[var(--gc-brand-on)]'
                         : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
                     }`}
                   >
                     {itemLive && (
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          active ? 'bg-red-600' : 'bg-[var(--gc-live)] animate-pulse motion-reduce:animate-none'
+                          active ? 'bg-[var(--gc-live)]' : 'bg-[var(--gc-live)] animate-pulse motion-reduce:animate-none'
                         }`}
                         aria-hidden="true"
                       />
@@ -802,40 +806,41 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
 
         {/* Loading */}
         {loading && (
-          <div className="flex min-h-[360px] items-center justify-center rounded-2xl border border-amber-400/25 bg-[var(--gc-surface)]">
-            <p className="text-sm font-semibold text-[var(--gc-text-2)]">Loading stage…</p>
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_348px]">
+            <div className="aspect-video w-full rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)]" />
+            <div className="h-[360px] w-full rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] lg:h-full" />
           </div>
         )}
 
         {/* Not Found */}
         {!loading && notFound && (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-6 py-14 text-center">
-            <p className="font-anton text-2xl tracking-wide text-[var(--gc-text)]">
+            <p className="font-anton text-2xl uppercase tracking-wide text-[var(--gc-text)]">
               Event not found
             </p>
             <p className="max-w-sm text-sm text-[var(--gc-text-2)]">
-              This ceremony stream may have moved or ended. Check the Finals lobby for active broadcasts.
+              This ceremony stream may have moved or been removed. Check the Finals lobby for active broadcasts.
             </p>
             <Link
               href="/events"
-              className="mt-2 inline-flex min-h-[42px] items-center rounded-xl bg-[var(--gc-brand)] px-5 text-xs font-bold text-[var(--gc-brand-on)]"
+              className="mt-2 inline-flex min-h-[42px] items-center rounded-xl bg-[var(--gc-brand)] px-5 text-xs font-bold text-[var(--gc-brand-on)] whitespace-nowrap"
             >
               Open Finals Lobby
             </Link>
           </div>
         )}
 
-        {/* Active Event Stage */}
+        {/* Active Broadcast Theater Layout */}
         {!loading && stream && (
-          <>
-            {/* Champion Celebration Hero Strip above video player */}
-            {showChampionBanner && (
-              <section
-                aria-label="Tournament Champions"
-                className="relative overflow-hidden rounded-2xl border border-amber-300/60 bg-gradient-to-r from-[#1c1405] via-[#342306] to-[#1c1405] px-5 py-4 shadow-[0_0_40px_rgba(245,158,11,0.22)] sm:px-6"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex min-w-0 items-center gap-4">
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_348px]">
+            {/* Left Main Stage */}
+            <div className="flex min-w-0 flex-col gap-4">
+              {showChampionBanner && (
+                <section
+                  aria-label="Tournament Champions"
+                  className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--gc-border-strong)] bg-[var(--gc-surface)] px-5 py-4"
+                >
+                  <div className="flex min-w-0 items-center gap-3.5">
                     <TeamEmblem
                       team={{
                         name: stream.winnerTeamName || 'Champion',
@@ -844,10 +849,10 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                       size="lg"
                     />
                     <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[var(--gc-brand)]">
                         Tournament Champions
                       </p>
-                      <h2 className="truncate font-anton text-2xl uppercase tracking-wide text-white sm:text-3xl">
+                      <h2 className="truncate font-anton text-2xl uppercase tracking-wide text-[var(--gc-text)] sm:text-3xl">
                         {stream.winnerTeamName}
                       </h2>
                     </div>
@@ -855,168 +860,143 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                   <button
                     type="button"
                     onClick={() => setConfettiTick((n) => n + 1)}
-                    className="inline-flex min-h-[40px] items-center rounded-xl bg-gradient-to-r from-amber-300 to-yellow-500 px-4 text-xs font-bold uppercase tracking-wider text-black transition-opacity hover:opacity-90"
+                    className="inline-flex min-h-[40px] shrink-0 cursor-pointer items-center rounded-xl bg-[var(--gc-brand)] px-4 text-xs font-bold uppercase tracking-wider text-[var(--gc-brand-on)] transition-opacity hover:opacity-90 whitespace-nowrap"
                   >
                     Celebrate
                   </button>
-                </div>
-              </section>
-            )}
+                </section>
+              )}
 
-            {/* Video Player (Live / Replay with YouTube ID) OR Trophy Arena Waiting Screen */}
-            {showPlayer ? (
-              <section
-                aria-label={isLive ? 'Live broadcast video' : 'Broadcast replay video'}
-                className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-black shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
-              >
-                <div className="relative aspect-video w-full bg-black">
-                  {mountedOrigin ? (
-                    <iframe
-                      key={`${stream.youtubeVideoId}-${previewReloadNonce}`}
-                      src={buildYouTubeLiveEmbedUrl(stream.youtubeVideoId, {
-                        autoplay: isLive,
-                        muted: isLive,
-                        hideControls: false,
-                        enableJsApi: true,
-                        origin: mountedOrigin,
-                        widgetReferrer: mountedOrigin,
-                      })}
-                      title={stream.title}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-                      allowFullScreen
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      className="h-full w-full border-0"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center bg-[#090d14]">
-                      <span className="text-xs font-semibold uppercase tracking-[0.14em] text-amber-200/75">
-                        Loading live player…
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Floating live emoji reactions */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 right-2 w-24 overflow-hidden"
-                  >
-                    {reactions.map((r) => (
-                      <span
-                        key={r.id}
-                        style={{ left: `${r.offsetX}%` }}
-                        className="absolute bottom-2 text-2xl drop-shadow animate-[gcFloatUp_2.2s_ease-out_forwards] motion-reduce:hidden"
-                      >
-                        {r.emoji}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Compact video footer with reliable Reload & Open on YouTube fallback */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-300/20 bg-[#0d0a05] px-4 py-2.5 text-xs text-amber-100/85">
-                  <div className="min-w-0 truncate">
-                    <span>{stream.subtitle || stream.title}</span>
-                    {stream.venue && (
-                      <span className="ml-2 text-amber-200/70">· {stream.venue}</span>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewReloadNonce((n) => n + 1)}
-                      className="inline-flex min-h-[30px] items-center rounded-lg border border-amber-300/30 bg-white/5 px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-white/10"
-                    >
-                      Reload
-                    </button>
-                    <a
-                      href={getYouTubeWatchUrl(stream.youtubeVideoId)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-[30px] items-center rounded-lg border border-amber-300/35 bg-amber-300/10 px-2.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-300/20"
-                    >
-                      Open on YouTube ↗
-                    </a>
-                  </div>
-                </div>
-              </section>
-            ) : (
-              <div className="relative">
+              {/* Primary Stage: GullyCast Live / Replay Player | Trophy Waiting Arena */}
+              {showPlayer ? (
+                <AuctionStreamPlayer
+                  videoId={stream.youtubeVideoId}
+                  title={stream.title}
+                  status={showLivePlayer ? 'live' : 'ended'}
+                  viewerCount={showLivePlayer ? viewerCount : undefined}
+                  posterFirst={showReplayPlayer}
+                  posterUrl={showReplayPlayer ? EVENT_TROPHY_ARENA_POSTER : undefined}
+                  replayLabel="Replay"
+                  footerMeta={playerFooterMeta}
+                  autoplay={showLivePlayer}
+                  priority={showLivePlayer}
+                  className="rounded-2xl border border-[var(--gc-border-strong)]"
+                  overlayContent={<FloatingReactionsLayer reactions={reactions} />}
+                />
+              ) : (
                 <TrophyArenaStage
                   stream={stream}
                   teams={teams}
+                  nowMs={nowMs}
                   onShare={handleShare}
                   copied={copied}
                   onReplayConfetti={() => setConfettiTick((n) => n + 1)}
+                  reactions={reactions}
                 />
+              )}
 
-                {/* Floating reactions work on the waiting screen too! */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 right-3 z-20 w-24 overflow-hidden"
-                >
-                  {reactions.map((r) => (
-                    <span
-                      key={r.id}
-                      style={{ left: `${r.offsetX}%` }}
-                      className="absolute bottom-6 text-2xl drop-shadow animate-[gcFloatUp_2.2s_ease-out_forwards] motion-reduce:hidden"
-                    >
-                      {r.emoji}
-                    </span>
-                  ))}
+              {/* Clean Broadcast Info Strip below stage */}
+              <section
+                aria-label="Broadcast details"
+                className="flex flex-col gap-3 rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gc-text-3)]">
+                      {showLivePlayer
+                        ? 'Broadcasting live on GullyCast'
+                        : showReplayPlayer
+                        ? 'Ceremony replay on GullyCast'
+                        : 'Ceremony stage ready'}
+                    </p>
+                    <p className="text-sm leading-relaxed text-[var(--gc-text-2)]">
+                      {stream.subtitle ||
+                        (showReplayPlayer
+                          ? 'Watch the ceremony replay anytime directly inside GullyCast.'
+                          : 'Stay on this page for live reactions, crowd chat, and the official ceremony broadcast.')}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
 
-            {/* CLEAN LIVE CHAT — the ONLY panel below the video/arena */}
-            <section
+                {teams.length > 0 && showPlayer && (
+                  <div className="flex items-center gap-2 overflow-x-auto border-t border-[var(--gc-border)] pt-3 no-scrollbar">
+                    {teams.slice(0, 12).map((t) => (
+                      <div
+                        key={t.id}
+                        title={t.name}
+                        className="flex shrink-0 items-center gap-2 rounded-lg border border-[var(--gc-border)] bg-[var(--gc-raised)] px-2 py-1.5"
+                      >
+                        <TeamEmblem team={t} size="sm" />
+                        <span className="font-anton text-[11px] uppercase tracking-wider text-[var(--gc-text)]">
+                          {t.shortName}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Right Rail Live Chat */}
+            <aside
               aria-label="Live chat"
-              className="flex flex-col overflow-hidden rounded-2xl border border-amber-400/25 bg-[var(--gc-surface)]"
+              className="flex flex-col overflow-hidden rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] lg:sticky lg:top-4"
             >
-              {/* Chat Header + Emoji Reactions */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--gc-border)] px-4 py-3">
+              {/* Chat Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--gc-border)] px-4 py-3">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-[var(--gc-text)]">Live Chat</h2>
-                  <span className="text-xs tabular-nums text-[var(--gc-text-3)]">
+                  <span className="text-xs font-medium tabular-nums text-[var(--gc-text-3)]">
                     {messages.length}
                   </span>
                 </div>
+                {viewerCount > 0 && (
+                  <span className="text-[11px] font-semibold tabular-nums text-[var(--gc-text-3)]">
+                    {formatCompactCount(viewerCount)} here
+                  </span>
+                )}
+              </div>
 
-                <div className="flex items-center gap-1" role="group" aria-label="Quick reactions">
-                  {EVENT_REACTION_EMOJIS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => handleReaction(emoji)}
-                      aria-label={`Send ${emoji} reaction`}
-                      className="grid h-10 w-10 place-items-center rounded-xl border border-[var(--gc-border)] bg-[var(--gc-raised)] text-lg transition-transform hover:scale-105 active:scale-95 motion-reduce:transition-none"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
+              {/* Quick Emoji Reactions */}
+              <div
+                className="flex items-center justify-between gap-1 border-b border-[var(--gc-border)] bg-[var(--gc-raised)]/40 px-3 py-2"
+                role="group"
+                aria-label="Quick reactions"
+              >
+                {EVENT_REACTION_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => handleReaction(emoji)}
+                    aria-label={`Send ${emoji} reaction`}
+                    className="grid h-9 flex-1 cursor-pointer place-items-center rounded-lg border border-[var(--gc-border)] bg-[var(--gc-surface)] text-base transition-transform hover:scale-105 active:scale-95 motion-reduce:transition-none"
+                  >
+                    {emoji}
+                  </button>
+                ))}
               </div>
 
               {/* Message Feed */}
               <div
                 ref={chatScrollRef}
                 onScroll={handleChatScroll}
-                className="flex h-[320px] flex-col gap-2.5 overflow-y-auto px-4 py-3 sm:h-[360px]"
+                className="flex h-[320px] flex-col gap-2.5 overflow-y-auto px-4 py-3 lg:h-[420px]"
               >
                 {messages.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
+                  <div className="flex h-full flex-col items-center justify-center gap-1 text-center">
                     <p className="text-sm font-semibold text-[var(--gc-text-2)]">
                       No messages yet
                     </p>
                     <p className="text-xs text-[var(--gc-text-3)]">
-                      Be the first to cheer for your team.
+                      Start cheering for your team below.
                     </p>
                   </div>
                 ) : (
                   messages.map((m) => (
                     <div key={m.id} className="flex items-start gap-2.5">
                       <span
-                        style={{ backgroundColor: m.color || '#f5b83d' }}
-                        className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold uppercase text-black"
+                        style={{ backgroundColor: m.color || '#f3c53a' }}
+                        className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold uppercase text-[#151b34]"
                         aria-hidden="true"
                       >
                         {(m.author || 'V').slice(0, 1)}
@@ -1058,19 +1038,19 @@ export default function EventStage({ selectedId }: { selectedId: string }) {
                     maxLength={280}
                     placeholder="Say something to the crowd…"
                     aria-label="Chat message"
-                    className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-amber-400/70"
+                    className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] px-3.5 text-sm text-[var(--gc-text)] placeholder-[var(--gc-text-3)] outline-none focus:border-[var(--gc-brand)]"
                   />
                   <button
                     type="submit"
                     disabled={sending || !chatText.trim()}
-                    className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-xl bg-gradient-to-r from-amber-300 to-yellow-500 px-5 text-sm font-bold text-black transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center rounded-xl bg-[var(--gc-brand)] px-4 text-sm font-bold text-[var(--gc-brand-on)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
                   >
                     {sending ? '…' : 'Send'}
                   </button>
                 </div>
               </form>
-            </section>
-          </>
+            </aside>
+          </div>
         )}
       </main>
 

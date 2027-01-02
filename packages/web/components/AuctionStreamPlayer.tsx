@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   buildYouTubeLiveEmbedUrl,
   formatCompactCount,
@@ -17,6 +17,14 @@ interface AuctionStreamPlayerProps {
   viewerCount?: number;
   /** When true, shows lightweight thumbnail poster until tapped (ideal for upcoming streams). */
   posterFirst?: boolean;
+  /** Optional custom poster image shown when posterFirst is active. */
+  posterUrl?: string;
+  /** Optional custom badge label when status is 'ended' (defaults to 'Replay'). */
+  replayLabel?: string;
+  /** Optional subtitle / venue metadata displayed cleanly in the player footer. */
+  footerMeta?: string;
+  /** Optional non-blocking overlay slot inside the video stage (e.g. floating reactions). */
+  overlayContent?: ReactNode;
   /** Auto-starts playback when iframe mounts. */
   autoplay?: boolean;
   /** Show subtle loading skeleton behind iframe while YouTube initializes. */
@@ -52,6 +60,10 @@ export default function AuctionStreamPlayer({
   status = 'live',
   viewerCount,
   posterFirst = false,
+  posterUrl,
+  replayLabel = 'Replay',
+  footerMeta,
+  overlayContent,
   autoplay = true,
   priority = false,
   className = '',
@@ -352,7 +364,7 @@ export default function AuctionStreamPlayer({
     );
   }
 
-  const thumbUrl = getYouTubeThumbUrl(videoId, thumbFallback ? 'hqdefault' : 'maxresdefault');
+  const thumbUrl = posterUrl || getYouTubeThumbUrl(videoId, thumbFallback ? 'hqdefault' : 'maxresdefault');
   const watchUrl = getYouTubeWatchUrl(videoId);
   const embedUrl = mountedOrigin
     ? buildYouTubeLiveEmbedUrl(videoId, {
@@ -502,7 +514,7 @@ export default function AuctionStreamPlayer({
                   </span>
                 ) : isReplay ? (
                   <span className="inline-flex shrink-0 items-center rounded-[5px] bg-white/18 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-white">
-                    Replay
+                    {replayLabel}
                   </span>
                 ) : (
                   <span className="inline-flex shrink-0 items-center rounded-[5px] bg-[#f5b83d]/25 px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] text-[#f7cc66]">
@@ -618,6 +630,7 @@ export default function AuctionStreamPlayer({
                 Watch Broadcast
               </a>
             </noscript>
+            {overlayContent}
           </>
         )}
       </div>
@@ -842,6 +855,14 @@ export default function AuctionStreamPlayer({
             </button>
           </div>
         </div>
+        {footerMeta && (
+          <div className="flex items-center justify-between gap-2 border-t border-white/8 px-3.5 py-2 text-[11.5px] text-white/65">
+            <span className="truncate">{footerMeta}</span>
+            <span className="shrink-0 text-[10.5px] font-semibold uppercase tracking-[0.12em] text-white/45">
+              {isLive ? 'GullyCast Live' : isReplay ? 'Public Replay' : 'GullyCast'}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

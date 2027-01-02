@@ -11,9 +11,23 @@ import WatchChatSection from '@/components/WatchChatSection';
 import CommentaryOverlay from '@/components/CommentaryOverlay';
 import { PitchLoader } from '@/components/Ui';
 import UpcomingMatchScreen from '@/components/UpcomingMatchScreen';
+import { getReplayUnlockState } from '@/lib/replayUnlock';
 
 interface AdItem { id: string; title: string; image_url: string; link_url: string | null; sponsor_name?: string; match_id?: string | null; }
-interface Match { id: string; title: string; venue: string; status: string; streaming_enabled: boolean; match_date?: string; created_by?: string; }
+interface Match {
+  id: string;
+  title: string;
+  venue: string;
+  status: string;
+  streaming_enabled: boolean;
+  match_date?: string;
+  created_by?: string;
+  stream_ended_at?: string | null;
+  replay_unlock_at?: string | null;
+  replay_unlocked?: boolean;
+  replay_video_url?: string | null;
+  replay_yt_video_id?: string | null;
+}
 
 const TEST_STREAMS: Stream[] = [
   { key: 'test1', label: 'Demo Stream 1', hls_url: 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8' },
@@ -62,6 +76,7 @@ function WatchPageContent() {
   const prevStreamUrlsRef = useRef('');
   const trackedRef = useRef<string | null>(null);
   const [streamFetchFailed, setStreamFetchFailed] = useState(false);
+  const [replayNowMs, setReplayNowMs] = useState(() => Date.now());
 
   // Track referral attribution (?src=wa|qr|reel|captain) once per session/match
   useEffect(() => {
@@ -328,9 +343,24 @@ function WatchPageContent() {
         queueRefresh();
       }
     };
-    const onStreamEnded = (payload: { matchId?: string }) => {
+    const onStreamEnded = (payload: { matchId?: string; endedAt?: number | null; ytVideoId?: string | null; url?: string | null }) => {
       if (payload?.matchId && payload.matchId !== id) return;
       setFeedOffline(true);
+      setReplayNowMs(Date.now());
+      if (payload?.endedAt || payload?.ytVideoId || payload?.url) {
+        setMatch((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...(typeof payload.endedAt === 'number' && Number.isFinite(payload.endedAt)
+                  ? { stream_ended_at: new Date(payload.endedAt).toISOString() }
+                  : {}),
+                ...(payload.ytVideoId ? { replay_yt_video_id: payload.ytVideoId } : {}),
+                ...(payload.url ? { replay_video_url: payload.url } : {}),
+              }
+            : prev
+        );
+      }
       queueRefresh();
     };
     const onFeedOnline = (payload: { matchId?: string }) => {
@@ -462,6 +492,16 @@ function WatchPageContent() {
       score.runs >= score.target || score.wickets >= (score.maxWickets ?? 10) || score.overs >= score.totalOvers
     )
   );
+  const replayUnlock = matchEnded
+    ? getReplayUnlockState(match?.stream_ended_at ?? null, null, replayNowMs)
+    : getReplayUnlockState(null, null, replayNowMs);
+
+  useEffect(() => {
+    if (!matchEnded || !replayUnlock.locked) return;
+    setReplayNowMs(Date.now());
+    const t = window.setInterval(() => setReplayNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [matchEnded, replayUnlock.locked]);
 
   // Upcoming matches show a dedicated animated waiting screen until status flips to live
   if (!loading && match?.status === 'upcoming') {
@@ -519,6 +559,9 @@ function WatchPageContent() {
             onStreamOffline={handlePlayerOffline}
             onStreamOnline={handlePlayerOnline}
             onRetryStream={handleRetryStream}
+            replayUnlock={matchEnded ? replayUnlock : null}
+            replayYtVideoId={match?.replay_yt_video_id ?? null}
+            replayVideoUrl={match?.replay_video_url ?? null}
             h2h={h2h}
           />
         </div>

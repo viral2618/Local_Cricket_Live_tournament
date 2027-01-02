@@ -10,7 +10,9 @@ import LiveChat from '@/components/LiveChat';
 import AdBanner from '@/components/AdBanner';
 import DrsOverlay from '@/components/DrsOverlay';
 import StreamOffScreen from '@/components/StreamOffScreen';
+import AuctionStreamPlayer from '@/components/AuctionStreamPlayer';
 import { Icon, type IconName } from '@/components/Icon';
+import type { ReplayUnlockState } from '@/lib/replayUnlock';
 import { quickNote } from '@/components/Feedback';
 import { BallChip, CompletionCheckmark } from '@/components/Ui';
 import { CornerFrost, SnowCap, SnowFlurries } from '@/components/WinterFrost';
@@ -71,6 +73,9 @@ interface Props {
   onStreamOffline?: (info?: { reason?: string }) => void;
   onStreamOnline?: () => void;
   onRetryStream?: () => void;
+  replayUnlock?: ReplayUnlockState | null;
+  replayYtVideoId?: string | null;
+  replayVideoUrl?: string | null;
   h2h?: { teamAWins: number; teamBWins: number; ties: number; total: number } | null;
 }
 
@@ -521,6 +526,9 @@ export default function WatchVideoSection(props: Props) {
     onStreamOffline,
     onStreamOnline,
     onRetryStream,
+    replayUnlock = null,
+    replayYtVideoId = null,
+    replayVideoUrl = null,
     h2h = null,
   } = props;
 
@@ -805,7 +813,38 @@ export default function WatchVideoSection(props: Props) {
           <CornerFrost corner="tr" size={58} tone="light" />
         </div>
         <div className="relative w-full max-w-[1120px] mx-auto">
-          {streamingEnabled && hasStreams && !feedOffline ? (
+          {matchEnded && replayUnlock?.locked ? (
+            <StreamOffScreen
+              matchTitle={matchTitle}
+              matchId={matchId}
+              streamingEnabled={false}
+              feedOffline
+              mode="ended"
+              replayUnlock={replayUnlock}
+            />
+          ) : matchEnded && (replayYtVideoId || replayVideoUrl) ? (
+            replayYtVideoId ? (
+              <AuctionStreamPlayer
+                videoId={replayYtVideoId}
+                title={matchTitle}
+                status="ended"
+                replayLabel="Full Replay"
+                posterFirst
+                posterUrl="/splash/stadium-dusk-wide.webp"
+                footerMeta={matchVenue ? `${matchTitle} · ${matchVenue}` : matchTitle}
+                autoplay={false}
+                className="rounded-none sm:rounded-2xl border-0 sm:border sm:border-white/10"
+              />
+            ) : (
+              <VideoPlayer
+                streams={[{ key: 'replay', label: 'Full Replay', hls_url: replayVideoUrl!, isPrimary: true }]}
+                reloadKey={streamReloadKey}
+                matchId={matchId}
+                scoreOverlay={null}
+                viewerCount={viewerCount}
+              />
+            )
+          ) : streamingEnabled && hasStreams && !feedOffline ? (
             <div className="relative w-full">
               <VideoPlayer
                 streams={streams}
@@ -833,6 +872,7 @@ export default function WatchVideoSection(props: Props) {
               feedOffline={feedOffline}
               pausedSec={pausedFrozenSec}
               mode={matchEnded ? 'ended' : (feedOffline || !streamingEnabled) ? 'paused' : 'intro'}
+              replayUnlock={matchEnded ? replayUnlock : null}
               onRetry={onRetryStream}
             />
           ) : (

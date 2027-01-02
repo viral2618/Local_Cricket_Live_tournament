@@ -14,7 +14,12 @@ import { invalidateHighlightsCache } from './highlights';
 import { isYouTubeUrl, pickCanonicalStream, resumeMatchStreamClock } from '../services/streamEpoch';
 import { logAdminAction } from '../services/auditLog';
 import { getOrSetCached, invalidateCache, invalidateCacheByPrefix } from '../services/routeCache';
-import { markStreamLive, terminateMatchStreams } from '../services/streamLifecycle';
+import {
+  extractYtVideoId,
+  getMatchStreamLifecycle,
+  markStreamLive,
+  terminateMatchStreams,
+} from '../services/streamLifecycle';
 import { enqueueMatchHighlightJob } from '../services/highlightJobQueue';
 import {
   discardTempImage,
@@ -31,6 +36,7 @@ const router = Router();
 
 const MATCHES_LIST_CACHE_KEY = 'matches:list';
 const matchRowCacheKey = (id: string) => `match:row:${id}`;
+const MATCH_REPLAY_UNLOCK_MS = 3 * 60 * 60 * 1000;
 
 export function invalidateMatchesCache(matchId?: string) {
   if (matchId) {
@@ -484,6 +490,54 @@ router.get('/:id', async (req, res) => {
       }
     } catch {}
   }
+  let streamEndedAt: string | null = null;
+  let replayUnlockAt: string | null = null;
+  let replayUnlocked = true;
+  let replayVideoUrl: string | null = null;
+  let replayYtVideoId: string | null = null;
+
+  if (data.status === 'completed') {
+    try {
+      const lifecycle = await getMatchStreamLifecycle(matchId);
+      const endedMs =
+        typeof lifecycle?.endedAt === 'number' && Number.isFinite(lifecycle.endedAt)
+          ? lifecycle.endedAt
+          : null;
+      if (endedMs !== null) {
+        streamEndedAt = new Date(endedMs).toISOString();
+        const unlockMs = endedMs + MATCH_REPLAY_UNLOCK_MS;
+        replayUnlockAt = new Date(unlockMs).toISOString();
+        replayUnlocked = Date.now() >= unlockMs;
+      }
+      if (lifecycle?.streamUrl) {
+        replayVideoUrl = lifecycle.streamUrl;
+      }
+      if (lifecycle?.ytVideoId) {
+        replayYtVideoId = lifecycle.ytVideoId;
+      }
+      if (!replayVideoUrl && !replayYtVideoId) {
+        const { data: pastStreams } = await supabase
+          .from('streams')
+          .select('hls_url')
+          .eq('match_id', matchId)
+          .not('hls_url', 'is', null)
+          .neq('hls_url', '')
+          .neq('hls_url', 'webrtc')
+          .order('created_at', { ascending: false })
+          .limit(1);
+        const lastUrl = String((pastStreams as any)?.[0]?.hls_url || '').trim();
+        if (lastUrl) {
+          replayVideoUrl = lastUrl;
+          replayYtVideoId = extractYtVideoId(lastUrl) || null;
+        }
+      } else if (!replayYtVideoId && replayVideoUrl) {
+        replayYtVideoId = extractYtVideoId(replayVideoUrl) || null;
+      } else if (!replayVideoUrl && replayYtVideoId) {
+        replayVideoUrl = `https://www.youtube.com/watch?v=${replayYtVideoId}`;
+      }
+    } catch {}
+  }
+
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Cache', cacheSource);
   res.json({
@@ -494,6 +548,15 @@ router.get('/:id', async (req, res) => {
     sync_state: syncState || { matchId, mode: 'live' },
     team_home: teams?.[1]?.trim() || '',
     team_away: teams?.[2]?.trim() || '',
+    ...(data.status === 'completed'
+      ? {
+          stream_ended_at: streamEndedAt,
+          replay_unlock_at: replayUnlockAt,
+          replay_unlocked: replayUnlocked,
+          replay_video_url: replayVideoUrl,
+          replay_yt_video_id: replayYtVideoId,
+        }
+      : {}),
   });
 });
 

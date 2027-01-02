@@ -1,6 +1,7 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveScore } from '@/hooks/useLiveScore';
+import type { ReplayUnlockState } from '@/lib/replayUnlock';
 
 const DISPLAY = 'var(--font-gc-display), "Barlow Condensed", "Arial Narrow", sans-serif';
 
@@ -33,6 +34,7 @@ export default function StreamOffScreen({
   feedOffline = false,
   pausedSec = null,
   mode,
+  replayUnlock = null,
   onRetry,
 }: {
   matchTitle?: string;
@@ -41,6 +43,7 @@ export default function StreamOffScreen({
   feedOffline?: boolean;
   pausedSec?: number | null;
   mode?: 'intro' | 'ended' | 'paused';
+  replayUnlock?: ReplayUnlockState | null;
   onRetry?: () => void;
 }) {
   const score = useLiveScore(matchId);
@@ -105,9 +108,24 @@ export default function StreamOffScreen({
           ? 'Stream Paused'
           : 'Wait for Stream Setup';
 
+  const showReplayCountdown = resolvedMode === 'ended' && Boolean(replayUnlock?.locked);
+  const unlockClock = useMemo(() => {
+    if (!replayUnlock?.unlockAtMs) return '';
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(replayUnlock.unlockAtMs));
+    } catch {
+      return '';
+    }
+  }, [replayUnlock?.unlockAtMs]);
+
   const subline =
     resolvedMode === 'ended'
-      ? 'Live broadcast has ended. Scoreboard & highlights remain available below.'
+      ? showReplayCountdown
+        ? 'Live broadcast has ended. Full match replay unlocks publicly 3 hours after finish.'
+        : 'Live broadcast has ended. Scoreboard & highlights remain available below.'
       : resolvedMode === 'intro'
         ? 'Connecting your live feed — stay tuned, broadcast begins shortly.'
         : feedOffline
@@ -205,9 +223,51 @@ export default function StreamOffScreen({
           >
             {headline}
           </h3>
-          <p className="mt-2 text-[11.5px] sm:text-[13px] text-white/75 leading-relaxed max-w-[360px]">
+          <p className="mt-2 text-[11.5px] sm:text-[13px] text-white/75 leading-relaxed max-w-[380px]">
             {subline}
           </p>
+          {showReplayCountdown && replayUnlock && (
+            <div className="mt-4 flex flex-col items-center gap-2">
+              <div
+                aria-label="Full replay unlock countdown"
+                className="flex items-center justify-center gap-2 sm:gap-2.5"
+              >
+                {[
+                  { label: 'HRS', value: replayUnlock.hours },
+                  { label: 'MIN', value: replayUnlock.minutes },
+                  { label: 'SEC', value: replayUnlock.seconds },
+                ].map((unit, idx) => (
+                  <div key={unit.label} className="flex items-center gap-2 sm:gap-2.5">
+                    {idx > 0 && (
+                      <span
+                        className="font-bold text-lg text-white/35"
+                        style={{ fontFamily: DISPLAY }}
+                        aria-hidden="true"
+                      >
+                        :
+                      </span>
+                    )}
+                    <div className="flex min-w-[54px] flex-col items-center rounded-xl border border-white/15 bg-[#121830]/90 px-2.5 py-1.5 sm:min-w-[64px]">
+                      <span
+                        className="text-2xl sm:text-[26px] font-bold leading-none tabular-nums text-[#f3c53a]"
+                        style={{ fontFamily: DISPLAY }}
+                      >
+                        {String(unit.value).padStart(2, '0')}
+                      </span>
+                      <span className="mt-0.5 text-[9px] font-bold tracking-[0.14em] text-white/60">
+                        {unit.label}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {unlockClock && (
+                <p className="text-[10.5px] font-medium text-[#f3c53a]/85">
+                  Auto-opens publicly around {unlockClock}
+                </p>
+              )}
+            </div>
+          )}
           {resolvedMode === 'intro' && (
             <div className="mt-4 flex items-center gap-1" aria-hidden="true">
               <span className="w-1 h-3 rounded-full bg-[#f3c53a] animate-bounce" style={{ animationDelay: '0ms' }} />
@@ -226,14 +286,16 @@ export default function StreamOffScreen({
             Held · {fmtHeldClock(pausedSec)}
           </span>
         )}
-        <span className="text-[10.5px] sm:text-[11px] text-white/65 tracking-wide">
+        <span className="text-[10.5px] sm:text-[11px] text-white/65 tracking-wide tabular-nums">
           {resolvedMode === 'ended'
-            ? 'GullyCast · Auto-resumes if broadcast restarts'
+            ? showReplayCountdown && replayUnlock
+              ? `GullyCast · Public replay unlocks in ${replayUnlock.shortLabel}`
+              : 'GullyCast · Auto-resumes if broadcast restarts'
             : resolvedMode === 'intro'
               ? 'GullyCast · Setting up live video feed…'
               : 'GullyCast · Waiting for stream to set up'}
         </span>
-        {onRetry && (
+        {onRetry && !showReplayCountdown && (
           <button
             type="button"
             onClick={onRetry}

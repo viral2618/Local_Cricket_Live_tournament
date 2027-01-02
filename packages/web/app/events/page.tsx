@@ -90,7 +90,7 @@ export default function EventsLobbyPage() {
         {/* Opening / Final Champion Switcher Toggle */}
         {!loading && streams.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-xl border border-amber-400/35 bg-[var(--gc-surface)] p-1">
+            <div className="inline-flex rounded-xl border border-[var(--gc-border)] bg-[var(--gc-surface)] p-1">
               {(
                 [
                   { id: 'all', label: 'All Events' },
@@ -107,17 +107,15 @@ export default function EventsLobbyPage() {
                     key={tab.id}
                     type="button"
                     onClick={() => setKindFilter(tab.id)}
-                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                    className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors whitespace-nowrap ${
                       active
-                        ? 'bg-gradient-to-r from-amber-300 to-yellow-500 text-black'
+                        ? 'bg-[var(--gc-brand)] text-[var(--gc-brand-on)]'
                         : 'text-[var(--gc-text-2)] hover:text-[var(--gc-text)]'
                     }`}
                   >
                     {hasLive && (
                       <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          active ? 'bg-red-600' : 'bg-[var(--gc-live)]'
-                        }`}
+                        className="h-1.5 w-1.5 rounded-full bg-[var(--gc-live)]"
                         aria-hidden="true"
                       />
                     )}
@@ -172,14 +170,15 @@ export default function EventsLobbyPage() {
                   ? getYouTubeThumbUrl(s.youtubeVideoId, 'hqdefault')
                   : EVENT_TROPHY_ARENA_POSTER;
               const schedule = formatEventSchedule(s.scheduledAt);
+              const badgeText = isLive ? 'Live' : isUpcoming ? 'Upcoming' : 'Replay';
 
               return (
                 <Link
                   key={s.id}
                   href={`/events/${s.id}`}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-amber-400/35 bg-[var(--gc-surface)] transition-colors hover:border-amber-300/80"
+                  className="group flex flex-col overflow-hidden rounded-2xl border border-[var(--gc-border)] bg-[var(--gc-surface)] transition-colors hover:border-[var(--gc-border-strong)]"
                 >
-                  <div className="relative aspect-video w-full overflow-hidden bg-black">
+                  <div className="relative aspect-video w-full overflow-hidden bg-[#0c1124]">
                     <img
                       src={thumb}
                       alt={s.title}
@@ -187,19 +186,19 @@ export default function EventsLobbyPage() {
                       decoding="async"
                       className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none"
                     />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent" />
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/82 via-black/22 to-transparent" />
                     <span
-                      className={`absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider ${
+                      className={`absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.08em] tabular-nums ${
                         isLive
                           ? 'bg-[var(--gc-live)] text-white'
-                          : 'bg-gradient-to-r from-amber-300 to-yellow-500 text-black'
+                          : 'bg-[#f3c53a] text-[#151b34]'
                       }`}
                     >
                       {isLive && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      {isLive ? 'Live' : isUpcoming ? 'Upcoming' : 'Replay'}
+                      {badgeText}
                     </span>
                     {isLive && typeof s.viewerCount === 'number' && s.viewerCount > 0 && (
-                      <span className="absolute bottom-2.5 right-3 rounded-full bg-black/75 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
+                      <span className="absolute bottom-2.5 right-3 rounded-md bg-black/75 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white">
                         {formatCompactCount(s.viewerCount)} watching
                       </span>
                     )}
@@ -207,14 +206,14 @@ export default function EventsLobbyPage() {
 
                   <div className="flex flex-1 flex-col justify-between gap-2 p-4">
                     <div className="space-y-1">
-                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-amber-400">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[var(--gc-text-3)]">
                         {isChampion ? 'Champion Ceremony' : 'Opening Ceremony'}
                       </p>
                       <h2 className="line-clamp-1 font-anton text-lg uppercase tracking-wide text-[var(--gc-text)]">
                         {s.title}
                       </h2>
                       {s.winnerTeamName && isChampion && (
-                        <p className="text-xs font-semibold text-amber-200">
+                        <p className="text-xs font-semibold text-[var(--gc-brand)]">
                           Winner: {s.winnerTeamName}
                         </p>
                       )}
