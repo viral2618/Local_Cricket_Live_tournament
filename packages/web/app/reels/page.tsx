@@ -23,7 +23,8 @@ const MUTED_STORAGE_KEY = 'gc-reels-muted';
 const FEED_CACHE_KEY = 'gc-reels-feed-cache-v1';
 const FEED_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const MP4_PREFETCH_BYTES = 524_288; // 512 KB opening segment for instant start
-const YT_REVEAL_DELAY_MS = 700; // Wait for YouTube start title/overlay to fade underneath the poster
+const YT_REVEAL_DELAY_MS = 220; // Brief poster hold so YouTube start title/overlay settles cleanly
+const YT_WARM_REVEAL_DELAY_MS = 80; // Already-warmed iframe reveals almost instantly once playing in window
 
 function ReelsSkeleton() {
   return (
@@ -194,6 +195,7 @@ export default function ReelsPage() {
       // Inject idempotent preconnect hints so YouTube & Cloudinary TLS handshakes finish faster
       const origins = [
         'https://www.youtube.com',
+        'https://s.ytimg.com',
         'https://i.ytimg.com',
         'https://www.google.com',
         'https://res.cloudinary.com',
@@ -294,7 +296,7 @@ export default function ReelsPage() {
     (
       nextCity: string,
       nextType: string,
-      opts?: { preserveScroll?: boolean; silent?: boolean; forceFresh?: boolean; limit?: number }
+      opts?: { preserveScroll?: boolean; silent?: boolean; forceFresh?: boolean; limit?: number; bootstrapFull?: boolean }
     ) => {
       if (fetchAbortRef.current) {
         fetchAbortRef.current.abort();
@@ -336,7 +338,9 @@ export default function ReelsPage() {
         setError(false);
       }
 
-      const limit = opts?.limit ?? 50;
+      // Fast first paint on cold cache: fetch 12 reels first, then silently hydrate the full 50-reel feed
+      const shouldBootstrap = Boolean(opts?.bootstrapFull && !hydratedFromSession && reelsCountRef.current === 0);
+      const limit = shouldBootstrap ? 12 : (opts?.limit ?? 50);
       const params = new URLSearchParams({ limit: String(limit) });
       if (nextCity && nextCity !== 'all') params.set('city', nextCity);
       if (nextType && nextType !== 'ALL') params.set('type', nextType);
@@ -349,12 +353,18 @@ export default function ReelsPage() {
       apiFetch(url, { ...(opts?.forceFresh ? { cache: 'no-store' } : {}), signal: controller.signal })
         .then((res) => {
           if (reqSeq !== fetchSeqRef.current) return;
-          if (isDefaultFeed && Array.isArray(res?.reels) && res.reels.length > 0) {
+          const fetchedList = Array.isArray(res?.reels) ? res.reels : [];
+          if (isDefaultFeed && fetchedList.length > 0 && (!shouldBootstrap || fetchedList.length < limit)) {
             const serialized = JSON.stringify({ ts: Date.now(), payload: res });
             try { window.sessionStorage.setItem(FEED_CACHE_KEY, serialized); } catch {}
             try { window.localStorage.setItem(FEED_CACHE_KEY, serialized); } catch {}
           }
           applyFeedPayload(res, { preserveScroll: opts?.preserveScroll || hydratedFromSession });
+          if (!opts?.silent && shouldBootstrap && fetchedList.length >= limit) {
+            setLoading(false);
+            setFiltering(false);
+            loadReels(nextCity, nextType, { preserveScroll: true, silent: true, limit: 50 });
+          }
         })
         .catch((err) => {
           if (err?.name === 'AbortError' || reqSeq !== fetchSeqRef.current) return;
@@ -374,7 +384,8 @@ export default function ReelsPage() {
   );
 
   useEffect(() => {
-    loadReels(city, type, { limit: 50 });
+    const isDefault = (!city || city === 'all') && (!type || type === 'ALL');
+    loadReels(city, type, { limit: 50, bootstrapFull: isDefault && reelsCountRef.current === 0 });
   }, [city, type, loadReels]);
 
   useEffect(() => {
@@ -714,12 +725,12 @@ export default function ReelsPage() {
               bestIdx = Number((entry.target as HTMLElement).dataset.idx);
             }
           }
-          if (bestIdx >= 0 && bestRatio >= 0.55) {
+          if (bestIdx >= 0 && bestRatio >= 0.45) {
             setActiveIdx((cur) => (cur === bestIdx ? cur : bestIdx));
           }
         });
       },
-      { root, threshold: [0.35, 0.55, 0.78, 0.95] }
+      { root, threshold: [0.25, 0.45, 0.65, 0.85] }
     );
     cardRefs.current.forEach((el) => {
       if (el) observer.observe(el);
@@ -864,18 +875,18 @@ export default function ReelsPage() {
     applyMuteToActive(muted);
   }, [muted, currentId, applyMuteToActive]);
 
-  // Unlock background preloading right away after Reel 1 loads (700ms fallback) so Reel 2+ opens near-instantly
+  // Unlock background preloading immediately once feed mounts (180ms fallback) so Reel 2+ is warm before first swipe
   useEffect(() => {
     if (reels.length === 0 || warmUnlocked) return;
     if (clipReadyId) {
       setWarmUnlocked(true);
       return;
     }
-    const timer = window.setTimeout(() => setWarmUnlocked(true), 700);
+    const timer = window.setTimeout(() => setWarmUnlocked(true), 180);
     return () => window.clearTimeout(timer);
   }, [reels.length, clipReadyId, warmUnlocked]);
 
-  // Stagger-mount next warm YouTube iframes quickly (up to +5 on normal, +3 low-end, +2 constrained net) so swiping is instant
+  // Mount Reel 2 immediately, then stagger remaining warm YouTube iframes without resetting on every scroll
   useEffect(() => {
     if (!warmUnlocked || reels.length <= 1) {
       setWarmIframeBudget(0);
@@ -887,14 +898,14 @@ export default function ReelsPage() {
     const timer = window.setInterval(() => {
       count += 1;
       if (count >= maxAhead) {
-        setWarmIframeBudget(maxAhead);
+        setWarmIframeBudget((cur) => Math.max(cur, maxAhead));
         window.clearInterval(timer);
       } else {
-        setWarmIframeBudget(count);
+        setWarmIframeBudget((cur) => Math.max(cur, count));
       }
-    }, 180);
+    }, 120);
     return () => window.clearInterval(timer);
-  }, [warmUnlocked, activeIdx, reels.length, lowPowerMode, constrainedNet]);
+  }, [warmUnlocked, reels.length, lowPowerMode, constrainedNet]);
 
   // Guard every background warm YouTube iframe so it stays strictly paused & muted (zero phantom audio leaks!)
   useEffect(() => {
@@ -928,7 +939,7 @@ export default function ReelsPage() {
     return () => window.removeEventListener('message', onWarmMsg);
   }, [postYtTo]);
 
-  // Warm the next 5-10 reel posters & opening MP4 bytes (512KB) sequentially once Reel 1 is ready
+  // Warm upcoming posters immediately (+1/+2 with zero delay) & prefetch next MP4 opening chunks (+1/+2 in parallel)
   useEffect(() => {
     if (typeof window === 'undefined' || !warmUnlocked || reels.length === 0 || isConstrainedNetwork()) return;
     const isLow = isLowEndPerf();
@@ -942,13 +953,18 @@ export default function ReelsPage() {
       const posterUrl = `https://i.ytimg.com/vi/${r.ytVideoId}/hqdefault.jpg`;
       if (prefetchedThumbsRef.current.has(posterUrl)) continue;
       prefetchedThumbsRef.current.add(posterUrl);
-      const tId = window.setTimeout(() => {
+      const loadImg = () => {
         const img = new window.Image();
         img.decoding = 'async';
         img.referrerPolicy = 'no-referrer';
         img.src = posterUrl;
-      }, offset * 75);
-      thumbTimers.push(tId);
+      };
+      if (offset <= 2) {
+        loadImg();
+      } else {
+        const tId = window.setTimeout(loadImg, (offset - 2) * 55);
+        thumbTimers.push(tId);
+      }
     }
 
     if (mp4PrefetchAbortRef.current) mp4PrefetchAbortRef.current.abort();
@@ -962,19 +978,28 @@ export default function ReelsPage() {
       }
     }
     if (mp4Urls.length > 0) {
-      void (async () => {
-        for (const url of mp4Urls) {
-          if (ac.signal.aborted) break;
-          prefetchedMp4Ref.current.add(url);
-          try {
-            const resp = await fetch(url, {
-              headers: { Range: `bytes=0-${MP4_PREFETCH_BYTES - 1}` },
-              signal: ac.signal,
-            });
-            await resp.arrayBuffer();
-          } catch {
-            if (ac.signal.aborted) break;
+      const fetchChunk = async (url: string) => {
+        if (ac.signal.aborted) return;
+        prefetchedMp4Ref.current.add(url);
+        try {
+          const resp = await fetch(url, {
+            headers: { Range: `bytes=0-${MP4_PREFETCH_BYTES - 1}` },
+            signal: ac.signal,
+          });
+          await resp.arrayBuffer();
+        } catch {
+          if (ac.signal.aborted) {
+            prefetchedMp4Ref.current.delete(url);
           }
+        }
+      };
+      void (async () => {
+        const immediate = mp4Urls.slice(0, 2);
+        const queued = mp4Urls.slice(2);
+        await Promise.allSettled(immediate.map(fetchChunk));
+        for (const url of queued) {
+          if (ac.signal.aborted) break;
+          await fetchChunk(url);
         }
       })();
     }
@@ -1131,6 +1156,7 @@ export default function ReelsPage() {
     const scheduleCleanReveal = () => {
       if (confirmedReadyIdRef.current === currentId || revealScheduled) return;
       revealScheduled = true;
+      const delayMs = warmReadyIdsRef.current.has(currentId) ? YT_WARM_REVEAL_DELAY_MS : YT_REVEAL_DELAY_MS;
       ytRevealTimerRef.current = setTimeout(() => {
         ytRevealTimerRef.current = null;
         if (activeReelRef.current?.id === currentId && lastState === 1) {
@@ -1138,7 +1164,7 @@ export default function ReelsPage() {
         } else {
           revealScheduled = false;
         }
-      }, YT_REVEAL_DELAY_MS);
+      }, delayMs);
     };
 
     const forceSeekStart = (reason: 'init' | 'loop' | 'clamp' | 'duration_clamp') => {
@@ -1333,8 +1359,8 @@ export default function ReelsPage() {
         const rel = Math.max(0, Math.min(effDur, rawTime - effStart));
         setProgressScale(rel / effDur);
         if (lastState === 1 || isAdvancing) {
-          // If playback already progressed cleanly past +0.4s, YT start overlay is already fading — reveal immediately!
-          if (rel >= 0.45 && confirmedReadyIdRef.current !== currentId) {
+          // If playback already progressed cleanly past +0.2s, reveal immediately so swipes feel instantaneous
+          if (rel >= 0.2 && confirmedReadyIdRef.current !== currentId) {
             revealNow();
           } else {
             scheduleCleanReveal();
@@ -1402,7 +1428,7 @@ export default function ReelsPage() {
         postYt('setVolume', [0]);
         postYt('playVideo', []);
       }
-    }, getAdaptivePollMs(240, 420));
+    }, getAdaptivePollMs(160, 320));
 
     const guardTimer = window.setTimeout(() => {
       if (confirmedReadyIdRef.current === currentId) return;
@@ -1764,7 +1790,7 @@ export default function ReelsPage() {
                             loop
                             muted={isActive ? muted : true}
                             playsInline
-                            preload={isActive || (delta > 0 && delta <= 2 && !constrainedNet) ? 'auto' : 'metadata'}
+                            preload={isActive || delta === -1 || (delta > 0 && delta <= 3 && !constrainedNet) ? 'auto' : 'metadata'}
                             onLoadedData={(e) => {
                               e.currentTarget.muted = isActive ? mutedRef.current : true;
                               if (isActive) {
@@ -1834,6 +1860,7 @@ export default function ReelsPage() {
                                   warmReadyIdsRef.current.add(r.id);
                                   postYtTo(r.id, 'mute', []);
                                   postYtTo(r.id, 'setVolume', [0]);
+                                  postYtTo(r.id, 'seekTo', [Math.max(0, Math.floor(r.startSec)), true]);
                                   postYtTo(r.id, 'pauseVideo', []);
                                 }
                               }}
@@ -1855,7 +1882,7 @@ export default function ReelsPage() {
                                 alt={r.label}
                                 referrerPolicy="no-referrer"
                                 decoding="async"
-                                fetchPriority={isActive ? 'high' : 'auto'}
+                                fetchPriority={isActive || delta === 1 ? 'high' : 'auto'}
                                 loading={isNear || (delta > 0 && delta <= 4) ? 'eager' : 'lazy'}
                                 className="absolute inset-0 w-full h-full object-cover"
                               />
